@@ -1,0 +1,376 @@
+//! SatEQ engine: two EQ sets of 7 bands (set 1 = SUM or MID, set 2 = SIDE), each band with an optional saturator
+//! (`band::Stage`), run inside one oversampled chain (x1 / x2 / x4) with a fixed, reported latency per oversampling setting.
+//!
+//! ```text
+//! IN > [x2 / x4 up] > SET 1 > M/S encode > SET 2 on S > M/S decode > [down] > OUT GAIN > OUT MIX vs delayed IN > BYPASS
+//! ```
+//!
+//! Default op modes are SUM + SIDE: set 1 runs on L and R (stereo-linked), set 2 on the side signal. With `mid_side` set the
+//! pair is isolated MID + SIDE: encode first, set 1 on M, set 2 on S. Dynamics, tilt, A/B and auto gain come later.
+
+use crate::band::{Band, BandCfg};
+use satcomp_dsp::biquad::{eq_coef, mag_db};
+use satcomp_dsp::delay::StereoDelay;
+use satcomp_dsp::halfband::{latency, Hb, Taps};
+use satcomp_dsp::level::{one_pole, LN10_20};
+use satcomp_dsp::TapRing;
+use std::sync::Arc;
+
+pub const NB: usize = 7;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct EqParams {
+    pub sets: [[BandCfg; NB]; 2],
+    /// per set, dB
+    pub set_gain: [f64; 2],
+    /// 0 x1, 1 x2, 2 x4
+    pub os: i32,
+    pub out_gain: f64,
+    /// 0..100 %
+    pub out_mix: f64,
+    pub bypass: bool,
+    /// MID + SIDE instead of SUM + SIDE
+    pub mid_side: bool,
+}
+
+/// Factory band: band 1 HPF, bands 2-6 bells, band 7 LPF, all off, spread over the spectrum.
+pub fn default_band(b: usize) -> BandCfg {
+    const F: [f64; NB] = [30.0, 120.0, 400.0, 1200.0, 3500.0, 8000.0, 16000.0];
+    let kind = match b {
+        0 => 0,
+        6 => 1,
+        _ => 4,
+    };
+    BandCfg { on: false, kind, freq: F[b], gain: 0.0, q: if kind <= 1 { 0.707 } else { 1.0 }, sat_on: false, drive: 20.0, os: 0, ..BandCfg::default() }
+}
+
+impl Default for EqParams {
+    fn default() -> Self {
+        let set: [BandCfg; NB] = std::array::from_fn(default_band);
+        Self { sets: [set, set], set_gain: [0.0; 2], os: 0, out_gain: 0.0, out_mix: 100.0, bypass: false, mid_side: false }
+    }
+}
+
+/// Combined magnitude in dB of a set's active bands at `f` Hz (the linear part: saturation does not change it).
+pub fn curve_db(set: &[BandCfg; NB], f: f64, sr: f64) -> f64 {
+    let w = 2.0 * std::f64::consts::PI * f / sr;
+    set.iter().filter(|b| b.on).map(|b| mag_db(&eq_coef(b.kind, b.freq.clamp(10.0, sr * 0.45), b.gain, b.q.clamp(0.1, 18.0), sr), w)).sum()
+}
+
+#[derive(Default)]
+struct Ov {
+    a: Hb<24, 48>,
+    b: Hb<8, 16>,
+}
+
+pub struct Engine {
+    sr: f64,
+    p: EqParams,
+    have_p: bool,
+    bands: [[Band; NB]; 2],
+    taps: Taps,
+    ov: [Ov; 2],
+    dry: StereoDelay<128>,
+    lat: usize,
+    sg: [f64; 2],
+    sg_t: [f64; 2],
+    sg_c: f64,
+    og: f64,
+    og_t: f64,
+    og_c: f64,
+    mix: f64,
+    mix_t: f64,
+    byp: f64,
+    byp_t: f64,
+    ctl_c: f64,
+    /// output peaks since the owner last reset them (L, R), linear
+    pub opk: [f64; 2],
+    pub tap_out: Arc<TapRing>,
+    pub tap_on: bool,
+}
+
+fn band_set(sr: f64, cfgs: &[BandCfg; NB]) -> [Band; NB] {
+    std::array::from_fn(|b| Band::new(sr, BandCfg { os: 0, ..cfgs[b] }))
+}
+
+impl Engine {
+    pub fn new(sr: f64) -> Self {
+        let p = EqParams::default();
+        let mut e = Self {
+            sr,
+            p,
+            have_p: false,
+            bands: [band_set(sr, &p.sets[0]), band_set(sr, &p.sets[1])],
+            taps: Taps::new(),
+            ov: [Ov::default(), Ov::default()],
+            dry: StereoDelay::new(),
+            lat: 0,
+            sg: [1.0; 2],
+            sg_t: [1.0; 2],
+            sg_c: 0.0,
+            og: 1.0,
+            og_t: 1.0,
+            og_c: 0.0,
+            mix: 1.0,
+            mix_t: 1.0,
+            byp: 0.0,
+            byp_t: 0.0,
+            ctl_c: 0.0,
+            opk: [0.0; 2],
+            tap_out: Arc::new(TapRing::new()),
+            tap_on: false,
+        };
+        e.set_params(&p);
+        e
+    }
+
+    pub fn sample_rate(&self) -> f64 {
+        self.sr
+    }
+
+    /// PDC latency in samples: the halfband chain for the oversampling setting, whatever the bands do.
+    pub fn latency(&self) -> u32 {
+        self.lat as u32
+    }
+
+    fn rate(&self) -> f64 {
+        self.sr * (1 << self.p.os) as f64
+    }
+
+    pub fn set_params(&mut self, p: &EqParams) {
+        let os = p.os.clamp(0, 2);
+        let p = EqParams { os, ..*p };
+        let rebuild = !self.have_p || os != self.p.os;
+        let snap = !self.have_p;
+        self.p = p;
+        self.have_p = true;
+        let sr = self.rate();
+        self.lat = latency(os);
+        if rebuild {
+            self.bands = [band_set(sr, &p.sets[0]), band_set(sr, &p.sets[1])];
+            self.ov = [Ov::default(), Ov::default()];
+            self.dry.clear();
+        } else {
+            for s in 0..2 {
+                for b in 0..NB {
+                    let cfg = BandCfg { os: 0, ..p.sets[s][b] };
+                    self.bands[s][b].set(cfg, snap);
+                }
+            }
+        }
+        for s in 0..2 {
+            self.sg_t[s] = (p.set_gain[s].clamp(-24.0, 24.0) * LN10_20).exp();
+        }
+        self.og_t = (p.out_gain.clamp(-24.0, 12.0) * LN10_20).exp();
+        self.mix_t = (p.out_mix * 0.01).clamp(0.0, 1.0);
+        self.byp_t = if p.bypass { 1.0 } else { 0.0 };
+        self.sg_c = one_pole(sr, 0.02);
+        self.og_c = one_pole(self.sr, 0.02);
+        self.ctl_c = one_pole(self.sr, 0.01);
+        if snap {
+            self.sg = self.sg_t;
+            self.og = self.og_t;
+            self.mix = self.mix_t;
+            self.byp = self.byp_t;
+        }
+    }
+
+    fn set_active(&self, s: usize) -> bool {
+        self.p.sets[s].iter().any(|b| b.on) || (self.sg[s] - 1.0).abs() > 1e-6 || self.sg_t[s] != 1.0
+    }
+
+    /// One sample through both sets (at the oversampled rate).
+    #[inline]
+    fn chain(&mut self, x: [f64; 2], act: [bool; 2]) -> [f64; 2] {
+        for s in 0..2 {
+            self.sg[s] += (self.sg_t[s] - self.sg[s]) * self.sg_c;
+        }
+        if !act[0] && !act[1] {
+            return x;
+        }
+        let g = self.sg;
+        if self.p.mid_side {
+            let (m, s) = ((x[0] + x[1]) * 0.5, (x[0] - x[1]) * 0.5);
+            let m2 = if act[0] { self.run_set(0, [m, m])[0] * g[0] } else { m };
+            let s2 = if act[1] { self.run_set(1, [s, s])[0] * g[1] } else { s };
+            [m2 + s2, m2 - s2]
+        } else {
+            let y = if act[0] { let y = self.run_set(0, x); [y[0] * g[0], y[1] * g[0]] } else { x };
+            if !act[1] {
+                return y;
+            }
+            let (m, s) = ((y[0] + y[1]) * 0.5, (y[0] - y[1]) * 0.5);
+            let s2 = self.run_set(1, [s, s])[0] * g[1];
+            [m + s2, m - s2]
+        }
+    }
+
+    #[inline]
+    fn run_set(&mut self, s: usize, mut x: [f64; 2]) -> [f64; 2] {
+        for b in self.bands[s].iter_mut() {
+            x = b.tick(x);
+        }
+        x
+    }
+
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let n = left.len().min(right.len());
+        let os = self.p.os;
+        let nb = n << os;
+        for s in self.bands.iter_mut() {
+            for b in s.iter_mut() {
+                b.begin_block(nb);
+            }
+        }
+        let act = [self.set_active(0), self.set_active(1)];
+        let (ha, hb) = (self.taps.ha.clone(), self.taps.hb.clone());
+        for i in 0..n {
+            let x = [left[i] as f64, right[i] as f64];
+            self.dry.advance();
+            self.dry.put(x);
+            let y = match os {
+                0 => self.chain(x, act),
+                1 => {
+                    let (l0, l1) = self.ov[0].a.up(&ha, x[0]);
+                    let (r0, r1) = self.ov[1].a.up(&ha, x[1]);
+                    let y0 = self.chain([l0, r0], act);
+                    let y1 = self.chain([l1, r1], act);
+                    [self.ov[0].a.down(&ha, y0[0], y1[0]), self.ov[1].a.down(&ha, y0[1], y1[1])]
+                }
+                _ => {
+                    let mut sub = [[0.0f64; 2]; 4];
+                    for c in 0..2 {
+                        let (a0, a1) = self.ov[c].a.up(&ha, x[c]);
+                        let (b0, b1) = self.ov[c].b.up(&hb, a0);
+                        let (b2, b3) = self.ov[c].b.up(&hb, a1);
+                        sub[0][c] = b0;
+                        sub[1][c] = b1;
+                        sub[2][c] = b2;
+                        sub[3][c] = b3;
+                    }
+                    let y: [[f64; 2]; 4] = [self.chain(sub[0], act), self.chain(sub[1], act), self.chain(sub[2], act), self.chain(sub[3], act)];
+                    let mut o = [0.0; 2];
+                    for c in 0..2 {
+                        let c0 = self.ov[c].b.down(&hb, y[0][c], y[1][c]);
+                        let c1 = self.ov[c].b.down(&hb, y[2][c], y[3][c]);
+                        o[c] = self.ov[c].a.down(&ha, c0, c1);
+                    }
+                    o
+                }
+            };
+            let dd = self.dry.tap(self.lat);
+            self.og += (self.og_t - self.og) * self.og_c;
+            self.mix += (self.mix_t - self.mix) * self.ctl_c;
+            self.byp += (self.byp_t - self.byp) * self.ctl_c;
+            let mut out = [0.0; 2];
+            for c in 0..2 {
+                let wet = y[c] * self.og;
+                let mixed = dd[c] + (wet - dd[c]) * self.mix;
+                out[c] = mixed + (dd[c] - mixed) * self.byp;
+            }
+            left[i] = out[0] as f32;
+            right[i] = out[1] as f32;
+            self.opk[0] = self.opk[0].max(out[0].abs());
+            self.opk[1] = self.opk[1].max(out[1].abs());
+            if self.tap_on {
+                self.tap_out.push(((out[0] + out[1]) * 0.5) as f32);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis::*;
+    use crate::band::Stage;
+
+    const SR: f64 = 48000.0;
+
+    fn run(p: &EqParams, l: &[f64], r: &[f64]) -> (Vec<f32>, Vec<f32>, u32) {
+        let mut e = Engine::new(SR);
+        e.set_params(p);
+        let (mut a, mut b): (Vec<f32>, Vec<f32>) = (l.iter().map(|v| *v as f32).collect(), r.iter().map(|v| *v as f32).collect());
+        for (x, y) in a.chunks_mut(256).zip(b.chunks_mut(256)) {
+            e.process(x, y);
+        }
+        (a, b, e.latency())
+    }
+
+    fn tone(n: usize) -> Vec<f64> {
+        add(&sine(997.0, -12.0, n, SR), &sine(123.0, -15.0, n, SR))
+    }
+
+    #[test]
+    fn nothing_on_is_the_input_delayed_by_the_latency() {
+        let x = tone(8192);
+        for os in 0..3 {
+            let p = EqParams { os, ..EqParams::default() };
+            let (l, _, lat) = run(&p, &x, &x);
+            let lat = lat as usize;
+            let err = (lat + 400..x.len()).map(|i| (l[i] as f64 - x[i - lat]).abs()).fold(0.0, f64::max);
+            assert!(err < 2e-3, "os {os} lat {lat} err {err}");
+        }
+    }
+
+    #[test]
+    fn latency_does_not_depend_on_the_bands_or_the_saturator() {
+        let peak_at = |p: &EqParams| {
+            let mut imp = vec![0.0; 1024];
+            imp[100] = 1e-3; // small enough for the shapers to be linear
+            let (l, _, lat) = run(p, &imp, &imp);
+            (l.iter().enumerate().fold((0, 0.0f32), |m, (i, v)| if v.abs() > m.1 { (i, v.abs()) } else { m }).0 as i64 - 100, lat)
+        };
+        for os in 1..3 {
+            let mut p = EqParams { os, ..EqParams::default() };
+            let flat = peak_at(&p);
+            for b in 1..NB - 1 {
+                // flat bells (gain 0): only the saturators are in play, so the impulse peak marks the latency
+                p.sets[0][b].on = true;
+                p.sets[0][b].sat_on = true;
+                p.sets[0][b].stage = Stage::Post;
+            }
+            let busy = peak_at(&p);
+            assert_eq!(flat.1, busy.1);
+            assert_eq!(flat.0, busy.0, "os {os}: the peak moved");
+            assert_eq!(flat.0 as u32, flat.1);
+        }
+    }
+
+    #[test]
+    fn the_side_set_leaves_mono_alone_and_boosts_side() {
+        let x = tone(16384);
+        let mut p = EqParams::default();
+        p.sets[1][3] = BandCfg { on: true, kind: 4, freq: 1000.0, gain: 9.0, q: 1.0, sat_on: false, ..BandCfg::default() };
+        let (l, r, _) = run(&p, &x, &x);
+        for i in 8000..16000 {
+            assert!((l[i] - r[i]).abs() < 1e-6);
+            assert!((l[i] as f64 - x[i]).abs() < 1e-5, "mono changed at {i}");
+        }
+        // pure side: L = x, R = -x
+        let nx: Vec<f64> = x.iter().map(|v| -v).collect();
+        let (l2, _, _) = run(&p, &x, &nx);
+        let a = Spec::new(&l2.iter().map(|v| *v as f64).collect::<Vec<_>>(), 8192, SR).db_at(997.0);
+        let b = Spec::new(&x, 8192, SR).db_at(997.0);
+        assert!((a - b - 9.0).abs() < 0.3, "{a} {b}");
+    }
+
+    #[test]
+    fn bypass_is_the_delayed_input() {
+        let x = tone(16384);
+        let mut p = EqParams { os: 1, bypass: true, ..EqParams::default() };
+        p.sets[0][2] = BandCfg { on: true, gain: 12.0, ..default_band(2) };
+        let (l, _, lat) = run(&p, &x, &x);
+        let lat = lat as usize;
+        let err = (lat + 8000..x.len()).map(|i| (l[i] as f64 - x[i - lat]).abs()).fold(0.0, f64::max);
+        assert!(err < 1e-5, "{err}");
+    }
+
+    #[test]
+    fn curve_db_sums_active_bands_only() {
+        let mut s: [BandCfg; NB] = std::array::from_fn(default_band);
+        assert!(curve_db(&s, 1000.0, SR).abs() < 1e-9);
+        s[3] = BandCfg { on: true, kind: 4, freq: 1000.0, gain: 6.0, q: 1.0, ..s[3] };
+        assert!((curve_db(&s, 1000.0, SR) - 6.0).abs() < 0.05);
+    }
+}
