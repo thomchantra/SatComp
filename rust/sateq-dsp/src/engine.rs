@@ -142,6 +142,7 @@ impl Engine {
         let p = EqParams { os, ..*p };
         let rebuild = !self.have_p || os != self.p.os;
         let snap = !self.have_p;
+        let old = self.p;
         self.p = p;
         self.have_p = true;
         let sr = self.rate();
@@ -154,7 +155,9 @@ impl Engine {
             for s in 0..2 {
                 for b in 0..NB {
                     let cfg = BandCfg { os: 0, ..p.sets[s][b] };
-                    self.bands[s][b].set(cfg, snap);
+                    if snap || cfg != (BandCfg { os: 0, ..old.sets[s][b] }) {
+                        self.bands[s][b].set(cfg, snap);
+                    }
                 }
             }
         }
