@@ -2327,6 +2327,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sateq-dsp"
+version = "0.0.1"
+dependencies = [
+ "satcomp-dsp",
+]
+
+[[package]]
 name = "satlim"
 version = "0.1.1"
 dependencies = [

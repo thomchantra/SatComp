@@ -1,0 +1,6 @@
+//! SatEQ DSP (pre-alpha). Step 1 is the saturation-stage audit: one EQ band with a saturator in four arrangements
+//! (see `band::Stage`), plus offline analysis helpers. The full 7-band, two-set engine comes after the audit.
+//! Spec: `docs/internal/SatEQ_spec.md`.
+
+pub mod analysis;
+pub mod band;
