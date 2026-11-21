@@ -1,0 +1,199 @@
+//! SatEQ (pre-alpha): 7-band EQ with per-band saturation (PRE / POST / DELTA / DELTA-H), SUM + SIDE sets.
+//! nih-plug shell around `sateq_dsp::Engine`. Spec: docs/internal/SatEQ_spec.md.
+
+mod gui;
+mod params;
+
+use nih_plug::prelude::*;
+use params::SatEqParams;
+use sateq_dsp::Engine;
+use satcomp_dsp::TapRing;
+use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// State shared between the audio thread and the editor (all lock-free).
+pub struct Shared {
+    pub tap_out: Arc<TapRing>,
+    pub epoch: Instant,
+    pub sample_rate: AtomicF32,
+    /// output peaks (L, R), accumulated with fetch_max and consumed with swap(0)
+    pub opk: [AtomicF32; 2],
+    pub clip: AtomicBool,
+    /// last time (ms since epoch + 1000) a spectrum view drew; the audio thread only feeds the tap while this is fresh
+    pub spec_vis_ms: AtomicU64,
+}
+
+impl Shared {
+    pub fn new() -> Self {
+        Self {
+            tap_out: Arc::new(TapRing::new()),
+            epoch: Instant::now(),
+            sample_rate: AtomicF32::new(48000.0),
+            opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
+            clip: AtomicBool::new(false),
+            spec_vis_ms: AtomicU64::new(0),
+        }
+    }
+    pub fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64 + 1000
+    }
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub struct SatEq {
+    params: Arc<SatEqParams>,
+    shared: Arc<Shared>,
+    engine: Engine,
+    last_latency: u32,
+}
+
+impl SatEq {
+    fn new_engine(&self, sr: f64) -> Engine {
+        let mut e = Engine::new(sr);
+        e.tap_out = self.shared.tap_out.clone();
+        e
+    }
+}
+
+impl Default for SatEq {
+    fn default() -> Self {
+        let shared = Arc::new(Shared::new());
+        let mut engine = Engine::new(48000.0);
+        engine.tap_out = shared.tap_out.clone();
+        Self { params: Arc::new(SatEqParams::default()), shared, engine, last_latency: u32::MAX }
+    }
+}
+
+impl Plugin for SatEq {
+    const NAME: &'static str = "SatEQ";
+    const VENDOR: &'static str = "thomchantra";
+    const URL: &'static str = "";
+    const EMAIL: &'static str = "";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: NonZeroU32::new(2),
+        main_output_channels: NonZeroU32::new(2),
+        ..AudioIOLayout::const_default()
+    }];
+
+    type SysExMessage = ();
+    type BackgroundTask = ();
+
+    fn params(&self) -> Arc<dyn Params> {
+        self.params.clone()
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        gui::create(self.params.clone(), self.shared.clone())
+    }
+
+    fn initialize(&mut self, _layout: &AudioIOLayout, buffer_config: &BufferConfig, context: &mut impl InitContext<Self>) -> bool {
+        let sr = buffer_config.sample_rate as f64;
+        self.shared.sample_rate.store(sr as f32, Ordering::Relaxed);
+        let mut engine = self.new_engine(sr);
+        engine.set_params(&self.params.to_dsp());
+        self.engine = engine;
+        self.last_latency = self.engine.latency();
+        context.set_latency_samples(self.last_latency);
+        true
+    }
+
+    fn reset(&mut self) {
+        let sr = self.engine.sample_rate();
+        let mut engine = self.new_engine(sr);
+        engine.set_params(&self.params.to_dsp());
+        self.engine = engine;
+    }
+
+    fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
+        let sh = &self.shared;
+        self.engine.set_params(&self.params.to_dsp());
+        let lat = self.engine.latency();
+        if lat != self.last_latency {
+            self.last_latency = lat;
+            context.set_latency_samples(lat);
+        }
+        self.engine.tap_on = sh.now_ms().saturating_sub(sh.spec_vis_ms.load(Ordering::Relaxed)) < 300;
+        if let [l, r] = buffer.as_slice() {
+            self.engine.process(l, r);
+        }
+        let e = &mut self.engine;
+        sh.opk[0].fetch_max(e.opk[0] as f32, Ordering::Relaxed);
+        sh.opk[1].fetch_max(e.opk[1] as f32, Ordering::Relaxed);
+        if e.opk[0].max(e.opk[1]) > 1.0 {
+            sh.clip.store(true, Ordering::Relaxed);
+        }
+        e.opk = [0.0; 2];
+        ProcessStatus::Normal
+    }
+}
+
+impl Vst3Plugin for SatEq {
+    // 16 bytes, must stay stable forever once released (plug-in identity).
+    const VST3_CLASS_ID: [u8; 16] = *b"thomchantraSatEQ";
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Eq, Vst3SubCategory::Distortion];
+}
+
+impl ClapPlugin for SatEq {
+    const CLAP_ID: &'static str = "com.thomchantra.sateq";
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("7-band EQ with per-band saturation");
+    const CLAP_MANUAL_URL: Option<&'static str> = None;
+    const CLAP_SUPPORT_URL: Option<&'static str> = None;
+    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Equalizer, ClapFeature::Distortion, ClapFeature::Stereo];
+}
+
+nih_export_vst3!(SatEq);
+nih_export_clap!(SatEq);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sateq_dsp::EqParams;
+
+    #[test]
+    fn generated_defaults_match_engine_defaults() {
+        let p = SatEqParams::from_defaults(None).to_dsp();
+        let mut want = EqParams::default();
+        // plug-in parameters are f32, the engine's f64: compare the way the plug-in stores them
+        for s in want.sets.iter_mut() {
+            for b in s.iter_mut() {
+                b.freq = b.freq as f32 as f64;
+                b.q = b.q as f32 as f64;
+                b.drive = b.drive as f32 as f64;
+                b.shape = 1;
+                b.stage = sateq_dsp::band::Stage::Pre;
+            }
+        }
+        assert_eq!(p, want);
+    }
+
+    #[test]
+    fn every_table_slot_resolves_and_is_unique() {
+        let p = SatEqParams::from_defaults(None);
+        let mut seen = std::collections::HashSet::new();
+        for &(n, id, mn, mx, df) in params::TABLE {
+            assert!(n < params::SLOTS, "{id}");
+            assert!(seen.insert(n), "slot {n} used twice");
+            assert!(p.ptr(n).is_some(), "{id}");
+            assert!(mn < mx && df >= mn && df <= mx, "{id} range");
+        }
+    }
+
+    #[test]
+    fn ids_are_unique_and_identity_is_thomchantra() {
+        let mut ids = std::collections::HashSet::new();
+        for &(_, id, ..) in params::TABLE {
+            assert!(ids.insert(id), "{id}");
+        }
+        assert_eq!(<SatEq as Vst3Plugin>::VST3_CLASS_ID.len(), 16);
+        assert!(<SatEq as ClapPlugin>::CLAP_ID.starts_with("com.thomchantra."));
+    }
+}
