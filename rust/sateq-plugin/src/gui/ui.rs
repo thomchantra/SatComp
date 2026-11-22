@@ -521,6 +521,7 @@ impl<'a> Gui<'a> {
             };
             (sa.columns(n, sr), sd.columns(n, sr), cx)
         };
+        let diff_on = self.env.params.spec_diff.load(Ordering::Relaxed);
         let hh = |v: f32| (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 2.0)).floor();
         let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
         // with the other channel hatched underneath the edited one is always a stroke (a solid fill would hide the hatch)
@@ -548,7 +549,7 @@ impl<'a> Gui<'a> {
             if solid && lo > 0.0 {
                 self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
             }
-            if hi > lo {
+            if hi > lo && diff_on {
                 // between output and the aligned input: accent = the EQ took it away, inverted accent = the output is louder
                 if hd > ho {
                     self.setc(true);
@@ -590,30 +591,89 @@ impl<'a> Gui<'a> {
         }
     }
 
+    /// Three small square toggles in the viewport's top right: underlay (the other channel, hatched), gain-difference shading,
+    /// node tooltip. Called once to take clicks (before the nodes see the press) and once to draw on top.
+    fn view_icons(&mut self, x: f32, y: f32, w: f32, draw: bool) {
+        let ps = [self.env.params.spec_other.clone(), self.env.params.spec_diff.clone(), self.env.params.spec_tip.clone()];
+        let prev = self.kit.dk;
+        for (i, p) in ps.iter().enumerate() {
+            let (ix, iy) = (x + w - 4.0 - 12.0 * (3 - i) as f32, y + 4.0);
+            let hv = self.hit(ix, iy, 10.0, 10.0);
+            let on = p.load(Ordering::Relaxed);
+            if !draw {
+                if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+                    p.store(!on, Ordering::Relaxed);
+                    self.kit.press = false;
+                }
+                continue;
+            }
+            self.cv.setbg();
+            self.cv.fill(ix, iy, 10.0, 10.0);
+            self.set_dk(prev * if on || hv { 1.0 } else { 0.4 });
+            self.setc(false);
+            self.cv.boxr(ix, iy, 10.0, 10.0);
+            match i {
+                0 => {
+                    for (k, hgt) in [(3.0f32, 5.0f32), (5.0, 3.0), (7.0, 4.0)] {
+                        self.cv.fill(ix + k, iy + 9.0 - hgt, 1.0, hgt - 1.0);
+                    }
+                }
+                1 => self.cv.tri((ix + 2.0, iy + 8.0), (ix + 8.0, iy + 8.0), (ix + 2.0, iy + 2.0)),
+                _ => {
+                    for (k, lw) in [(2.0f32, 6.0f32), (4.0, 4.0), (6.0, 6.0)] {
+                        self.cv.fill(ix + 2.0, iy + k, lw, 1.0);
+                    }
+                }
+            }
+            self.set_dk(prev);
+        }
+        self.setc(false);
+    }
+
     /// Spectrum, the two response curves (the edited set bright) and the draggable band nodes of the edited set.
     fn draw_eq(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.draw_spectrum(x, y, w, h);
+        self.view_icons(x, y, w, false);
         let (x0, pw) = (x + 1.0, w - 2.0);
         let (cy, span) = (y + (h * 0.5).floor(), h * 0.5 - 8.0);
         let gy = move |db: f32| cy - (db / 18.0).clamp(-1.0, 1.0) * span;
-        // grid: 0 dB dotted, +-12 dB fainter
-        self.setc(false);
-        let mut xx = x0;
-        while xx < x0 + pw {
-            self.cv.fill(xx, cy, 2.0, 1.0);
-            xx += 4.0;
-        }
+        // grid: 0 dB and +-12 dB dotted at 20 %, legends for them on the left and the frequency range along the bottom
         let prev_dk = self.kit.dk;
-        self.set_dk(prev_dk * 0.45);
-        for db in [12.0f32, -12.0] {
+        self.set_dk(prev_dk * 0.2);
+        self.setc(false);
+        for db in [12.0f32, 0.0, -12.0] {
             let mut xx = x0;
             while xx < x0 + pw {
-                self.cv.fill(xx, gy(db), 1.0, 1.0);
-                xx += 6.0;
+                self.cv.fill(xx, gy(db), 2.0, 1.0);
+                xx += 5.0;
             }
+        }
+        self.set_dk(prev_dk * 0.5);
+        self.setc(false);
+        self.cv.set_font(1);
+        for (db, l) in [(12.0f32, "+12"), (0.0, "0"), (-12.0, "-12")] {
+            self.cv.text(x0 + 3.0, gy(db) - 10.0, l);
+        }
+        for (f, l) in [(20.0f32, "20"), (50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k"), (20000.0, "20k")] {
+            let tw = self.cv.text_w(l);
+            let lx = (freq_to_x(f, x0, pw) - tw * 0.5).clamp(x0 + 2.0, x0 + pw - tw - 2.0);
+            self.cv.text(lx, y + h - 11.0, l);
         }
         self.set_dk(prev_dk);
         let ss = self.sel_set();
+        // the edited band's frequency: a white dashed vertical line behind everything else
+        {
+            let o = bbase(ss, self.sel_band());
+            if self.sget(o + ON) > 0.5 {
+                let vx = freq_to_x(self.sget(o + FREQ), x0, pw).floor();
+                self.setc(false);
+                let mut yy = y + 1.0;
+                while yy < y + h - 1.0 {
+                    self.cv.fill(vx, yy, 1.0, 2.0);
+                    yy += 4.0;
+                }
+            }
+        }
         // the other set, dim
         let other = self.filters(1 - ss);
         if other.iter().any(|c| c.1) {
@@ -753,15 +813,16 @@ impl<'a> Gui<'a> {
                 }
                 let tx0 = sx.min(sx + 3.0 * dir).max(x0);
                 let tw0 = (4.0f32).min(x0 + pw - tx0);
-                self.cv.fill(sx, top, 1.0, bot - top);
+                self.cv.fill(if dir > 0.0 { sx } else { sx - 1.0 }, top, 2.0, bot - top);
                 if py.floor() - 8.0 >= y + 1.0 {
-                    self.cv.fill(tx0, top, tw0, 1.0);
+                    self.cv.fill(tx0, top, tw0, 2.0);
                 }
                 if py.floor() + 8.0 <= y + h - 2.0 {
-                    self.cv.fill(tx0, bot - 1.0, tw0, 1.0);
+                    self.cv.fill(tx0, bot - 2.0, tw0, 2.0);
                 }
             }
             // tooltip: note, frequency, Q, gain on a translucent plate beside the right bracket
+            if self.env.params.spec_tip.load(Ordering::Relaxed) {
             let f = self.sget(o + FREQ);
             let note = (12.0 * (f / 440.0).log2() + 69.0).round() as i32;
             let nn = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][note.rem_euclid(12) as usize];
@@ -787,7 +848,9 @@ impl<'a> Gui<'a> {
             for (i, l) in lines.iter().enumerate() {
                 self.cv.text(tx + 4.0, ty + 3.0 + 11.0 * i as f32, l);
             }
+            }
         }
+        self.view_icons(x, y, w, true);
         self.setc(false);
         self.cv.set_font(1);
         let mut line = format!("{}", self.set_name(ss));
@@ -1393,7 +1456,7 @@ impl<'a> Gui<'a> {
         // live gain move: GR (cut) and GL (lift)
         let d = if dyn_on { self.dyn_rd[ss * NB + sb] } else { 0.0 };
         let hw = (LW * 0.5).floor() + 1.0;
-        self.set_dk(if byp || !dyn_kind { 0.5 } else { 1.0 });
+        self.set_dk(if byp || !dyn_on { 0.5 } else { 1.0 });
         self.sign_cell(LX, VY + ROW_P, hw, ROW_H, "GR", if d < -0.05 { -d } else { 0.0 }, -1);
         self.sign_cell(LX + hw - 1.0, VY + ROW_P, LW - hw + 1.0, ROW_H, "GL", if d > 0.05 { d } else { 0.0 }, 1);
         // GR DELTA (listen to what the dynamics take away) is not built yet
@@ -1554,12 +1617,6 @@ impl<'a> Gui<'a> {
         }
         if let Some(_) = self.tab_group(251.0, HY2, 44.0, &["SPEC"], if v == 1 { Some(0) } else { None }) {
             self.view = 1;
-        }
-        if self.hit(251.0, HY2, 44.0, 16.0) && self.kit.rpress && self.menu.is_none() {
-            // right click: the other channel hatched behind the edited one, on / off
-            let o = self.env.params.spec_other.load(Ordering::Relaxed);
-            self.env.params.spec_other.store(!o, Ordering::Relaxed);
-            self.kit.rpress = false;
         }
         self.dead_btn(294.0, HY2, 45.0, 16.0, "SONO");
         self.dead_btn(338.0, HY2, 45.0, 16.0, "FAST");

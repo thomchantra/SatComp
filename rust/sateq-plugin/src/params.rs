@@ -328,6 +328,11 @@ pub struct SatEqParams {
     /// Viewport: hatch the other channel (SUM / MID against SIDE) behind the edited one.
     #[persist = "spec-other"]
     pub spec_other: Arc<AtomicBool>,
+    /// Viewport: gain-difference shading and the node tooltip.
+    #[persist = "spec-diff"]
+    pub spec_diff: Arc<AtomicBool>,
+    #[persist = "spec-tip"]
+    pub spec_tip: Arc<AtomicBool>,
     #[persist = "ui-font"]
     pub font: Arc<AtomicI32>,
     /// Band shown in the inspector (0..6) and the set being edited (0 SUM / MID, 1 SIDE); UI-only.
@@ -959,6 +964,8 @@ impl SatEqParams {
             light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),
             fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(false))),
             spec_other: Arc::new(AtomicBool::new(true)),
+            spec_diff: Arc::new(AtomicBool::new(true)),
+            spec_tip: Arc::new(AtomicBool::new(true)),
             font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),
             sel_band: Arc::new(AtomicI32::new(0)),
             sel_set: Arc::new(AtomicI32::new(0)),
