@@ -71,22 +71,46 @@ struct Ov {
     b: Hb<8, 16>,
 }
 
-/// Level followers and the gain of the loudness match: power of the aligned input, of the EQ output before any gain, and of
-/// the final output, and the smoothed match gain (linear) with its target.
+/// Level followers of the IN>OUT readout: power of the aligned input and of the final output.
 #[derive(Default)]
 struct Gm {
     pin: f64,
-    pre: f64,
     fin: f64,
-    g: f64,
-    g_t: f64,
     lp: f64,
-    gc: f64,
-    init: bool,
+}
+
+/// Points of the loudness grid (log-spaced, 20 Hz to 20 kHz).
+const LW_N: usize = 96;
+
+/// The weights the auto gain averages the EQ curve with: equal weight per octave (a pink spectrum, the average programme
+/// material) times a K-weighting-like loudness curve (little below ~40 Hz, a lift above ~2 kHz, a roll-off at the top),
+/// normalised to a sum of 1.
+fn loudness_grid(rate: f64) -> Vec<(f64, f64)> {
+    let top = (rate * 0.45).min(20000.0);
+    let mut v: Vec<(f64, f64)> = (0..LW_N)
+        .map(|i| {
+            let f = 20.0 * (top / 20.0).powf(i as f64 / (LW_N - 1) as f64);
+            let x = (f / 38.0).powi(4);
+            let hp = x / (1.0 + x);
+            let shelf = 1.0 + 1.512 * f * f / (f * f + 1681.0 * 1681.0);
+            let lp = 1.0 / (1.0 + (f / 14000.0).powi(4));
+            (f, hp * shelf * lp)
+        })
+        .collect();
+    let sum: f64 = v.iter().map(|p| p.1).sum();
+    for p in v.iter_mut() {
+        p.1 /= sum;
+    }
+    v
 }
 
 pub struct Engine {
     gm: Gm,
+    /// auto gain per set: smoothed and target (linear) and its smoothing coefficient
+    ag: [f64; 2],
+    ag_t: [f64; 2],
+    ag_c: f64,
+    lw: Vec<(f64, f64)>,
     sr: f64,
     p: EqParams,
     have_p: bool,
@@ -156,6 +180,10 @@ impl Engine {
             tap_on: false,
             io_db: 0.0,
             gm: Gm::default(),
+            ag: [1.0; 2],
+            ag_t: [1.0; 2],
+            ag_c: 0.0,
+            lw: Vec::new(),
             dyn_db: [[0.0; NB]; 2],
         };
         e.set_params(&p);
@@ -210,25 +238,54 @@ impl Engine {
         self.og_c = one_pole(self.sr, 0.02);
         self.ctl_c = one_pole(self.sr, 0.01);
         self.gm.lp = one_pole(self.sr, 0.4);
-        self.gm.gc = one_pole(self.sr, 0.15);
-        if !self.gm.init {
-            self.gm.g = 1.0;
-            self.gm.g_t = 1.0;
-            self.gm.init = true;
+        self.ag_c = one_pole(sr, 0.1);
+        if self.lw.is_empty() || rebuild {
+            self.lw = loudness_grid(sr);
         }
         if !p.gain_match {
-            self.gm.g_t = 1.0;
+            self.ag_t = [1.0; 2];
         }
         if snap {
             self.sg = self.sg_t;
+            self.ag = self.ag_t;
             self.og = self.og_t;
             self.mix = self.mix_t;
             self.byp = self.byp_t;
         }
     }
 
+    /// Perceived level change of set `s` in dB for the curve as it is right now (the band gains plus the dynamics' live moves),
+    /// averaged over `loudness_grid` in the power domain. The auto gain applies the opposite.
+    fn auto_gain_db(&self, s: usize) -> f64 {
+        let rate = self.rate();
+        let mut cs = [[0.0f64; 5]; NB * crate::band::MAX_STAGES];
+        let mut n = 0;
+        for b in 0..NB {
+            let c = self.p.sets[s][b];
+            if !c.on {
+                continue;
+            }
+            let g = c.gain + self.bands[s][b].dyn_db();
+            let (ch, k) = chain_coefs(c.kind, c.freq.clamp(10.0, rate * 0.45), g, c.q.clamp(0.1, 18.0), c.wet, c.slope, rate);
+            for st in &ch[..k] {
+                cs[n] = *st;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return 0.0;
+        }
+        let mut acc = 0.0;
+        for &(f, w) in &self.lw {
+            let wk = 2.0 * std::f64::consts::PI * f / rate;
+            let db: f64 = cs[..n].iter().map(|c| mag_db(c, wk)).sum();
+            acc += w * (db * 0.1 * std::f64::consts::LN_10).exp();
+        }
+        (10.0 * acc.max(1e-6).log10()).clamp(-24.0, 24.0)
+    }
+
     fn set_active(&self, s: usize) -> bool {
-        self.p.sets[s].iter().any(|b| b.on) || (self.sg[s] - 1.0).abs() > 1e-6 || self.sg_t[s] != 1.0
+        self.p.sets[s].iter().any(|b| b.on) || (self.sg[s] - 1.0).abs() > 1e-6 || self.sg_t[s] != 1.0 || (self.ag[s] - 1.0).abs() > 1e-6
     }
 
     /// One sample through both sets (at the oversampled rate).
@@ -236,11 +293,12 @@ impl Engine {
     fn chain(&mut self, x: [f64; 2], act: [bool; 2]) -> [f64; 2] {
         for s in 0..2 {
             self.sg[s] += (self.sg_t[s] - self.sg[s]) * self.sg_c;
+            self.ag[s] += (self.ag_t[s] - self.ag[s]) * self.ag_c;
         }
         if !act[0] && !act[1] {
             return x;
         }
-        let g = self.sg;
+        let g = [self.sg[0] * self.ag[0], self.sg[1] * self.ag[1]];
         if self.p.mid_side {
             let (m, s) = ((x[0] + x[1]) * 0.5, (x[0] - x[1]) * 0.5);
             let m2 = if act[0] { self.run_set(0, [m, m])[0] * g[0] } else { m };
@@ -272,6 +330,11 @@ impl Engine {
         for s in self.bands.iter_mut() {
             for b in s.iter_mut() {
                 b.begin_block(nb);
+            }
+        }
+        if self.p.gain_match {
+            for s in 0..2 {
+                self.ag_t[s] = (-self.auto_gain_db(s) * LN10_20).exp();
             }
         }
         let act = [self.set_active(0), self.set_active(1)];
@@ -314,16 +377,8 @@ impl Engine {
             self.og += (self.og_t - self.og) * self.og_c;
             self.mix += (self.mix_t - self.mix) * self.ctl_c;
             self.byp += (self.byp_t - self.byp) * self.ctl_c;
-            // loudness match: levels of the aligned input and of the EQ output (before any gain), slow; the gain target follows
-            // their ratio while the input is audible and holds otherwise
-            let gm = &mut self.gm;
-            gm.pin += ((dd[0] * dd[0] + dd[1] * dd[1]) * 0.5 - gm.pin) * gm.lp;
-            gm.pre += ((y[0] * y[0] + y[1] * y[1]) * 0.5 - gm.pre) * gm.lp;
-            if self.p.gain_match && gm.pin > 1e-9 && gm.pre > 1e-12 {
-                gm.g_t = (gm.pin / gm.pre).sqrt().clamp(0.063, 15.85);
-            }
-            gm.g += (gm.g_t - gm.g) * gm.gc;
-            let ga = self.og * self.gm.g;
+            self.gm.pin += ((dd[0] * dd[0] + dd[1] * dd[1]) * 0.5 - self.gm.pin) * self.gm.lp;
+            let ga = self.og;
             let mut out = [0.0; 2];
             for c in 0..2 {
                 let wet = y[c] * ga;
@@ -447,20 +502,28 @@ mod tests {
     }
 
     #[test]
-    fn gain_match_keeps_the_output_level_at_the_input_level() {
-        let n = 48000 * 5;
-        let x = sine(997.0, -12.0, n, SR);
-        let mut p = EqParams::default();
-        p.sets[0][3] = BandCfg { on: true, kind: 4, freq: 997.0, gain: 12.0, q: 1.0, sat_on: false, ..BandCfg::default() };
+    fn auto_gain_pulls_the_rest_of_the_spectrum_down_when_the_lows_are_boosted() {
+        let n = 48000 * 2;
         let rms = |v: &[f32]| (v.iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / v.len() as f64).sqrt();
-        let tail = |p: &EqParams| {
+        let mut p = EqParams::default();
+        p.sets[0][1] = BandCfg { on: true, kind: 2, freq: 200.0, gain: 9.0, q: 0.7, sat_on: false, ..BandCfg::default() };
+        // a tone well above the shelf: the plain EQ leaves it alone, the auto gain lowers it
+        let x = sine(5000.0, -12.0, n, SR);
+        let xf: Vec<f32> = x.iter().map(|v| *v as f32).collect();
+        let level = |p: &EqParams| {
             let (l, _, _) = run(p, &x, &x);
-            20.0 * (rms(&l[n - 24000..]) / rms(&x.iter().map(|v| *v as f32).collect::<Vec<_>>()[n - 24000..])).log10()
+            20.0 * (rms(&l[n - 24000..]) / rms(&xf[n - 24000..])).log10()
         };
-        let off = tail(&p);
+        let off = level(&p);
         p.gain_match = true;
-        let on = tail(&p);
-        assert!(off > 10.0, "bell lifts the tone by {off}");
-        assert!(on.abs() < 0.7, "matched {on}");
+        let on = level(&p);
+        assert!(off.abs() < 0.3, "off {off}");
+        assert!(on < -1.0 && on > -9.0, "on {on}");
+        // a cut raises the rest instead
+        p.sets[0][1].gain = -9.0;
+        assert!(level(&p) > 0.5);
+        // a flat curve is untouched
+        let flat = EqParams { gain_match: true, ..EqParams::default() };
+        assert!(level(&flat).abs() < 0.05);
     }
 }
