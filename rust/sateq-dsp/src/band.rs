@@ -85,11 +85,24 @@ pub struct BandCfg {
     /// Q of the shaper's key as an octave offset from the band Q (0 = the band's own Q): the key is the band's own filter
     /// delta (DELTA stages) or the band-pass (RESID) at Q * 2^key_q
     pub key_q: f64,
+    /// dynamic EQ on this band (bell and shelves only): the detector listens to the band's key and moves the band gain
+    pub dyn_on: bool,
+    /// 0 downward (gain goes down above the threshold), 1 upward (gain goes up below it), 2 both
+    pub dyn_mode: u8,
+    /// detector threshold, dB
+    pub thres: f64,
+    /// 1..20 : 1
+    pub ratio: f64,
+    /// detector attack / release, ms
+    pub atk: f64,
+    pub rel: f64,
+    /// most the dynamics may move the gain, dB
+    pub range: f64,
 }
 
 impl Default for BandCfg {
     fn default() -> Self {
-        Self { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, stage: Stage::Off, sat_on: true, shape: 1, drive: 20.0, bias: 0.0, os: 2, comp: true, amount: 0.0, wet: 100.0, slope: 1, key_q: 0.0 }
+        Self { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, stage: Stage::Off, sat_on: true, shape: 1, drive: 20.0, bias: 0.0, os: 2, comp: true, amount: 0.0, wet: 100.0, slope: 1, key_q: 0.0, dyn_on: false, dyn_mode: 0, thres: -24.0, ratio: 3.0, atk: 10.0, rel: 150.0, range: 12.0 }
     }
 }
 
@@ -225,6 +238,17 @@ pub struct Band {
     /// further sections of a steep cut, and how many of them run
     ex: [Ramped; MAX_STAGES - 1],
     ex_n: usize,
+    /// dynamics: detector key filter and state, envelope (linear peak), its attack / release, the gain move in dB
+    det: Coef,
+    det_st: [[f64; 2]; 2],
+    env: f64,
+    env_a: f64,
+    env_r: f64,
+    dyn_on: bool,
+    dyn_db: f64,
+    /// band frequency and Q as set (the dynamics re-derive the filter from them every block)
+    f0: f64,
+    q0: f64,
     /// residue trim (linear, smoothed) and its target
     amt: f64,
     amt_t: f64,
@@ -259,6 +283,15 @@ impl Band {
             kf_on: false,
             ex: [Ramped::new(); MAX_STAGES - 1],
             ex_n: 0,
+            det: Ramped::FLAT,
+            det_st: [[0.0; 2]; 2],
+            env: 0.0,
+            env_a: 0.0,
+            env_r: 0.0,
+            dyn_on: false,
+            dyn_db: 0.0,
+            f0: 1000.0,
+            q0: 1.0,
             amt: 1.0,
             amt_t: 1.0,
             hp: [Ramped::FLAT; 2],
@@ -287,6 +320,19 @@ impl Band {
         for i in 0..MAX_STAGES - 1 {
             self.ex[i].set(chain[i + 1], snap);
         }
+        self.f0 = f;
+        self.q0 = q;
+        self.dyn_on = cfg.dyn_on && matches!(cfg.kind, 2..=4);
+        if !self.dyn_on {
+            self.dyn_db = 0.0;
+        }
+        self.det = match cfg.kind {
+            2 => eq_coef(1, f, 0.0, 0.7071, sr),
+            3 => eq_coef(0, f, 0.0, 0.7071, sr),
+            _ => eq_coef(6, f, 0.0, q, sr),
+        };
+        self.env_a = satcomp_dsp::level::one_pole(sr, (cfg.atk * 0.001).max(0.00005));
+        self.env_r = satcomp_dsp::level::one_pole(sr, (cfg.rel * 0.001).max(0.001));
         let qk = (q * 2f64.powf(cfg.key_q)).clamp(0.1, 18.0);
         // key: the part of the spectrum the band acts on (low-pass for HPF / low shelf, high-pass for LPF / high shelf)
         let key = match cfg.kind {
@@ -324,10 +370,31 @@ impl Band {
         self.lat
     }
 
+    /// Gain the dynamics add to the band right now, dB (negative = cut by the detector, positive = lift).
+    pub fn dyn_db(&self) -> f64 {
+        self.dyn_db
+    }
+
     /// Per host block of `n` samples (at this band's rate): coefficient ramp and sleep decision.
     pub fn begin_block(&mut self, n: usize) {
         self.sat.begin_block();
         let rn = 1.0 / n.max(1) as f64;
+        if self.dyn_on && self.running {
+            // the gain follows the detector: re-derive the band filter at the moved gain (it ramps over the block)
+            let c = self.cfg;
+            let lvl = 20.0 * (self.env + 1e-9).log10();
+            let sl = 1.0 - 1.0 / c.ratio.clamp(1.0, 20.0);
+            let range = c.range.clamp(0.0, 36.0);
+            let down = if c.dyn_mode != 1 { ((lvl - c.thres) * sl).clamp(0.0, range) } else { 0.0 };
+            let up = if c.dyn_mode != 0 { ((c.thres - lvl) * sl).clamp(0.0, range) } else { 0.0 };
+            self.dyn_db = up - down;
+            let g = (c.gain + self.dyn_db).clamp(-36.0, 36.0);
+            self.tgt = chain_coefs(c.kind, self.f0, g, self.q0, c.wet, c.slope, self.sr).0[0];
+            if self.kf_on {
+                let qk = (self.q0 * 2f64.powf(c.key_q)).clamp(0.1, 18.0);
+                self.kf.set(chain_coefs(c.kind, self.f0, g, qk, c.wet, 1, self.sr).0[0], false);
+            }
+        }
         for i in 0..5 {
             self.dc[i] = (self.tgt[i] - self.cur[i]) * rn;
         }
@@ -408,6 +475,13 @@ impl Band {
         self.dly_d.advance();
         self.dly_f.advance();
         self.amt += (self.amt_t - self.amt) * self.en_c;
+        if self.dyn_on {
+            let d = self.det;
+            let k0 = bq(&mut self.det_st[0], &d, x[0]).abs();
+            let k1 = bq(&mut self.det_st[1], &d, x[1]).abs();
+            let l = k0.max(k1);
+            self.env += (l - self.env) * if l > self.env { self.env_a } else { self.env_r };
+        }
         let sat = self.cfg.sat_on;
         let y = match (self.cfg.stage, sat) {
             (Stage::Off, _) | (_, false) => {
@@ -637,6 +711,27 @@ mod tests {
         assert!(a > b && b > c && c > d, "{a} {b} {c} {d}");
         // two octaves below the corner a 24 dB/oct cut is roughly 48 dB down, a 6 dB/oct one 12 dB
         assert!(a - d > 35.0, "{a} {d}");
+    }
+
+    #[test]
+    fn dynamic_gain_moves_down_above_and_up_below_the_threshold() {
+        let f = bin_freq(1000.0, N, SR);
+        let gain_at = |db: f64, gain: f64, mode: u8| {
+            let cfg = BandCfg { kind: 4, freq: 1000.0, gain, q: 1.0, drive: 0.0, dyn_on: true, dyn_mode: mode, thres: -30.0, ratio: 10.0, atk: 2.0, rel: 100.0, range: 12.0, ..BandCfg::default() };
+            let x = sine(f, db, N + WARM, SR);
+            Spec::new(&run(Stage::Off, &x, cfg), N, SR).db_at(f) - db
+        };
+        // downward: a +12 dB bell is full size for a quiet tone and squashed to ~0 dB for a loud one
+        let (q, l) = (gain_at(-60.0, 12.0, 0), gain_at(-10.0, 12.0, 0));
+        assert!(q > 11.0 && l < 3.0, "down quiet {q} loud {l}");
+        // upward: a flat bell lifts a quiet tone by the range and leaves a loud one alone
+        let (q, l) = (gain_at(-60.0, 0.0, 1), gain_at(-10.0, 0.0, 1));
+        assert!(q > 10.0 && l.abs() < 1.0, "up quiet {q} loud {l}");
+        // off: the static bell
+        let cfg = BandCfg { kind: 4, freq: 1000.0, gain: 12.0, q: 1.0, drive: 0.0, dyn_on: false, ..BandCfg::default() };
+        let x = sine(f, -10.0, N + WARM, SR);
+        let st = Spec::new(&run(Stage::Off, &x, cfg), N, SR).db_at(f) + 10.0;
+        assert!((st - 12.0).abs() < 0.3, "static {st}");
     }
 
     #[test]

@@ -92,7 +92,11 @@ pub struct Engine {
     /// output peaks since the owner last reset them (L, R), linear
     pub opk: [f64; 2],
     pub tap_out: Arc<TapRing>,
+    /// the input, delayed to line up with the output: the gain-difference shading compares the two spectra
+    pub tap_dry: Arc<TapRing>,
     pub tap_on: bool,
+    /// the dynamics' gain move per band at the end of the last block, dB
+    pub dyn_db: [[f32; NB]; 2],
 }
 
 fn band_set(sr: f64, cfgs: &[BandCfg; NB]) -> [Band; NB] {
@@ -124,7 +128,9 @@ impl Engine {
             ctl_c: 0.0,
             opk: [0.0; 2],
             tap_out: Arc::new(TapRing::new()),
+            tap_dry: Arc::new(TapRing::new()),
             tap_on: false,
+            dyn_db: [[0.0; NB]; 2],
         };
         e.set_params(&p);
         e
@@ -283,6 +289,12 @@ impl Engine {
             self.opk[1] = self.opk[1].max(out[1].abs());
             if self.tap_on {
                 self.tap_out.push(((out[0] + out[1]) * 0.5) as f32);
+                self.tap_dry.push(((dd[0] + dd[1]) * 0.5) as f32);
+            }
+        }
+        for s in 0..2 {
+            for b in 0..NB {
+                self.dyn_db[s][b] = self.bands[s][b].dyn_db() as f32;
             }
         }
     }
