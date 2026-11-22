@@ -106,6 +106,14 @@ impl Default for BandCfg {
     }
 }
 
+/// The tilt filter of a set as two shelves around `pivot`: low shelf at -tilt / 2 and high shelf at +tilt / 2 (dB), wide (Q 0.4),
+/// so the curve turns about the pivot.
+pub fn tilt_coefs(tilt: f64, pivot: f64, sr: f64) -> [Coef; 2] {
+    let pv = pivot.clamp(20.0, sr * 0.45);
+    let t = tilt.clamp(-12.0, 12.0);
+    [eq_coef(2, pv, -t * 0.5, 0.4, sr), eq_coef(3, pv, t * 0.5, 0.4, sr)]
+}
+
 /// Most biquads in series in one band (the 48 dB/oct cut).
 pub const MAX_STAGES: usize = 4;
 /// Slope labels of the HPF / LPF selector.
@@ -180,25 +188,25 @@ const HP_Q: [f64; 2] = [0.5412, 1.3066];
 
 /// A biquad whose coefficients ramp linearly over each host block (like the band filter), with its own stereo state.
 #[derive(Clone, Copy)]
-struct Ramped {
-    cur: Coef,
-    tgt: Coef,
+pub(crate) struct Ramped {
+    pub(crate) cur: Coef,
+    pub(crate) tgt: Coef,
     dc: Coef,
     st: [[f64; 2]; 2],
 }
 
 impl Ramped {
-    const FLAT: Coef = [1.0, 0.0, 0.0, 0.0, 0.0];
-    fn new() -> Self {
+    pub(crate) const FLAT: Coef = [1.0, 0.0, 0.0, 0.0, 0.0];
+    pub(crate) fn new() -> Self {
         Self { cur: Self::FLAT, tgt: Self::FLAT, dc: [0.0; 5], st: [[0.0; 2]; 2] }
     }
-    fn set(&mut self, c: Coef, snap: bool) {
+    pub(crate) fn set(&mut self, c: Coef, snap: bool) {
         self.tgt = c;
         if snap {
             self.cur = c;
         }
     }
-    fn begin(&mut self, rn: f64, used: bool) {
+    pub(crate) fn begin(&mut self, rn: f64, used: bool) {
         if used {
             for i in 0..5 {
                 self.dc[i] = (self.tgt[i] - self.cur[i]) * rn;
@@ -211,7 +219,7 @@ impl Ramped {
         }
     }
     #[inline]
-    fn run(&mut self, x: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn run(&mut self, x: [f64; 2]) -> [f64; 2] {
         for i in 0..5 {
             self.cur[i] += self.dc[i];
         }
