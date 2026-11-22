@@ -52,6 +52,7 @@ const OUT_GAIN: usize = 2;
 const OUT_MIX: usize = 3;
 const BYPASS: usize = 4;
 const SET_GAIN: [usize; 2] = [5, 6];
+const GAIN_MATCH: usize = 7;
 
 /// First UI slot of band `b` of set `s`.
 const fn bbase(s: usize, b: usize) -> usize {
@@ -148,6 +149,11 @@ pub struct State {
     /// viewport mode: 0 off, 1 spectrum
     view: u8,
     spec_dry: Spectrum,
+    /// side signal: output and aligned input
+    spec_s: Spectrum,
+    spec_sd: Spectrum,
+    /// IN>OUT readout, smoothed
+    io_disp: f32,
     /// smoothed dynamics gain move per band (set * 7 + band), dB, for the curve, the node markers and the meters
     dyn_disp: [f32; 2 * NB],
     pub ptr_pt: (f32, f32),
@@ -228,6 +234,9 @@ impl State {
             page: Page::Main,
             view: 1,
             spec_dry: Spectrum::new(),
+            spec_s: Spectrum::new(),
+            spec_sd: Spectrum::new(),
+            io_disp: 0.0,
             dyn_disp: [0.0; 2 * NB],
             ptr_pt: (0.0, 0.0),
             win_pt: (super::W, super::H),
@@ -244,6 +253,8 @@ impl State {
             self.hl_r_t = now;
             self.spec.rebase(now);
             self.spec_dry.rebase(now);
+            self.spec_s.rebase(now);
+            self.spec_sd.rebase(now);
         }
     }
 
@@ -485,22 +496,50 @@ impl<'a> Gui<'a> {
         sh.spec_vis_ms.store(sh.now_ms(), Ordering::Relaxed);
         let now = self.kit.now;
         let sr = sh.sample_rate.load(Ordering::Relaxed);
-        {
-            let t = &sh.tap_out;
-            self.s.spec.update(now, t.w.load(Ordering::Acquire), |i| t.get(i));
-        }
-        {
-            let t = &sh.tap_dry;
-            self.s.spec_dry.update(now, t.w.load(Ordering::Acquire), |i| t.get(i));
-        }
+        // the edited channel (SUM / MID = set 1, SIDE = set 2) is the line and the gain-difference shade; the other one is
+        // hatched behind it when the preference is on
+        let side = self.sel_set() == 1;
+        let other_on = self.env.params.spec_other.load(Ordering::Relaxed);
         let n = (w - 2.0) as usize;
-        let co = self.s.spec.columns(n, sr);
-        let cd = self.s.spec_dry.columns(n, sr);
+        let (co, cd, cx) = {
+            let st = &mut *self.s;
+            let (ta, td, tx) = if side { (&sh.tap_s_out, &sh.tap_s_dry, &sh.tap_out) } else { (&sh.tap_out, &sh.tap_dry, &sh.tap_s_out) };
+            let (sa, sd, sx) = if side { (&mut st.spec_s, &mut st.spec_sd, &mut st.spec) } else { (&mut st.spec, &mut st.spec_dry, &mut st.spec_s) };
+            sa.update(now, ta.w.load(Ordering::Acquire), |i| ta.get(i));
+            sd.update(now, td.w.load(Ordering::Acquire), |i| td.get(i));
+            let cx = if other_on {
+                sx.update(now, tx.w.load(Ordering::Acquire), |i| tx.get(i));
+                Some(sx.columns(n, sr))
+            } else {
+                None
+            };
+            (sa.columns(n, sr), sd.columns(n, sr), cx)
+        };
         let hh = |v: f32| (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 2.0)).floor();
         let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
         let solid = self.env.params.fft_solid.load(Ordering::Relaxed);
         self.setc(false);
         self.cv.boxr(x, y, w, h);
+        if let Some(cx) = &cx {
+            // the other channel: every third column, dim; the edited channel's own fill then clears it below its line
+            let prev_dk = self.kit.dk;
+            self.set_dk(prev_dk * 0.5);
+            self.setc(false);
+            for i in (0..n).step_by(3) {
+                let ho = hh(cx[i]);
+                if ho > 0.0 {
+                    self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
+                }
+            }
+            self.set_dk(prev_dk);
+            self.cv.setbg();
+            for i in 0..n {
+                let ho = hh(co[i]);
+                if ho > 0.0 {
+                    self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
+                }
+            }
+        }
         let mut prev: Option<f32> = None;
         for i in 0..n {
             let (ho, hd) = (hh(co[i]), hh(cd[i]));
@@ -652,33 +691,6 @@ impl<'a> Gui<'a> {
                 self.setv(o + GAIN, g);
             }
         }
-        for b in 0..NB {
-            let on = self.sget(bbase(ss, b) + ON) > 0.5;
-            let (px, py) = pos[b];
-            let bw = 12.0;
-            self.setc(false);
-            if on {
-                self.cv.fill(px.floor() - 6.0, py.floor() - 6.0, bw, bw);
-                self.cv.setbg();
-            } else {
-                self.cv.setbg();
-                self.cv.fill(px.floor() - 6.0, py.floor() - 6.0, bw, bw);
-                self.setc(false);
-                self.cv.boxr(px.floor() - 6.0, py.floor() - 6.0, bw, bw);
-            }
-            if b == sb {
-                self.setc(true);
-                self.cv.boxr(px.floor() - 8.0, py.floor() - 8.0, bw + 4.0, bw + 4.0);
-                if on {
-                    self.setc(false);
-                    self.cv.setbg();
-                } else {
-                    self.setc(false);
-                }
-            }
-            self.cv.set_font(1);
-            self.cv.textc(px.floor() - 6.0, py.floor() - 4.0, bw, &format!("{}", b + 1));
-        }
         // dynamics: a marker at each band's current gain, joined to its node (accent = cut, inverse accent = lift)
         let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
         for b in 0..NB {
@@ -700,6 +712,30 @@ impl<'a> Gui<'a> {
             let (t, bm) = (py.min(ay).floor(), py.max(ay).floor());
             self.cv.fill(px.floor(), t, 1.0, (bm - t).max(1.0));
             self.cv.fill(px.floor() - 3.0, ay.floor(), 7.0, 2.0);
+        }
+        for b in 0..NB {
+            let on = self.sget(bbase(ss, b) + ON) > 0.5;
+            let (px, py) = pos[b];
+            let bw = 12.0;
+            let sel = b == sb;
+            let (nx, ny) = (px.floor() - 6.0, py.floor() - 6.0);
+            // the edited band is an accent plate with UI-colour text, every other node white with background text
+            self.cv.setbg();
+            self.cv.fill(nx, ny, bw, bw);
+            self.setc(sel);
+            if on {
+                self.cv.fill(nx, ny, bw, bw);
+                if sel {
+                    self.setc(false);
+                } else {
+                    self.cv.setbg();
+                }
+            } else {
+                self.cv.boxr(nx, ny, bw, bw);
+                self.setc(false);
+            }
+            self.cv.set_font(1);
+            self.cv.textc(nx, py.floor() - 4.0, bw, &format!("{}", b + 1));
         }
         self.setc(false);
         if sel_on {
@@ -921,6 +957,18 @@ impl<'a> Gui<'a> {
         self.set_dk(prev);
     }
 
+    /// A readout row (label left, value right); `hot` draws the value in the accent.
+    fn live_cell(&mut self, x: f32, y: f32, w: f32, h: f32, lbl: &str, val: &str, hot: bool) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        let ty = y + ((h - 8.0) * 0.5).floor();
+        self.cv.text(x + 3.0, ty, lbl);
+        self.setc(hot);
+        self.cv.textr(x, ty, w - 3.0, val);
+        self.setc(false);
+    }
+
     /// An inert placeholder button.
     fn dead_btn(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str) {
         let prev = self.kit.dk;
@@ -977,9 +1025,11 @@ impl<'a> Gui<'a> {
         clicked
     }
 
-    /// Dropdown over a 0..max integer slot: `label` (and an optional filter glyph) left, a chevron right; click opens the list,
+    /// `< NAME >` over a 0..max integer slot: the small triangles step through the items (wrapping), the middle opens the list,
     /// the wheel steps.
-    fn drop_row(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: &[&str], kind: MenuKind, label: Option<String>, glyph: Option<u8>) {
+    fn cycle_row(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: &[&str], kind: MenuKind) {
+        let aw = 14.0;
+        let cy = y + h * 0.5;
         let max = names.len() as i32 - 1;
         let hv = self.hit(x, y, w, h);
         let sel = ((self.sget(n) + 0.5).floor() as i32).clamp(0, max);
@@ -991,21 +1041,52 @@ impl<'a> Gui<'a> {
             let items = names.iter().enumerate().map(|(i, n)| MItem { label: n.to_string(), id: i as i32 }).collect();
             s.menu = Some(Menu { kind, x, y: y + h, items, checked: sel, scroll: 0 });
         };
-        if hv && (self.kit.press || self.kit.rpress) && self.kit.act == 0 && self.menu.is_none() {
+        if hv && self.kit.rpress && self.menu.is_none() {
             open(self);
-            self.kit.press = false;
             self.kit.rpress = false;
+        }
+        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            if self.kit.mx < x + aw {
+                self.click_set(n, if sel <= 0 { max } else { sel - 1 } as f32);
+            } else if self.kit.mx >= x + w - aw {
+                self.click_set(n, if sel >= max { 0 } else { sel + 1 } as f32);
+            } else {
+                open(self);
+            }
+            self.kit.press = false;
         }
         self.setc(false);
         self.cv.boxr(x, y, w, h);
+        self.cv.fill(x + aw, y, 1.0, h);
+        self.cv.fill(x + w - aw - 1.0, y, 1.0, h);
+        self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
+        self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
         self.cv.set_font(1);
-        let text = label.unwrap_or_else(|| names[sel as usize].to_uppercase());
-        self.cv.text(x + 4.0, y + ((h - 8.0) * 0.5).floor(), &text);
-        let (cx, cy) = (x + w - 10.0, y + h * 0.5);
-        match glyph {
-            Some(g) => self.eq_glyph(g, cx - 3.0, cy),
-            None => self.cv.tri((cx - 3.5, cy - 1.5), (cx + 3.5, cy - 1.5), (cx, cy + 2.5)),
+        self.cv.textc(x + aw, y + ((h - 8.0) * 0.5).floor(), w - 2.0 * aw, &names[sel as usize].to_uppercase());
+    }
+
+    /// The band's title row: the label (`EQn KIND`) is the band on / off toggle, the filter icon on the right opens the type list.
+    fn type_row(&mut self, o: usize, n_band: usize, kind: i32) {
+        let on = self.sget(o + ON) > 0.5;
+        let (x, y, h) = (LX, VY, ROW_H);
+        let tw = LW - h + 1.0;
+        if self.btn(x, y, tw, h, &format!("EQ{} {}", n_band + 1, KIND_LONG[kind.clamp(0, 7) as usize]), on as u8) {
+            self.click_set(o + ON, if on { 0.0 } else { 1.0 });
         }
+        let ix = x + LW - h;
+        let hv = self.hit(ix, y, h, h);
+        if hv && self.kit.wheel != 0 && self.menu.is_none() {
+            let d = if self.kit.wheel > 0 { -1 } else { 1 };
+            self.click_set(o + TYPE, (kind + d).clamp(0, 7) as f32);
+        }
+        if self.btn(ix, y, h, h, "", 0) && self.menu.is_none() {
+            let items = KIND_LONG.iter().enumerate().map(|(i, n)| MItem { label: n.to_string(), id: i as i32 }).collect();
+            self.menu = Some(Menu { kind: MenuKind::Type(o + TYPE), x, y: y + h, items, checked: kind, scroll: 0 });
+            self.kit.press = false;
+        }
+        self.over_btn(ix, y, h, h, false);
+        self.eq_glyph(kind.clamp(0, 7) as u8, ix + h * 0.5, y + h * 0.5);
+        self.setc(false);
     }
 
     /// Transfer curve of the band's shaper (preview only: drive as pre-gain, bias as offset) in a w x h window.
@@ -1047,6 +1128,21 @@ impl<'a> Gui<'a> {
         [a, c, 4, 5, 6, 7]
     }
 
+    /// Tab that selects something: the selected one is an accent plate with UI-colour text, the rest behave like `btn`.
+    fn sel_tab(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, selected: bool) -> bool {
+        if !selected {
+            return self.btn(x, y, w, h, s, 0);
+        }
+        let hv = self.hit(x, y, w, h);
+        let clicked = hv && self.kit.press && self.kit.act == 0;
+        self.setc(true);
+        self.cv.fill(x, y, w, h);
+        self.setc(false);
+        self.cv.set_font(1);
+        self.cv.textc(x, y + ((h - 8.0) * 0.5).floor(), w, s);
+        clicked
+    }
+
     fn band_row(&mut self) {
         let ss = self.sel_set();
         let sb = self.sel_band();
@@ -1063,7 +1159,7 @@ impl<'a> Gui<'a> {
             }
             // type label = selector for the sidebar inspector (lit while selected); double click resets the band
             let label = KIND_SHORT[(self.kind_of(ss, b)).clamp(0, 7) as usize];
-            if self.btn(x + 17.0, BAND_Y, bw - 17.0, 18.0, label, (b == sb) as u8) {
+            if self.sel_tab(x + 17.0, BAND_Y, bw - 17.0, 18.0, label, b == sb) {
                 self.select(ss, b);
                 if self.dbl(150 + b as i32) {
                     self.reset_band(ss, b);
@@ -1128,8 +1224,9 @@ impl<'a> Gui<'a> {
         let dim = if byp || !on { 0.5 } else { 1.0 };
         self.set_dk(dim);
         // filter: type dropdown (name + glyph), FREQ, Q | dB
-        let name = format!("EQ{} {}", sb + 1, KIND_LONG[kind.clamp(0, 7) as usize]);
-        self.drop_row(o + TYPE, LX, VY, LW, ROW_H, &KIND_LONG, MenuKind::Type(o + TYPE), Some(name), Some(kind.clamp(0, 7) as u8));
+        self.set_dk(1.0);
+        self.type_row(o, sb, kind);
+        self.set_dk(dim);
         self.cell1(o + FREQ, LX, VY + ROW_P, LW, ROW_H, "FREQ");
         let hw = (LW * 0.5).floor() + 1.0;
         self.cell1(o + Q, LX, VY + 2.0 * ROW_P, hw, ROW_H, "Q");
@@ -1169,7 +1266,7 @@ impl<'a> Gui<'a> {
             self.page = Page::Saturate;
         }
         self.set_dk(if byp || !on || !sat { 0.5 } else { 1.0 });
-        self.drop_row(o + SHAPE, LX, ys + ROW_P, LW, ROW_H, &SHAPER_NAMES[..14], MenuKind::Shape(o + SHAPE), None, None);
+        self.cycle_row(o + SHAPE, LX, ys + ROW_P, LW, ROW_H, &SHAPER_NAMES[..14], MenuKind::Shape(o + SHAPE));
         let sh = (self.sget(o + SHAPE) + 0.5).floor() as i32;
         let (drv, bias) = (self.sget(o + DRIVE), self.sget(o + BIAS));
         self.shaper_view(sh, drv, bias, LX, ys + 2.0 * ROW_P, 40.0, ROW_P + ROW_H);
@@ -1201,7 +1298,7 @@ impl<'a> Gui<'a> {
         self.cv.line(cx + 14.0, cy + 6.0, cx + 6.0, cy + 14.0);
         self.setc(false);
         self.set_dk(if byp || !on || !sat { 0.5 } else { 1.0 });
-        self.drop_row(o + SHAPE, LX, VY + ROW_P, LW, ROW_H, &SHAPER_NAMES[..14], MenuKind::Shape(o + SHAPE), None, None);
+        self.cycle_row(o + SHAPE, LX, VY + ROW_P, LW, ROW_H, &SHAPER_NAMES[..14], MenuKind::Shape(o + SHAPE));
         let sh = (self.sget(o + SHAPE) + 0.5).floor() as i32;
         let (drv, bias) = (self.sget(o + DRIVE), self.sget(o + BIAS));
         let wy = VY + 2.0 * ROW_P;
@@ -1218,7 +1315,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         self.cv.textc(LX, sy, LW, "SATURATE STAGE");
         let stage = ((self.sget(o + STAGE) + 0.5).floor() as usize).min(2);
-        self.drop_row(o + STAGE, LX, sy + 11.0, LW, ROW_H, &STAGE_NAMES, MenuKind::Shape(o + STAGE), None, None);
+        self.cycle_row(o + STAGE, LX, sy + 11.0, LW, ROW_H, &STAGE_NAMES, MenuKind::Shape(o + STAGE));
         let prev = self.kit.dk;
         self.set_dk(prev * 0.6);
         self.setc(false);
@@ -1228,7 +1325,7 @@ impl<'a> Gui<'a> {
         self.set_dk(1.0);
     }
 
-    /// Vertical gain-move meter of one band: gain cut (GR) fills from the top in the accent, gain lift (GL) from the bottom in
+    /// Vertical gain-move meter of one band: gain cut (GR) fills from the bottom in the accent, gain lift (GL) from the top in
     /// the inverse accent; full scale is the band's RANGE.
     fn dyn_meter(&mut self, x: f32, y: f32, w: f32, h: f32, s: usize, b: usize) {
         let o = bbase(s, b);
@@ -1249,10 +1346,10 @@ impl<'a> Gui<'a> {
         if n > 0.0 {
             if d < 0.0 {
                 self.setc(true);
-                self.cv.fill(x + 2.0, y + 1.0 + half - n, w - 4.0, n);
+                self.cv.fill(x + 2.0, y + 2.0 + half, w - 4.0, n);
             } else {
                 self.cv.setrgb(inv);
-                self.cv.fill(x + 2.0, y + 2.0 + half, w - 4.0, n);
+                self.cv.fill(x + 2.0, y + 1.0 + half - n, w - 4.0, n);
             }
         }
         self.setc(false);
@@ -1283,9 +1380,10 @@ impl<'a> Gui<'a> {
         // live gain move: GR (cut) and GL (lift)
         let d = if dyn_on { self.dyn_disp[ss * NB + sb] } else { 0.0 };
         let hw = (LW * 0.5).floor() + 1.0;
-        let (gr, gl) = (format!("{:.1}", -(-d).max(0.0)), format!("{:+.1}", d.max(0.0)));
-        self.dead_cell(LX, VY + ROW_P, hw, ROW_H, "GR", &gr);
-        self.dead_cell(LX + hw - 1.0, VY + ROW_P, LW - hw + 1.0, ROW_H, "GL", &gl);
+        let (gr, gl) = (if d < -0.05 { format!("{:.1}", d) } else { "0.0".to_string() }, if d > 0.05 { format!("{:+.1}", d) } else { "0.0".to_string() });
+        self.set_dk(if byp || !dyn_kind { 0.5 } else { 1.0 });
+        self.live_cell(LX, VY + ROW_P, hw, ROW_H, "GR", &gr, d < -0.05);
+        self.live_cell(LX + hw - 1.0, VY + ROW_P, LW - hw + 1.0, ROW_H, "GL", &gl, d > 0.05);
         // GR DELTA (listen to what the dynamics take away) is not built yet
         self.dead_btn(LX, VY + 2.0 * ROW_P, LW, ROW_H, "GR DELTA");
         let y = VY + 3.0 * ROW_P + 6.0;
@@ -1297,7 +1395,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.set_font(1);
         self.cv.textc(LX, y, LW, "DYNAMIC MODE");
-        self.drop_row(o + DYN_MODE, LX, y + 11.0, LW, ROW_H, &DYN_MODES, MenuKind::Shape(o + DYN_MODE), None, None);
+        self.cycle_row(o + DYN_MODE, LX, y + 11.0, LW, ROW_H, &DYN_MODES, MenuKind::Shape(o + DYN_MODE));
         self.cell1(o + RANGE, LX, y + 11.0 + ROW_P, LW, ROW_H, "RANGE");
         let sy = y + 11.0 + 2.0 * ROW_P + 6.0;
         self.setc(false);
@@ -1338,8 +1436,29 @@ impl<'a> Gui<'a> {
         let lbl = if ss == 0 { if self.mid_side() { "MID GAIN" } else { "SUM GAIN" } } else { "SIDE GAIN" };
         self.cell(SET_GAIN[ss], RX, VY + 100.0, RW, 34.0, lbl);
         self.set_dk(1.0);
-        self.dead_cell(RX, VY + 148.0, RW, ROW_H, "IN>OUT", "---");
-        self.dead_btn(RX, VY + 148.0 + ROW_P, RW, ROW_H, "GAIN MATCH");
+        self.set_dk(if byp { 0.5 } else { 1.0 });
+        // IN>OUT: output level against input level (slow), with a bar either side of the centre
+        let (x, y, w, h) = (RX, VY + 148.0, RW, ROW_H);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + 3.0, "IN>OUT");
+        let io = self.io_disp;
+        self.cv.textr(x, y + 3.0, w - 3.0, &format!("{:+.1}dB", if io.abs() < 0.05 { 0.0 } else { io }));
+        let cx = x + (w * 0.5).floor();
+        let bl = ((io.clamp(-12.0, 12.0) / 12.0).abs() * (w * 0.5 - 3.0)).floor();
+        if io >= 0.0 {
+            self.cv.fill(cx, y + h - 4.0, bl, 2.0);
+        } else {
+            self.cv.fill(cx - bl, y + h - 4.0, bl, 2.0);
+        }
+        self.cv.fill(cx, y + h - 6.0, 1.0, 5.0);
+        // GAIN MATCH: loudness-compensated curve (a slow gain holds the output at the input level)
+        let gm = self.sget(GAIN_MATCH) > 0.5;
+        if self.btn(RX, VY + 148.0 + ROW_P, RW, ROW_H, "GAIN MATCH", gm as u8) {
+            self.click_set(GAIN_MATCH, if gm { 0.0 } else { 1.0 });
+        }
+        self.set_dk(1.0);
         // output stage under the column
         self.set_dk(if byp { 0.5 } else { 1.0 });
         self.cell1(OUT_MIX, RX, BAND_Y, RW, 18.0, "OUT MIX");
@@ -1424,6 +1543,12 @@ impl<'a> Gui<'a> {
         if let Some(_) = self.tab_group(251.0, HY2, 44.0, &["SPEC"], if v == 1 { Some(0) } else { None }) {
             self.view = 1;
         }
+        if self.hit(251.0, HY2, 44.0, 16.0) && self.kit.rpress && self.menu.is_none() {
+            // right click: the other channel hatched behind the edited one, on / off
+            let o = self.env.params.spec_other.load(Ordering::Relaxed);
+            self.env.params.spec_other.store(!o, Ordering::Relaxed);
+            self.kit.rpress = false;
+        }
         self.dead_btn(294.0, HY2, 45.0, 16.0, "SONO");
         self.dead_btn(338.0, HY2, 45.0, 16.0, "FAST");
         for i in 0..3 {
@@ -1461,6 +1586,8 @@ impl<'a> Gui<'a> {
         }
         self.menu_frame();
         // dynamics: the gain moves the audio thread reports, smoothed for display
+        let io = self.env.shared.io_db.load(Ordering::Relaxed);
+        self.io_disp += (io - self.io_disp) * 0.25;
         for i in 0..2 * NB {
             let v = self.env.shared.dyn_db[i].load(Ordering::Relaxed);
             self.dyn_disp[i] += (v - self.dyn_disp[i]) * 0.4;

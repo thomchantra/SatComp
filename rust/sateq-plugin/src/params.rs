@@ -16,6 +16,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (2, "out_gain", -24.0, 12.0, 0.0),
     (3, "out_mix", 0.0, 100.0, 100.0),
     (4, "bypass", 0.0, 1.0, 0.0),
+    (7, "gain_match", 0.0, 1.0, 0.0),
     (5, "set1_gain", -24.0, 24.0, 0.0),
     (6, "set2_gain", -24.0, 24.0, 0.0),
     (10, "s1_b1_on", 0.0, 1.0, 0.0),
@@ -324,6 +325,9 @@ pub struct SatEqParams {
     pub light: Arc<AtomicBool>,
     #[persist = "fft-solid"]
     pub fft_solid: Arc<AtomicBool>,
+    /// Viewport: hatch the other channel (SUM / MID against SIDE) behind the edited one.
+    #[persist = "spec-other"]
+    pub spec_other: Arc<AtomicBool>,
     #[persist = "ui-font"]
     pub font: Arc<AtomicI32>,
     /// Band shown in the inspector (0..6) and the set being edited (0 SUM / MID, 1 SIDE); UI-only.
@@ -342,6 +346,8 @@ pub struct SatEqParams {
     pub out_mix: FloatParam,
     #[id = "bypass"]
     pub bypass: BoolParam,
+    #[id = "gain_match"]
+    pub gain_match: BoolParam,
     #[id = "set1_gain"]
     pub set1_gain: FloatParam,
     #[id = "set2_gain"]
@@ -952,6 +958,7 @@ impl SatEqParams {
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),
             light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),
             fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(false))),
+            spec_other: Arc::new(AtomicBool::new(true)),
             font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),
             sel_band: Arc::new(AtomicI32::new(0)),
             sel_set: Arc::new(AtomicI32::new(0)),
@@ -960,6 +967,7 @@ impl SatEqParams {
             out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             out_mix: FloatParam::new("Out Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             bypass: BoolParam::new("Bypass", false),
+            gain_match: BoolParam::new("Gain Match", false),
             set1_gain: FloatParam::new("Sum Gain", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             set2_gain: FloatParam::new("Side Gain", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b1_on: BoolParam::new("Sum B1 On", false),
@@ -1265,6 +1273,7 @@ impl SatEqParams {
             2 => self.out_gain.as_ptr(),
             3 => self.out_mix.as_ptr(),
             4 => self.bypass.as_ptr(),
+            7 => self.gain_match.as_ptr(),
             5 => self.set1_gain.as_ptr(),
             6 => self.set2_gain.as_ptr(),
             10 => self.s1_b1_on.as_ptr(),
@@ -1572,6 +1581,7 @@ impl SatEqParams {
         p.out_gain = self.out_gain.value() as f64;
         p.out_mix = self.out_mix.value() as f64;
         p.bypass = self.bypass.value();
+        p.gain_match = self.gain_match.value();
         p.set_gain = [self.set1_gain.value() as f64, self.set2_gain.value() as f64];
         p.mid_side = self.mid_side.load(std::sync::atomic::Ordering::Relaxed);
         p.sets[0][0] = BandCfg { on: self.s1_b1_on.value(), kind: self.s1_b1_type.value() as u8, freq: self.s1_b1_freq.value() as f64, q: self.s1_b1_q.value() as f64, gain: self.s1_b1_gain.value() as f64, stage: stage_of(self.s1_b1_stage.value()), sat_on: self.s1_b1_sat_on.value(), shape: self.s1_b1_shape.value(), drive: self.s1_b1_drive.value() as f64, bias: self.s1_b1_bias.value() as f64, amount: self.s1_b1_amount.value() as f64, key_q: self.s1_b1_keyq.value() as f64, wet: self.s1_b1_wet.value() as f64, slope: self.s1_b1_slope.value() as u8, dyn_on: self.s1_b1_dyn_on.value(), dyn_mode: self.s1_b1_dyn_mode.value() as u8, thres: self.s1_b1_thres.value() as f64, ratio: self.s1_b1_ratio.value() as f64, atk: self.s1_b1_atk.value() as f64, rel: self.s1_b1_rel.value() as f64, range: self.s1_b1_range.value() as f64, os: 0, ..default_band(0) };

@@ -18,6 +18,11 @@ pub struct Shared {
     pub tap_out: Arc<TapRing>,
     /// the input lined up with the output (gain-difference shading)
     pub tap_dry: Arc<TapRing>,
+    /// the same two for the side signal
+    pub tap_s_out: Arc<TapRing>,
+    pub tap_s_dry: Arc<TapRing>,
+    /// output level against input level, dB
+    pub io_db: AtomicF32,
     /// per band (set * 7 + band): the dynamics' gain move at the end of the last block, dB
     pub dyn_db: [AtomicF32; 2 * sateq_dsp::NB],
     pub epoch: Instant,
@@ -34,6 +39,9 @@ impl Shared {
         Self {
             tap_out: Arc::new(TapRing::new()),
             tap_dry: Arc::new(TapRing::new()),
+            tap_s_out: Arc::new(TapRing::new()),
+            tap_s_dry: Arc::new(TapRing::new()),
+            io_db: AtomicF32::new(0.0),
             dyn_db: std::array::from_fn(|_| AtomicF32::new(0.0)),
             epoch: Instant::now(),
             sample_rate: AtomicF32::new(48000.0),
@@ -65,6 +73,8 @@ impl SatEq {
         let mut e = Engine::new(sr);
         e.tap_out = self.shared.tap_out.clone();
         e.tap_dry = self.shared.tap_dry.clone();
+        e.tap_s_out = self.shared.tap_s_out.clone();
+        e.tap_s_dry = self.shared.tap_s_dry.clone();
         e
     }
 }
@@ -75,6 +85,8 @@ impl Default for SatEq {
         let mut engine = Engine::new(48000.0);
         engine.tap_out = shared.tap_out.clone();
         engine.tap_dry = shared.tap_dry.clone();
+        engine.tap_s_out = shared.tap_s_out.clone();
+        engine.tap_s_dry = shared.tap_s_dry.clone();
         Self { params: Arc::new(SatEqParams::default()), shared, engine, last_latency: u32::MAX }
     }
 }
@@ -140,6 +152,7 @@ impl Plugin for SatEq {
             sh.clip.store(true, Ordering::Relaxed);
         }
         e.opk = [0.0; 2];
+        sh.io_db.store(e.io_db, Ordering::Relaxed);
         for s in 0..2 {
             for b in 0..sateq_dsp::NB {
                 sh.dyn_db[s * sateq_dsp::NB + b].store(e.dyn_db[s][b], Ordering::Relaxed);
