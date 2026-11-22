@@ -16,6 +16,10 @@ use std::time::Instant;
 /// State shared between the audio thread and the editor (all lock-free).
 pub struct Shared {
     pub tap_out: Arc<TapRing>,
+    /// the input lined up with the output (gain-difference shading)
+    pub tap_dry: Arc<TapRing>,
+    /// per band (set * 7 + band): the dynamics' gain move at the end of the last block, dB
+    pub dyn_db: [AtomicF32; 2 * sateq_dsp::NB],
     pub epoch: Instant,
     pub sample_rate: AtomicF32,
     /// output peaks (L, R), accumulated with fetch_max and consumed with swap(0)
@@ -29,6 +33,8 @@ impl Shared {
     pub fn new() -> Self {
         Self {
             tap_out: Arc::new(TapRing::new()),
+            tap_dry: Arc::new(TapRing::new()),
+            dyn_db: std::array::from_fn(|_| AtomicF32::new(0.0)),
             epoch: Instant::now(),
             sample_rate: AtomicF32::new(48000.0),
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
@@ -58,6 +64,7 @@ impl SatEq {
     fn new_engine(&self, sr: f64) -> Engine {
         let mut e = Engine::new(sr);
         e.tap_out = self.shared.tap_out.clone();
+        e.tap_dry = self.shared.tap_dry.clone();
         e
     }
 }
@@ -67,6 +74,7 @@ impl Default for SatEq {
         let shared = Arc::new(Shared::new());
         let mut engine = Engine::new(48000.0);
         engine.tap_out = shared.tap_out.clone();
+        engine.tap_dry = shared.tap_dry.clone();
         Self { params: Arc::new(SatEqParams::default()), shared, engine, last_latency: u32::MAX }
     }
 }
@@ -132,6 +140,11 @@ impl Plugin for SatEq {
             sh.clip.store(true, Ordering::Relaxed);
         }
         e.opk = [0.0; 2];
+        for s in 0..2 {
+            for b in 0..sateq_dsp::NB {
+                sh.dyn_db[s * sateq_dsp::NB + b].store(e.dyn_db[s][b], Ordering::Relaxed);
+            }
+        }
         ProcessStatus::Normal
     }
 }

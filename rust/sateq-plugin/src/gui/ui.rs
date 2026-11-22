@@ -55,7 +55,7 @@ const SET_GAIN: [usize; 2] = [5, 6];
 
 /// First UI slot of band `b` of set `s`.
 const fn bbase(s: usize, b: usize) -> usize {
-    10 + (s * NB + b) * 16
+    10 + (s * NB + b) * 24
 }
 const ON: usize = 0;
 const TYPE: usize = 1;
@@ -71,8 +71,17 @@ const AMOUNT: usize = 10;
 const KEYQ: usize = 11;
 const WET: usize = 12;
 const SLOPE: usize = 13;
+const DYN_ON: usize = 14;
+const DYN_MODE: usize = 15;
+const THRES: usize = 16;
+const RATIO: usize = 17;
+const ATK: usize = 18;
+const REL: usize = 19;
+const RANGE: usize = 20;
 /// parameters per band (reset_band walks them all)
-const FIELDS: usize = 14;
+const FIELDS: usize = 21;
+const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const DYN_MODES: [&str; 3] = ["DOWNWARD", "UPWARD", "UP+DOWN"];
 
 /// Inspector page shown in the sidebar.
 #[derive(Clone, Copy, PartialEq)]
@@ -96,6 +105,7 @@ fn has_gain(kind: i32) -> bool {
 enum MenuKind {
     Type(usize),
     Shape(usize),
+    Size,
 }
 
 #[derive(Clone)]
@@ -137,6 +147,13 @@ pub struct State {
     page: Page,
     /// viewport mode: 0 off, 1 spectrum
     view: u8,
+    spec_dry: Spectrum,
+    /// smoothed dynamics gain move per band (set * 7 + band), dB, for the curve, the node markers and the meters
+    dyn_disp: [f32; 2 * NB],
+    pub ptr_pt: (f32, f32),
+    pub win_pt: (f32, f32),
+    resizing: bool,
+    resize_off: (f32, f32),
 }
 
 impl Deref for State {
@@ -180,6 +197,11 @@ impl State {
                 sp(o + BIAS, 0, 0, 1.0);
                 sp(o + AMOUNT, 0, 0, 0.1);
                 sp(o + WET, 0, 0, 1.0);
+                sp(o + THRES, 0, 0, 0.1);
+                sp(o + RATIO, 0, 0, 0.1);
+                sp(o + ATK, 1, 0, 0.1);
+                sp(o + REL, 1, 0, 1.0);
+                sp(o + RANGE, 0, 0, 0.1);
             }
         }
         let mut app = AppState::new();
@@ -205,6 +227,12 @@ impl State {
             menu: None,
             page: Page::Main,
             view: 1,
+            spec_dry: Spectrum::new(),
+            dyn_disp: [0.0; 2 * NB],
+            ptr_pt: (0.0, 0.0),
+            win_pt: (super::W, super::H),
+            resizing: false,
+            resize_off: (0.0, 0.0),
         }
     }
 
@@ -215,6 +243,7 @@ impl State {
             self.hl_l_t = now;
             self.hl_r_t = now;
             self.spec.rebase(now);
+            self.spec_dry.rebase(now);
         }
     }
 
@@ -294,7 +323,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
         _ => {}
     }
     if n >= 10 {
-        return match (n - 10) % 16 {
+        return match (n - 10) % 24 {
             FREQ => hz(v),
             Q => format!("{:.2}", v),
             GAIN => {
@@ -308,6 +337,11 @@ fn fmt_slot(n: usize, v: f32) -> String {
             BIAS => format!("{:+.0}%", v),
             AMOUNT => format!("{:.1}dB", v),
             WET => format!("{:.0}%", v),
+            THRES => format!("{:.1}dB", v),
+            RATIO => format!("{:.1}:1", v),
+            ATK => if v < 10.0 { format!("{:.1}ms", v) } else { format!("{:.0}ms", v) },
+            REL => format!("{:.0}ms", v),
+            RANGE => format!("{:.1}dB", v),
             SLOPE => ["6dB", "12dB", "24dB", "48dB"][(v + 0.5).floor().clamp(0.0, 3.0) as usize].to_string(),
             KEYQ => {
                 if v.abs() < 0.025 {
@@ -351,10 +385,11 @@ impl<'a> Gui<'a> {
         for b in 0..NB {
             let o = bbase(s, b);
             let kind = self.kind_of(s, b);
+            let dynv = if self.dyn_live(s, b) { self.dyn_disp[s * NB + b] as f64 } else { 0.0 };
             let (c, n) = chain_coefs(
                 kind as u8,
                 (self.sget(o + FREQ) as f64).clamp(10.0, sr * 0.45),
-                self.sget(o + GAIN) as f64,
+                self.sget(o + GAIN) as f64 + dynv,
                 (self.sget(o + Q) as f64).clamp(0.1, 18.0),
                 self.sget(o + WET) as f64,
                 (self.sget(o + SLOPE) + 0.5).floor() as u8,
@@ -366,6 +401,63 @@ impl<'a> Gui<'a> {
             }
         }
         v
+    }
+
+    /// The band has its dynamics on (they only exist on bells and shelves).
+    fn dyn_live(&self, s: usize, b: usize) -> bool {
+        self.sget(bbase(s, b) + DYN_ON) > 0.5 && has_gain(self.kind_of(s, b))
+    }
+
+    /// Ask the host for `scale` x the base window size (aspect locked).
+    fn request_scale(&mut self, scale: f32) {
+        let sc = scale.clamp(SIZES[0], SIZES[SIZES.len() - 1]);
+        if (sc - self.cur_scale()).abs() > 0.001 {
+            self.env.params.editor_state.set_requested_size(((super::W * sc).round() as u32, (super::H * sc).round() as u32));
+        }
+    }
+
+    fn cur_scale(&self) -> f32 {
+        self.env.params.editor_state.size().0 as f32 / super::W
+    }
+
+    fn open_size_menu(&mut self, x: f32, y: f32) {
+        let items = SIZES.iter().enumerate().map(|(i, v)| MItem { label: format!("{:.0}%", v * 100.0), id: i as i32 }).collect();
+        let cur = SIZES.iter().position(|v| (v - self.cur_scale()).abs() < 0.13).unwrap_or(0);
+        self.menu = Some(Menu { kind: MenuKind::Size, x, y, items, checked: cur as i32, scroll: 0 });
+    }
+
+    /// Bottom-right grip: drag = aspect-locked resize in 25 % steps, right-click = size menu.
+    fn resize_grip(&mut self) {
+        let (gx, gy, gw, gh) = (super::W - 10.0, super::H - 10.0, 10.0, 10.0);
+        let hv = self.hit(gx, gy, gw, gh);
+        if hv && self.kit.press && self.kit.act == 0 {
+            self.resizing = true;
+            self.resize_off = (self.win_pt.0 - self.ptr_pt.0, self.win_pt.1 - self.ptr_pt.1);
+            self.kit.press = false;
+        }
+        if hv && self.kit.rpress {
+            self.open_size_menu(gx - 40.0, gy - 90.0);
+            self.kit.rpress = false;
+        }
+        if self.resizing {
+            if self.kit.down {
+                // absolute target (pointer + fixed corner offset); a new request only once the host window caught up with the last
+                let (cw, _) = self.env.params.editor_state.size();
+                if (self.win_pt.0 - cw as f32).abs() < 1.5 {
+                    let w = (self.ptr_pt.0 + self.resize_off.0) / super::W;
+                    let h = (self.ptr_pt.1 + self.resize_off.1) / super::H;
+                    self.request_scale((w.min(h) * 4.0).round() / 4.0);
+                }
+            } else {
+                self.resizing = false;
+            }
+        }
+        self.set_dk(1.0);
+        self.setc(self.resizing);
+        for o in [3.0, 6.0, 9.0] {
+            self.cv.line(super::W - 1.0, super::H - 1.0 - o, super::W - 1.0 - o, super::H - 1.0);
+        }
+        self.setc(false);
     }
 
     fn reset_band(&mut self, s: usize, b: usize) {
@@ -397,19 +489,37 @@ impl<'a> Gui<'a> {
             let t = &sh.tap_out;
             self.s.spec.update(now, t.w.load(Ordering::Acquire), |i| t.get(i));
         }
+        {
+            let t = &sh.tap_dry;
+            self.s.spec_dry.update(now, t.w.load(Ordering::Acquire), |i| t.get(i));
+        }
         let n = (w - 2.0) as usize;
         let co = self.s.spec.columns(n, sr);
+        let cd = self.s.spec_dry.columns(n, sr);
         let hh = |v: f32| (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 2.0)).floor();
+        let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
         let solid = self.env.params.fft_solid.load(Ordering::Relaxed);
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         let mut prev: Option<f32> = None;
         for i in 0..n {
-            let ho = hh(co[i]);
+            let (ho, hd) = (hh(co[i]), hh(cd[i]));
+            let (lo, hi) = (ho.min(hd), ho.max(hd));
             self.setc(false);
-            if solid && ho > 0.0 {
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
-            } else if !solid {
+            if solid && lo > 0.0 {
+                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
+            }
+            if hi > lo {
+                // between output and the aligned input: accent = the EQ took it away, inverted accent = the output is louder
+                if hd > ho {
+                    self.setc(true);
+                } else {
+                    self.cv.setrgb(inv);
+                }
+                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
+            }
+            if !solid {
+                self.setc(false);
                 let (a, b) = match prev {
                     Some(p) => (p.min(ho), p.max(ho)),
                     None => (ho, ho),
@@ -569,6 +679,29 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             self.cv.textc(px.floor() - 6.0, py.floor() - 4.0, bw, &format!("{}", b + 1));
         }
+        // dynamics: a marker at each band's current gain, joined to its node (accent = cut, inverse accent = lift)
+        let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
+        for b in 0..NB {
+            let o = bbase(ss, b);
+            if !self.dyn_live(ss, b) || self.sget(o + ON) < 0.5 {
+                continue;
+            }
+            let d = self.dyn_disp[ss * NB + b];
+            if d.abs() < 0.05 {
+                continue;
+            }
+            let ay = gy(self.sget(o + GAIN) + d).clamp(y + 2.0, y + h - 4.0);
+            let (px, py) = pos[b];
+            if d < 0.0 {
+                self.setc(true);
+            } else {
+                self.cv.setrgb(inv);
+            }
+            let (t, bm) = (py.min(ay).floor(), py.max(ay).floor());
+            self.cv.fill(px.floor(), t, 1.0, (bm - t).max(1.0));
+            self.cv.fill(px.floor() - 3.0, ay.floor(), 7.0, 2.0);
+        }
+        self.setc(false);
         if sel_on {
             let o = bbase(ss, sb);
             let (px, py) = pos[sb];
@@ -601,15 +734,19 @@ impl<'a> Gui<'a> {
                 0 | 1 => format!("{} /oct", fmt_slot(o + SLOPE, self.sget(o + SLOPE))),
                 _ => format!("WET {:.0}%", self.sget(o + WET)),
             };
-            let lines = [format!("{}{} {}", nn, note.div_euclid(12) - 1, hz(f)), format!("Q {:.2}", q), g];
+            let mut lines = vec![format!("{}{} {}", nn, note.div_euclid(12) - 1, hz(f)), format!("Q {:.2}", q), g];
+            if self.dyn_live(ss, sb) {
+                lines.push(format!("DYN {:+.1}dB", self.dyn_disp[ss * NB + sb]));
+            }
             self.cv.set_font(1);
             let tw = lines.iter().map(|l| self.cv.text_w(l)).fold(0.0, f32::max) + 8.0;
             let mut tx = px + d + 8.0;
             if tx + tw > x + w - 2.0 {
                 tx = px - d - 8.0 - tw;
             }
-            let ty = (py - 40.0).clamp(y + 2.0, y + h - 40.0);
-            self.cv.fill_bg_alpha(tx, ty, tw, 38.0, 0.7);
+            let th = 5.0 + 11.0 * lines.len() as f32;
+            let ty = (py - th - 2.0).clamp(y + 2.0, y + h - th - 2.0);
+            self.cv.fill_bg_alpha(tx, ty, tw, th, 0.7);
             self.setc(false);
             for (i, l) in lines.iter().enumerate() {
                 self.cv.text(tx + 4.0, ty + 3.0 + 11.0 * i as f32, l);
@@ -732,6 +869,7 @@ impl<'a> Gui<'a> {
             if let Some((kind, id)) = chosen {
                 match kind {
                     MenuKind::Type(n) | MenuKind::Shape(n) => self.click_set(n, id as f32),
+                    MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
                 }
             }
         }
@@ -1003,18 +1141,22 @@ impl<'a> Gui<'a> {
             _ => self.cell1(o + WET, gx, VY + 2.0 * ROW_P, gw, ROW_H, "WET"),
         }
 
-        // dynamics: not built yet, the block is the placeholder (wrench still opens its page)
+        // dynamics (bells and shelves): toggle + wrench, the four detector cells, the gain-move meter beside them
         let yd = VY + 3.0 * ROW_P + 10.0;
-        self.set_dk(1.0);
-        self.dead_btn(LX, yd, LW - ROW_H + 1.0, ROW_H, "DYNAMIC");
+        let dyn_kind = has_gain(kind);
+        let dyn_on = self.sget(o + DYN_ON) > 0.5 && dyn_kind;
+        self.set_dk(if byp || !on || !dyn_kind { 0.5 } else { 1.0 });
+        if self.btn(LX, yd, LW - ROW_H + 1.0, ROW_H, "DYNAMIC", dyn_on as u8) && dyn_kind {
+            self.click_set(o + DYN_ON, if dyn_on { 0.0 } else { 1.0 });
+        }
         if self.wrench_btn(LX + LW - ROW_H, yd, ROW_H, ROW_H) {
             self.page = Page::Dynamic;
         }
-        for (i, l) in ["THRES", "RATIO", "ATK", "REL"].iter().enumerate() {
-            self.dead_cell(LX, yd + ROW_P * (i + 1) as f32, LW - 17.0, ROW_H, l, "---");
+        self.set_dk(if byp || !on || !dyn_on { 0.5 } else { 1.0 });
+        for (i, (f, l)) in [(THRES, "THRES"), (RATIO, "RATIO"), (ATK, "ATK"), (REL, "REL")].iter().enumerate() {
+            self.cell1(o + f, LX, yd + ROW_P * (i + 1) as f32, LW - 17.0, ROW_H, l);
         }
-        // gain-reduction meter strip beside the four rows
-        self.dead_cell(LX + LW - 18.0, yd + ROW_P, 18.0, ROW_P * 3.0 + ROW_H, "", "");
+        self.dyn_meter(LX + LW - 18.0, yd + ROW_P, 18.0, ROW_P * 3.0 + ROW_H, ss, sb);
 
         // saturator: toggle + wrench, shape dropdown, shaper preview, DRVE / BIAS
         let ys = yd + 5.0 * ROW_P + 10.0;
@@ -1032,7 +1174,7 @@ impl<'a> Gui<'a> {
         let (drv, bias) = (self.sget(o + DRIVE), self.sget(o + BIAS));
         self.shaper_view(sh, drv, bias, LX, ys + 2.0 * ROW_P, 40.0, ROW_P + ROW_H);
         self.cell1(o + DRIVE, LX + 39.0, ys + 2.0 * ROW_P, LW - 39.0, ROW_H, "DRVE");
-        self.cell1(o + BIAS, LX + 39.0, ys + 3.0 * ROW_P, LW - 39.0, ROW_H, "BIAS");
+        self.cell1(o + AMOUNT, LX + 39.0, ys + 3.0 * ROW_P, LW - 39.0, ROW_H, "OD");
         self.set_dk(1.0);
     }
 
@@ -1086,11 +1228,49 @@ impl<'a> Gui<'a> {
         self.set_dk(1.0);
     }
 
-    /// The dynamic inspector page: layout placeholder, nothing behind it yet.
+    /// Vertical gain-move meter of one band: gain cut (GR) fills from the top in the accent, gain lift (GL) from the bottom in
+    /// the inverse accent; full scale is the band's RANGE.
+    fn dyn_meter(&mut self, x: f32, y: f32, w: f32, h: f32, s: usize, b: usize) {
+        let o = bbase(s, b);
+        let live = self.dyn_live(s, b);
+        let d = if live { self.dyn_disp[s * NB + b] } else { 0.0 };
+        let range = self.sget(o + RANGE).max(1.0);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let half = ((h - 2.0) * 0.5).floor();
+        let n = ((d.abs() / range).clamp(0.0, 1.0) * half).floor();
+        let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
+        // zero line in the middle, small ticks every quarter of the range
+        let prev = self.kit.dk;
+        self.set_dk(prev * 0.5);
+        self.setc(false);
+        self.cv.fill(x + 1.0, y + 1.0 + half, w - 2.0, 1.0);
+        self.set_dk(prev);
+        if n > 0.0 {
+            if d < 0.0 {
+                self.setc(true);
+                self.cv.fill(x + 2.0, y + 1.0 + half - n, w - 4.0, n);
+            } else {
+                self.cv.setrgb(inv);
+                self.cv.fill(x + 2.0, y + 2.0 + half, w - 4.0, n);
+            }
+        }
+        self.setc(false);
+    }
+
+    /// The dynamic inspector page: the band's detector, range and mode.
     fn page_dyn(&mut self) {
-        let sb = self.sel_band();
-        self.set_dk(1.0);
-        self.dead_btn(LX, VY, LW - ROW_H + 1.0, ROW_H, &format!("EQ{} DYNAMIC", sb + 1));
+        let (ss, sb) = (self.sel_set(), self.sel_band());
+        let o = bbase(ss, sb);
+        let kind = self.kind_of(ss, sb);
+        let dyn_kind = has_gain(kind);
+        let dyn_on = self.sget(o + DYN_ON) > 0.5 && dyn_kind;
+        let byp = self.sget(BYPASS) > 0.5;
+        self.set_dk(if byp || !dyn_kind { 0.5 } else { 1.0 });
+        // title = module on / off, cross = back to the main page
+        if self.btn(LX, VY, LW - ROW_H + 1.0, ROW_H, &format!("EQ{} DYNAMIC", sb + 1), dyn_on as u8) && dyn_kind {
+            self.click_set(o + DYN_ON, if dyn_on { 0.0 } else { 1.0 });
+        }
         let (cx, cy) = (LX + LW - ROW_H, VY);
         if self.btn(cx, cy, ROW_H, ROW_H, "", 0) {
             self.page = Page::Main;
@@ -1099,21 +1279,32 @@ impl<'a> Gui<'a> {
         self.cv.line(cx + 6.0, cy + 6.0, cx + 14.0, cy + 14.0);
         self.cv.line(cx + 14.0, cy + 6.0, cx + 6.0, cy + 14.0);
         self.setc(false);
+        self.set_dk(if byp || !dyn_on { 0.5 } else { 1.0 });
+        // live gain move: GR (cut) and GL (lift)
+        let d = if dyn_on { self.dyn_disp[ss * NB + sb] } else { 0.0 };
         let hw = (LW * 0.5).floor() + 1.0;
-        self.dead_cell(LX, VY + ROW_P, hw, ROW_H, "GR", "-0.0");
-        self.dead_cell(LX + hw - 1.0, VY + ROW_P, LW - hw + 1.0, ROW_H, "GL", "+0.0");
+        let (gr, gl) = (format!("{:.1}", -(-d).max(0.0)), format!("{:+.1}", d.max(0.0)));
+        self.dead_cell(LX, VY + ROW_P, hw, ROW_H, "GR", &gr);
+        self.dead_cell(LX + hw - 1.0, VY + ROW_P, LW - hw + 1.0, ROW_H, "GL", &gl);
+        // GR DELTA (listen to what the dynamics take away) is not built yet
         self.dead_btn(LX, VY + 2.0 * ROW_P, LW, ROW_H, "GR DELTA");
         let y = VY + 3.0 * ROW_P + 6.0;
-        for (i, l) in ["THRES", "RATIO", "ATK", "REL"].iter().enumerate() {
-            self.dead_cell(LX, y + ROW_P * i as f32, LW - 17.0, ROW_H, l, "---");
+        for (i, (f, l)) in [(THRES, "THRES"), (RATIO, "RATIO"), (ATK, "ATK"), (REL, "REL")].iter().enumerate() {
+            self.cell1(o + f, LX, y + ROW_P * i as f32, LW - 17.0, ROW_H, l);
         }
-        self.dead_cell(LX + LW - 18.0, y, 18.0, ROW_P * 3.0 + ROW_H, "", "");
+        self.dyn_meter(LX + LW - 18.0, y, 18.0, ROW_P * 3.0 + ROW_H, ss, sb);
         let y = y + 4.0 * ROW_P + 8.0;
-        self.dead_btn(LX, y, LW, ROW_H, "DYNAMIC MODE");
-        self.dead_cell(LX, y + ROW_P, LW, ROW_H, "DOWNWARD", "v");
-        self.dead_cell(LX, y + 2.0 * ROW_P, LW, ROW_H, "RANGE", "---");
-        self.dead_btn(LX, y + 3.0 * ROW_P + 6.0, 55.0, ROW_H, "INT");
-        self.dead_btn(LX + 54.0, y + 3.0 * ROW_P + 6.0, LW - 54.0, ROW_H, "EXT");
+        self.setc(false);
+        self.cv.set_font(1);
+        self.cv.textc(LX, y, LW, "DYNAMIC MODE");
+        self.drop_row(o + DYN_MODE, LX, y + 11.0, LW, ROW_H, &DYN_MODES, MenuKind::Shape(o + DYN_MODE), None, None);
+        self.cell1(o + RANGE, LX, y + 11.0 + ROW_P, LW, ROW_H, "RANGE");
+        let sy = y + 11.0 + 2.0 * ROW_P + 6.0;
+        self.setc(false);
+        self.cv.textc(LX, sy, LW, "SIDECHAIN SRC");
+        if self.btn(LX, sy + 11.0, 55.0, ROW_H, "INT", 1) {}
+        self.dead_btn(LX + 54.0, sy + 11.0, LW - 54.0, ROW_H, "EXT");
+        self.set_dk(1.0);
     }
 
     // ------------------------------------------------------------------ right column
@@ -1212,8 +1403,10 @@ impl<'a> Gui<'a> {
             self.cv.textc(x, HY1 + 4.0, w, "INIT");
             self.setc(false);
         }
-        self.dead_btn(528.0, HY1, 46.0, 16.0, "100%");
-        self.dead_btn(602.0, HY1, 54.0, 16.0, "LIMIT");
+        let label = format!("{:.0}%", self.cur_scale() * 100.0);
+        if self.btn(528.0, HY1, 46.0, 16.0, &label, 0) {
+            self.open_size_menu(528.0, HY1 + 16.0);
+        }
         self.out_meter(RX, HY1, RW, 16.0);
 
         // row 2: scenes, viewport mode, oversampling, op mode, band solo, bypass
@@ -1267,6 +1460,11 @@ impl<'a> Gui<'a> {
             self.rd_pk = self.opk_max;
         }
         self.menu_frame();
+        // dynamics: the gain moves the audio thread reports, smoothed for display
+        for i in 0..2 * NB {
+            let v = self.env.shared.dyn_db[i].load(Ordering::Relaxed);
+            self.dyn_disp[i] += (v - self.dyn_disp[i]) * 0.4;
+        }
 
         // vertical drags of the cells
         if self.kit.act != 0 && self.kit.act < VIEW_ACT {
@@ -1306,6 +1504,7 @@ impl<'a> Gui<'a> {
         self.right_column(os_i);
         self.band_row();
         self.sidebar();
+        self.resize_grip();
         self.menu_draw();
     }
 }

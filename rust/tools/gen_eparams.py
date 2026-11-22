@@ -2,12 +2,12 @@
 """Generates sateq-plugin/src/params.rs (SatEQ parameters). Run from rust/: python3 tools/gen_eparams.py
 
 Ids are permanent once released (pre-alpha until then). UI slot numbers: globals 1..6, band fields from 10:
-slot = 10 + (set * 7 + band) * 16 + field (set 0 = SUM / MID, set 1 = SIDE).
+slot = 10 + (set * 7 + band) * 24 + field (set 0 = SUM / MID, set 1 = SIDE).
 """
 import os
 
 NB = 7
-FIELDS = ["on", "type", "freq", "q", "gain", "sat_on", "shape", "drive", "bias", "stage", "amount", "keyq", "wet", "slope"]
+FIELDS = ["on", "type", "freq", "q", "gain", "sat_on", "shape", "drive", "bias", "stage", "amount", "keyq", "wet", "slope", "dyn_on", "dyn_mode", "thres", "ratio", "atk", "rel", "range"]
 FDEF = {  # name: (kind, min, max, step, unit, label)
     "on": ("bool", 0, 1, None, "", "On"),
     "type": ("int", 0, 7, None, "", "Type"),
@@ -23,13 +23,20 @@ FDEF = {  # name: (kind, min, max, step, unit, label)
     "keyq": ("f", -4.0, 2.0, 0.05, " oct", "Key Q"),
     "wet": ("f", 0.0, 100.0, 1.0, " %", "Wet"),
     "slope": ("int", 0, 3, None, "", "Slope"),
+    "dyn_on": ("bool", 0, 1, None, "", "Dyn On"),
+    "dyn_mode": ("int", 0, 2, None, "", "Dyn Mode"),
+    "thres": ("f", -60.0, 0.0, 0.1, " dB", "Thres"),
+    "ratio": ("f", 1.0, 20.0, 0.1, "", "Ratio"),
+    "atk": ("f", 0.1, 200.0, 0.1, " ms", "Atk"),
+    "rel": ("f", 5.0, 2000.0, 1.0, " ms", "Rel"),
+    "range": ("f", 0.0, 24.0, 0.1, " dB", "Range"),
 }
 FREQ = [30.0, 120.0, 400.0, 1200.0, 3500.0, 8000.0, 16000.0]
 
 def band_default(b, f):
     kind = 0 if b == 0 else (1 if b == NB - 1 else 4)
     return {"on": 0, "type": kind, "freq": FREQ[b], "q": 0.707 if kind <= 1 else 1.0, "gain": 0.0, "sat_on": 0,
-            "shape": 1, "drive": 20.0, "bias": 0.0, "stage": 0, "amount": 0.0, "keyq": 0.0, "wet": 100.0, "slope": 1}[f]
+            "shape": 1, "drive": 20.0, "bias": 0.0, "stage": 0, "amount": 0.0, "keyq": 0.0, "wet": 100.0, "slope": 1, "dyn_on": 0, "dyn_mode": 0, "thres": -24.0, "ratio": 3.0, "atk": 10.0, "rel": 150.0, "range": 12.0}[f]
 
 P = []  # (slot, id, name, kind, min, max, default, step, unit)
 P.append((1, "os", "Oversampling", "int", 0, 2, 0, None, ""))
@@ -42,10 +49,10 @@ for s in range(2):
     for b in range(NB):
         for k, f in enumerate(FIELDS):
             kind, mn, mx, step, unit, lbl = FDEF[f]
-            slot = 10 + (s * NB + b) * 16 + k
+            slot = 10 + (s * NB + b) * 24 + k
             nm = f"{'Sum' if s == 0 else 'Side'} B{b + 1} {lbl}"
             P.append((slot, f"s{s + 1}_b{b + 1}_{f}", nm, kind, mn, mx, band_default(b, f), step, unit))
-SLOTS = 10 + 2 * NB * 16
+SLOTS = 10 + 2 * NB * 24
 
 def rust_num(v, kind):
     return str(int(v)) if kind in ("int", "bool") else repr(float(v))
@@ -79,7 +86,7 @@ for (n, i, nm, kind, *_r) in P:
 w("}\n")
 w("impl Default for SatEqParams {\n    fn default() -> Self {\n        Self::from_defaults(satcomp_ui::appearance::load_defaults_for(\"sateq\"))\n    }\n}\n")
 w("impl SatEqParams {\n    pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {\n        Self {")
-w("            editor_state: {\n                let (w, h) = d.as_ref().map(|d| d.size((664.0, 336.0))).unwrap_or((830, 420));\n                EguiState::from_size(w, h)\n            },")
+w("            editor_state: {\n                let (w, h) = d.as_ref().map(|d| d.size((790.0, 324.0))).unwrap_or((988, 405));\n                EguiState::from_size(w, h)\n            },")
 w("            palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),")
 w("            light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),")
 w("            fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(false))),")
@@ -109,7 +116,7 @@ w("        p.mid_side = self.mid_side.load(std::sync::atomic::Ordering::Relaxed)
 for s in range(2):
     for b in range(NB):
         pre = f"s{s + 1}_b{b + 1}_"
-        w(f"        p.sets[{s}][{b}] = BandCfg {{ on: self.{pre}on.value(), kind: self.{pre}type.value() as u8, freq: self.{pre}freq.value() as f64, q: self.{pre}q.value() as f64, gain: self.{pre}gain.value() as f64, stage: stage_of(self.{pre}stage.value()), sat_on: self.{pre}sat_on.value(), shape: self.{pre}shape.value(), drive: self.{pre}drive.value() as f64, bias: self.{pre}bias.value() as f64, amount: self.{pre}amount.value() as f64, key_q: self.{pre}keyq.value() as f64, wet: self.{pre}wet.value() as f64, slope: self.{pre}slope.value() as u8, os: 0, ..default_band({b}) }};")
+        w(f"        p.sets[{s}][{b}] = BandCfg {{ on: self.{pre}on.value(), kind: self.{pre}type.value() as u8, freq: self.{pre}freq.value() as f64, q: self.{pre}q.value() as f64, gain: self.{pre}gain.value() as f64, stage: stage_of(self.{pre}stage.value()), sat_on: self.{pre}sat_on.value(), shape: self.{pre}shape.value(), drive: self.{pre}drive.value() as f64, bias: self.{pre}bias.value() as f64, amount: self.{pre}amount.value() as f64, key_q: self.{pre}keyq.value() as f64, wet: self.{pre}wet.value() as f64, slope: self.{pre}slope.value() as u8, dyn_on: self.{pre}dyn_on.value(), dyn_mode: self.{pre}dyn_mode.value() as u8, thres: self.{pre}thres.value() as f64, ratio: self.{pre}ratio.value() as f64, atk: self.{pre}atk.value() as f64, rel: self.{pre}rel.value() as f64, range: self.{pre}range.value() as f64, os: 0, ..default_band({b}) }};")
 w("        p\n    }\n}\n")
 w("pub fn stage_of(v: i32) -> Stage {\n    match v {\n        0 => Stage::DeltaH,\n        1 => Stage::Delta,\n        _ => Stage::Resid,\n    }\n}\n")
 w("const _: () = assert!(NB == 7);")
