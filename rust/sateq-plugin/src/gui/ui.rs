@@ -154,6 +154,9 @@ pub struct State {
     spec_sd: Spectrum,
     /// IN>OUT readout, smoothed
     io_disp: f32,
+    /// the same, refreshed a few times a second so the numbers can be read
+    dyn_rd: [f32; 2 * NB],
+    dyn_rd_t: f64,
     /// smoothed dynamics gain move per band (set * 7 + band), dB, for the curve, the node markers and the meters
     dyn_disp: [f32; 2 * NB],
     pub ptr_pt: (f32, f32),
@@ -237,6 +240,8 @@ impl State {
             spec_s: Spectrum::new(),
             spec_sd: Spectrum::new(),
             io_disp: 0.0,
+            dyn_rd: [0.0; 2 * NB],
+            dyn_rd_t: 0.0,
             dyn_disp: [0.0; 2 * NB],
             ptr_pt: (0.0, 0.0),
             win_pt: (super::W, super::H),
@@ -253,6 +258,7 @@ impl State {
             self.hl_r_t = now;
             self.spec.rebase(now);
             self.spec_dry.rebase(now);
+            self.dyn_rd_t = now;
             self.spec_s.rebase(now);
             self.spec_sd.rebase(now);
         }
@@ -517,11 +523,12 @@ impl<'a> Gui<'a> {
         };
         let hh = |v: f32| (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 2.0)).floor();
         let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
-        let solid = self.env.params.fft_solid.load(Ordering::Relaxed);
+        // with the other channel hatched underneath the edited one is always a stroke (a solid fill would hide the hatch)
+        let solid = self.env.params.fft_solid.load(Ordering::Relaxed) && cx.is_none();
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         if let Some(cx) = &cx {
-            // the other channel: every third column, dim; the edited channel's own fill then clears it below its line
+            // the other channel: every third column, dim, under everything else
             let prev_dk = self.kit.dk;
             self.set_dk(prev_dk * 0.5);
             self.setc(false);
@@ -532,13 +539,6 @@ impl<'a> Gui<'a> {
                 }
             }
             self.set_dk(prev_dk);
-            self.cv.setbg();
-            for i in 0..n {
-                let ho = hh(co[i]);
-                if ho > 0.0 {
-                    self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
-                }
-            }
         }
         let mut prev: Option<f32> = None;
         for i in 0..n {
@@ -957,15 +957,28 @@ impl<'a> Gui<'a> {
         self.set_dk(prev);
     }
 
-    /// A readout row (label left, value right); `hot` draws the value in the accent.
-    fn live_cell(&mut self, x: f32, y: f32, w: f32, h: f32, lbl: &str, val: &str, hot: bool) {
+    /// A gain-move readout: label left, the number right in the UI colour, its sign coloured (cut = accent, lift = inverse accent).
+    /// `v` is the magnitude, `dir` the sign it carries; zero shows no sign.
+    fn sign_cell(&mut self, x: f32, y: f32, w: f32, h: f32, lbl: &str, v: f32, dir: i32) {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         self.cv.set_font(1);
         let ty = y + ((h - 8.0) * 0.5).floor();
         self.cv.text(x + 3.0, ty, lbl);
-        self.setc(hot);
-        self.cv.textr(x, ty, w - 3.0, val);
+        let num = format!("{:.1}", v);
+        let nw = self.cv.text_w(&num);
+        self.cv.text(x + w - 3.0 - nw, ty, &num);
+        if v > 0.0 {
+            let sign = if dir < 0 { "-" } else { "+" };
+            if dir < 0 {
+                self.setc(true);
+            } else {
+                let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
+                self.cv.setrgb(inv);
+            }
+            let sw = self.cv.text_w(sign);
+            self.cv.text(x + w - 3.0 - nw - sw, ty, sign);
+        }
         self.setc(false);
     }
 
@@ -1378,12 +1391,11 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.set_dk(if byp || !dyn_on { 0.5 } else { 1.0 });
         // live gain move: GR (cut) and GL (lift)
-        let d = if dyn_on { self.dyn_disp[ss * NB + sb] } else { 0.0 };
+        let d = if dyn_on { self.dyn_rd[ss * NB + sb] } else { 0.0 };
         let hw = (LW * 0.5).floor() + 1.0;
-        let (gr, gl) = (if d < -0.05 { format!("{:.1}", d) } else { "0.0".to_string() }, if d > 0.05 { format!("{:+.1}", d) } else { "0.0".to_string() });
         self.set_dk(if byp || !dyn_kind { 0.5 } else { 1.0 });
-        self.live_cell(LX, VY + ROW_P, hw, ROW_H, "GR", &gr, d < -0.05);
-        self.live_cell(LX + hw - 1.0, VY + ROW_P, LW - hw + 1.0, ROW_H, "GL", &gl, d > 0.05);
+        self.sign_cell(LX, VY + ROW_P, hw, ROW_H, "GR", if d < -0.05 { -d } else { 0.0 }, -1);
+        self.sign_cell(LX + hw - 1.0, VY + ROW_P, LW - hw + 1.0, ROW_H, "GL", if d > 0.05 { d } else { 0.0 }, 1);
         // GR DELTA (listen to what the dynamics take away) is not built yet
         self.dead_btn(LX, VY + 2.0 * ROW_P, LW, ROW_H, "GR DELTA");
         let y = VY + 3.0 * ROW_P + 6.0;
@@ -1591,6 +1603,10 @@ impl<'a> Gui<'a> {
         for i in 0..2 * NB {
             let v = self.env.shared.dyn_db[i].load(Ordering::Relaxed);
             self.dyn_disp[i] += (v - self.dyn_disp[i]) * 0.4;
+        }
+        if self.kit.now - self.dyn_rd_t >= 0.2 {
+            self.dyn_rd_t = self.kit.now;
+            self.dyn_rd = self.dyn_disp;
         }
 
         // vertical drags of the cells
