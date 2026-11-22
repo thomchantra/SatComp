@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Generates sateq-plugin/src/params.rs (SatEQ parameters). Run from rust/: python3 tools/gen_eparams.py
 
-Ids are permanent once released (pre-alpha until then). UI slot numbers: globals 1..6, band fields from 10:
-slot = 10 + (set * 7 + band) * 24 + field (set 0 = SUM / MID, set 1 = SIDE).
+Ids are permanent once released (pre-alpha until then). UI slot numbers: globals 1..13, band fields from 14:
+slot = 14 + (set * 7 + band) * 24 + field (set 0 = SUM / MID, set 1 = SIDE).
 """
 import os
 
@@ -44,16 +44,21 @@ P.append((2, "out_gain", "Out Gain", "f", -24.0, 12.0, 0.0, 0.1, " dB"))
 P.append((3, "out_mix", "Out Mix", "f", 0.0, 100.0, 100.0, 1.0, " %"))
 P.append((4, "bypass", "Bypass", "bool", 0, 1, 0, None, ""))
 P.append((7, "gain_match", "Gain Match", "bool", 0, 1, 0, None, ""))
+P.append((8, "set1_tilt", "Sum Tilt", "f", -12.0, 12.0, 0.0, 0.1, " dB"))
+P.append((9, "set2_tilt", "Side Tilt", "f", -12.0, 12.0, 0.0, 0.1, " dB"))
+P.append((10, "set1_pivot", "Sum Pivot", "f", 20.0, 20000.0, 1000.0, 1.0, " Hz"))
+P.append((11, "set2_pivot", "Side Pivot", "f", 20.0, 20000.0, 1000.0, 1.0, " Hz"))
+P.append((12, "solo", "Band Solo", "int", 0, 14, 0, None, ""))
 P.append((5, "set1_gain", "Sum Gain", "f", -24.0, 24.0, 0.0, 0.1, " dB"))
 P.append((6, "set2_gain", "Side Gain", "f", -24.0, 24.0, 0.0, 0.1, " dB"))
 for s in range(2):
     for b in range(NB):
         for k, f in enumerate(FIELDS):
             kind, mn, mx, step, unit, lbl = FDEF[f]
-            slot = 10 + (s * NB + b) * 24 + k
+            slot = 14 + (s * NB + b) * 24 + k
             nm = f"{'Sum' if s == 0 else 'Side'} B{b + 1} {lbl}"
             P.append((slot, f"s{s + 1}_b{b + 1}_{f}", nm, kind, mn, mx, band_default(b, f), step, unit))
-SLOTS = 10 + 2 * NB * 24
+SLOTS = 14 + 2 * NB * 24
 
 def rust_num(v, kind):
     return str(int(v)) if kind in ("int", "bool") else repr(float(v))
@@ -113,7 +118,7 @@ for (n, i, *_r) in P:
     w(f"            {n} => self.{i}.as_ptr(),")
 w("            _ => return None,\n        })\n    }\n")
 w("    /// Engine snapshot of the current parameter values.\n    pub fn to_dsp(&self) -> EqParams {\n        let mut p = EqParams::default();")
-w("        p.os = self.os.value();\n        p.out_gain = self.out_gain.value() as f64;\n        p.out_mix = self.out_mix.value() as f64;\n        p.bypass = self.bypass.value();\n        p.gain_match = self.gain_match.value();")
+w("        p.os = self.os.value();\n        p.out_gain = self.out_gain.value() as f64;\n        p.out_mix = self.out_mix.value() as f64;\n        p.bypass = self.bypass.value();\n        p.gain_match = self.gain_match.value();\n        p.tilt = [self.set1_tilt.value() as f64, self.set2_tilt.value() as f64];\n        p.pivot = [self.set1_pivot.value() as f64, self.set2_pivot.value() as f64];\n        p.solo = self.solo.value() as u8;")
 w("        p.set_gain = [self.set1_gain.value() as f64, self.set2_gain.value() as f64];")
 w("        p.mid_side = self.mid_side.load(std::sync::atomic::Ordering::Relaxed);")
 for s in range(2):

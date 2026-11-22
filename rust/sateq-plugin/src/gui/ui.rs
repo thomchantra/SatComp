@@ -6,7 +6,7 @@ use crate::params::{SatEqParams, SLOTS, TABLE};
 use crate::Shared;
 use nih_plug::prelude::*;
 use satcomp_dsp::biquad::{mag_db, Coef};
-use sateq_dsp::band::chain_coefs;
+use sateq_dsp::band::{chain_coefs, tilt_coefs};
 use satcomp_dsp::shapers::{shaper, SHAPER_NAMES};
 use satcomp_ui::appearance::AppState;
 use satcomp_ui::canvas::Canvas;
@@ -53,10 +53,13 @@ const OUT_MIX: usize = 3;
 const BYPASS: usize = 4;
 const SET_GAIN: [usize; 2] = [5, 6];
 const GAIN_MATCH: usize = 7;
+const TILT: [usize; 2] = [8, 9];
+const PIVOT: [usize; 2] = [10, 11];
+const SOLO: usize = 12;
 
 /// First UI slot of band `b` of set `s`.
 const fn bbase(s: usize, b: usize) -> usize {
-    10 + (s * NB + b) * 24
+    14 + (s * NB + b) * 24
 }
 const ON: usize = 0;
 const TYPE: usize = 1;
@@ -196,6 +199,10 @@ impl State {
         sp(OUT_MIX, 0, 0, 1.0);
         sp(SET_GAIN[0], 0, 0, 0.1);
         sp(SET_GAIN[1], 0, 0, 0.1);
+        for k in 0..2 {
+            sp(TILT[k], 0, 0, 0.1);
+            sp(PIVOT[k], 1, 0, 1.0);
+        }
         for s in 0..2 {
             for b in 0..NB {
                 let o = bbase(s, b);
@@ -336,11 +343,13 @@ fn hz(v: f32) -> String {
 fn fmt_slot(n: usize, v: f32) -> String {
     match n {
         OUT_GAIN | 5 | 6 => return format!("{:+.1}dB", v),
+        8 | 9 => return if v.abs() < 0.05 { "0.0dB".into() } else { format!("{:+.1}dB", v) },
+        10 | 11 => return hz(v),
         OUT_MIX => return format!("{:.0}%", v),
         _ => {}
     }
-    if n >= 10 {
-        return match (n - 10) % 24 {
+    if n >= 14 {
+        return match (n - 14) % 24 {
             FREQ => hz(v),
             Q => format!("{:.2}", v),
             GAIN => {
@@ -417,6 +426,12 @@ impl<'a> Gui<'a> {
                 v.push((*st, on, has_gain(kind)));
             }
         }
+        let t = self.sget(TILT[s]) as f64;
+        if t != 0.0 {
+            for c in tilt_coefs(t, self.sget(PIVOT[s]) as f64, sr) {
+                v.push((c, true, false));
+            }
+        }
         v
     }
 
@@ -488,6 +503,10 @@ impl<'a> Gui<'a> {
     fn select(&mut self, s: usize, b: usize) {
         self.env.params.sel_set.store(s as i32, Ordering::Relaxed);
         self.env.params.sel_band.store(b as i32, Ordering::Relaxed);
+        // an active band solo moves with the selection
+        if self.sget(SOLO) > 0.5 {
+            self.click_set(SOLO, (s * NB + b + 1) as f32);
+        }
     }
 
     // ------------------------------------------------------------------ viewport
@@ -674,6 +693,17 @@ impl<'a> Gui<'a> {
                 }
             }
         }
+        // the tilt's pivot: a dashed vertical line in the accent while the tilt is engaged
+        if self.sget(TILT[ss]).abs() >= 0.05 {
+            let vx = freq_to_x(self.sget(PIVOT[ss]), x0, pw).floor();
+            self.setc(true);
+            let mut yy = y + 1.0;
+            while yy < y + h - 1.0 {
+                self.cv.fill(vx, yy, 1.0, 2.0);
+                yy += 4.0;
+            }
+            self.setc(false);
+        }
         // the other set, dim
         let other = self.filters(1 - ss);
         if other.iter().any(|c| c.1) {
@@ -697,6 +727,9 @@ impl<'a> Gui<'a> {
         let mut best: Option<usize> = None;
         let mut bd = 14.0f32 * 14.0;
         for b in 0..NB {
+            if self.sget(bbase(ss, b) + ON) < 0.5 {
+                continue;
+            }
             let d2 = (self.kit.mx - pos[b].0).powi(2) + (self.kit.my - pos[b].1).powi(2);
             if d2 < bd {
                 bd = d2;
@@ -775,6 +808,10 @@ impl<'a> Gui<'a> {
         }
         for b in 0..NB {
             let on = self.sget(bbase(ss, b) + ON) > 0.5;
+            if !on {
+                // a band that is off has no point in the viewport (the band row switches it on again)
+                continue;
+            }
             let (px, py) = pos[b];
             let bw = 12.0;
             let sel = b == sb;
@@ -854,6 +891,9 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.set_font(1);
         let mut line = format!("{}", self.set_name(ss));
+        if self.sget(SOLO) > 0.5 {
+            line = format!("{}  B{} SOLO", line, (self.sget(SOLO) as usize - 1) % NB + 1);
+        }
         if self.sget(bbase(ss, sb) + SAT_ON) > 0.5 {
             line = format!("{}  B{} {}", line, sb + 1, STAGE_NAMES[((self.sget(bbase(ss, sb) + STAGE) + 0.5).floor() as usize).min(2)]);
         }
@@ -1505,9 +1545,9 @@ impl<'a> Gui<'a> {
         self.cv.text(RX, VY + 40.0, "LATENCY");
         self.cv.textr(RX, VY + 40.0, RW, &format!("{lat} smp"));
 
-        self.dead_cell(RX, VY + 62.0, RW, ROW_H, "PIVOT", "---");
-        self.dead_cell(RX, VY + 62.0 + ROW_P, RW, ROW_H, "TILT", "---");
         self.set_dk(if byp { 0.5 } else { 1.0 });
+        self.cell1(PIVOT[ss], RX, VY + 62.0, RW, ROW_H, "PIVOT");
+        self.cell1(TILT[ss], RX, VY + 62.0 + ROW_P, RW, ROW_H, "TILT");
         let lbl = if ss == 0 { if self.mid_side() { "MID GAIN" } else { "SUM GAIN" } } else { "SIDE GAIN" };
         self.cell(SET_GAIN[ss], RX, VY + 100.0, RW, 34.0, lbl);
         self.set_dk(1.0);
@@ -1639,7 +1679,11 @@ impl<'a> Gui<'a> {
             let b = self.sel_band();
             self.select(i, b);
         }
-        self.dead_btn(RX, HY2, 59.0, 16.0, "B.SOLO");
+        let solo = self.sget(SOLO) > 0.5;
+        if self.btn(RX, HY2, 59.0, 16.0, "B.SOLO", solo as u8) {
+            let sb = self.sel_band();
+            self.click_set(SOLO, if solo { 0.0 } else { (ss * NB + sb + 1) as f32 });
+        }
         if self.btn(RX + 58.0, HY2, RW - 58.0, 16.0, "BYPASS", byp as u8) {
             self.click_set(BYPASS, if byp { 0.0 } else { 1.0 });
         }
