@@ -201,6 +201,17 @@ impl<'a> Canvas<'a> {
         self.p.rect_filled(egui::Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)), 0.0, self.col);
     }
 
+    /// Fill with the background colour at opacity `a` (0..1): a translucent plate behind text drawn over a busy viewport.
+    pub fn fill_bg_alpha(&self, x: f32, y: f32, w: f32, h: f32, a: f32) {
+        let c = rgb(self.bk);
+        let col = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8);
+        let x0 = self.snap(self.ox + x * self.s);
+        let y0 = self.snap(self.oy + y * self.s);
+        let x1 = self.snap(self.ox + (x + w) * self.s).max(x0 + 1.0 / self.ppp);
+        let y1 = self.snap(self.oy + (y + h) * self.s).max(y0 + 1.0 / self.ppp);
+        self.p.rect_filled(egui::Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)), 0.0, col);
+    }
+
     pub fn boxr(&self, x: f32, y: f32, w: f32, h: f32) {
         self.fill(x, y, w, 1.0);
         self.fill(x, y + h - 1.0, w, 1.0);

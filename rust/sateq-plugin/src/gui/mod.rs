@@ -14,8 +14,8 @@ use std::time::Duration;
 use ui::{Env, Gui, State};
 
 /// Logical grid (units); the window scales it in quarter steps.
-pub const W: f32 = 664.0;
-pub const H: f32 = 336.0;
+pub const W: f32 = 790.0;
+pub const H: f32 = 324.0;
 
 /// One editor frame: map the egui input into logical canvas units, draw the whole UI.
 pub(crate) fn run_frame(ctx: &egui::Context, setter: &nih_plug::prelude::ParamSetter, st: &mut State, params: &SatEqParams, shared: &Shared) {

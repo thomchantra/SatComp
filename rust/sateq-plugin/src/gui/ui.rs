@@ -5,8 +5,9 @@
 use crate::params::{SatEqParams, SLOTS, TABLE};
 use crate::Shared;
 use nih_plug::prelude::*;
-use satcomp_dsp::biquad::{eq_coef, mag_db, Coef};
-use satcomp_dsp::shapers::SHAPER_NAMES;
+use satcomp_dsp::biquad::{mag_db, Coef};
+use sateq_dsp::band::chain_coefs;
+use satcomp_dsp::shapers::{shaper, SHAPER_NAMES};
 use satcomp_ui::appearance::AppState;
 use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
@@ -15,21 +16,35 @@ use sateq_dsp::NB;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 
-// ---- layout (logical units)
-const VX: f32 = 10.0;
-const VY: f32 = 34.0;
-const VW: f32 = 494.0;
-const VH: f32 = 176.0;
-const RX: f32 = 512.0;
-const RW: f32 = 142.0;
-const BAND_Y: f32 = 216.0;
-const INS_Y: f32 = 242.0;
-const CELL_H: f32 = 26.0;
-const CELL_P: f32 = 30.0;
+// ---- layout (logical units; the mockup is drawn at 125 %, docs/feedbacknotes/sateqlayoutblock1.png)
+/// left inspector sidebar
+const LX: f32 = 10.0;
+const LW: f32 = 108.0;
+/// viewport
+const VX: f32 = 126.0;
+const VY: f32 = 56.0;
+const VW: f32 = 530.0;
+const VH: f32 = 190.0;
+/// right column
+const RX: f32 = 664.0;
+const RW: f32 = 116.0;
+/// header rows
+const HY1: f32 = 8.0;
+const HY2: f32 = 32.0;
+/// eq selector row: number + type buttons, then the icon grid
+const BAND_Y: f32 = 252.0;
+const GRID_Y: f32 = 274.0;
+const GRID_H: f32 = 40.0;
+/// sidebar rows overlap by one unit so neighbours share a border
+const ROW_H: f32 = 20.0;
+const ROW_P: f32 = 19.0;
 
 /// Drags owned by the page start here (slots below are vertical-drag cells).
 const VIEW_ACT: i32 = 1000;
 const ACT_NODE: i32 = 1100;
+const ACT_QBR: i32 = 1120;
+/// pixel span of a Q bracket between closed (max Q) and open (min Q)
+const BR_SPAN: f32 = 70.0;
 
 // ---- slots (see tools/gen_eparams.py)
 const OS: usize = 1;
@@ -53,8 +68,19 @@ const DRIVE: usize = 7;
 const BIAS: usize = 8;
 const STAGE: usize = 9;
 const AMOUNT: usize = 10;
-const NORM: usize = 11;
-const KEYQ: usize = 12;
+const KEYQ: usize = 11;
+const WET: usize = 12;
+const SLOPE: usize = 13;
+/// parameters per band (reset_band walks them all)
+const FIELDS: usize = 14;
+
+/// Inspector page shown in the sidebar.
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Main,
+    Dynamic,
+    Saturate,
+}
 
 const KIND_SHORT: [&str; 8] = ["HPF", "LPF", "L-SHF", "H-SHF", "BAND", "APF", "BPF", "NOTCH"];
 const KIND_LONG: [&str; 8] = ["HIGHPASS", "LOWPASS", "LO-SHELF", "HI-SHELF", "BAND", "ALLPASS", "BANDPASS", "NOTCH"];
@@ -108,6 +134,9 @@ pub struct State {
     rd_last: f64,
     rd_pk: f32,
     menu: Option<Menu>,
+    page: Page,
+    /// viewport mode: 0 off, 1 spectrum
+    view: u8,
 }
 
 impl Deref for State {
@@ -149,6 +178,8 @@ impl State {
                 sp(o + GAIN, 0, 0, 0.1);
                 sp(o + DRIVE, 0, 0, 0.5);
                 sp(o + BIAS, 0, 0, 1.0);
+                sp(o + AMOUNT, 0, 0, 0.1);
+                sp(o + WET, 0, 0, 1.0);
             }
         }
         let mut app = AppState::new();
@@ -172,6 +203,8 @@ impl State {
             rd_last: 0.0,
             rd_pk: 0.0,
             menu: None,
+            page: Page::Main,
+            view: 1,
         }
     }
 
@@ -273,8 +306,9 @@ fn fmt_slot(n: usize, v: f32) -> String {
             }
             DRIVE => format!("{:.0}%", v),
             BIAS => format!("{:+.0}%", v),
-            AMOUNT => format!("{:+.1}dB", v),
-            NORM => format!("{:.0}%", v),
+            AMOUNT => format!("{:.1}dB", v),
+            WET => format!("{:.0}%", v),
+            SLOPE => ["6dB", "12dB", "24dB", "48dB"][(v + 0.5).floor().clamp(0.0, 3.0) as usize].to_string(),
             KEYQ => {
                 if v.abs() < 0.025 {
                     "LINK".into()
@@ -313,19 +347,30 @@ impl<'a> Gui<'a> {
     /// The filter of band `b` of set `s` as (coefficients, on, y-gain-applies), from the values the editor shows.
     fn filters(&self, s: usize) -> Vec<(Coef, bool, bool)> {
         let sr = self.env.shared.sample_rate.load(Ordering::Relaxed) as f64;
-        (0..NB)
-            .map(|b| {
-                let o = bbase(s, b);
-                let kind = self.kind_of(s, b);
-                let c = eq_coef(kind as u8, (self.sget(o + FREQ) as f64).clamp(10.0, sr * 0.45), self.sget(o + GAIN) as f64, (self.sget(o + Q) as f64).clamp(0.1, 18.0), sr);
-                (c, self.sget(o + ON) > 0.5, has_gain(kind))
-            })
-            .collect()
+        let mut v = Vec::new();
+        for b in 0..NB {
+            let o = bbase(s, b);
+            let kind = self.kind_of(s, b);
+            let (c, n) = chain_coefs(
+                kind as u8,
+                (self.sget(o + FREQ) as f64).clamp(10.0, sr * 0.45),
+                self.sget(o + GAIN) as f64,
+                (self.sget(o + Q) as f64).clamp(0.1, 18.0),
+                self.sget(o + WET) as f64,
+                (self.sget(o + SLOPE) + 0.5).floor() as u8,
+                sr,
+            );
+            let on = self.sget(o + ON) > 0.5;
+            for st in &c[..n] {
+                v.push((*st, on, has_gain(kind)));
+            }
+        }
+        v
     }
 
     fn reset_band(&mut self, s: usize, b: usize) {
         let o = bbase(s, b);
-        for f in 0..13 {
+        for f in 0..FIELDS {
             let d = self.kit.meta[o + f].def;
             self.click_set(o + f, d);
         }
@@ -338,6 +383,12 @@ impl<'a> Gui<'a> {
 
     // ------------------------------------------------------------------ viewport
     fn draw_spectrum(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if self.view == 0 {
+            // viewport visualisation off: just the frame (the audio thread stops feeding the tap)
+            self.setc(false);
+            self.cv.boxr(x, y, w, h);
+            return;
+        }
         let sh = self.env.shared;
         sh.spec_vis_ms.store(sh.now_ms(), Ordering::Relaxed);
         let now = self.kit.now;
@@ -448,6 +499,25 @@ impl<'a> Gui<'a> {
                 self.wheel_adj(bbase(ss, b) + Q);
             }
         }
+        // Q bracket of the selected band: drag a bracket sideways, closed = max Q, open = min Q
+        let (qmin, qmax) = (self.kit.meta[bbase(ss, sb) + Q].min, self.kit.meta[bbase(ss, sb) + Q].max);
+        let qd = |q: f32| 9.0 + BR_SPAN * ((qmax / q.clamp(qmin, qmax)).ln() / (qmax / qmin).ln());
+        let sel_on = self.sget(bbase(ss, sb) + ON) > 0.5;
+        if hv && sel_on && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            let d = qd(self.sget(bbase(ss, sb) + Q));
+            let vis = |bx: f32| bx >= x0 && bx <= x0 + pw - 1.0;
+            let near = (self.kit.my - pos[sb].1).abs() <= 10.0 && ((vis(pos[sb].0 - d) && (self.kit.mx - (pos[sb].0 - d)).abs() <= 5.0) || (vis(pos[sb].0 + d) && (self.kit.mx - (pos[sb].0 + d)).abs() <= 5.0));
+            if near {
+                self.kit.act = ACT_QBR;
+                self.kit.press = false;
+            }
+        }
+        if self.kit.act == ACT_QBR && self.kit.down {
+            let o = bbase(ss, sb);
+            let t = ((self.kit.mx - pos[sb].0).abs() - 9.0) / BR_SPAN;
+            let q = qmax * (qmin / qmax).powf(t.clamp(0.0, 1.0));
+            self.setv(o + Q, q);
+        }
         if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             if let Some(b) = best {
                 self.select(ss, b);
@@ -498,6 +568,52 @@ impl<'a> Gui<'a> {
             }
             self.cv.set_font(1);
             self.cv.textc(px.floor() - 6.0, py.floor() - 4.0, bw, &format!("{}", b + 1));
+        }
+        if sel_on {
+            let o = bbase(ss, sb);
+            let (px, py) = pos[sb];
+            let q = self.sget(o + Q);
+            let d = qd(q);
+            self.setc(self.kit.act == ACT_QBR);
+            // a bracket is clipped to the viewport: one that would fall outside is not drawn (nor grabbable)
+            let (top, bot) = ((py.floor() - 8.0).max(y + 1.0), (py.floor() + 9.0).min(y + h - 1.0));
+            for (sx, dir) in [(px - d, 1.0f32), (px + d, -1.0f32)] {
+                let sx = sx.floor();
+                if sx < x0 || sx > x0 + pw - 1.0 {
+                    continue;
+                }
+                let tx0 = sx.min(sx + 3.0 * dir).max(x0);
+                let tw0 = (4.0f32).min(x0 + pw - tx0);
+                self.cv.fill(sx, top, 1.0, bot - top);
+                if py.floor() - 8.0 >= y + 1.0 {
+                    self.cv.fill(tx0, top, tw0, 1.0);
+                }
+                if py.floor() + 8.0 <= y + h - 2.0 {
+                    self.cv.fill(tx0, bot - 1.0, tw0, 1.0);
+                }
+            }
+            // tooltip: note, frequency, Q, gain on a translucent plate beside the right bracket
+            let f = self.sget(o + FREQ);
+            let note = (12.0 * (f / 440.0).log2() + 69.0).round() as i32;
+            let nn = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][note.rem_euclid(12) as usize];
+            let g = match self.kind_of(ss, sb) {
+                2..=4 => format!("dB {:+.2}", self.sget(o + GAIN)),
+                0 | 1 => format!("{} /oct", fmt_slot(o + SLOPE, self.sget(o + SLOPE))),
+                _ => format!("WET {:.0}%", self.sget(o + WET)),
+            };
+            let lines = [format!("{}{} {}", nn, note.div_euclid(12) - 1, hz(f)), format!("Q {:.2}", q), g];
+            self.cv.set_font(1);
+            let tw = lines.iter().map(|l| self.cv.text_w(l)).fold(0.0, f32::max) + 8.0;
+            let mut tx = px + d + 8.0;
+            if tx + tw > x + w - 2.0 {
+                tx = px - d - 8.0 - tw;
+            }
+            let ty = (py - 40.0).clamp(y + 2.0, y + h - 40.0);
+            self.cv.fill_bg_alpha(tx, ty, tw, 38.0, 0.7);
+            self.setc(false);
+            for (i, l) in lines.iter().enumerate() {
+                self.cv.text(tx + 4.0, ty + 3.0 + 11.0 * i as f32, l);
+            }
         }
         self.setc(false);
         self.cv.set_font(1);
@@ -578,46 +694,6 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ selectors and menu
-    /// `< NAME >` selector over a 0..max integer slot: arrows step, the middle (or a right-click) opens the list.
-    fn selector(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: &[&str], kind: MenuKind) {
-        let aw = 16.0;
-        let cy = y + h * 0.5;
-        let max = names.len() as i32 - 1;
-        let hv = self.hit(x, y, w, h);
-        let sel = (self.sget(n) + 0.5).floor() as i32;
-        if hv && self.kit.wheel != 0 && self.menu.is_none() {
-            let d = if self.kit.wheel > 0 { -1 } else { 1 };
-            self.click_set(n, (sel + d).clamp(0, max) as f32);
-        }
-        let open = |s: &mut Self| {
-            let items = names.iter().enumerate().map(|(i, n)| MItem { label: n.to_string(), id: i as i32 }).collect();
-            s.menu = Some(Menu { kind, x, y: y + h, items, checked: sel, scroll: 0 });
-        };
-        if hv && self.kit.rpress && self.menu.is_none() {
-            open(self);
-            self.kit.rpress = false;
-        }
-        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
-            if self.kit.mx < x + aw {
-                self.click_set(n, if sel <= 0 { max } else { sel - 1 } as f32);
-            } else if self.kit.mx >= x + w - aw {
-                self.click_set(n, if sel >= max { 0 } else { sel + 1 } as f32);
-            } else {
-                open(self);
-            }
-            self.kit.press = false;
-        }
-        let sel = (self.sget(n) + 0.5).floor().clamp(0.0, max as f32) as usize;
-        self.setc(false);
-        self.cv.boxr(x, y, w, h);
-        self.cv.fill(x + aw, y, 1.0, h);
-        self.cv.fill(x + w - aw - 1.0, y, 1.0, h);
-        self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
-        self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
-        self.cv.set_font(2);
-        self.cv.textc(x + aw, y + ((h - 8.0) * 0.5).floor(), w - 2.0 * aw, &names[sel].to_uppercase());
-    }
-
     fn menu_geom(&mut self) -> Option<(f32, f32, f32, f32, usize)> {
         self.cv.set_font(1);
         let m = self.menu.as_ref()?;
@@ -693,104 +769,493 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    // ------------------------------------------------------------------ band row and inspector
-    fn band_row(&mut self, y: f32) {
+    // ------------------------------------------------------------------ small widgets
+    /// An inert placeholder row (feature not built yet): dimmed outline, label left, value right.
+    fn dead_cell(&mut self, x: f32, y: f32, w: f32, h: f32, lbl: &str, val: &str) {
+        let prev = self.kit.dk;
+        self.set_dk(prev * 0.4);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        let ty = y + ((h - 8.0) * 0.5).floor();
+        self.cv.text(x + 3.0, ty, lbl);
+        self.cv.textr(x, ty, w - 3.0, val);
+        self.set_dk(prev);
+    }
+
+    /// An inert placeholder button.
+    fn dead_btn(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str) {
+        let prev = self.kit.dk;
+        self.set_dk(prev * 0.4);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        self.cv.textc(x, y + ((h - 8.0) * 0.5).floor(), w, s);
+        self.set_dk(prev);
+    }
+
+    /// Filter glyph (same shapes as SatXComp's selector). kind: 0 HPF, 1 LPF, 2 low shelf, 3 high shelf, 4 bell, 5 all-pass,
+    /// 6 band-pass, 7 notch. Drawn in the current colour, centred on (cx, cy).
+    fn eq_glyph(&mut self, kind: u8, cx: f32, cy: f32) {
+        let gk = 0.75;
+        let (gx0, gy0) = (cx - 9.0 * gk, cy - 5.5 * gk);
+        let segs: &[[f32; 4]] = match kind {
+            0 => &[[0.85, 8.0, 5.23, 1.0], [5.23, 1.0, 18.85, 1.0]],
+            1 => &[[0.0, 1.0, 13.6, 1.0], [13.6, 1.0, 18.0, 8.0]],
+            2 => &[[0.0, 1.0, 6.88, 1.0], [6.88, 1.0, 11.5, 9.0], [11.5, 9.0, 18.0, 9.0]],
+            3 => &[[0.0, 9.0, 6.5, 9.0], [6.5, 9.0, 11.1, 1.0], [11.1, 1.0, 18.0, 1.0]],
+            5 => &[[0.0, 5.0, 18.0, 5.0], [7.0, 2.0, 11.0, 2.0], [7.0, 8.0, 11.0, 8.0], [7.0, 2.0, 7.0, 8.0], [11.0, 2.0, 11.0, 8.0]],
+            6 => &[[0.0, 10.0, 4.5, 10.0], [4.5, 10.0, 7.5, 1.0], [7.5, 1.0, 10.5, 1.0], [10.5, 1.0, 13.5, 10.0], [13.5, 10.0, 18.0, 10.0]],
+            7 => &[[0.0, 1.0, 5.69, 1.0], [5.69, 1.0, 9.27, 9.0], [9.27, 9.0, 12.84, 1.0], [12.84, 1.0, 18.0, 1.0]],
+            _ => &[[0.0, 10.45, 5.69, 10.45], [5.69, 10.45, 9.27, 2.45], [9.27, 2.45, 12.84, 10.45], [12.84, 10.45, 18.0, 10.45]],
+        };
+        for g in segs {
+            self.cv.line(gx0 + g[0] * gk, gy0 + g[1] * gk, gx0 + g[2] * gk, gy0 + g[3] * gk);
+        }
+    }
+
+    /// 14 x 14 wrench (docs: svg/wrench.svg) with its top left at (bx, by), in the current colour; the jaw notch is cut in `notch`.
+    fn wrench_glyph(&mut self, bx: f32, by: f32, ink_is_bg: bool) {
+        let p = |a: f32, b: f32| (bx + a, by + b);
+        self.cv.tri(p(2.4, 14.0), p(0.0, 11.6), p(7.6, 4.0));
+        self.cv.tri(p(2.4, 14.0), p(7.6, 4.0), p(10.0, 6.4));
+        let c = p(9.6, 4.4);
+        self.cv.disc(c.0, c.1, 4.2);
+        if ink_is_bg {
+            self.setc(false);
+        } else {
+            self.cv.setbg();
+        }
+        self.cv.tri(c, p(14.5, 2.2), p(11.8, -0.8));
+    }
+
+    /// Square wrench button; returns true on click.
+    fn wrench_btn(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
+        let hv = self.hit(x, y, w, h);
+        let clicked = self.btn(x, y, w, h, "", 0);
+        self.over_btn(x, y, w, h, false);
+        self.wrench_glyph(x + ((w - 14.0) * 0.5).floor(), y + ((h - 14.0) * 0.5).floor(), hv);
+        self.setc(false);
+        clicked
+    }
+
+    /// Dropdown over a 0..max integer slot: `label` (and an optional filter glyph) left, a chevron right; click opens the list,
+    /// the wheel steps.
+    fn drop_row(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: &[&str], kind: MenuKind, label: Option<String>, glyph: Option<u8>) {
+        let max = names.len() as i32 - 1;
+        let hv = self.hit(x, y, w, h);
+        let sel = ((self.sget(n) + 0.5).floor() as i32).clamp(0, max);
+        if hv && self.kit.wheel != 0 && self.menu.is_none() {
+            let d = if self.kit.wheel > 0 { -1 } else { 1 };
+            self.click_set(n, (sel + d).clamp(0, max) as f32);
+        }
+        let open = |s: &mut Self| {
+            let items = names.iter().enumerate().map(|(i, n)| MItem { label: n.to_string(), id: i as i32 }).collect();
+            s.menu = Some(Menu { kind, x, y: y + h, items, checked: sel, scroll: 0 });
+        };
+        if hv && (self.kit.press || self.kit.rpress) && self.kit.act == 0 && self.menu.is_none() {
+            open(self);
+            self.kit.press = false;
+            self.kit.rpress = false;
+        }
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        let text = label.unwrap_or_else(|| names[sel as usize].to_uppercase());
+        self.cv.text(x + 4.0, y + ((h - 8.0) * 0.5).floor(), &text);
+        let (cx, cy) = (x + w - 10.0, y + h * 0.5);
+        match glyph {
+            Some(g) => self.eq_glyph(g, cx - 3.0, cy),
+            None => self.cv.tri((cx - 3.5, cy - 1.5), (cx + 3.5, cy - 1.5), (cx, cy + 2.5)),
+        }
+    }
+
+    /// Transfer curve of the band's shaper (preview only: drive as pre-gain, bias as offset) in a w x h window.
+    fn shaper_view(&mut self, shape: i32, drive: f32, bias: f32, x: f32, y: f32, w: f32, h: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let prev = self.kit.dk;
+        self.set_dk(prev * 0.4);
+        self.setc(false);
+        self.cv.fill(x + (w * 0.5).floor(), y + 1.0, 1.0, h - 2.0);
+        self.cv.fill(x + 1.0, y + (h * 0.5).floor(), w - 2.0, 1.0);
+        self.set_dk(prev);
+        self.setc(true);
+        let g = 10f64.powf(drive as f64 * 0.01 * 36.0 / 20.0);
+        let b = bias as f64 * 0.01;
+        let (iw, ih) = (w - 2.0, h - 2.0);
+        let mut last: Option<(f32, f32)> = None;
+        for i in 0..=(iw as i32) {
+            let xin = (i as f64 / iw as f64) * 2.0 - 1.0;
+            let yo = shaper(shape, (xin * g + b).clamp(-4.0, 4.0)).clamp(-1.0, 1.0);
+            let pt = (x + 1.0 + i as f32, y + 1.0 + ((1.0 - yo as f32) * 0.5 * ih).min(ih - 1.0));
+            if let Some(l) = last {
+                self.cv.line(l.0, l.1, pt.0, pt.1);
+            }
+            last = Some(pt);
+        }
+        self.setc(false);
+    }
+
+    // ------------------------------------------------------------------ eq selector row
+    /// Per-band choice of the six glyph slots (row 1: edge / shelf pair + bell, row 2: all-pass, band-pass, notch). Any of the 8
+    /// kinds stays reachable through the sidebar dropdown.
+    fn grid_kinds(b: usize) -> [u8; 6] {
+        let (a, c) = match b {
+            0 => (0, 2),
+            b if b == NB - 1 => (1, 3),
+            _ => (2, 3),
+        };
+        [a, c, 4, 5, 6, 7]
+    }
+
+    fn band_row(&mut self) {
         let ss = self.sel_set();
         let sb = self.sel_band();
-        let bw = (VW - 6.0 * 3.0) / NB as f32;
+        let byp = self.sget(BYPASS) > 0.5;
+        let bw = (VW - 6.0 * 4.0) / NB as f32;
         for b in 0..NB {
-            let x = VX + (bw + 3.0) * b as f32;
+            let x = VX + (bw + 4.0) * b as f32;
             let o = bbase(ss, b);
             let on = self.sget(o + ON) > 0.5;
-            // number = on / off
-            if self.btn(x, y, 18.0, 16.0, &format!("{}", b + 1), on as u8) {
+            self.set_dk(if byp { 0.5 } else { 1.0 });
+            // number = on / off toggle
+            if self.btn(x, BAND_Y, 18.0, 18.0, &format!("{}", b + 1), on as u8) {
                 self.click_set(o + ON, if on { 0.0 } else { 1.0 });
             }
-            // label = selector for the inspector (lit white while selected)
+            // type label = selector for the sidebar inspector (lit while selected); double click resets the band
             let label = KIND_SHORT[(self.kind_of(ss, b)).clamp(0, 7) as usize];
-            let sat = self.sget(o + SAT_ON) > 0.5;
-            let lit = (b == sb) as u8;
-            if self.btn(x + 20.0, y, bw - 20.0, 16.0, label, lit) {
+            if self.btn(x + 17.0, BAND_Y, bw - 17.0, 18.0, label, (b == sb) as u8) {
                 self.select(ss, b);
                 if self.dbl(150 + b as i32) {
                     self.reset_band(ss, b);
                 }
             }
-            if sat {
+            if self.sget(o + SAT_ON) > 0.5 {
                 // a small mark in the label's top-right corner: the saturator is in this band
                 if b == sb {
                     self.cv.setbg();
                 } else {
                     self.setc(false);
                 }
-                self.cv.fill(x + bw - 4.0, y + 2.0, 2.0, 2.0);
+                self.cv.fill(x + bw - 5.0, BAND_Y + 3.0, 2.0, 2.0);
+                self.setc(false);
+            }
+            // glyph grid: the six filter kinds of this band
+            self.set_dk(if byp { 0.5 } else if on { 1.0 } else { 0.5 });
+            self.setc(false);
+            self.cv.boxr(x, GRID_Y, bw, GRID_H);
+            let kinds = Self::grid_kinds(b);
+            let cur = self.kind_of(ss, b);
+            let (cw, ch) = ((bw - 2.0) / 3.0, (GRID_H - 2.0) / 2.0);
+            for (t, &k) in kinds.iter().enumerate() {
+                let (gx, gy) = (x + 1.0 + (t % 3) as f32 * cw, GRID_Y + 1.0 + (t / 3) as f32 * ch);
+                if self.hit(gx, gy, cw, ch) && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+                    self.select(ss, b);
+                    self.click_set(o + TYPE, k as f32);
+                    self.kit.press = false;
+                }
+                self.setc(false);
+                let lit = k as i32 == cur;
+                let hv = self.hit(gx, gy, cw, ch);
+                if lit || hv {
+                    self.cv.fill(gx, gy, cw, ch);
+                    self.cv.setbg();
+                    if lit && hv {
+                        self.cv.boxr(gx + 1.0, gy + 1.0, cw - 2.0, ch - 2.0);
+                    }
+                }
+                self.eq_glyph(k, gx + cw * 0.5, gy + ch * 0.5 - 0.5);
                 self.setc(false);
             }
         }
+        self.set_dk(1.0);
     }
 
-    fn inspector(&mut self, y0: f32) {
+    // ------------------------------------------------------------------ inspector sidebar
+    fn sidebar(&mut self) {
+        match self.page {
+            Page::Main => self.page_main(),
+            Page::Saturate => self.page_sat(),
+            Page::Dynamic => self.page_dyn(),
+        }
+    }
+
+    fn page_main(&mut self) {
         let (ss, sb) = (self.sel_set(), self.sel_band());
         let o = bbase(ss, sb);
         let on = self.sget(o + ON) > 0.5;
         let byp = self.sget(BYPASS) > 0.5;
-        self.set_dk(if byp || !on { 0.5 } else { 1.0 });
         let kind = self.kind_of(ss, sb);
-        let sat0 = self.sget(o + SAT_ON) > 0.5;
-        // row 1: filter
-        self.selector(o + TYPE, VX, y0, 112.0, CELL_H, &KIND_LONG, MenuKind::Type(o + TYPE));
-        self.cell(o + FREQ, VX + 116.0, y0, 96.0, CELL_H, "HZ");
-        self.cell(o + Q, VX + 216.0, y0, 96.0, CELL_H, "Q");
-        self.set_dk(if byp || !on || !sat0 { 0.5 } else { 1.0 });
-        self.cell(o + KEYQ, VX + 416.0, y0, 78.0, CELL_H, "SAT Q");
-        self.set_dk(if byp || !on { 0.5 } else { 1.0 });
-        if has_gain(kind) {
-            self.cell(o + GAIN, VX + 316.0, y0, 96.0, CELL_H, "GAIN");
-        } else {
-            self.setc(false);
-            self.cv.boxr(VX + 316.0, y0, 96.0, CELL_H);
-            self.cv.set_font(1);
-            self.cv.text(VX + 319.0, y0 + 3.0, "GAIN");
-            self.cv.set_font(2);
-            self.cv.textc(VX + 316.0, y0 + (CELL_H * 0.4 + 1.0).floor(), 96.0, "---");
+        let dim = if byp || !on { 0.5 } else { 1.0 };
+        self.set_dk(dim);
+        // filter: type dropdown (name + glyph), FREQ, Q | dB
+        let name = format!("EQ{} {}", sb + 1, KIND_LONG[kind.clamp(0, 7) as usize]);
+        self.drop_row(o + TYPE, LX, VY, LW, ROW_H, &KIND_LONG, MenuKind::Type(o + TYPE), Some(name), Some(kind.clamp(0, 7) as u8));
+        self.cell1(o + FREQ, LX, VY + ROW_P, LW, ROW_H, "FREQ");
+        let hw = (LW * 0.5).floor() + 1.0;
+        self.cell1(o + Q, LX, VY + 2.0 * ROW_P, hw, ROW_H, "Q");
+        // the third slot of the filter block: gain (shelf, bell), slope (HPF, LPF) or wet (all-pass, band-pass, notch)
+        let (gx, gw) = (LX + hw - 1.0, LW - hw + 1.0);
+        match kind {
+            2..=4 => self.cell1(o + GAIN, gx, VY + 2.0 * ROW_P, gw, ROW_H, ""),
+            0 | 1 => self.cell1(o + SLOPE, gx, VY + 2.0 * ROW_P, gw, ROW_H, "SLP"),
+            _ => self.cell1(o + WET, gx, VY + 2.0 * ROW_P, gw, ROW_H, "WET"),
         }
-        // row 2: saturator
-        let y1 = y0 + CELL_P;
+
+        // dynamics: not built yet, the block is the placeholder (wrench still opens its page)
+        let yd = VY + 3.0 * ROW_P + 10.0;
+        self.set_dk(1.0);
+        self.dead_btn(LX, yd, LW - ROW_H + 1.0, ROW_H, "DYNAMIC");
+        if self.wrench_btn(LX + LW - ROW_H, yd, ROW_H, ROW_H) {
+            self.page = Page::Dynamic;
+        }
+        for (i, l) in ["THRES", "RATIO", "ATK", "REL"].iter().enumerate() {
+            self.dead_cell(LX, yd + ROW_P * (i + 1) as f32, LW - 17.0, ROW_H, l, "---");
+        }
+        // gain-reduction meter strip beside the four rows
+        self.dead_cell(LX + LW - 18.0, yd + ROW_P, 18.0, ROW_P * 3.0 + ROW_H, "", "");
+
+        // saturator: toggle + wrench, shape dropdown, shaper preview, DRVE / BIAS
+        let ys = yd + 5.0 * ROW_P + 10.0;
+        self.set_dk(dim);
         let sat = self.sget(o + SAT_ON) > 0.5;
-        if self.btn(VX, y1, 44.0, CELL_H, "SAT", sat as u8) {
+        if self.btn(LX, ys, LW - ROW_H + 1.0, ROW_H, "SATURATE", sat as u8) {
             self.click_set(o + SAT_ON, if sat { 0.0 } else { 1.0 });
         }
+        if self.wrench_btn(LX + LW - ROW_H, ys, ROW_H, ROW_H) {
+            self.page = Page::Saturate;
+        }
         self.set_dk(if byp || !on || !sat { 0.5 } else { 1.0 });
-        self.selector(o + SHAPE, VX + 48.0, y1, 92.0, CELL_H, &SHAPER_NAMES[..14], MenuKind::Shape(o + SHAPE));
-        self.cell(o + DRIVE, VX + 144.0, y1, 80.0, CELL_H, "DRIVE");
-        self.cell(o + BIAS, VX + 228.0, y1, 80.0, CELL_H, "BIAS");
-        self.cell(o + AMOUNT, VX + 312.0, y1, 90.0, CELL_H, "AMOUNT");
-        self.cell(o + NORM, VX + 406.0, y1, 88.0, CELL_H, "LEVEL");
-        // row 3: stage
-        let y2 = y1 + CELL_P;
-        let stage = (self.sget(o + STAGE) + 0.5).floor() as usize;
-        self.cv.set_font(1);
+        self.drop_row(o + SHAPE, LX, ys + ROW_P, LW, ROW_H, &SHAPER_NAMES[..14], MenuKind::Shape(o + SHAPE), None, None);
+        let sh = (self.sget(o + SHAPE) + 0.5).floor() as i32;
+        let (drv, bias) = (self.sget(o + DRIVE), self.sget(o + BIAS));
+        self.shaper_view(sh, drv, bias, LX, ys + 2.0 * ROW_P, 40.0, ROW_P + ROW_H);
+        self.cell1(o + DRIVE, LX + 39.0, ys + 2.0 * ROW_P, LW - 39.0, ROW_H, "DRVE");
+        self.cell1(o + BIAS, LX + 39.0, ys + 3.0 * ROW_P, LW - 39.0, ROW_H, "BIAS");
+        self.set_dk(1.0);
+    }
+
+    /// The saturate inspector page: the stage's full controls (first pass).
+    fn page_sat(&mut self) {
+        let (ss, sb) = (self.sel_set(), self.sel_band());
+        let o = bbase(ss, sb);
+        let on = self.sget(o + ON) > 0.5;
+        let byp = self.sget(BYPASS) > 0.5;
+        let sat = self.sget(o + SAT_ON) > 0.5;
+        self.set_dk(if byp || !on { 0.5 } else { 1.0 });
+        // title = module on / off, cross = back to the main page
+        if self.btn(LX, VY, LW - ROW_H + 1.0, ROW_H, &format!("EQ{} SATURATE", sb + 1), sat as u8) {
+            self.click_set(o + SAT_ON, if sat { 0.0 } else { 1.0 });
+        }
+        let (cx, cy) = (LX + LW - ROW_H, VY);
+        let hv = self.hit(cx, cy, ROW_H, ROW_H);
+        if self.btn(cx, cy, ROW_H, ROW_H, "", 0) {
+            self.page = Page::Main;
+        }
+        self.over_btn(cx, cy, ROW_H, ROW_H, false);
+        let _ = hv;
+        self.cv.line(cx + 6.0, cy + 6.0, cx + 14.0, cy + 14.0);
+        self.cv.line(cx + 14.0, cy + 6.0, cx + 6.0, cy + 14.0);
         self.setc(false);
-        self.cv.text(VX, y2 + 4.0, "STAGE");
-        let bw = (VW - 52.0 - 3.0 * 2.0) / 3.0;
-        for i in 0..3 {
-            let x = VX + 52.0 + (bw + 3.0) * i as f32;
-            if self.btn(x, y2, bw, 16.0, STAGE_NAMES[i], (stage == i) as u8) {
-                self.click_set(o + STAGE, i as f32);
-            }
+        self.set_dk(if byp || !on || !sat { 0.5 } else { 1.0 });
+        self.drop_row(o + SHAPE, LX, VY + ROW_P, LW, ROW_H, &SHAPER_NAMES[..14], MenuKind::Shape(o + SHAPE), None, None);
+        let sh = (self.sget(o + SHAPE) + 0.5).floor() as i32;
+        let (drv, bias) = (self.sget(o + DRIVE), self.sget(o + BIAS));
+        let wy = VY + 2.0 * ROW_P;
+        self.shaper_view(sh, drv, bias, LX, wy, LW, 62.0);
+        let ry = wy + 61.0;
+        self.cell1(o + DRIVE, LX, ry, LW, ROW_H, "DRIVE");
+        self.cell1(o + BIAS, LX, ry + ROW_P, LW, ROW_H, "BIAS");
+        self.dead_cell(LX, ry + 2.0 * ROW_P, LW, ROW_H, "ASYM", "---");
+        self.cell1(o + AMOUNT, LX, ry + 3.0 * ROW_P, LW, ROW_H, "OVRDRV");
+        self.cell1(o + KEYQ, LX, ry + 4.0 * ROW_P, LW, ROW_H, "SAT Q");
+        // stage
+        let sy = ry + 5.0 * ROW_P + 6.0;
+        self.setc(false);
+        self.cv.set_font(1);
+        self.cv.textc(LX, sy, LW, "SATURATE STAGE");
+        let stage = ((self.sget(o + STAGE) + 0.5).floor() as usize).min(2);
+        self.drop_row(o + STAGE, LX, sy + 11.0, LW, ROW_H, &STAGE_NAMES, MenuKind::Shape(o + STAGE), None, None);
+        let prev = self.kit.dk;
+        self.set_dk(prev * 0.6);
+        self.setc(false);
+        for (i, l) in STAGE_TIPS[stage].iter().enumerate() {
+            self.cv.textc(LX, sy + 33.0 + 10.0 * i as f32, LW, l);
         }
         self.set_dk(1.0);
     }
 
-    fn out_column(&mut self, y0: f32) {
+    /// The dynamic inspector page: layout placeholder, nothing behind it yet.
+    fn page_dyn(&mut self) {
+        let sb = self.sel_band();
+        self.set_dk(1.0);
+        self.dead_btn(LX, VY, LW - ROW_H + 1.0, ROW_H, &format!("EQ{} DYNAMIC", sb + 1));
+        let (cx, cy) = (LX + LW - ROW_H, VY);
+        if self.btn(cx, cy, ROW_H, ROW_H, "", 0) {
+            self.page = Page::Main;
+        }
+        self.over_btn(cx, cy, ROW_H, ROW_H, false);
+        self.cv.line(cx + 6.0, cy + 6.0, cx + 14.0, cy + 14.0);
+        self.cv.line(cx + 14.0, cy + 6.0, cx + 6.0, cy + 14.0);
+        self.setc(false);
+        let hw = (LW * 0.5).floor() + 1.0;
+        self.dead_cell(LX, VY + ROW_P, hw, ROW_H, "GR", "-0.0");
+        self.dead_cell(LX + hw - 1.0, VY + ROW_P, LW - hw + 1.0, ROW_H, "GL", "+0.0");
+        self.dead_btn(LX, VY + 2.0 * ROW_P, LW, ROW_H, "GR DELTA");
+        let y = VY + 3.0 * ROW_P + 6.0;
+        for (i, l) in ["THRES", "RATIO", "ATK", "REL"].iter().enumerate() {
+            self.dead_cell(LX, y + ROW_P * i as f32, LW - 17.0, ROW_H, l, "---");
+        }
+        self.dead_cell(LX + LW - 18.0, y, 18.0, ROW_P * 3.0 + ROW_H, "", "");
+        let y = y + 4.0 * ROW_P + 8.0;
+        self.dead_btn(LX, y, LW, ROW_H, "DYNAMIC MODE");
+        self.dead_cell(LX, y + ROW_P, LW, ROW_H, "DOWNWARD", "v");
+        self.dead_cell(LX, y + 2.0 * ROW_P, LW, ROW_H, "RANGE", "---");
+        self.dead_btn(LX, y + 3.0 * ROW_P + 6.0, 55.0, ROW_H, "INT");
+        self.dead_btn(LX + 54.0, y + 3.0 * ROW_P + 6.0, LW - 54.0, ROW_H, "EXT");
+    }
+
+    // ------------------------------------------------------------------ right column
+    fn right_column(&mut self, os_i: i32) {
         let ss = self.sel_set();
         let byp = self.sget(BYPASS) > 0.5;
+        self.set_dk(1.0);
+        self.cv.set_font(1);
+        self.setc(false);
+        let pk = if self.rd_pk > 0.00001 { format!("{:+05.1}dB", 8.6858896 * self.rd_pk.ln()) } else { "-----dB".into() };
+        self.setc(self.rd_pk > 0.9999);
+        self.cv.text(RX, VY, "PK");
+        self.cv.textr(RX, VY, RW, &pk);
+        self.setc(false);
+        let prev = self.kit.dk;
+        self.set_dk(prev * 0.4);
+        self.setc(false);
+        self.cv.text(RX, VY + 12.0, "RMS");
+        self.cv.textr(RX, VY + 12.0, RW, "-----dB");
+        self.cv.text(RX, VY + 24.0, "LIM");
+        self.cv.textr(RX, VY + 24.0, RW, "-----dB");
+        self.set_dk(1.0);
+        self.setc(false);
+        let lat = [0, 24, 28][(os_i.clamp(0, 2)) as usize];
+        self.cv.text(RX, VY + 40.0, "LATENCY");
+        self.cv.textr(RX, VY + 40.0, RW, &format!("{lat} smp"));
+
+        self.dead_cell(RX, VY + 62.0, RW, ROW_H, "PIVOT", "---");
+        self.dead_cell(RX, VY + 62.0 + ROW_P, RW, ROW_H, "TILT", "---");
         self.set_dk(if byp { 0.5 } else { 1.0 });
         let lbl = if ss == 0 { if self.mid_side() { "MID GAIN" } else { "SUM GAIN" } } else { "SIDE GAIN" };
-        self.cell(SET_GAIN[ss], RX, y0, RW, CELL_H, lbl);
-        self.cell(OUT_MIX, RX, y0 + CELL_P, RW, CELL_H, "OUT MIX");
-        self.cell_o(OUT_GAIN, RX, y0 + 2.0 * CELL_P, RW, CELL_H, "OUT GAIN");
+        self.cell(SET_GAIN[ss], RX, VY + 100.0, RW, 34.0, lbl);
         self.set_dk(1.0);
+        self.dead_cell(RX, VY + 148.0, RW, ROW_H, "IN>OUT", "---");
+        self.dead_btn(RX, VY + 148.0 + ROW_P, RW, ROW_H, "GAIN MATCH");
+        // output stage under the column
+        self.set_dk(if byp { 0.5 } else { 1.0 });
+        self.cell1(OUT_MIX, RX, BAND_Y, RW, 18.0, "OUT MIX");
+        self.cell_o(OUT_GAIN, RX, GRID_Y, RW, GRID_H, "OUT GAIN");
+        self.set_dk(1.0);
+    }
+
+    // ------------------------------------------------------------------ header
+    fn tab_group(&mut self, x: f32, y: f32, w: f32, labels: &[&str], lit: Option<usize>) -> Option<usize> {
+        let mut hit = None;
+        let n = labels.len() as f32;
+        let bw = (w / n).floor();
+        for (i, l) in labels.iter().enumerate() {
+            if self.btn(x + bw * i as f32 - i as f32, y, bw + if i > 0 { 1.0 } else { 0.0 }, 16.0, l, (lit == Some(i)) as u8) {
+                hit = Some(i);
+            }
+        }
+        hit
+    }
+
+    fn header(&mut self, ss: usize, os_i: i32, byp: bool) {
+        self.set_dk(1.0);
+        self.logo(10.0, 6.0);
+        self.setc(false);
+        let ver = version_short();
+        let over = self.hit(31.0, 6.0, 110.0, 20.0);
+        self.cv.header_title(34.0, 16.0, 20.0, "SATEQ", &ver, 110.0, over);
+        self.setc(false);
+
+        // row 1: preset bar (placeholder), INIT, window scale (placeholder), LIMIT (placeholder), output meter
+        self.dead_btn(214.0, HY1, 27.0, 16.0, "");
+        self.setc(false);
+        let prev = self.kit.dk;
+        self.set_dk(prev * 0.4);
+        self.cv.boxr(223.0, HY1 + 3.0, 10.0, 10.0);
+        self.cv.fill(226.0, HY1 + 3.0, 4.0, 3.0);
+        self.cv.boxr(225.0, HY1 + 8.0, 6.0, 5.0);
+        self.set_dk(prev);
+        self.dead_btn(240.0, HY1, 172.0, 16.0, "-- INIT --");
+        self.dead_btn(411.0, HY1, 26.0, 16.0, "<");
+        self.dead_btn(436.0, HY1, 26.0, 16.0, ">");
+        // INIT: factory reset; red with white text under the pointer in every theme
+        {
+            let (x, w) = (474.0, 46.0);
+            let hv = self.hit(x, HY1, w, 16.0);
+            if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+                for &(n, _, _, _, df) in TABLE {
+                    self.click_set(n, df);
+                }
+                self.kit.press = false;
+            }
+            if hv {
+                self.setc(true);
+                self.cv.fill(x, HY1, w, 16.0);
+                self.cv.setrgb([1.0, 1.0, 1.0]);
+            } else {
+                self.setc(false);
+                self.cv.boxr(x, HY1, w, 16.0);
+            }
+            self.cv.set_font(1);
+            self.cv.textc(x, HY1 + 4.0, w, "INIT");
+            self.setc(false);
+        }
+        self.dead_btn(528.0, HY1, 46.0, 16.0, "100%");
+        self.dead_btn(602.0, HY1, 54.0, 16.0, "LIMIT");
+        self.out_meter(RX, HY1, RW, 16.0);
+
+        // row 2: scenes, viewport mode, oversampling, op mode, band solo, bypass
+        self.setc(false);
+        self.dead_btn(LX, HY2, 22.0, 16.0, "A");
+        self.dead_btn(LX + 21.0, HY2, 22.0, 16.0, "B");
+        self.dead_btn(LX + 50.0, HY2, 58.0, 16.0, "A>B");
+        self.dead_btn(VX, HY2, 74.0, 16.0, "RESET A");
+        let v = self.view as usize;
+        // OFF / SPEC work; SONO and FAST are placeholders
+        if let Some(i) = self.tab_group(212.0, HY2, 40.0, &["OFF"], if v == 0 { Some(0) } else { None }) {
+            let _ = i;
+            self.view = 0;
+        }
+        if let Some(_) = self.tab_group(251.0, HY2, 44.0, &["SPEC"], if v == 1 { Some(0) } else { None }) {
+            self.view = 1;
+        }
+        self.dead_btn(294.0, HY2, 45.0, 16.0, "SONO");
+        self.dead_btn(338.0, HY2, 45.0, 16.0, "FAST");
+        for i in 0..3 {
+            let l = ["x1", "x2", "x4"][i as usize];
+            if self.btn(398.0 + i as f32 * 29.0, HY2, 30.0, 16.0, l, (os_i == i) as u8) {
+                self.click_set(OS, i as f32);
+            }
+        }
+        // op mode: two tabs. The first edits set 1 and reads SUM or MID (a preference: right-click the tab to flip it for now),
+        // the second edits set 2 (SIDE)
+        let ms = self.mid_side();
+        let first = if ms { "MID" } else { "SUM" };
+        let hv = self.hit(534.0, HY2, 50.0, 16.0);
+        if hv && self.kit.rpress && self.menu.is_none() {
+            self.env.params.mid_side.store(!ms, Ordering::Relaxed);
+            self.kit.rpress = false;
+        }
+        if let Some(i) = self.tab_group(534.0, HY2, 100.0, &[first, "SIDE"], Some(ss)) {
+            let b = self.sel_band();
+            self.select(i, b);
+        }
+        self.dead_btn(RX, HY2, 59.0, 16.0, "B.SOLO");
+        if self.btn(RX + 58.0, HY2, RW - 58.0, 16.0, "BYPASS", byp as u8) {
+            self.click_set(BYPASS, if byp { 0.0 } else { 1.0 });
+        }
     }
 
     // ------------------------------------------------------------------ frame
@@ -821,6 +1286,7 @@ impl<'a> Gui<'a> {
                 for b in 0..NB {
                     self.end_touch(bbase(s, b) + FREQ);
                     self.end_touch(bbase(s, b) + GAIN);
+                    self.end_touch(bbase(s, b) + Q);
                 }
             }
             self.kit.act = 0;
@@ -828,82 +1294,18 @@ impl<'a> Gui<'a> {
         self.kit.last_my = self.kit.my;
 
         let byp = self.sget(BYPASS) > 0.5;
-
-        // ---------- header
-        self.set_dk(1.0);
-        self.logo(10.0, 6.0);
-        self.setc(false);
-        let ver = version_short();
-        let over = self.hit(31.0, 6.0, 110.0, 20.0);
-        self.cv.header_title(34.0, 16.0, 20.0, "SATEQ", &ver, 110.0, over);
-        self.setc(false);
-        // edited set + the pair
-        for s in 0..2 {
-            let x = 150.0 + 48.0 * s as f32;
-            let name = self.set_name(s);
-            let any = (0..NB).any(|b| self.sget(bbase(s, b) + ON) > 0.5);
-            if self.btn(x, 8.0, 46.0, 16.0, name, (ss == s) as u8) {
-                let b = self.sel_band();
-                self.select(s, b);
-            }
-            if any && ss != s {
-                self.setc(false);
-                self.cv.fill(x + 40.0, y_mark(), 3.0, 3.0);
-            }
-        }
-        let ms = self.mid_side();
-        if self.btn(250.0, 8.0, 74.0, 16.0, if ms { "MID+SIDE" } else { "SUM+SIDE" }, ms as u8) {
-            self.env.params.mid_side.store(!ms, Ordering::Relaxed);
-        }
-        // oversampling
         let os_i = (self.sget(OS) + 0.5).floor() as i32;
-        for i in 0..3 {
-            let l = ["x1", "x2", "x4"][i as usize];
-            if self.btn(334.0 + i as f32 * 28.0, 8.0, 26.0, 16.0, l, (os_i == i) as u8) {
-                self.click_set(OS, i as f32);
-            }
-        }
-        if self.btn(424.0, 8.0, 56.0, 16.0, "BYPASS", byp as u8) {
-            self.click_set(BYPASS, if byp { 0.0 } else { 1.0 });
-        }
-        self.out_meter(RX, 8.0, RW, 16.0);
 
-        // ---------- viewport and the right column beside it
+        self.header(ss, os_i, byp);
+
+        // viewport
         self.set_dk(if byp { 0.5 } else { 1.0 });
         self.draw_eq(VX, VY, VW, VH);
         self.set_dk(1.0);
-        self.cv.set_font(1);
-        self.setc(false);
-        let pk = if self.rd_pk > 0.00001 { format!("{:+05.1}dB", 8.6858896 * self.rd_pk.ln()) } else { "-----dB".into() };
-        self.setc(self.rd_pk > 0.9999);
-        self.cv.text(RX, VY, "PK");
-        self.cv.textr(RX, VY, RW, &pk);
-        self.setc(false);
-        let lat = [0, 24, 28][(os_i.clamp(0, 2)) as usize];
-        self.cv.text(RX, VY + 12.0, "LATENCY");
-        self.cv.textr(RX, VY + 12.0, RW, &format!("{lat} smp"));
-        // what the stage does (two short lines), then the viewport hints
-        let stage_sel = (self.sget(bbase(ss, self.sel_band()) + STAGE) + 0.5).floor().clamp(0.0, 2.0) as usize;
-        self.cv.text(RX, VY + 30.0, "STAGE");
-        for (i, l) in STAGE_TIPS[stage_sel].iter().enumerate() {
-            self.cv.textr(RX, VY + 42.0 + 12.0 * i as f32, RW, l);
-        }
-        for (i, l) in ["drag node: freq, gain", "wheel on node: Q", "dbl-click: reset band"].iter().enumerate() {
-            self.cv.dk = 0.55;
-            self.setc(false);
-            self.cv.text(RX, VY + 76.0 + 12.0 * i as f32, l);
-        }
-        self.cv.dk = 1.0;
 
-        // ---------- band row, inspector, output column
-        self.set_dk(1.0);
-        self.band_row(BAND_Y);
-        self.inspector(INS_Y);
-        self.out_column(INS_Y);
+        self.right_column(os_i);
+        self.band_row();
+        self.sidebar();
         self.menu_draw();
     }
-}
-
-fn y_mark() -> f32 {
-    10.0
 }
