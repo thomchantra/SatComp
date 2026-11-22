@@ -31,6 +31,8 @@ pub struct EqParams {
     pub bypass: bool,
     /// MID + SIDE instead of SUM + SIDE
     pub mid_side: bool,
+    /// loudness-compensated EQ: a slow gain keeps the output level equal to the input level
+    pub gain_match: bool,
 }
 
 /// Factory band: band 1 HPF, bands 2-6 bells, band 7 LPF, all off, spread over the spectrum.
@@ -47,7 +49,7 @@ pub fn default_band(b: usize) -> BandCfg {
 impl Default for EqParams {
     fn default() -> Self {
         let set: [BandCfg; NB] = std::array::from_fn(default_band);
-        Self { sets: [set, set], set_gain: [0.0; 2], os: 0, out_gain: 0.0, out_mix: 100.0, bypass: false, mid_side: false }
+        Self { sets: [set, set], set_gain: [0.0; 2], os: 0, out_gain: 0.0, out_mix: 100.0, bypass: false, mid_side: false, gain_match: false }
     }
 }
 
@@ -69,7 +71,22 @@ struct Ov {
     b: Hb<8, 16>,
 }
 
+/// Level followers and the gain of the loudness match: power of the aligned input, of the EQ output before any gain, and of
+/// the final output, and the smoothed match gain (linear) with its target.
+#[derive(Default)]
+struct Gm {
+    pin: f64,
+    pre: f64,
+    fin: f64,
+    g: f64,
+    g_t: f64,
+    lp: f64,
+    gc: f64,
+    init: bool,
+}
+
 pub struct Engine {
+    gm: Gm,
     sr: f64,
     p: EqParams,
     have_p: bool,
@@ -94,7 +111,12 @@ pub struct Engine {
     pub tap_out: Arc<TapRing>,
     /// the input, delayed to line up with the output: the gain-difference shading compares the two spectra
     pub tap_dry: Arc<TapRing>,
+    /// the same two, for the side signal ((L - R) / 2)
+    pub tap_s_out: Arc<TapRing>,
+    pub tap_s_dry: Arc<TapRing>,
     pub tap_on: bool,
+    /// output level against input level, dB (slow), for the IN>OUT readout
+    pub io_db: f32,
     /// the dynamics' gain move per band at the end of the last block, dB
     pub dyn_db: [[f32; NB]; 2],
 }
@@ -129,7 +151,11 @@ impl Engine {
             opk: [0.0; 2],
             tap_out: Arc::new(TapRing::new()),
             tap_dry: Arc::new(TapRing::new()),
+            tap_s_out: Arc::new(TapRing::new()),
+            tap_s_dry: Arc::new(TapRing::new()),
             tap_on: false,
+            io_db: 0.0,
+            gm: Gm::default(),
             dyn_db: [[0.0; NB]; 2],
         };
         e.set_params(&p);
@@ -150,6 +176,7 @@ impl Engine {
     }
 
     pub fn set_params(&mut self, p: &EqParams) {
+
         let os = p.os.clamp(0, 2);
         let p = EqParams { os, ..*p };
         let rebuild = !self.have_p || os != self.p.os;
@@ -182,6 +209,16 @@ impl Engine {
         self.sg_c = one_pole(sr, 0.02);
         self.og_c = one_pole(self.sr, 0.02);
         self.ctl_c = one_pole(self.sr, 0.01);
+        self.gm.lp = one_pole(self.sr, 0.4);
+        self.gm.gc = one_pole(self.sr, 0.15);
+        if !self.gm.init {
+            self.gm.g = 1.0;
+            self.gm.g_t = 1.0;
+            self.gm.init = true;
+        }
+        if !p.gain_match {
+            self.gm.g_t = 1.0;
+        }
         if snap {
             self.sg = self.sg_t;
             self.og = self.og_t;
@@ -277,21 +314,35 @@ impl Engine {
             self.og += (self.og_t - self.og) * self.og_c;
             self.mix += (self.mix_t - self.mix) * self.ctl_c;
             self.byp += (self.byp_t - self.byp) * self.ctl_c;
+            // loudness match: levels of the aligned input and of the EQ output (before any gain), slow; the gain target follows
+            // their ratio while the input is audible and holds otherwise
+            let gm = &mut self.gm;
+            gm.pin += ((dd[0] * dd[0] + dd[1] * dd[1]) * 0.5 - gm.pin) * gm.lp;
+            gm.pre += ((y[0] * y[0] + y[1] * y[1]) * 0.5 - gm.pre) * gm.lp;
+            if self.p.gain_match && gm.pin > 1e-9 && gm.pre > 1e-12 {
+                gm.g_t = (gm.pin / gm.pre).sqrt().clamp(0.063, 15.85);
+            }
+            gm.g += (gm.g_t - gm.g) * gm.gc;
+            let ga = self.og * self.gm.g;
             let mut out = [0.0; 2];
             for c in 0..2 {
-                let wet = y[c] * self.og;
+                let wet = y[c] * ga;
                 let mixed = dd[c] + (wet - dd[c]) * self.mix;
                 out[c] = mixed + (dd[c] - mixed) * self.byp;
             }
             left[i] = out[0] as f32;
             right[i] = out[1] as f32;
+            self.gm.fin += ((out[0] * out[0] + out[1] * out[1]) * 0.5 - self.gm.fin) * self.gm.lp;
             self.opk[0] = self.opk[0].max(out[0].abs());
             self.opk[1] = self.opk[1].max(out[1].abs());
             if self.tap_on {
                 self.tap_out.push(((out[0] + out[1]) * 0.5) as f32);
                 self.tap_dry.push(((dd[0] + dd[1]) * 0.5) as f32);
+                self.tap_s_out.push(((out[0] - out[1]) * 0.5) as f32);
+                self.tap_s_dry.push(((dd[0] - dd[1]) * 0.5) as f32);
             }
         }
+        self.io_db = if self.gm.pin > 1e-10 && self.gm.fin > 1e-14 { (10.0 * (self.gm.fin / self.gm.pin).log10()).clamp(-24.0, 24.0) as f32 } else { 0.0 };
         for s in 0..2 {
             for b in 0..NB {
                 self.dyn_db[s][b] = self.bands[s][b].dyn_db() as f32;
@@ -393,5 +444,23 @@ mod tests {
         assert!(curve_db(&s, 1000.0, SR).abs() < 1e-9);
         s[3] = BandCfg { on: true, kind: 4, freq: 1000.0, gain: 6.0, q: 1.0, ..s[3] };
         assert!((curve_db(&s, 1000.0, SR) - 6.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn gain_match_keeps_the_output_level_at_the_input_level() {
+        let n = 48000 * 5;
+        let x = sine(997.0, -12.0, n, SR);
+        let mut p = EqParams::default();
+        p.sets[0][3] = BandCfg { on: true, kind: 4, freq: 997.0, gain: 12.0, q: 1.0, sat_on: false, ..BandCfg::default() };
+        let rms = |v: &[f32]| (v.iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / v.len() as f64).sqrt();
+        let tail = |p: &EqParams| {
+            let (l, _, _) = run(p, &x, &x);
+            20.0 * (rms(&l[n - 24000..]) / rms(&x.iter().map(|v| *v as f32).collect::<Vec<_>>()[n - 24000..])).log10()
+        };
+        let off = tail(&p);
+        p.gain_match = true;
+        let on = tail(&p);
+        assert!(off > 10.0, "bell lifts the tone by {off}");
+        assert!(on.abs() < 0.7, "matched {on}");
     }
 }
