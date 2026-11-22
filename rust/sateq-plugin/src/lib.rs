@@ -1,4 +1,4 @@
-//! SatEQ (pre-alpha): 7-band EQ with per-band saturation (PRE / POST / DELTA / DELTA-H), SUM + SIDE sets.
+//! SatEQ (pre-alpha): 7-band EQ with per-band saturation (DELTA-H / DELTA / RESID / EMPH / CURVE), SUM + SIDE sets.
 //! nih-plug shell around `sateq_dsp::Engine`. Spec: docs/internal/SatEQ_spec.md.
 
 mod gui;
@@ -169,7 +169,7 @@ mod tests {
                 b.q = b.q as f32 as f64;
                 b.drive = b.drive as f32 as f64;
                 b.shape = 1;
-                b.stage = sateq_dsp::band::Stage::Pre;
+                b.stage = sateq_dsp::band::Stage::DeltaH;
             }
         }
         assert_eq!(p, want);

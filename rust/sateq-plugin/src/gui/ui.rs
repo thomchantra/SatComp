@@ -55,8 +55,14 @@ const STAGE: usize = 9;
 
 const KIND_SHORT: [&str; 8] = ["HPF", "LPF", "L-SHF", "H-SHF", "BAND", "APF", "BPF", "NOTCH"];
 const KIND_LONG: [&str; 8] = ["HIGHPASS", "LOWPASS", "LO-SHELF", "HI-SHELF", "BAND", "ALLPASS", "BANDPASS", "NOTCH"];
-const STAGE_NAMES: [&str; 4] = ["PRE-EQ", "POST-EQ", "DELTA", "DELTA-H"];
-const STAGE_TIPS: [[&str; 2]; 4] = [["shaper before", "the band filter"], ["shaper after", "the band filter"], ["shapes the band's", "own contribution"], ["delta, cut depth", "kept (harmonics)"]];
+const STAGE_NAMES: [&str; 5] = ["DELTA-H", "DELTA", "RESID", "EMPH", "CURVE"];
+const STAGE_TIPS: [[&str; 2]; 5] = [
+    ["delta, cut depth", "kept (harmonics)"],
+    ["delta, shaper gain", "change kept"],
+    ["band key shaped,", "harmonics added"],
+    ["band driven harder", "in, flat out"],
+    ["band key shaped,", "curve scales them"],
+];
 
 /// Whether the filter kind has a gain.
 fn has_gain(kind: i32) -> bool {
@@ -491,7 +497,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let mut line = format!("{}", self.set_name(ss));
         if self.sget(bbase(ss, sb) + SAT_ON) > 0.5 {
-            line = format!("{}  B{} {}", line, sb + 1, STAGE_NAMES[((self.sget(bbase(ss, sb) + STAGE) + 0.5).floor() as usize).min(3)]);
+            line = format!("{}  B{} {}", line, sb + 1, STAGE_NAMES[((self.sget(bbase(ss, sb) + STAGE) + 0.5).floor() as usize).min(4)]);
         }
         self.cv.text(x + 3.0, y + 2.0, &line);
     }
@@ -754,8 +760,8 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         self.setc(false);
         self.cv.text(VX, y2 + 4.0, "STAGE");
-        let bw = (VW - 52.0 - 3.0 * 3.0) / 4.0;
-        for i in 0..4 {
+        let bw = (VW - 52.0 - 3.0 * 4.0) / 5.0;
+        for i in 0..5 {
             let x = VX + 52.0 + (bw + 3.0) * i as f32;
             if self.btn(x, y2, bw, 16.0, STAGE_NAMES[i], (stage == i) as u8) {
                 self.click_set(o + STAGE, i as f32);
@@ -865,7 +871,7 @@ impl<'a> Gui<'a> {
         self.cv.text(RX, VY + 12.0, "LATENCY");
         self.cv.textr(RX, VY + 12.0, RW, &format!("{lat} smp"));
         // what the stage does (two short lines), then the viewport hints
-        let stage_sel = (self.sget(bbase(ss, self.sel_band()) + STAGE) + 0.5).floor().clamp(0.0, 3.0) as usize;
+        let stage_sel = (self.sget(bbase(ss, self.sel_band()) + STAGE) + 0.5).floor().clamp(0.0, 4.0) as usize;
         self.cv.text(RX, VY + 30.0, "STAGE");
         for (i, l) in STAGE_TIPS[stage_sel].iter().enumerate() {
             self.cv.textr(RX, VY + 42.0 + 12.0 * i as f32, RW, l);
