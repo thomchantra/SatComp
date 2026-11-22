@@ -8,8 +8,8 @@
 //! Default op modes are SUM + SIDE: set 1 runs on L and R (stereo-linked), set 2 on the side signal. With `mid_side` set the
 //! pair is isolated MID + SIDE: encode first, set 1 on M, set 2 on S. Dynamics, tilt, A/B and auto gain come later.
 
-use crate::band::{Band, BandCfg};
-use satcomp_dsp::biquad::{eq_coef, mag_db};
+use crate::band::{chain_coefs, Band, BandCfg};
+use satcomp_dsp::biquad::mag_db;
 use satcomp_dsp::delay::StereoDelay;
 use satcomp_dsp::halfband::{latency, Hb, Taps};
 use satcomp_dsp::level::{one_pole, LN10_20};
@@ -54,7 +54,13 @@ impl Default for EqParams {
 /// Combined magnitude in dB of a set's active bands at `f` Hz (the linear part: saturation does not change it).
 pub fn curve_db(set: &[BandCfg; NB], f: f64, sr: f64) -> f64 {
     let w = 2.0 * std::f64::consts::PI * f / sr;
-    set.iter().filter(|b| b.on).map(|b| mag_db(&eq_coef(b.kind, b.freq.clamp(10.0, sr * 0.45), b.gain, b.q.clamp(0.1, 18.0), sr), w)).sum()
+    set.iter()
+        .filter(|b| b.on)
+        .map(|b| {
+            let (c, n) = chain_coefs(b.kind, b.freq.clamp(10.0, sr * 0.45), b.gain, b.q.clamp(0.1, 18.0), b.wet, b.slope, sr);
+            c[..n].iter().map(|c| mag_db(c, w)).sum::<f64>()
+        })
+        .sum()
 }
 
 #[derive(Default)]

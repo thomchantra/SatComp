@@ -75,10 +75,13 @@ pub struct BandCfg {
     pub os: i32,
     /// cancel the drive pre-gain with SAT OUT so the small-signal gain is 1
     pub comp: bool,
-    /// trim of the harmonic residue in the DELTA / DELTA-H / RESID stages, dB
+    /// overdrive: gain of the harmonic residue in the DELTA / DELTA-H / RESID stages, 0..36 dB
     pub amount: f64,
-    /// 0..100 %: how far the shaper input is normalised to a fixed level (constant saturation whatever the signal level)
-    pub norm: f64,
+    /// 0..100 %: intensity of the band-pass / notch / all-pass curve (blends the filter's response with unity, before the
+    /// shaper). Other kinds ignore it.
+    pub wet: f64,
+    /// HPF / LPF slope: 0 6 dB/oct, 1 12 (the plain biquad, Q applies), 2 24, 3 48. Other kinds ignore it.
+    pub slope: u8,
     /// Q of the shaper's key as an octave offset from the band Q (0 = the band's own Q): the key is the band's own filter
     /// delta (DELTA stages) or the band-pass (RESID) at Q * 2^key_q
     pub key_q: f64,
@@ -86,8 +89,72 @@ pub struct BandCfg {
 
 impl Default for BandCfg {
     fn default() -> Self {
-        Self { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, stage: Stage::Off, sat_on: true, shape: 1, drive: 20.0, bias: 0.0, os: 2, comp: true, amount: 0.0, norm: 0.0, key_q: 0.0 }
+        Self { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, stage: Stage::Off, sat_on: true, shape: 1, drive: 20.0, bias: 0.0, os: 2, comp: true, amount: 0.0, wet: 100.0, slope: 1, key_q: 0.0 }
     }
+}
+
+/// Most biquads in series in one band (the 48 dB/oct cut).
+pub const MAX_STAGES: usize = 4;
+/// Slope labels of the HPF / LPF selector.
+pub const SLOPE_NAMES: [&str; 4] = ["6 dB/oct", "12 dB/oct", "24 dB/oct", "48 dB/oct"];
+/// Butterworth section Q values for the 24 and 48 dB/oct cuts (4th and 8th order).
+const BW4: [f64; 2] = [0.5412, 1.3066];
+const BW8: [f64; 4] = [0.5098, 0.6013, 0.9000, 2.5629];
+
+fn one_pole(kind: u8, f: f64, sr: f64) -> Coef {
+    let k = (std::f64::consts::PI * f.min(sr * 0.45) / sr).tan();
+    let n = 1.0 / (1.0 + k);
+    if kind == 0 {
+        [n, -n, 0.0, (k - 1.0) * n, 0.0]
+    } else {
+        [k * n, k * n, 0.0, (k - 1.0) * n, 0.0]
+    }
+}
+
+/// Blend a section's response with unity: H' = 1 + w (H - 1), exactly, as one biquad.
+fn wet_blend(c: Coef, w: f64) -> Coef {
+    [(1.0 - w) + w * c[0], (1.0 - w) * c[3] + w * c[1], (1.0 - w) * c[4] + w * c[2], c[3], c[4]]
+}
+
+/// The biquads in series that make band `kind` (the linear part of the band, the UI curve uses it too) and how many are in use.
+/// Cut filters take the slope (24 / 48 dB/oct are Butterworth, the band Q scales the sharpest section); band-pass, notch and
+/// all-pass take `wet` (0..100 %).
+pub fn chain_coefs(kind: u8, f: f64, gain: f64, q: f64, wet: f64, slope: u8, sr: f64) -> ([Coef; MAX_STAGES], usize) {
+    let mut out = [Ramped::FLAT; MAX_STAGES];
+    let qs = q / 0.7071;
+    let n = match kind {
+        0 | 1 => match slope {
+            0 => {
+                out[0] = one_pole(kind, f, sr);
+                1
+            }
+            2 => {
+                for (i, bq) in BW4.iter().enumerate() {
+                    out[i] = eq_coef(kind, f, 0.0, if i == 1 { bq * qs } else { *bq }, sr);
+                }
+                2
+            }
+            3 => {
+                for (i, bq) in BW8.iter().enumerate() {
+                    out[i] = eq_coef(kind, f, 0.0, if i == 3 { bq * qs } else { *bq }, sr);
+                }
+                4
+            }
+            _ => {
+                out[0] = eq_coef(kind, f, 0.0, q, sr);
+                1
+            }
+        },
+        5..=7 => {
+            out[0] = wet_blend(eq_coef(kind, f, 0.0, q, sr), (wet * 0.01).clamp(0.0, 1.0));
+            1
+        }
+        _ => {
+            out[0] = eq_coef(kind, f, gain, q, sr);
+            1
+        }
+    };
+    (out, n)
 }
 
 /// Averaging time of the DELTA-H gain tracker, seconds.
@@ -95,8 +162,6 @@ const TRACK_S: f64 = 0.06;
 /// Crossfade time of the band on / off switch, seconds.
 const EN_S: f64 = 0.01;
 
-/// RMS the shaper input is normalised to at NORM 100 %.
-const NORM_TARGET: f64 = 0.1;
 /// Harmonic clean-up high-pass: Butterworth 4th order as two biquads.
 const HP_Q: [f64; 2] = [0.5412, 1.3066];
 
@@ -153,18 +218,16 @@ pub struct Band {
     dly: StereoDelay<256>,
     dly_d: StereoDelay<256>,
     dly_f: StereoDelay<256>,
-    dly_n: StereoDelay<256>,
     /// band key (Resid) and the delta-stage filter at the key Q
     ky: Ramped,
     kf: Ramped,
     kf_on: bool,
+    /// further sections of a steep cut, and how many of them run
+    ex: [Ramped; MAX_STAGES - 1],
+    ex_n: usize,
     /// residue trim (linear, smoothed) and its target
     amt: f64,
     amt_t: f64,
-    /// shaper-input level follower (power) and its attack / release coefficients
-    nv: f64,
-    nv_a: f64,
-    nv_r: f64,
     /// harmonic clean-up high-pass: coefficients and state per biquad
     hp: [Coef; 2],
     hps: [[[f64; 2]; 2]; 2],
@@ -191,15 +254,13 @@ impl Band {
             dly: StereoDelay::new(),
             dly_d: StereoDelay::new(),
             dly_f: StereoDelay::new(),
-            dly_n: StereoDelay::new(),
             ky: Ramped::new(),
             kf: Ramped::new(),
             kf_on: false,
+            ex: [Ramped::new(); MAX_STAGES - 1],
+            ex_n: 0,
             amt: 1.0,
             amt_t: 1.0,
-            nv: 0.0,
-            nv_a: 0.0,
-            nv_r: 0.0,
             hp: [Ramped::FLAT; 2],
             hps: [[[0.0; 2]; 2]; 2],
             lat: 0,
@@ -221,7 +282,11 @@ impl Band {
         let sr = self.sr;
         let f = cfg.freq.clamp(10.0, sr * 0.45);
         let q = cfg.q.clamp(0.1, 18.0);
-        self.tgt = eq_coef(cfg.kind, f, cfg.gain, q, sr);
+        let (chain, _) = chain_coefs(cfg.kind, f, cfg.gain, q, cfg.wet, cfg.slope, sr);
+        self.tgt = chain[0];
+        for i in 0..MAX_STAGES - 1 {
+            self.ex[i].set(chain[i + 1], snap);
+        }
         let qk = (q * 2f64.powf(cfg.key_q)).clamp(0.1, 18.0);
         // key: the part of the spectrum the band acts on (low-pass for HPF / low shelf, high-pass for LPF / high shelf)
         let key = match cfg.kind {
@@ -229,12 +294,13 @@ impl Band {
             1 | 3 => eq_coef(0, f, 0.0, 0.7071, sr),
             _ => eq_coef(6, f, 0.0, qk, sr),
         };
-        self.ky.set(key, snap);
-        self.kf_on = cfg.key_q != 0.0;
-        self.kf.set(eq_coef(cfg.kind, f, cfg.gain, qk, sr), snap);
-        self.amt_t = (cfg.amount.clamp(-24.0, 36.0) * satcomp_dsp::level::LN10_20).exp();
-        self.nv_a = satcomp_dsp::level::one_pole(sr, 0.003);
-        self.nv_r = satcomp_dsp::level::one_pole(sr, 0.05);
+        // the key of a band-pass / notch / all-pass follows its WET
+        let kw = if matches!(cfg.kind, 5..=7) { (cfg.wet * 0.01).clamp(0.0, 1.0) } else { 1.0 };
+        self.ky.set([key[0] * kw, key[1] * kw, key[2] * kw, key[3], key[4]], snap);
+        // a key at its own Q is only possible while the band is a single section
+        self.kf_on = cfg.key_q != 0.0 && !(cfg.kind <= 1 && cfg.slope != 1);
+        self.kf.set(chain_coefs(cfg.kind, f, cfg.gain, qk, cfg.wet, 1, sr).0[0], snap);
+        self.amt_t = (cfg.amount.clamp(0.0, 36.0) * satcomp_dsp::level::LN10_20).exp();
         let hc = (0.7 * f).max(40.0).min(sr * 0.2);
         self.hp = [eq_coef(0, hc, 0.0, HP_Q[0], sr), eq_coef(0, hc, 0.0, HP_Q[1], sr)];
         let drive = if cfg.sat_on { cfg.drive } else { 0.0 };
@@ -265,6 +331,11 @@ impl Band {
         for i in 0..5 {
             self.dc[i] = (self.tgt[i] - self.cur[i]) * rn;
         }
+        self.ex_n = (0..MAX_STAGES - 1).rev().find(|&i| self.ex[i].tgt != Ramped::FLAT || self.ex[i].cur != Ramped::FLAT).map_or(0, |i| i + 1);
+        for i in 0..MAX_STAGES - 1 {
+            let used = i < self.ex_n;
+            self.ex[i].begin(rn, used);
+        }
         let stg = self.cfg.stage;
         self.ky.begin(rn, stg == Stage::Resid);
         self.kf.begin(rn, matches!(stg, Stage::Delta | Stage::DeltaH) && self.kf_on);
@@ -282,24 +353,17 @@ impl Band {
             self.num = [0.0; 2];
             self.den = [0.0; 2];
             self.hps = [[[0.0; 2]; 2]; 2];
+            for e in self.ex.iter_mut() {
+                e.cur = e.tgt;
+                e.dc = [0.0; 5];
+                e.st = [[0.0; 2]; 2];
+            }
         }
     }
 
-    /// The shaper on `key`, with the input normalised to `NORM_TARGET` RMS by `cfg.norm` and the gain taken out again after
-    /// the shaper's latency, so the output stays in the key's own scale.
     #[inline]
     fn shape(&mut self, key: [f64; 2]) -> [f64; 2] {
-        if self.cfg.norm <= 0.0 {
-            return self.sat.tick(key, true);
-        }
-        let p = (key[0] * key[0] + key[1] * key[1]) * 0.5;
-        self.nv += (p - self.nv) * if p > self.nv { self.nv_a } else { self.nv_r };
-        let a = self.cfg.norm * 0.01;
-        let n = (-0.5 * a * ((self.nv + 1e-12) / (NORM_TARGET * NORM_TARGET)).ln()).exp().clamp(0.05, 100.0);
-        self.dly_n.put([n, n]);
-        let s = self.sat.tick([key[0] * n, key[1] * n], true);
-        let nd = self.dly_n.tap(self.lat)[0];
-        [s[0] / nd, s[1] / nd]
+        self.sat.tick(key, true)
     }
 
     /// Harmonic part of the shaper output `s` against its linear reference `r` (the shaper input, delayed to line up): the
@@ -325,7 +389,11 @@ impl Band {
     #[inline]
     fn filt(&mut self, x: [f64; 2]) -> [f64; 2] {
         let c = self.cur;
-        [bq(&mut self.st[0], &c, x[0]), bq(&mut self.st[1], &c, x[1])]
+        let mut y = [bq(&mut self.st[0], &c, x[0]), bq(&mut self.st[1], &c, x[1])];
+        for i in 0..self.ex_n {
+            y = self.ex[i].run(y);
+        }
+        y
     }
 
     #[inline]
@@ -339,7 +407,6 @@ impl Band {
         self.dly.advance();
         self.dly_d.advance();
         self.dly_f.advance();
-        self.dly_n.advance();
         self.amt += (self.amt_t - self.amt) * self.en_c;
         let sat = self.cfg.sat_on;
         let y = match (self.cfg.stage, sat) {
@@ -538,19 +605,38 @@ mod tests {
     }
 
     #[test]
-    fn norm_makes_the_harmonic_ratio_independent_of_the_level() {
-        // a quiet and a loud tone through RESID: without NORM the quiet one is far cleaner; with NORM 100 % they match
+    fn wet_scales_the_curve_of_a_notch_and_flattens_an_all_pass() {
         let f = bin_freq(1000.0, N, SR);
-        let cfg = |n: f64| BandCfg { kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, norm: n, drive: 60.0, ..BandCfg::default() };
-        let ratio = |db: f64, n: f64| {
-            let x = sine(f, db, N + WARM, SR);
-            let sp = Spec::new(&run(Stage::Resid, &x, cfg(n)), N, SR);
-            sp.db_at(3.0 * f) - sp.db_at(f)
+        let cfg = |kind: u8, wet: f64| BandCfg { kind, freq: 1000.0, q: 2.0, wet, drive: 0.0, ..BandCfg::default() };
+        let at = |kind: u8, wet: f64| {
+            let x = sine(f, -12.0, N + WARM, SR);
+            let sp = Spec::new(&run(Stage::Off, &x, cfg(kind, wet)), N, SR);
+            sp.db_at(f)
         };
-        let raw = ratio(-12.0, 0.0) - ratio(-40.0, 0.0);
-        let normed = ratio(-12.0, 100.0) - ratio(-40.0, 100.0);
-        assert!(raw > 20.0, "raw {raw}");
-        assert!(normed.abs() < 3.0, "normed {normed}");
+        let ref_db = at(4, 100.0); // a 0 dB bell is flat: the level of the tone
+        let full = at(7, 100.0) - ref_db;
+        let half = at(7, 50.0) - ref_db;
+        let none = at(7, 0.0) - ref_db;
+        assert!(full < -40.0, "full notch {full}");
+        assert!((half - (-6.0)).abs() < 1.0, "half notch {half}");
+        assert!(none.abs() < 0.1, "wet 0 {none}");
+        // an all-pass at WET 100 % keeps the level; at 50 % it still notches near its phase crossover
+        assert!(at(5, 100.0) - ref_db > -0.1);
+        assert!(at(5, 50.0) - ref_db < -6.0);
+    }
+
+    #[test]
+    fn steeper_cut_slopes_attenuate_more_an_octave_below_the_corner() {
+        let f = bin_freq(250.0, N, SR);
+        let x = sine(f, -12.0, N + WARM, SR);
+        let at = |slope: u8| {
+            let cfg = BandCfg { kind: 0, freq: 1000.0, q: 0.7071, slope, drive: 0.0, ..BandCfg::default() };
+            Spec::new(&run(Stage::Off, &x, cfg), N, SR).db_at(f)
+        };
+        let (a, b, c, d) = (at(0), at(1), at(2), at(3));
+        assert!(a > b && b > c && c > d, "{a} {b} {c} {d}");
+        // two octaves below the corner a 24 dB/oct cut is roughly 48 dB down, a 6 dB/oct one 12 dB
+        assert!(a - d > 35.0, "{a} {d}");
     }
 
     #[test]
