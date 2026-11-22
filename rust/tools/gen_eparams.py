@@ -2,12 +2,12 @@
 """Generates sateq-plugin/src/params.rs (SatEQ parameters). Run from rust/: python3 tools/gen_eparams.py
 
 Ids are permanent once released (pre-alpha until then). UI slot numbers: globals 1..6, band fields from 10:
-slot = 10 + (set * 7 + band) * 10 + field (set 0 = SUM / MID, set 1 = SIDE).
+slot = 10 + (set * 7 + band) * 16 + field (set 0 = SUM / MID, set 1 = SIDE).
 """
 import os
 
 NB = 7
-FIELDS = ["on", "type", "freq", "q", "gain", "sat_on", "shape", "drive", "bias", "stage"]
+FIELDS = ["on", "type", "freq", "q", "gain", "sat_on", "shape", "drive", "bias", "stage", "amount", "norm", "keyq"]
 FDEF = {  # name: (kind, min, max, step, unit, label)
     "on": ("bool", 0, 1, None, "", "On"),
     "type": ("int", 0, 7, None, "", "Type"),
@@ -18,14 +18,17 @@ FDEF = {  # name: (kind, min, max, step, unit, label)
     "shape": ("int", 0, 13, None, "", "Shape"),
     "drive": ("f", 0.0, 100.0, 0.1, " %", "Drive"),
     "bias": ("f", -100.0, 100.0, 0.1, " %", "Bias"),
-    "stage": ("int", 0, 4, None, "", "Stage"),
+    "stage": ("int", 0, 2, None, "", "Stage"),
+    "amount": ("f", -24.0, 36.0, 0.1, " dB", "Amount"),
+    "norm": ("f", 0.0, 100.0, 1.0, " %", "Level"),
+    "keyq": ("f", -4.0, 2.0, 0.05, " oct", "Key Q"),
 }
 FREQ = [30.0, 120.0, 400.0, 1200.0, 3500.0, 8000.0, 16000.0]
 
 def band_default(b, f):
     kind = 0 if b == 0 else (1 if b == NB - 1 else 4)
     return {"on": 0, "type": kind, "freq": FREQ[b], "q": 0.707 if kind <= 1 else 1.0, "gain": 0.0, "sat_on": 0,
-            "shape": 1, "drive": 20.0, "bias": 0.0, "stage": 0}[f]
+            "shape": 1, "drive": 20.0, "bias": 0.0, "stage": 0, "amount": 0.0, "norm": 0.0, "keyq": 0.0}[f]
 
 P = []  # (slot, id, name, kind, min, max, default, step, unit)
 P.append((1, "os", "Oversampling", "int", 0, 2, 0, None, ""))
@@ -38,10 +41,10 @@ for s in range(2):
     for b in range(NB):
         for k, f in enumerate(FIELDS):
             kind, mn, mx, step, unit, lbl = FDEF[f]
-            slot = 10 + (s * NB + b) * 10 + k
+            slot = 10 + (s * NB + b) * 16 + k
             nm = f"{'Sum' if s == 0 else 'Side'} B{b + 1} {lbl}"
             P.append((slot, f"s{s + 1}_b{b + 1}_{f}", nm, kind, mn, mx, band_default(b, f), step, unit))
-SLOTS = 10 + 2 * NB * 10
+SLOTS = 10 + 2 * NB * 16
 
 def rust_num(v, kind):
     return str(int(v)) if kind in ("int", "bool") else repr(float(v))
@@ -105,9 +108,9 @@ w("        p.mid_side = self.mid_side.load(std::sync::atomic::Ordering::Relaxed)
 for s in range(2):
     for b in range(NB):
         pre = f"s{s + 1}_b{b + 1}_"
-        w(f"        p.sets[{s}][{b}] = BandCfg {{ on: self.{pre}on.value(), kind: self.{pre}type.value() as u8, freq: self.{pre}freq.value() as f64, q: self.{pre}q.value() as f64, gain: self.{pre}gain.value() as f64, stage: stage_of(self.{pre}stage.value()), sat_on: self.{pre}sat_on.value(), shape: self.{pre}shape.value(), drive: self.{pre}drive.value() as f64, bias: self.{pre}bias.value() as f64, os: 0, ..default_band({b}) }};")
+        w(f"        p.sets[{s}][{b}] = BandCfg {{ on: self.{pre}on.value(), kind: self.{pre}type.value() as u8, freq: self.{pre}freq.value() as f64, q: self.{pre}q.value() as f64, gain: self.{pre}gain.value() as f64, stage: stage_of(self.{pre}stage.value()), sat_on: self.{pre}sat_on.value(), shape: self.{pre}shape.value(), drive: self.{pre}drive.value() as f64, bias: self.{pre}bias.value() as f64, amount: self.{pre}amount.value() as f64, norm: self.{pre}norm.value() as f64, key_q: self.{pre}keyq.value() as f64, os: 0, ..default_band({b}) }};")
 w("        p\n    }\n}\n")
-w("pub fn stage_of(v: i32) -> Stage {\n    match v {\n        0 => Stage::DeltaH,\n        1 => Stage::Delta,\n        2 => Stage::Resid,\n        3 => Stage::Emph,\n        _ => Stage::Curve,\n    }\n}\n")
+w("pub fn stage_of(v: i32) -> Stage {\n    match v {\n        0 => Stage::DeltaH,\n        1 => Stage::Delta,\n        _ => Stage::Resid,\n    }\n}\n")
 w("const _: () = assert!(NB == 7);")
 path = os.path.join("sateq-plugin", "src", "params.rs")
 os.makedirs(os.path.dirname(path), exist_ok=True)

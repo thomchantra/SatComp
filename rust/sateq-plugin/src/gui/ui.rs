@@ -40,7 +40,7 @@ const SET_GAIN: [usize; 2] = [5, 6];
 
 /// First UI slot of band `b` of set `s`.
 const fn bbase(s: usize, b: usize) -> usize {
-    10 + (s * NB + b) * 10
+    10 + (s * NB + b) * 16
 }
 const ON: usize = 0;
 const TYPE: usize = 1;
@@ -52,17 +52,14 @@ const SHAPE: usize = 6;
 const DRIVE: usize = 7;
 const BIAS: usize = 8;
 const STAGE: usize = 9;
+const AMOUNT: usize = 10;
+const NORM: usize = 11;
+const KEYQ: usize = 12;
 
 const KIND_SHORT: [&str; 8] = ["HPF", "LPF", "L-SHF", "H-SHF", "BAND", "APF", "BPF", "NOTCH"];
 const KIND_LONG: [&str; 8] = ["HIGHPASS", "LOWPASS", "LO-SHELF", "HI-SHELF", "BAND", "ALLPASS", "BANDPASS", "NOTCH"];
-const STAGE_NAMES: [&str; 5] = ["DELTA-H", "DELTA", "RESID", "EMPH", "CURVE"];
-const STAGE_TIPS: [[&str; 2]; 5] = [
-    ["delta, cut depth", "kept (harmonics)"],
-    ["delta, shaper gain", "change kept"],
-    ["band key shaped,", "harmonics added"],
-    ["band driven harder", "in, flat out"],
-    ["band key shaped,", "curve scales them"],
-];
+const STAGE_NAMES: [&str; 3] = ["DELTA-H", "DELTA", "RESID"];
+const STAGE_TIPS: [[&str; 2]; 3] = [["delta, cut depth", "kept (harmonics)"], ["delta, shaper gain", "change kept"], ["band key shaped,", "harmonics added"]];
 
 /// Whether the filter kind has a gain.
 fn has_gain(kind: i32) -> bool {
@@ -264,7 +261,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
         _ => {}
     }
     if n >= 10 {
-        return match (n - 10) % 10 {
+        return match (n - 10) % 16 {
             FREQ => hz(v),
             Q => format!("{:.2}", v),
             GAIN => {
@@ -276,6 +273,15 @@ fn fmt_slot(n: usize, v: f32) -> String {
             }
             DRIVE => format!("{:.0}%", v),
             BIAS => format!("{:+.0}%", v),
+            AMOUNT => format!("{:+.1}dB", v),
+            NORM => format!("{:.0}%", v),
+            KEYQ => {
+                if v.abs() < 0.025 {
+                    "LINK".into()
+                } else {
+                    format!("x{:.2}", 2f32.powf(v))
+                }
+            }
             _ => format!("{:.0}", v),
         };
     }
@@ -319,7 +325,7 @@ impl<'a> Gui<'a> {
 
     fn reset_band(&mut self, s: usize, b: usize) {
         let o = bbase(s, b);
-        for f in 0..10 {
+        for f in 0..13 {
             let d = self.kit.meta[o + f].def;
             self.click_set(o + f, d);
         }
@@ -497,7 +503,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let mut line = format!("{}", self.set_name(ss));
         if self.sget(bbase(ss, sb) + SAT_ON) > 0.5 {
-            line = format!("{}  B{} {}", line, sb + 1, STAGE_NAMES[((self.sget(bbase(ss, sb) + STAGE) + 0.5).floor() as usize).min(4)]);
+            line = format!("{}  B{} {}", line, sb + 1, STAGE_NAMES[((self.sget(bbase(ss, sb) + STAGE) + 0.5).floor() as usize).min(2)]);
         }
         self.cv.text(x + 3.0, y + 2.0, &line);
     }
@@ -730,10 +736,14 @@ impl<'a> Gui<'a> {
         let byp = self.sget(BYPASS) > 0.5;
         self.set_dk(if byp || !on { 0.5 } else { 1.0 });
         let kind = self.kind_of(ss, sb);
+        let sat0 = self.sget(o + SAT_ON) > 0.5;
         // row 1: filter
         self.selector(o + TYPE, VX, y0, 112.0, CELL_H, &KIND_LONG, MenuKind::Type(o + TYPE));
         self.cell(o + FREQ, VX + 116.0, y0, 96.0, CELL_H, "HZ");
         self.cell(o + Q, VX + 216.0, y0, 96.0, CELL_H, "Q");
+        self.set_dk(if byp || !on || !sat0 { 0.5 } else { 1.0 });
+        self.cell(o + KEYQ, VX + 416.0, y0, 78.0, CELL_H, "SAT Q");
+        self.set_dk(if byp || !on { 0.5 } else { 1.0 });
         if has_gain(kind) {
             self.cell(o + GAIN, VX + 316.0, y0, 96.0, CELL_H, "GAIN");
         } else {
@@ -751,17 +761,19 @@ impl<'a> Gui<'a> {
             self.click_set(o + SAT_ON, if sat { 0.0 } else { 1.0 });
         }
         self.set_dk(if byp || !on || !sat { 0.5 } else { 1.0 });
-        self.selector(o + SHAPE, VX + 48.0, y1, 112.0, CELL_H, &SHAPER_NAMES[..14], MenuKind::Shape(o + SHAPE));
-        self.cell(o + DRIVE, VX + 164.0, y1, 96.0, CELL_H, "DRIVE");
-        self.cell(o + BIAS, VX + 264.0, y1, 96.0, CELL_H, "BIAS");
+        self.selector(o + SHAPE, VX + 48.0, y1, 92.0, CELL_H, &SHAPER_NAMES[..14], MenuKind::Shape(o + SHAPE));
+        self.cell(o + DRIVE, VX + 144.0, y1, 80.0, CELL_H, "DRIVE");
+        self.cell(o + BIAS, VX + 228.0, y1, 80.0, CELL_H, "BIAS");
+        self.cell(o + AMOUNT, VX + 312.0, y1, 90.0, CELL_H, "AMOUNT");
+        self.cell(o + NORM, VX + 406.0, y1, 88.0, CELL_H, "LEVEL");
         // row 3: stage
         let y2 = y1 + CELL_P;
         let stage = (self.sget(o + STAGE) + 0.5).floor() as usize;
         self.cv.set_font(1);
         self.setc(false);
         self.cv.text(VX, y2 + 4.0, "STAGE");
-        let bw = (VW - 52.0 - 3.0 * 4.0) / 5.0;
-        for i in 0..5 {
+        let bw = (VW - 52.0 - 3.0 * 2.0) / 3.0;
+        for i in 0..3 {
             let x = VX + 52.0 + (bw + 3.0) * i as f32;
             if self.btn(x, y2, bw, 16.0, STAGE_NAMES[i], (stage == i) as u8) {
                 self.click_set(o + STAGE, i as f32);
@@ -871,7 +883,7 @@ impl<'a> Gui<'a> {
         self.cv.text(RX, VY + 12.0, "LATENCY");
         self.cv.textr(RX, VY + 12.0, RW, &format!("{lat} smp"));
         // what the stage does (two short lines), then the viewport hints
-        let stage_sel = (self.sget(bbase(ss, self.sel_band()) + STAGE) + 0.5).floor().clamp(0.0, 4.0) as usize;
+        let stage_sel = (self.sget(bbase(ss, self.sel_band()) + STAGE) + 0.5).floor().clamp(0.0, 2.0) as usize;
         self.cv.text(RX, VY + 30.0, "STAGE");
         for (i, l) in STAGE_TIPS[stage_sel].iter().enumerate() {
             self.cv.textr(RX, VY + 42.0 + 12.0 * i as f32, RW, l);

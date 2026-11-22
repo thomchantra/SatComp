@@ -8,7 +8,7 @@
 //! DeltaH as Delta, plus (1 - g) * delta, g = the shaper's slowly tracked effective gain on the delta
 //! ```
 //!
-//! Four more arrangements, all added in the SatEQ prototype pass (see the stage docs on `Stage`): Resid, Emph, Curve. Every
+//! One more arrangement, Resid. Every
 //! harmonic residue is high-passed (4th order, 0.7 x band freq, floor 40 Hz) so nothing lands below the band, in particular no
 //! sub-bass bump from an asymmetric shaper.
 //!
@@ -36,13 +36,9 @@ pub enum Stage {
     /// harmonic residue of the band's key (band-pass / low-pass / high-pass at the band) added to the EQ output; independent
     /// of the band gain
     Resid,
-    /// +12 dB band emphasis > shaper > inverse emphasis > band filter: the band is driven harder, the net response stays the EQ
-    Emph,
-    /// like Resid, but the residue is injected before the band filter, so the band's own curve scales the harmonics
-    Curve,
 }
 
-pub const STAGES: [Stage; 8] = [Stage::Off, Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH, Stage::Resid, Stage::Emph, Stage::Curve];
+pub const STAGES: [Stage; 6] = [Stage::Off, Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH, Stage::Resid];
 
 impl Stage {
     pub fn name(self) -> &'static str {
@@ -53,8 +49,6 @@ impl Stage {
             Stage::Delta => "DELTA",
             Stage::DeltaH => "DELTA-H",
             Stage::Resid => "RESID",
-            Stage::Emph => "EMPH",
-            Stage::Curve => "CURVE",
         }
     }
 }
@@ -81,11 +75,18 @@ pub struct BandCfg {
     pub os: i32,
     /// cancel the drive pre-gain with SAT OUT so the small-signal gain is 1
     pub comp: bool,
+    /// trim of the harmonic residue in the DELTA / DELTA-H / RESID stages, dB
+    pub amount: f64,
+    /// 0..100 %: how far the shaper input is normalised to a fixed level (constant saturation whatever the signal level)
+    pub norm: f64,
+    /// Q of the shaper's key as an octave offset from the band Q (0 = the band's own Q): the key is the band's own filter
+    /// delta (DELTA stages) or the band-pass (RESID) at Q * 2^key_q
+    pub key_q: f64,
 }
 
 impl Default for BandCfg {
     fn default() -> Self {
-        Self { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, stage: Stage::Off, sat_on: true, shape: 1, drive: 20.0, bias: 0.0, os: 2, comp: true }
+        Self { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, stage: Stage::Off, sat_on: true, shape: 1, drive: 20.0, bias: 0.0, os: 2, comp: true, amount: 0.0, norm: 0.0, key_q: 0.0 }
     }
 }
 
@@ -94,8 +95,8 @@ const TRACK_S: f64 = 0.06;
 /// Crossfade time of the band on / off switch, seconds.
 const EN_S: f64 = 0.01;
 
-/// Emphasis amount of `Stage::Emph`, dB.
-const EMPH_DB: f64 = 12.0;
+/// RMS the shaper input is normalised to at NORM 100 %.
+const NORM_TARGET: f64 = 0.1;
 /// Harmonic clean-up high-pass: Butterworth 4th order as two biquads.
 const HP_Q: [f64; 2] = [0.5412, 1.3066];
 
@@ -152,10 +153,18 @@ pub struct Band {
     dly: StereoDelay<256>,
     dly_d: StereoDelay<256>,
     dly_f: StereoDelay<256>,
-    /// band key (Resid / Curve), emphasis and its inverse (Emph)
+    dly_n: StereoDelay<256>,
+    /// band key (Resid) and the delta-stage filter at the key Q
     ky: Ramped,
-    em: Ramped,
-    ei: Ramped,
+    kf: Ramped,
+    kf_on: bool,
+    /// residue trim (linear, smoothed) and its target
+    amt: f64,
+    amt_t: f64,
+    /// shaper-input level follower (power) and its attack / release coefficients
+    nv: f64,
+    nv_a: f64,
+    nv_r: f64,
     /// harmonic clean-up high-pass: coefficients and state per biquad
     hp: [Coef; 2],
     hps: [[[f64; 2]; 2]; 2],
@@ -182,9 +191,15 @@ impl Band {
             dly: StereoDelay::new(),
             dly_d: StereoDelay::new(),
             dly_f: StereoDelay::new(),
+            dly_n: StereoDelay::new(),
             ky: Ramped::new(),
-            em: Ramped::new(),
-            ei: Ramped::new(),
+            kf: Ramped::new(),
+            kf_on: false,
+            amt: 1.0,
+            amt_t: 1.0,
+            nv: 0.0,
+            nv_a: 0.0,
+            nv_r: 0.0,
             hp: [Ramped::FLAT; 2],
             hps: [[[0.0; 2]; 2]; 2],
             lat: 0,
@@ -207,20 +222,19 @@ impl Band {
         let f = cfg.freq.clamp(10.0, sr * 0.45);
         let q = cfg.q.clamp(0.1, 18.0);
         self.tgt = eq_coef(cfg.kind, f, cfg.gain, q, sr);
+        let qk = (q * 2f64.powf(cfg.key_q)).clamp(0.1, 18.0);
         // key: the part of the spectrum the band acts on (low-pass for HPF / low shelf, high-pass for LPF / high shelf)
         let key = match cfg.kind {
             0 | 2 => eq_coef(1, f, 0.0, 0.7071, sr),
             1 | 3 => eq_coef(0, f, 0.0, 0.7071, sr),
-            _ => eq_coef(6, f, 0.0, q, sr),
+            _ => eq_coef(6, f, 0.0, qk, sr),
         };
         self.ky.set(key, snap);
-        let ek = match cfg.kind {
-            0 | 2 => 2,
-            1 | 3 => 3,
-            _ => 4,
-        };
-        self.em.set(eq_coef(ek, f, EMPH_DB, q, sr), snap);
-        self.ei.set(eq_coef(ek, f, -EMPH_DB, q, sr), snap);
+        self.kf_on = cfg.key_q != 0.0;
+        self.kf.set(eq_coef(cfg.kind, f, cfg.gain, qk, sr), snap);
+        self.amt_t = (cfg.amount.clamp(-24.0, 36.0) * satcomp_dsp::level::LN10_20).exp();
+        self.nv_a = satcomp_dsp::level::one_pole(sr, 0.003);
+        self.nv_r = satcomp_dsp::level::one_pole(sr, 0.05);
         let hc = (0.7 * f).max(40.0).min(sr * 0.2);
         self.hp = [eq_coef(0, hc, 0.0, HP_Q[0], sr), eq_coef(0, hc, 0.0, HP_Q[1], sr)];
         let drive = if cfg.sat_on { cfg.drive } else { 0.0 };
@@ -235,6 +249,7 @@ impl Band {
         self.tc = satcomp_dsp::level::one_pole(sr, TRACK_S);
         if snap {
             self.cur = self.tgt;
+            self.amt = self.amt_t;
             self.en = self.en_t;
         }
     }
@@ -251,9 +266,8 @@ impl Band {
             self.dc[i] = (self.tgt[i] - self.cur[i]) * rn;
         }
         let stg = self.cfg.stage;
-        self.ky.begin(rn, matches!(stg, Stage::Resid | Stage::Curve));
-        self.em.begin(rn, stg == Stage::Emph);
-        self.ei.begin(rn, stg == Stage::Emph);
+        self.ky.begin(rn, stg == Stage::Resid);
+        self.kf.begin(rn, matches!(stg, Stage::Delta | Stage::DeltaH) && self.kf_on);
         if (self.en - self.en_t).abs() < 1e-6 {
             self.en = self.en_t;
         }
@@ -271,6 +285,23 @@ impl Band {
         }
     }
 
+    /// The shaper on `key`, with the input normalised to `NORM_TARGET` RMS by `cfg.norm` and the gain taken out again after
+    /// the shaper's latency, so the output stays in the key's own scale.
+    #[inline]
+    fn shape(&mut self, key: [f64; 2]) -> [f64; 2] {
+        if self.cfg.norm <= 0.0 {
+            return self.sat.tick(key, true);
+        }
+        let p = (key[0] * key[0] + key[1] * key[1]) * 0.5;
+        self.nv += (p - self.nv) * if p > self.nv { self.nv_a } else { self.nv_r };
+        let a = self.cfg.norm * 0.01;
+        let n = (-0.5 * a * ((self.nv + 1e-12) / (NORM_TARGET * NORM_TARGET)).ln()).exp().clamp(0.05, 100.0);
+        self.dly_n.put([n, n]);
+        let s = self.sat.tick([key[0] * n, key[1] * n], true);
+        let nd = self.dly_n.tap(self.lat)[0];
+        [s[0] / nd, s[1] / nd]
+    }
+
     /// Harmonic part of the shaper output `s` against its linear reference `r` (the shaper input, delayed to line up): the
     /// slowly tracked in-phase gain `g` is taken out and the rest is high-passed. Returns (cleaned residue, g).
     #[inline]
@@ -285,10 +316,11 @@ impl Band {
             for k in 0..2 {
                 v = bq(&mut self.hps[k][c], &self.hp[k], v);
             }
-            h[c] = v;
+            h[c] = v * self.amt;
         }
         (h, g)
     }
+
 
     #[inline]
     fn filt(&mut self, x: [f64; 2]) -> [f64; 2] {
@@ -307,6 +339,8 @@ impl Band {
         self.dly.advance();
         self.dly_d.advance();
         self.dly_f.advance();
+        self.dly_n.advance();
+        self.amt += (self.amt_t - self.amt) * self.en_c;
         let sat = self.cfg.sat_on;
         let y = match (self.cfg.stage, sat) {
             (Stage::Off, _) | (_, false) => {
@@ -326,17 +360,20 @@ impl Band {
             }
             (Stage::Delta, _) | (Stage::DeltaH, _) => {
                 // the EQ stays exactly linear; the shaper only adds a cleaned harmonic residue (and, for DELTA, the tracked
-                // in-band gain change of the shaper on the band's contribution)
+                // in-band gain change of the shaper on the key delta). The key delta is the band's own filter delta, or that
+                // of the same filter at the key Q.
                 let f = self.filt(x);
+                let kfx = if self.kf_on { self.kf.run(x) } else { f };
                 self.dly.put(x);
-                let d = [f[0] - x[0], f[1] - x[1]];
+                self.dly_f.put(f);
+                let d = [kfx[0] - x[0], kfx[1] - x[1]];
                 self.dly_d.put(d);
-                let s = self.sat.tick(d, true);
-                let xd = self.dly.tap(self.lat);
+                let s = self.shape(d);
+                let fd = self.dly_f.tap(self.lat);
                 let dd = self.dly_d.tap(self.lat);
                 let (r, g) = self.harm(s, dd);
                 let a = if self.cfg.stage == Stage::Delta { g } else { [1.0; 2] };
-                [xd[0] + a[0] * dd[0] + r[0], xd[1] + a[1] * dd[1] + r[1]]
+                [fd[0] + (a[0] - 1.0) * dd[0] + r[0], fd[1] + (a[1] - 1.0) * dd[1] + r[1]]
             }
             (Stage::Resid, _) => {
                 let f = self.filt(x);
@@ -344,28 +381,11 @@ impl Band {
                 self.dly_f.put(f);
                 let k = self.ky.run(x);
                 self.dly_d.put(k);
-                let s = self.sat.tick(k, true);
+                let s = self.shape(k);
                 let kd = self.dly_d.tap(self.lat);
                 let fd = self.dly_f.tap(self.lat);
                 let (r, _) = self.harm(s, kd);
                 [fd[0] + r[0], fd[1] + r[1]]
-            }
-            (Stage::Curve, _) => {
-                self.dly.put(x);
-                let k = self.ky.run(x);
-                self.dly_d.put(k);
-                let s = self.sat.tick(k, true);
-                let kd = self.dly_d.tap(self.lat);
-                let xd = self.dly.tap(self.lat);
-                let (r, _) = self.harm(s, kd);
-                self.filt([xd[0] + r[0], xd[1] + r[1]])
-            }
-            (Stage::Emph, _) => {
-                self.dly.put(x);
-                let e = self.em.run(x);
-                let s = self.sat.tick(e, true);
-                let u = self.ei.run(s);
-                self.filt(u)
             }
         };
         self.en += (self.en_t - self.en) * self.en_c;
@@ -419,7 +439,7 @@ mod tests {
         let (_, _, x) = two_tone(-12.0);
         let cfg = BandCfg { drive: 0.0, ..peaking_100() };
         let off = run(Stage::Off, &x, cfg);
-        for st in [Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH, Stage::Resid, Stage::Emph, Stage::Curve] {
+        for st in [Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH, Stage::Resid] {
             let y = run(st, &x, cfg);
             let err = y.iter().zip(&off).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
             assert!(err < 1e-9, "{st:?} {err}");
@@ -431,7 +451,7 @@ mod tests {
         let (f1, f2, x) = two_tone(-70.0);
         let cfg = peaking_100();
         let off = Spec::new(&run(Stage::Off, &x, cfg), N, SR);
-        for st in [Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH, Stage::Resid, Stage::Emph, Stage::Curve] {
+        for st in [Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH, Stage::Resid] {
             let s = Spec::new(&run(st, &x, cfg), N, SR);
             for f in [f1, f2] {
                 // 0.5 dB: the residue high-pass turns the shaper tracker's start-up error (-75 dB) at the band frequency
@@ -483,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn resid_and_curve_saturate_a_flat_band_delta_does_not() {
+    fn resid_saturates_a_flat_band_delta_does_not() {
         let f = bin_freq(1000.0, N, SR);
         let x = sine(f, -12.0, N + WARM, SR);
         let cfg = BandCfg { kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, ..BandCfg::default() };
@@ -491,8 +511,6 @@ mod tests {
         let off = h3(Stage::Off);
         assert!(h3(Stage::DeltaH) < off + 10.0, "delta-h {}", h3(Stage::DeltaH));
         assert!(h3(Stage::Resid) > off + 40.0, "resid {}", h3(Stage::Resid));
-        assert!(h3(Stage::Curve) > off + 40.0, "curve {}", h3(Stage::Curve));
-        assert!(h3(Stage::Emph) > off + 40.0, "emph {}", h3(Stage::Emph));
     }
 
     #[test]
@@ -502,9 +520,47 @@ mod tests {
         let x = sine(f, -6.0, N + WARM, SR);
         let cfg = BandCfg { kind: 4, freq: 1000.0, gain: 9.0, q: 1.0, drive: 80.0, bias: 60.0, ..BandCfg::default() };
         let sub = bin_freq(20.0, N, SR);
-        for st in [Stage::Delta, Stage::DeltaH, Stage::Resid, Stage::Curve] {
+        for st in [Stage::Delta, Stage::DeltaH, Stage::Resid] {
             let s = Spec::new(&run(st, &x, cfg), N, SR);
             assert!(s.db_at(sub) < s.db_at(f) - 60.0, "{st:?}: 20 Hz {} vs tone {}", s.db_at(sub), s.db_at(f));
         }
+    }
+
+    #[test]
+    fn amount_scales_the_harmonics_only() {
+        let (f1, _, x) = two_tone(-12.0);
+        let base = peaking_100();
+        let h3 = |a: f64| Spec::new(&run(Stage::DeltaH, &x, BandCfg { amount: a, ..base }), N, SR).db_at(3.0 * f1);
+        let f_at = |a: f64| Spec::new(&run(Stage::DeltaH, &x, BandCfg { amount: a, ..base }), N, SR).db_at(f1);
+        assert!((h3(12.0) - h3(0.0) - 12.0).abs() < 0.5, "{} {}", h3(12.0), h3(0.0));
+        // the fundamental moves a little: the residue also carries the two-tone intermod modulation of its gain
+        assert!((f_at(12.0) - f_at(0.0)).abs() < 1.0, "{} {}", f_at(12.0), f_at(0.0));
+    }
+
+    #[test]
+    fn norm_makes_the_harmonic_ratio_independent_of_the_level() {
+        // a quiet and a loud tone through RESID: without NORM the quiet one is far cleaner; with NORM 100 % they match
+        let f = bin_freq(1000.0, N, SR);
+        let cfg = |n: f64| BandCfg { kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, norm: n, drive: 60.0, ..BandCfg::default() };
+        let ratio = |db: f64, n: f64| {
+            let x = sine(f, db, N + WARM, SR);
+            let sp = Spec::new(&run(Stage::Resid, &x, cfg(n)), N, SR);
+            sp.db_at(3.0 * f) - sp.db_at(f)
+        };
+        let raw = ratio(-12.0, 0.0) - ratio(-40.0, 0.0);
+        let normed = ratio(-12.0, 100.0) - ratio(-40.0, 100.0);
+        assert!(raw > 20.0, "raw {raw}");
+        assert!(normed.abs() < 3.0, "normed {normed}");
+    }
+
+    #[test]
+    fn key_q_offset_changes_the_key_but_not_the_eq() {
+        let (f1, f2, x) = two_tone(-12.0);
+        let base = BandCfg { drive: 60.0, ..peaking_100() };
+        let wide = BandCfg { key_q: -3.0, ..base };
+        let (a, b) = (Spec::new(&run(Stage::DeltaH, &x, base), N, SR), Spec::new(&run(Stage::DeltaH, &x, wide), N, SR));
+        // the linear EQ is the same at the tones; the harmonics differ
+        assert!((a.db_at(f1) - b.db_at(f1)).abs() < 0.5 && (a.db_at(f2) - b.db_at(f2)).abs() < 0.5);
+        assert!((a.db_at(3.0 * f1) - b.db_at(3.0 * f1)).abs() > 0.5);
     }
 }
