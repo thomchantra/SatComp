@@ -1,0 +1,623 @@
+//! One SatFilt filter (mono) with the saturation stage. Parameters, flavour table, oversampling rule and the seven stage
+//! arrangements:
+//!
+//! ```text
+//! Off     x*g > FILTER                                  (delayed to the oversampler's latency)
+//! Pre     x*g > SAT > FILTER
+//! Post    x*g > FILTER > SAT
+//! Loop    x*g > FILTER with the shaper in the loop (ratio form), run at the oversampled rate
+//! Delta   d = FILTER(x*g) - x*g, shaped, added back (+ tracked in-phase gain of the shaper on d)
+//! DeltaH  as Delta with that gain put back to 1: the filter keeps its set response, only harmonics added
+//! Resid   the cleaned harmonic residue of shaping the filter output, added to the output
+//! ```
+
+use crate::core::{Ladder, LadderCfg, Shaper, Svf};
+pub use crate::core::Resp;
+use satcomp_dsp::biquad::{bq, hp as hp_coef, Coef};
+use satcomp_dsp::delay::Delay;
+use satcomp_dsp::halfband::{latency, Oversampler, Taps};
+use std::cell::RefCell;
+use std::f64::consts::PI;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Family {
+    Svf,
+    Ladder,
+    K35,
+    /// SVF with the shaper on the integrator states (always LOOP-capable; the stage still selects where the shaper sits)
+    Warp,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stage {
+    Off,
+    Pre,
+    Post,
+    Loop,
+    Delta,
+    DeltaH,
+    Resid,
+}
+
+pub const STAGES: [Stage; 7] = [Stage::Off, Stage::Pre, Stage::Post, Stage::Loop, Stage::Delta, Stage::DeltaH, Stage::Resid];
+
+impl Stage {
+    pub fn name(self) -> &'static str {
+        match self {
+            Stage::Off => "OFF",
+            Stage::Pre => "PRE",
+            Stage::Post => "POST",
+            Stage::Loop => "LOOP",
+            Stage::Delta => "DELTA",
+            Stage::DeltaH => "DELTA-H",
+            Stage::Resid => "RESID",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Flavor {
+    Moog,
+    Diode,
+    Transistor,
+    Soft,
+    Hard,
+    Custom,
+}
+
+pub const FLAVORS: [Flavor; 5] = [Flavor::Moog, Flavor::Diode, Flavor::Transistor, Flavor::Soft, Flavor::Hard];
+
+impl Flavor {
+    pub fn name(self) -> &'static str {
+        match self {
+            Flavor::Moog => "MOOG",
+            Flavor::Diode => "DIODE",
+            Flavor::Transistor => "TRANSISTOR",
+            Flavor::Soft => "SOFT",
+            Flavor::Hard => "HARD",
+            Flavor::Custom => "CUSTOM",
+        }
+    }
+}
+
+/// A flavour is data: (stage shaper, bias, coupling, feedback tap, resonance compensation). SatComp shapers: 0 Tube, 1 Soft,
+/// 2 Rational, 4 Hard. Baked level compensation (`rescomp`) is a first guess, tuned from DAW listening.
+pub fn flavor(f: Flavor) -> (i32, f64, f64, i32, f64) {
+    match f {
+        Flavor::Moog => (1, 0.0, 0.0, -4, 0.5),
+        Flavor::Diode => (1, 0.0, 0.7, -4, 0.3),
+        Flavor::Transistor => (0, 0.15, 0.2, -4, 0.5),
+        Flavor::Soft => (2, 0.0, 0.0, -4, 0.5),
+        Flavor::Hard => (4, 0.0, 0.0, -4, 0.5),
+        Flavor::Custom => (1, 0.0, 0.0, -4, 0.5),
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FilterParams {
+    pub family: Family,
+    pub resp: Resp,
+    /// dB / oct: 6 .. 24 for the ladder, 6 .. 48 for SVF / WARP (K35 is fixed at 12)
+    pub slope: u32,
+    pub cutoff: f64,
+    /// 0..1
+    pub res: f64,
+    /// dB, 0..36: gain ahead of the filter (and into the shaper)
+    pub drive_db: f64,
+    pub stage: Stage,
+    pub shape: i32,
+    pub bias: f64,
+    /// user oversampling 0 x1, 1 x2, 2 x4, 3 x8
+    pub os: i32,
+    pub coupling: f64,
+    pub fbtap: i32,
+    pub rescomp: f64,
+}
+
+impl FilterParams {
+    pub fn new(family: Family, resp: Resp, cutoff: f64, res: f64) -> Self {
+        let (shape, bias, coupling, fbtap, rescomp) = flavor(Flavor::Moog);
+        let (fbtap, coupling, rescomp, bias, shape) = if family == Family::K35 { (2, 0.0, 0.0, 0.05, 0) } else { (fbtap, coupling, rescomp, bias, shape) };
+        Self { family, resp, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp }
+    }
+
+    pub fn with_flavor(mut self, f: Flavor) -> Self {
+        let (shape, bias, coupling, fbtap, rescomp) = flavor(f);
+        self.shape = shape;
+        self.bias = bias;
+        self.coupling = coupling;
+        self.fbtap = fbtap;
+        self.rescomp = rescomp;
+        self
+    }
+
+    pub fn stage(mut self, s: Stage) -> Self {
+        self.stage = s;
+        self
+    }
+
+    pub fn drive(mut self, db: f64) -> Self {
+        self.drive_db = db;
+        self
+    }
+
+    pub fn os(mut self, os: i32) -> Self {
+        self.os = os;
+        self
+    }
+
+    /// Effective oversampling: the in-loop families run x2 at least, whatever the stage (SatDiff's forced rate).
+    pub fn eff_os(&self) -> i32 {
+        let forced = matches!(self.family, Family::Ladder | Family::K35 | Family::Warp) as i32;
+        self.os.clamp(0, 3).max(forced)
+    }
+}
+
+const RING: usize = 256;
+
+struct Dcb {
+    x1: f64,
+    y1: f64,
+    r: f64,
+}
+
+impl Dcb {
+    #[inline]
+    fn run(&mut self, x: f64) -> f64 {
+        let y = x - self.x1 + self.r * self.y1;
+        self.x1 = x;
+        self.y1 = y;
+        y
+    }
+}
+
+pub struct Filter {
+    sr: f64,
+    p: FilterParams,
+    sh: Shaper,
+    ladder: Ladder,
+    svf: Svf,
+    ov: Oversampler,
+    taps: Taps,
+    d_f: Delay<RING>,
+    d_k: Delay<RING>,
+    dcb: Dcb,
+    hp: [Coef; 2],
+    hps: [[f64; 2]; 2],
+    num: f64,
+    den: f64,
+    tc: f64,
+    gain: f64,
+    os: i32,
+}
+
+impl Filter {
+    pub fn new(sr: f64, p: FilterParams) -> Self {
+        let mut f = Self {
+            sr,
+            p,
+            sh: Shaper::new(),
+            ladder: Ladder::new(),
+            svf: Svf::new(),
+            ov: Oversampler::default(),
+            taps: Taps::new(),
+            d_f: Delay::new(),
+            d_k: Delay::new(),
+            dcb: Dcb { x1: 0.0, y1: 0.0, r: 1.0 - 2.0 * PI * 8.0 / sr },
+            hp: [[1.0, 0.0, 0.0, 0.0, 0.0]; 2],
+            hps: [[0.0; 2]; 2],
+            num: 0.0,
+            den: 0.0,
+            tc: 1.0 - (-1.0 / (0.06 * sr)).exp(),
+            gain: 1.0,
+            os: 0,
+        };
+        f.set(&p);
+        f
+    }
+
+    /// PDC latency (base-rate samples), fixed by the type and the oversampling dropdown, not by the stage.
+    pub fn latency(&self) -> usize {
+        latency(self.os)
+    }
+
+    pub fn set(&mut self, p: &FilterParams) {
+        self.p = *p;
+        self.os = p.eff_os();
+        self.gain = 10f64.powf(p.drive_db / 20.0);
+        self.sh.set(p.shape, p.bias);
+        let in_loop = p.stage == Stage::Loop;
+        self.sh.on = in_loop;
+        // the core runs at the oversampled rate in LOOP, at the base rate otherwise
+        let sr = if in_loop { self.sr * (1u32 << self.os) as f64 } else { self.sr };
+        match p.family {
+            Family::Svf | Family::Warp => self.svf.set(p.cutoff, p.res, sr, p.slope, p.resp),
+            Family::Ladder | Family::K35 => {
+                let k35 = p.family == Family::K35;
+                let cfg = LadderCfg { resp: p.resp, n: if k35 { 2 } else { (p.slope / 6) as usize }, tap: if k35 { 2 } else { p.fbtap }, coupling: if k35 { 0.0 } else { p.coupling }, rescomp: if k35 { 0.0 } else { p.rescomp } };
+                self.ladder.set(p.cutoff, p.res, sr, cfg, in_loop);
+            }
+        }
+        let fh = (0.7 * p.cutoff).max(40.0);
+        self.hp = [hp_coef(fh, 0.5412, self.sr), hp_coef(fh, 1.3066, self.sr)];
+    }
+
+    pub fn reset(&mut self) {
+        self.ladder.reset();
+        self.svf.reset();
+        self.ov.clear();
+        self.hps = [[0.0; 2]; 2];
+        self.dcb.x1 = 0.0;
+        self.dcb.y1 = 0.0;
+        self.num = 0.0;
+        self.den = 0.0;
+    }
+
+    #[inline]
+    fn core(&mut self, v: f64) -> f64 {
+        match self.p.family {
+            Family::Svf | Family::Warp => self.svf.tick(v, &self.sh),
+            Family::Ladder | Family::K35 => self.ladder.tick(v, &self.sh),
+        }
+    }
+
+    #[inline]
+    fn sat(&mut self, v: f64) -> f64 {
+        let sh = &self.sh;
+        self.ov.process_fn(&self.taps, self.os, v, |u| sh.apply(u))
+    }
+
+    #[inline]
+    fn harm(&mut self, s: f64, r: f64) -> (f64, f64) {
+        self.num += (s * r - self.num) * self.tc;
+        self.den += (r * r - self.den) * self.tc;
+        let g = if self.den > 1e-14 { (self.num / self.den).clamp(0.0, 2.0) } else { 1.0 };
+        let mut v = s - g * r;
+        for k in 0..2 {
+            v = bq(&mut self.hps[k], &self.hp[k], v);
+        }
+        (v, g)
+    }
+
+    #[inline]
+    pub fn tick(&mut self, x: f64) -> f64 {
+        let xg = x * self.gain;
+        let l = latency(self.os);
+        match self.p.stage {
+            Stage::Off => {
+                let f = self.core(xg);
+                self.d_f.advance();
+                self.d_f.put(f);
+                self.d_f.tap(l)
+            }
+            Stage::Pre => {
+                let s = self.sat(xg);
+                let s = self.dcb.run(s);
+                self.core(s)
+            }
+            Stage::Post => {
+                let f = self.core(xg);
+                let s = self.sat(f);
+                self.dcb.run(s)
+            }
+            Stage::Loop => {
+                let sh = &self.sh;
+                let y = match self.p.family {
+                    Family::Svf | Family::Warp => {
+                        let c = RefCell::new(&mut self.svf);
+                        self.ov.process_fn(&self.taps, self.os, xg, |u| c.borrow_mut().tick(u, sh))
+                    }
+                    Family::Ladder | Family::K35 => {
+                        let c = RefCell::new(&mut self.ladder);
+                        self.ov.process_fn(&self.taps, self.os, xg, |u| c.borrow_mut().tick(u, sh))
+                    }
+                };
+                // an asymmetric shaper in the loop moves the operating point and leaves DC at the output
+                self.dcb.run(y)
+            }
+            Stage::Delta | Stage::DeltaH | Stage::Resid => {
+                let f = self.core(xg);
+                let key = if self.p.stage == Stage::Resid { f } else { f - xg };
+                self.d_f.advance();
+                self.d_f.put(f);
+                self.d_k.advance();
+                self.d_k.put(key);
+                let s = self.sat(key);
+                let (fd, kd) = (self.d_f.tap(l), self.d_k.tap(l));
+                let (h, g) = self.harm(s, kd);
+                if self.p.stage == Stage::Delta {
+                    fd + (g - 1.0) * kd + h
+                } else {
+                    fd + h
+                }
+            }
+        }
+    }
+}
+
+/// Renders a mono signal through one filter with static parameters.
+pub fn render(p: &FilterParams, sr: f64, x: &[f64]) -> Vec<f64> {
+    let mut f = Filter::new(sr, *p);
+    x.iter().map(|&v| f.tick(v)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sateq_dsp::analysis::*;
+
+    const SR: f64 = 48000.0;
+    const N: usize = 1 << 15;
+    const WARM: usize = 1 << 14;
+
+    fn tone(f: f64, db: f64) -> Vec<f64> {
+        sine(bin_freq(f, N, SR), db, N + WARM, SR)
+    }
+
+    /// Steady-state gain in dB of a filter at `f` for a small sine.
+    fn gain_db(p: &FilterParams, f: f64) -> f64 {
+        let fb = bin_freq(f, N, SR);
+        let y = render(p, SR, &tone(f, -60.0));
+        Spec::new(&y, N, SR).db_at(fb) + 60.0
+    }
+
+    /// Analytic warped frequency ratio of the TPT filters.
+    fn wr(f: f64, fc: f64) -> f64 {
+        (PI * f / SR).tan() / (PI * fc / SR).tan()
+    }
+
+    #[test]
+    fn svf_lp12_matches_butterworth_prototype() {
+        let p = FilterParams::new(Family::Svf, Resp::Lp, 1000.0, 0.0);
+        for f in [100.0, 500.0, 1000.0, 2000.0, 6000.0] {
+            let w = wr(bin_freq(f, N, SR), 1000.0);
+            let q = Svf::butter_q(2, 1);
+            let want = -10.0 * ((1.0 - w * w).powi(2) + (w / q).powi(2)).log10();
+            let got = gain_db(&p, f);
+            assert!((got - want).abs() < 0.15, "f {f}: {got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn svf_slope_is_pole_count_times_6db() {
+        for slope in [12u32, 24, 36, 48] {
+            let fc = if slope >= 48 { 1500.0 } else { 500.0 }; // keep the 48 dB measurement above the analysis floor
+            let mut p = FilterParams::new(Family::Svf, Resp::Lp, fc, 0.0);
+            p.slope = slope;
+            // two octaves above in the warped domain: deep in the asymptote
+            let (a, b) = (gain_db(&p, 4000.0), gain_db(&p, 8000.0));
+            let per_oct = (a - b) / (wr(bin_freq(8000.0, N, SR), fc) / wr(bin_freq(4000.0, N, SR), fc)).log2();
+            assert!((per_oct - slope as f64).abs() < 2.5, "slope {slope}: {per_oct} dB/oct");
+        }
+    }
+
+    #[test]
+    fn ladder_linear_taps_match_analytic() {
+        // LP4: 1 / (1 + jw)^4 ; HP4: (jw / (1 + jw))^4 ; res 0
+        let fc = 1000.0;
+        for (resp, name) in [(Resp::Lp, "lp"), (Resp::Hp, "hp")] {
+            let p = FilterParams::new(Family::Ladder, resp, fc, 0.0);
+            for f in [150.0, 600.0, 1000.0, 1700.0, 5000.0] {
+                let w = wr(bin_freq(f, N, SR), fc);
+                let want = match resp {
+                    Resp::Lp => -40.0 * (1.0 + w * w).log10(),
+                    _ => 20.0 * (w.powi(4) / (1.0 + w * w).powi(2)).log10(),
+                };
+                let got = gain_db(&p, f);
+                assert!((got - want).abs() < 0.15, "{name} f {f}: {got} vs {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn ladder_moog_resonance_matches_closed_loop() {
+        // |1 / ((1 + jw)^4 + k)|, input gain compensation off
+        let fc = 1000.0;
+        let mut p = FilterParams::new(Family::Ladder, Resp::Lp, fc, 0.5);
+        p.rescomp = 0.0;
+        let k = 0.5 * 4.0 * 0.98;
+        for f in [200.0, 800.0, 1000.0, 1200.0] {
+            let w = wr(bin_freq(f, N, SR), fc);
+            let (re, im) = ((1.0f64, w).0, w);
+            // (1 + jw)^4
+            let (mut a, mut b) = (1.0, 0.0);
+            for _ in 0..4 {
+                (a, b) = (a * re - b * im, a * im + b * re);
+            }
+            let want = -10.0 * ((a + k).powi(2) + b * b).log10();
+            let got = gain_db(&p, f);
+            assert!((got - want).abs() < 0.3, "f {f}: {got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn k35_matches_sallen_key_second_order() {
+        // 1 / (s^2 + (2 - k) s + 1), k = res * 2 * 0.98
+        let fc = 1000.0;
+        let p = FilterParams::new(Family::K35, Resp::Lp, fc, 0.6);
+        let k = 0.6 * 2.0 * 0.98;
+        for f in [300.0, 900.0, 1000.0, 1100.0, 3000.0] {
+            let w = wr(bin_freq(f, N, SR), fc);
+            let want = -10.0 * ((1.0 - w * w).powi(2) + ((2.0 - k) * w).powi(2)).log10();
+            let got = gain_db(&p, f);
+            assert!((got - want).abs() < 0.3, "f {f}: {got} vs {want}");
+        }
+    }
+
+    fn all_params() -> Vec<(String, FilterParams)> {
+        let mut v = vec![];
+        for fl in FLAVORS {
+            for resp in [Resp::Lp, Resp::Hp, Resp::Bp] {
+                v.push((format!("ladder {} {:?}", fl.name(), resp), FilterParams::new(Family::Ladder, resp, 1000.0, 1.0).with_flavor(fl)));
+            }
+        }
+        for resp in [Resp::Lp, Resp::Hp] {
+            v.push((format!("k35 {:?}", resp), FilterParams::new(Family::K35, resp, 1000.0, 1.0)));
+        }
+        for (fam, nm) in [(Family::Svf, "svf"), (Family::Warp, "warp")] {
+            for resp in [Resp::Lp, Resp::Hp, Resp::Bp, Resp::Notch] {
+                for slope in [12u32, 24, 48] {
+                    let mut p = FilterParams::new(fam, resp, 1000.0, 1.0);
+                    p.slope = slope;
+                    v.push((format!("{nm} {:?} {slope}", resp), p));
+                }
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn every_core_is_stable_at_full_resonance_over_the_cutoff_sweep() {
+        let noise_in: Vec<f64> = noise(SR as usize, 3).iter().map(|v| v * 0.5).collect();
+        for (name, p0) in all_params() {
+            for stage in [Stage::Off, Stage::Loop] {
+                for os in [0, 1] {
+                    let mut p = p0.stage(stage).os(os).drive(12.0);
+                    let mut f = Filter::new(SR, p);
+                    let mut mx: f64 = 0.0;
+                    let mut sum = 0.0;
+                    for (i, &x) in noise_in.iter().enumerate() {
+                        // exponential sweep 20 Hz .. 18 kHz over the second, set every sample
+                        p.cutoff = 20.0 * (900.0f64).powf(i as f64 / noise_in.len() as f64);
+                        f.set(&p);
+                        let y = f.tick(x);
+                        assert!(y.is_finite(), "{name} {:?} os{os}: NaN at {i}", stage);
+                        mx = mx.max(y.abs());
+                        sum += y;
+                    }
+                    assert!(mx < 200.0, "{name} {:?} os{os}: peak {mx}", stage);
+                    assert!((sum / noise_in.len() as f64).abs() < 5.0, "{name}: mean {}", sum / noise_in.len() as f64);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn linear_ladders_decay_and_looped_ones_ring_bounded_at_full_resonance_on_a_static_grid() {
+        let mut imp = vec![0.0; 2 * SR as usize];
+        imp[0] = 0.1;
+        let mut cases: Vec<(String, FilterParams)> = vec![];
+        for fl in FLAVORS {
+            cases.push((fl.name().into(), FilterParams::new(Family::Ladder, Resp::Lp, 1000.0, 1.0).with_flavor(fl)));
+        }
+        cases.push(("k35".into(), FilterParams::new(Family::K35, Resp::Lp, 1000.0, 1.0)));
+        for tap in [-4, -3, 2, 3, 4] {
+            for c in [0.0, 0.5, 1.0] {
+                let mut p = FilterParams::new(Family::Ladder, Resp::Lp, 1000.0, 1.0).with_flavor(Flavor::Custom);
+                p.fbtap = tap;
+                p.coupling = c;
+                cases.push((format!("custom tap {tap} c {c}"), p));
+            }
+        }
+        for (name, p0) in cases {
+            for fc in [50.0, 200.0, 1000.0, 6000.0, 15000.0] {
+                let mut p = p0;
+                p.cutoff = fc;
+                let run = |st: Stage| {
+                    let y = render(&p.stage(st), SR, &imp);
+                    assert!(y.iter().all(|v| v.is_finite()), "{name} {fc} {st:?}");
+                    y
+                };
+                // linear: decaying (the last window is quieter than one at 0.5 s; near the threshold at a low cutoff the decay is slow)
+                let y = run(Stage::Off);
+                let (mid, end) = (rms_db(&y[SR as usize / 2..SR as usize / 2 + 8192]), rms_db(&y[y.len() - 8192..]));
+                assert!(end < mid - 0.5 || end < -120.0, "{name} @ {fc}: linear res 100 % must decay: {mid} -> {end} dB");
+                let pk = run(Stage::Loop).iter().fold(0.0f64, |a, v| a.max(v.abs()));
+                assert!(pk < 20.0, "{name} @ {fc}: looped peak {pk}");
+            }
+        }
+    }
+
+    #[test]
+    fn folding_shapers_in_the_loop_stay_bounded() {
+        // Tri Fold, Sine Fold, Wrap, Asym Fold: tr goes negative and is clamped
+        for shape in [5, 6, 9, 12, 7, 11] {
+            for (fam, resp) in [(Family::Ladder, Resp::Lp), (Family::Warp, Resp::Lp), (Family::K35, Resp::Hp)] {
+                let mut p = FilterParams::new(fam, resp, 800.0, 1.0).stage(Stage::Loop).drive(30.0);
+                p.shape = shape;
+                let x = noise(SR as usize, 9);
+                let y = render(&p, SR, &x);
+                let mx = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+                assert!(y.iter().all(|v| v.is_finite()) && mx < 200.0, "shape {shape} {fam:?}: peak {mx}");
+            }
+        }
+    }
+
+    #[test]
+    fn loop_at_drive_zero_and_small_signal_equals_the_linear_core() {
+        let x = tone(300.0, -80.0);
+        for fl in FLAVORS {
+            for res in [0.0, 0.5] {
+                let base = FilterParams::new(Family::Ladder, Resp::Lp, 1000.0, res).with_flavor(fl);
+                let (mut a, mut b) = (base.stage(Stage::Off), base.stage(Stage::Loop));
+                // the same loop gain on both sides: compare through the closed-form k (in_loop only moves the 1.02 factor)
+                a.res = res * Ladder::margin(base.coupling, true) / Ladder::margin(base.coupling, false);
+                b.res = res;
+                let ya = render(&a, SR, &x);
+                let yb = render(&b, SR, &x);
+                let l = Filter::new(SR, a).latency();
+                // coupling uses a 1-sample delay, the oversampled run differs from base rate: compare spectrally
+                let (sa, sb) = (Spec::new(&ya, N, SR).db_at(bin_freq(300.0, N, SR)), Spec::new(&yb, N, SR).db_at(bin_freq(300.0, N, SR)));
+                assert!((sa - sb).abs() < 0.3, "{} res {res}: {sa} vs {sb} (lat {l})", fl.name());
+            }
+        }
+    }
+
+    #[test]
+    fn off_pre_post_collapse_to_the_plain_filter_at_low_level_and_share_latency() {
+        let x = tone(300.0, -80.0);
+        for fam in [Family::Svf, Family::Ladder] {
+            for os in 0..3 {
+                let base = FilterParams::new(fam, Resp::Lp, 1000.0, 0.3).os(os);
+                let off = render(&base.stage(Stage::Off), SR, &x);
+                for st in [Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH, Stage::Resid] {
+                    let y = render(&base.stage(st), SR, &x);
+                    // magnitude at the tone (the PRE / POST DC blocker turns the phase by a degree or so at 300 Hz)
+                    let fb = bin_freq(300.0, N, SR);
+                    let (a, b) = (Spec::new(&off, N, SR).db_at(fb), Spec::new(&y, N, SR).db_at(fb));
+                    assert!((a - b).abs() < 0.05, "{fam:?} os{os} {}: {b} vs off {a}", st.name());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn latency_depends_on_type_and_dropdown_only() {
+        let mk = |f, os| Filter::new(SR, FilterParams::new(f, Resp::Lp, 1000.0, 0.0).os(os));
+        assert_eq!(mk(Family::Svf, 0).latency(), 0);
+        assert_eq!(mk(Family::Svf, 1).latency(), latency(1));
+        for f in [Family::Ladder, Family::K35, Family::Warp] {
+            assert_eq!(mk(f, 0).latency(), latency(1), "{f:?} is forced to x2");
+            assert_eq!(mk(f, 2).latency(), latency(2));
+        }
+        for st in STAGES {
+            let f = Filter::new(SR, FilterParams::new(Family::Ladder, Resp::Lp, 1000.0, 0.0).stage(st));
+            assert_eq!(f.latency(), latency(1));
+        }
+    }
+
+    #[test]
+    fn delta_h_keeps_the_set_response_while_delta_changes_it() {
+        // an LP at 500 Hz, a loud tone well above the cutoff: DELTA's shaper compresses the cut band, DELTA-H does not
+        let f1 = bin_freq(3000.0, N, SR);
+        let x = sine(f1, -6.0, N + WARM, SR);
+        let base = FilterParams::new(Family::Svf, Resp::Lp, 500.0, 0.0).os(1).drive(0.0);
+        let at = |st: Stage| Spec::new(&render(&base.stage(st), SR, &x), N, SR).db_at(f1);
+        let off = at(Stage::Off);
+        assert!((at(Stage::DeltaH) - off).abs() < 1.5, "delta-h {} vs off {off}", at(Stage::DeltaH));
+        assert!((at(Stage::Delta) - off).abs() > 1.0, "delta {} vs off {off}", at(Stage::Delta));
+    }
+
+    #[test]
+    fn bounded_resonance_rings_in_loop_but_decays_without() {
+        let mut imp = vec![0.0; SR as usize];
+        imp[0] = 0.1;
+        let tail = |p: &FilterParams| {
+            let y = render(p, SR, &imp);
+            rms_db(&y[SR as usize / 2..])
+        };
+        let p = FilterParams::new(Family::Ladder, Resp::Lp, 1000.0, 1.0);
+        assert!(tail(&p.stage(Stage::Off)) < -60.0, "off must decay");
+        assert!(tail(&p.stage(Stage::Loop)) > -60.0, "loop at res 100 % must keep ringing, bounded");
+    }
+}

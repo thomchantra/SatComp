@@ -1,0 +1,10 @@
+[package]
+name = "satfilt-dsp"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+satcomp-dsp = { path = "../satcomp-dsp" }
+# analysis helpers only (FFT, test signals): move into the shared crate when the plug-in shell starts
+sateq-dsp = { path = "../sateq-dsp" }

@@ -1,0 +1,330 @@
+//! Filter cores: the stage shaper in ratio form, a parametric zero-delay-feedback ladder (custom ladder, K35 as its 2-pole
+//! positive-feedback case) and a cascaded TPT SVF (SVF, WARP). Mono, f64, no allocation.
+//!
+//! Ratio form: a nonlinear one-pole `dy/dt = wc * (S(u) - S(y))` is run as `dy/dt = wc * (tr(u) u - tr(y) y)` with
+//! `tr(x) = S(x) / x` taken from the previous sample (clamped to 0..1), so the zero-delay solve stays linear.
+
+use satcomp_dsp::shapers::ShaperLut;
+use std::f64::consts::PI;
+
+/// Response of a core. The ladder has no notch (spec 4.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Resp {
+    Lp,
+    Hp,
+    Bp,
+    Notch,
+}
+
+/// The stage shaper: a SatComp factory shaper with a bias, `f(x) = S(x + bias) - S(bias)` (so f(0) = 0), normalised to a
+/// small-signal gain of 1. `on` switches the in-loop use (`tr`); `apply` is the plain shaper for the PRE / POST / DELTA / RESID blocks.
+pub struct Shaper {
+    lut: ShaperLut,
+    sel: i32,
+    bias: f64,
+    f0: f64,
+    slope0: f64,
+    pub on: bool,
+}
+
+impl Shaper {
+    pub fn new() -> Self {
+        let mut s = Self { lut: ShaperLut::new(1), sel: 1, bias: 0.0, f0: 0.0, slope0: 1.0, on: false };
+        s.set(1, 0.0);
+        s
+    }
+
+    pub fn set(&mut self, sel: i32, bias: f64) {
+        if sel != self.sel {
+            self.lut.build(sel);
+            self.sel = sel;
+        }
+        self.bias = bias;
+        self.f0 = self.lut.eval(bias);
+        let e = 1e-3;
+        let sl = (self.lut.eval(bias + e) - self.lut.eval(bias - e)) / (2.0 * e);
+        // a shaper whose small-signal slope is ~0 (Rectify around 0) cannot be normalised
+        self.slope0 = if sl > 0.05 { sl } else { 1.0 };
+    }
+
+    #[inline]
+    pub fn apply(&self, x: f64) -> f64 {
+        (self.lut.eval(x + self.bias) - self.f0) / self.slope0
+    }
+
+    /// Effective conductance `S(x) / x` in 0..1 (1 when the in-loop shaper is off).
+    #[inline]
+    pub fn tr(&self, x: f64) -> f64 {
+        if !self.on || x.abs() < 1e-7 {
+            return 1.0;
+        }
+        (self.apply(x) / x).clamp(0.0, 1.0)
+    }
+}
+
+impl Default for Shaper {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[inline]
+fn warp_g(fc: f64, sr: f64) -> f64 {
+    (PI * fc.clamp(5.0, sr * 0.45) / sr).tan()
+}
+
+/// Feedback gain at which the linear loop self-oscillates, by tap (index = |tap|): negative feedback from pole m (Moog), and
+/// positive feedback from `y(m-1) - y(m)` (K35 / Sallen-Key; derived from `(1 + jw)^m - k jw = 0`).
+const KCRIT_NEG: [f64; 5] = [0.0, 0.0, 40.0, 8.0, 4.0];
+const KCRIT_POS: [f64; 5] = [0.0, 0.0, 2.0, 8.0 / 3.0, 3.313_708];
+
+/// Coupling moves the self-oscillation point (the loading changes the loop's phase). Exact critical gain, independent of the
+/// cutoff because the coupling is solved zero-delay; fit of `examples/calib.rs` to within 0.5 %: `1 + a c + b c^2` by tap.
+pub fn coupling_scale(tap: i32, c: f64) -> f64 {
+    let (a, b) = match tap {
+        -4 => (0.708, 0.447),
+        -3 => (1.0675, 0.7625),
+        2 => (0.2442, 0.0),
+        3 => (0.275, 0.031),
+        4 => (0.474, 0.2017),
+        _ => (0.0, 0.0),
+    };
+    1.0 + a * c + b * c * c
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LadderCfg {
+    pub resp: Resp,
+    /// output pole (1-4); HP / BP are binomial mixes of the stage outputs
+    pub n: usize,
+    /// feedback tap: -2..-4 negative feedback from that pole, +2..+4 positive feedback from `y(m-1) - y(m)`
+    pub tap: i32,
+    /// 0..1 loading between adjacent stages
+    pub coupling: f64,
+    /// 0..1: input gain `1 + k * rescomp` against the bass loss of the negative feedback
+    pub rescomp: f64,
+}
+
+pub struct Ladder {
+    g: f64,
+    k: f64,
+    comp: f64,
+    cfg: LadderCfg,
+    s: [f64; 4],
+    y: [f64; 4],
+    u: f64,
+    f: f64,
+    /// calibration: multiplies the critical feedback gain (the coupling moves the self-oscillation point)
+    pub kscale: f64,
+}
+
+fn binom(n: usize, k: usize) -> f64 {
+    (0..k).fold(1.0, |a, i| a * (n - i) as f64 / (i + 1) as f64)
+}
+
+impl Ladder {
+    pub fn new() -> Self {
+        Self { g: 0.1, k: 0.0, comp: 1.0, cfg: LadderCfg { resp: Resp::Lp, n: 4, tap: -4, coupling: 0.0, rescomp: 0.0 }, s: [0.0; 4], y: [0.0; 4], u: 0.0, f: 0.0, kscale: 1.0 }
+    }
+
+    pub fn reset(&mut self) {
+        self.s = [0.0; 4];
+        self.y = [0.0; 4];
+        self.u = 0.0;
+        self.f = 0.0;
+    }
+
+    /// Fraction of the critical feedback gain at res 100 %: 5 % over in the loop (the shaper bounds the oscillation), 2 % under
+    /// otherwise (the fit is within 0.5 %).
+    pub fn margin(_coupling: f64, in_loop: bool) -> f64 {
+        if in_loop {
+            1.05
+        } else {
+            0.98
+        }
+    }
+
+    /// `res` 0..1, 1 = self-oscillating when the shaper is in the loop (see `margin`), just short of it otherwise.
+    pub fn set(&mut self, fc: f64, res: f64, sr: f64, cfg: LadderCfg, in_loop: bool) {
+        self.g = warp_g(fc, sr);
+        self.cfg = cfg;
+        self.cfg.n = cfg.n.clamp(1, 4);
+        if self.cfg.resp == Resp::Bp {
+            self.cfg.n = self.cfg.n.max(2);
+        }
+        let m = (cfg.tap.unsigned_abs() as usize).clamp(2, 4);
+        let kc = if cfg.tap < 0 { KCRIT_NEG[m] } else { KCRIT_POS[m] };
+        let c = cfg.coupling.clamp(0.0, 1.0);
+        self.k = res.clamp(0.0, 1.0) * kc * coupling_scale(cfg.tap, c) * self.kscale * Self::margin(c, in_loop);
+        self.comp = if cfg.tap < 0 { 1.0 + self.k * cfg.rescomp.clamp(0.0, 1.0) } else { 1.0 };
+    }
+
+    #[inline]
+    pub fn tick(&mut self, x: f64, sh: &Shaper) -> f64 {
+        let g = self.g;
+        // Stage i: Y_i (1 + g to_i) = s_i + g ti_i (Y_{i-1} + h (Y_{i+1} - Y_i)), h = coupling / 2 (no coupling past the last
+        // stage). A 4 x 4 tridiagonal system solved exactly each sample for the response to the cascade input u:
+        // Y_j = aa[j] u + bb[j] (Y_0 = u). Everything is zero-delay, so the coupling cannot destabilise a high cutoff.
+        let h = 0.5 * self.cfg.coupling;
+        let mut dg = [0.0; 4];
+        let mut lo = [0.0; 4];
+        let mut up = [0.0; 4];
+        let mut ra = [0.0; 4];
+        for i in 0..4 {
+            let uin = if i == 0 { self.u } else { self.y[i - 1] };
+            let (ti, to) = (sh.tr(uin), sh.tr(self.y[i]));
+            let c = if i < 3 { g * ti * h } else { 0.0 };
+            dg[i] = 1.0 + g * to + c;
+            lo[i] = -g * ti;
+            up[i] = -c;
+            if i == 0 {
+                ra[0] = g * ti;
+            }
+        }
+        let mut cp = [0.0; 4];
+        let (mut xa, mut xb) = ([0.0; 4], [0.0; 4]);
+        for i in 0..4 {
+            let w = if i == 0 { dg[0] } else { dg[i] - lo[i] * cp[i - 1] };
+            cp[i] = up[i] / w;
+            let (pa, pb) = if i == 0 { (0.0, 0.0) } else { (xa[i - 1], xb[i - 1]) };
+            let l = if i == 0 { 0.0 } else { lo[i] };
+            // the first row's lo multiplies Y_0 = u: it is the right-hand side of the u response
+            xa[i] = (ra[i] - l * pa) / w;
+            xb[i] = (self.s[i] - l * pb) / w;
+        }
+        for i in (0..3).rev() {
+            xa[i] -= cp[i] * xa[i + 1];
+            xb[i] -= cp[i] * xb[i + 1];
+        }
+        let mut aa = [1.0; 5];
+        let mut bb = [0.0; 5];
+        for i in 0..4 {
+            aa[i + 1] = xa[i];
+            bb[i + 1] = xb[i];
+        }
+        let m = (self.cfg.tap.unsigned_abs() as usize).clamp(2, 4);
+        let pos = self.cfg.tap > 0;
+        let (fa, fb) = if pos { (aa[m - 1] - aa[m], bb[m - 1] - bb[m]) } else { (aa[m], bb[m]) };
+        let kk = (if pos { self.k } else { -self.k }) * sh.tr(self.f);
+        let den = (1.0 - kk * fa).max(0.05);
+        let u = (x * self.comp + kk * fb) / den;
+        let mut y = [0.0; 5];
+        y[0] = u;
+        for j in 1..5 {
+            y[j] = aa[j] * u + bb[j];
+        }
+        for i in 0..4 {
+            self.s[i] = 2.0 * y[i + 1] - self.s[i];
+            self.y[i] = y[i + 1];
+        }
+        self.u = u;
+        self.f = if pos { y[m - 1] - y[m] } else { y[m] };
+        let n = self.cfg.n;
+        match self.cfg.resp {
+            Resp::Lp | Resp::Notch => y[n],
+            Resp::Hp => (0..=n).map(|i| binom(n, i) * if i % 2 == 0 { 1.0 } else { -1.0 } * y[i]).sum(),
+            Resp::Bp => {
+                let a = n / 2;
+                (0..=a).map(|i| binom(a, i) * if i % 2 == 0 { 1.0 } else { -1.0 } * y[i + n - a]).sum()
+            }
+        }
+    }
+}
+
+impl Default for Ladder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Sec {
+    s1: f64,
+    s2: f64,
+    hp: f64,
+    bp: f64,
+}
+
+/// Cascade of TPT SVF sections (12 dB each) plus one 6 dB one-pole for odd pole counts. The shaper, when on, scales the
+/// integrator rates (ratio form on what each integrator integrates: `g1 = g tr(hp)`, `g2 = g tr(bp)`).
+pub struct Svf {
+    g: f64,
+    resp: Resp,
+    n2: usize,
+    one: bool,
+    one_s: f64,
+    r2: [f64; 4],
+    sec: [Sec; 4],
+}
+
+impl Svf {
+    pub fn new() -> Self {
+        Self { g: 0.1, resp: Resp::Lp, n2: 1, one: false, one_s: 0.0, r2: [1.414; 4], sec: [Sec::default(); 4] }
+    }
+
+    pub fn reset(&mut self) {
+        self.one_s = 0.0;
+        self.sec = [Sec::default(); 4];
+    }
+
+    /// Butterworth section Q (k = 1 is the highest) of an order-`n` filter.
+    pub fn butter_q(n: usize, k: usize) -> f64 {
+        1.0 / (2.0 * ((2 * k - 1) as f64 * PI / (2.0 * n as f64)).sin())
+    }
+
+    /// `slope` in dB / oct: 6 .. 48. `res` 0..1 raises the Q of the highest-Q section (Butterworth at 0).
+    pub fn set(&mut self, fc: f64, res: f64, sr: f64, slope: u32, resp: Resp) {
+        self.g = warp_g(fc, sr);
+        self.resp = resp;
+        let mut n = ((slope / 6) as usize).clamp(1, 8);
+        if matches!(resp, Resp::Bp | Resp::Notch) {
+            n = (n / 2 * 2).max(2);
+        }
+        self.n2 = n / 2;
+        self.one = n % 2 == 1;
+        for k in 0..self.n2 {
+            let mut q = Self::butter_q(n, k + 1);
+            if k == 0 {
+                q *= 1.0 + res.clamp(0.0, 1.0).powi(2) * 28.0;
+            }
+            self.r2[k] = 1.0 / q;
+        }
+    }
+
+    #[inline]
+    pub fn tick(&mut self, x: f64, sh: &Shaper) -> f64 {
+        let mut v = x;
+        if self.one {
+            let gg = self.g / (1.0 + self.g);
+            let t = (v - self.one_s) * gg;
+            let lp = t + self.one_s;
+            self.one_s = lp + t;
+            v = if self.resp == Resp::Hp { v - lp } else { lp };
+        }
+        for k in 0..self.n2 {
+            let c = &mut self.sec[k];
+            let (g1, g2) = (self.g * sh.tr(c.hp), self.g * sh.tr(c.bp));
+            let r2 = self.r2[k];
+            let hp = (v - (r2 + g2) * c.s1 - c.s2) / (1.0 + r2 * g1 + g1 * g2);
+            let bp = g1 * hp + c.s1;
+            let lp = g2 * bp + c.s2;
+            c.s1 = 2.0 * bp - c.s1;
+            c.s2 = 2.0 * lp - c.s2;
+            c.hp = hp;
+            c.bp = bp;
+            v = match self.resp {
+                Resp::Lp => lp,
+                Resp::Hp => hp,
+                Resp::Bp => bp * r2,
+                Resp::Notch => hp + lp,
+            };
+        }
+        v
+    }
+}
+
+impl Default for Svf {
+    fn default() -> Self {
+        Self::new()
+    }
+}
