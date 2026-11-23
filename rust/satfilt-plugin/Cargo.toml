@@ -1,0 +1,26 @@
+[package]
+name = "satfilt"
+version = "0.0.1"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["vst3"] }
+satcomp-dsp = { path = "../satcomp-dsp" }
+satfilt-dsp = { path = "../satfilt-dsp" }
+satcomp-ui = { path = "../satcomp-ui" }
+nih_plug_egui = { path = "../vendor/nih_plug_egui" }
+parking_lot = "0.12"
+
+[features]
+# `cargo run -p satfilt --features standalone --bin satfilt-standalone` opens the editor in a plain window (dev aid)
+standalone = ["nih_plug/standalone"]
+
+[[bin]]
+name = "satfilt-standalone"
+path = "src/standalone.rs"
+required-features = ["standalone"]

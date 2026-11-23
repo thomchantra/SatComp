@@ -1,0 +1,197 @@
+//! SatFilt (pre-alpha lab build): filter (ladder / SVF / warp / K35) with a saturation stage. nih-plug shell around
+//! `satfilt_dsp::Engine`; every audit control is exposed. Spec: docs/internal/SatFilt_spec.md.
+
+mod gui;
+mod params;
+
+use nih_plug::prelude::*;
+use params::SatFiltParams;
+use satcomp_dsp::TapRing;
+use satfilt_dsp::Engine;
+use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// State shared between the audio thread and the editor (all lock-free).
+pub struct Shared {
+    pub tap_out: Arc<TapRing>,
+    /// the input lined up with the output (gain-difference shading)
+    pub tap_dry: Arc<TapRing>,
+    pub epoch: Instant,
+    pub sample_rate: AtomicF32,
+    /// output peaks (L, R), accumulated with fetch_max and consumed with swap(0)
+    pub opk: [AtomicF32; 2],
+    pub clip: AtomicBool,
+    /// last time (ms since epoch + 1000) the spectrum view drew; the audio thread only feeds the tap while this is fresh
+    pub spec_vis_ms: AtomicU64,
+}
+
+impl Shared {
+    pub fn new() -> Self {
+        Self {
+            tap_out: Arc::new(TapRing::new()),
+            tap_dry: Arc::new(TapRing::new()),
+            epoch: Instant::now(),
+            sample_rate: AtomicF32::new(48000.0),
+            opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
+            clip: AtomicBool::new(false),
+            spec_vis_ms: AtomicU64::new(0),
+        }
+    }
+    pub fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64 + 1000
+    }
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub struct SatFilt {
+    params: Arc<SatFiltParams>,
+    shared: Arc<Shared>,
+    engine: Engine,
+    last_latency: u32,
+}
+
+impl SatFilt {
+    fn new_engine(&self, sr: f64) -> Engine {
+        let mut e = Engine::new(sr, self.params.to_dsp());
+        e.tap_out = self.shared.tap_out.clone();
+        e.tap_dry = self.shared.tap_dry.clone();
+        e
+    }
+}
+
+impl Default for SatFilt {
+    fn default() -> Self {
+        let params = Arc::new(SatFiltParams::default());
+        let shared = Arc::new(Shared::new());
+        let mut engine = Engine::new(48000.0, params.to_dsp());
+        engine.tap_out = shared.tap_out.clone();
+        engine.tap_dry = shared.tap_dry.clone();
+        Self { params, shared, engine, last_latency: u32::MAX }
+    }
+}
+
+impl Plugin for SatFilt {
+    const NAME: &'static str = "SatFilt";
+    const VENDOR: &'static str = "thomchantra";
+    const URL: &'static str = "";
+    const EMAIL: &'static str = "";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: NonZeroU32::new(2),
+        main_output_channels: NonZeroU32::new(2),
+        ..AudioIOLayout::const_default()
+    }];
+
+    type SysExMessage = ();
+    type BackgroundTask = ();
+
+    fn params(&self) -> Arc<dyn Params> {
+        self.params.clone()
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        gui::create(self.params.clone(), self.shared.clone())
+    }
+
+    fn initialize(&mut self, _layout: &AudioIOLayout, buffer_config: &BufferConfig, context: &mut impl InitContext<Self>) -> bool {
+        let sr = buffer_config.sample_rate as f64;
+        self.shared.sample_rate.store(sr as f32, Ordering::Relaxed);
+        self.engine = self.new_engine(sr);
+        self.last_latency = self.engine.latency();
+        context.set_latency_samples(self.last_latency);
+        true
+    }
+
+    fn reset(&mut self) {
+        let sr = self.engine.sample_rate();
+        self.engine = self.new_engine(sr);
+    }
+
+    fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
+        let sh = &self.shared;
+        self.engine.set_params(&self.params.to_dsp());
+        let lat = self.engine.latency();
+        if lat != self.last_latency {
+            self.last_latency = lat;
+            context.set_latency_samples(lat);
+        }
+        self.engine.tap_on = sh.now_ms().saturating_sub(sh.spec_vis_ms.load(Ordering::Relaxed)) < 300;
+        if let [l, r] = buffer.as_slice() {
+            self.engine.process(l, r);
+        }
+        let e = &mut self.engine;
+        sh.opk[0].fetch_max(e.opk[0] as f32, Ordering::Relaxed);
+        sh.opk[1].fetch_max(e.opk[1] as f32, Ordering::Relaxed);
+        if e.opk[0].max(e.opk[1]) > 1.0 {
+            sh.clip.store(true, Ordering::Relaxed);
+        }
+        e.opk = [0.0; 2];
+        ProcessStatus::Normal
+    }
+}
+
+impl Vst3Plugin for SatFilt {
+    // 16 bytes, must stay stable forever once released (plug-in identity).
+    const VST3_CLASS_ID: [u8; 16] = *b"thomchantraSatFl";
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Filter, Vst3SubCategory::Distortion];
+}
+
+impl ClapPlugin for SatFilt {
+    const CLAP_ID: &'static str = "com.thomchantra.satfilt";
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("Ladder / SVF filter with a saturation stage");
+    const CLAP_MANUAL_URL: Option<&'static str> = None;
+    const CLAP_SUPPORT_URL: Option<&'static str> = None;
+    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Filter, ClapFeature::Distortion, ClapFeature::Stereo];
+}
+
+nih_export_vst3!(SatFilt);
+nih_export_clap!(SatFilt);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use satfilt_dsp::filter::{Family, Stage};
+
+    #[test]
+    fn defaults_map_to_the_lab_start_state() {
+        let p = SatFiltParams::from_defaults(None).to_dsp();
+        assert_eq!(p.f.family, Family::Ladder);
+        assert_eq!(p.f.stage, Stage::Loop);
+        assert_eq!(p.f.slope, 24);
+        assert_eq!(p.f.fbtap, -4);
+        assert_eq!(p.f.rescomp, 0.0);
+        assert_eq!(p.f.osc_pct, 5.0);
+        assert_eq!(p.f.qmax, 20.0);
+        assert!(!p.bypass && p.mix == 100.0);
+    }
+
+    #[test]
+    fn every_table_slot_resolves_and_is_unique() {
+        let p = SatFiltParams::from_defaults(None);
+        let mut seen = std::collections::HashSet::new();
+        for &(n, id, mn, mx, df) in params::TABLE {
+            assert!(n < params::SLOTS, "{id}");
+            assert!(seen.insert(n), "slot {n} used twice");
+            assert!(p.ptr(n).is_some(), "{id}");
+            assert!(mn < mx && df >= mn && df <= mx, "{id} range");
+        }
+    }
+
+    #[test]
+    fn ids_are_unique_and_identity_is_thomchantra() {
+        let mut ids = std::collections::HashSet::new();
+        for &(_, id, ..) in params::TABLE {
+            assert!(ids.insert(id), "{id}");
+        }
+        assert_eq!(<SatFilt as Vst3Plugin>::VST3_CLASS_ID.len(), 16);
+        assert!(<SatFilt as ClapPlugin>::CLAP_ID.starts_with("com.thomchantra."));
+    }
+}

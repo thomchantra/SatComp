@@ -1,0 +1,182 @@
+//! Headless smoke test of the editor: drives the page with a scripted mouse against a recording fake host and checks that
+//! it neither panics nor behaves non-deterministically, and that the expected parameter writes happen.
+//! (nih-plug keeps its parameter setters crate-private, so values are not echoed back; the host write log is what is checked.)
+
+use super::ui::State;
+use crate::params::SatFiltParams;
+use crate::Shared;
+use nih_plug::prelude::*;
+use nih_plug_egui::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+use std::sync::Arc;
+
+#[derive(Default)]
+struct FakeHost {
+    log: parking_lot::Mutex<Vec<String>>,
+}
+
+impl GuiContext for FakeHost {
+    fn plugin_api(&self) -> PluginApi {
+        PluginApi::Vst3
+    }
+    fn request_resize(&self) -> bool {
+        true
+    }
+    unsafe fn raw_begin_set_parameter(&self, _p: ParamPtr) {}
+    unsafe fn raw_set_parameter_normalized(&self, p: ParamPtr, n: f32) {
+        self.log.lock().push(format!("{} {:.3}", p.name(), n));
+    }
+    unsafe fn raw_end_set_parameter(&self, _p: ParamPtr) {}
+    fn get_state(&self) -> nih_plug::wrapper::state::PluginState {
+        nih_plug::wrapper::state::PluginState { version: String::new(), params: Default::default(), fields: Default::default() }
+    }
+    fn set_state(&self, _s: nih_plug::wrapper::state::PluginState) {}
+}
+
+struct Rig {
+    ctx: egui::Context,
+    host: Arc<FakeHost>,
+    params: Arc<SatFiltParams>,
+    shared: Arc<Shared>,
+    st: State,
+    t: f64,
+    hash: u64,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let ctx = egui::Context::default();
+        satcomp_ui::init_ctx(&ctx);
+        let params = Arc::new(SatFiltParams::from_defaults(None)); // hermetic: ignore this machine's defaults file
+        Self { ctx, host: Arc::new(FakeHost::default()), shared: Arc::new(Shared::new()), st: State::new(&params), params, t: 1.0, hash: 0xcbf29ce484222325 }
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        self.t += 0.03;
+        let ord = std::sync::atomic::Ordering::Relaxed;
+        let n = (self.t * 10.0) as f32;
+        self.shared.opk[0].store(0.5 + 0.3 * n.sin(), ord);
+        self.shared.opk[1].store(0.4 + 0.3 * n.cos(), ord);
+        // the spectrum taps: a few partials, pure functions of the absolute index
+        for _ in 0..512 {
+            let i = self.shared.tap_out.w.load(ord) as f32;
+            let v = 0.3 * (i * 0.05).sin() + 0.1 * (i * 0.31).sin();
+            self.shared.tap_out.push(v);
+            self.shared.tap_dry.push(v * 1.4);
+        }
+        self.shared.spec_vis_ms.store(self.shared.now_ms(), ord);
+        let raw = RawInput { time: Some(self.t), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(super::W * 1.5, super::H * 1.5))), events, ..Default::default() };
+        let setter = ParamSetter::new(&*self.host);
+        let (p, sh) = (self.params.clone(), self.shared.clone());
+        let st = &mut self.st;
+        let full = self.ctx.run(raw, |ctx| super::run_frame(ctx, &setter, st, &p, &sh));
+        for b in format!("{:?}", full.shapes).bytes() {
+            self.hash ^= b as u64;
+            self.hash = self.hash.wrapping_mul(0x100000001b3);
+        }
+    }
+
+    /// logical (1.5 px per unit) position
+    fn at(x: f32, y: f32) -> Pos2 {
+        Pos2::new(x * 1.5, y * 1.5)
+    }
+
+    fn click(&mut self, x: f32, y: f32) {
+        let p = Self::at(x, y);
+        self.frame(vec![Event::PointerMoved(p)]);
+        self.frame(vec![Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+        self.frame(vec![Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        self.frame(vec![]);
+    }
+
+    fn rclick(&mut self, x: f32, y: f32) {
+        let p = Self::at(x, y);
+        self.frame(vec![Event::PointerMoved(p)]);
+        self.frame(vec![Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE }]);
+        self.frame(vec![Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE }]);
+        self.frame(vec![]);
+    }
+
+    fn drag(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
+        let p0 = Self::at(x0, y0);
+        self.frame(vec![Event::PointerMoved(p0)]);
+        self.frame(vec![Event::PointerButton { pos: p0, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+        for i in 1..=5 {
+            let f = i as f32 / 5.0;
+            self.frame(vec![Event::PointerMoved(Self::at(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f))]);
+        }
+        let p1 = Self::at(x1, y1);
+        self.frame(vec![Event::PointerButton { pos: p1, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        self.frame(vec![]);
+    }
+
+    fn reopen_editor(&mut self) {
+        self.t = 0.0;
+        self.ctx = egui::Context::default();
+        satcomp_ui::init_ctx(&self.ctx);
+    }
+
+    fn log(&self) -> Vec<String> {
+        self.host.log.lock().clone()
+    }
+}
+
+fn script() -> (u64, Vec<String>) {
+    let mut r = Rig::new();
+    for _ in 0..4 {
+        r.frame(vec![]);
+    }
+    r.drag(236.0, 177.0, 300.0, 120.0); // the viewport point: cutoff and resonance
+    r.drag(50.0, 262.0, 50.0, 240.0); // CUTOFF cell
+    r.drag(250.0, 329.0, 250.0, 300.0); // DRIVE row of the saturation panel
+    r.click(30.0, 42.0); // oversampling dropdown
+    r.click(30.0, 95.0); // 8x
+    r.click(252.0, 42.0); // family: next
+    r.click(320.0, 42.0); // response HP
+    r.click(402.0, 308.0); // shaper: next
+    r.click(402.0, 394.0); // stage: next
+    r.rclick(300.0, 394.0); // stage list
+    r.click(300.0, 394.0);
+    r.click(198.0, 509.0); // flavour: next (writes the ladder axes)
+    r.drag(300.0, 551.0, 300.0, 540.0); // OUT GAIN
+    r.click(370.0, 16.0); // BYPASS on
+    r.click(370.0, 16.0); // and off
+    r.rclick(408.0, 600.0); // grip: size menu
+    r.rclick(408.0, 600.0);
+    r.click(260.0, 16.0); // INIT
+    r.reopen_editor();
+    r.frame(vec![]);
+    (r.hash, r.log())
+}
+
+#[test]
+fn the_editor_runs_scripted_input_and_is_deterministic() {
+    let (h1, _) = script();
+    let (h2, log) = script();
+    assert_eq!(h1, h2, "frames differ between two identical runs");
+    for want in ["Cutoff", "Resonance", "Drive", "Oversampling", "Family", "Response", "Shaper", "Stage", "Flavour", "Coupling", "FB Tap", "Out Gain", "Bypass"] {
+        assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
+    }
+}
+
+#[test]
+fn the_flavour_arrow_writes_the_ladder_axes_it_stands_for() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(198.0, 509.0); // MOOG -> DIODE: shaper Soft, coupling 70 %, tap -P4, no compensation
+    let log = r.log();
+    for want in ["Flavour", "Shaper", "Bias", "Coupling 0.700", "FB Tap", "Res Comp"] {
+        assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
+    }
+}
+
+#[test]
+fn init_writes_every_parameter_back_to_its_default() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(260.0, 16.0);
+    assert_eq!(r.log().len(), crate::params::TABLE.len(), "{:?}", r.log());
+}
