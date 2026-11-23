@@ -7,7 +7,7 @@ fn grows(c: f64, fc: f64, tap: i32, scale: f64) -> bool {
     let mut l = Ladder::new();
     // res = scale / 1.02 so that k = scale * kcrit (in-loop factor)
     l.kscale = scale / 1.05;
-    l.set(fc, 1.0, 48000.0, LadderCfg { resp: Resp::Lp, n: 4, tap, coupling: c, rescomp: 0.0 }, true);
+    l.set(fc, 1.0, 48000.0, LadderCfg { resp: Resp::Lp, n: 4, tap, coupling: c, rescomp: 0.0 }, true, 5.0);
     let mut e = [0.0f64; 2];
     for i in 0..60000 {
         let y = l.tick(if i == 0 { 1e-3 } else { 0.0 }, &sh);

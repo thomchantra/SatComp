@@ -103,7 +103,7 @@ fn passband() {
         })
         .collect();
     row("svf LP12 (no comp)", &v);
-    println!("\nThe ladder rows include the baked `rescomp`; the spread between flavours is the baked compensation to tune by ear.\n");
+    println!("\nNo level compensation is applied (`rescomp` 0); the bass loss is the raw Moog behaviour.\n");
 }
 
 fn harmonic_levels(y: &[f64], f1: f64) -> [f64; 4] {

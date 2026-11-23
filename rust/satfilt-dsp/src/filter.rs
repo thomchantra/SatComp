@@ -81,15 +81,15 @@ impl Flavor {
 }
 
 /// A flavour is data: (stage shaper, bias, coupling, feedback tap, resonance compensation). SatComp shapers: 0 Tube, 1 Soft,
-/// 2 Rational, 4 Hard. Baked level compensation (`rescomp`) is a first guess, tuned from DAW listening.
+/// 2 Rational, 4 Hard. No baked level compensation (`rescomp` 0): the lab build lets the owner judge whether it is needed.
 pub fn flavor(f: Flavor) -> (i32, f64, f64, i32, f64) {
     match f {
-        Flavor::Moog => (1, 0.0, 0.0, -4, 0.5),
-        Flavor::Diode => (1, 0.0, 0.7, -4, 0.3),
-        Flavor::Transistor => (0, 0.15, 0.2, -4, 0.5),
-        Flavor::Soft => (2, 0.0, 0.0, -4, 0.5),
-        Flavor::Hard => (4, 0.0, 0.0, -4, 0.5),
-        Flavor::Custom => (1, 0.0, 0.0, -4, 0.5),
+        Flavor::Moog => (1, 0.0, 0.0, -4, 0.0),
+        Flavor::Diode => (1, 0.0, 0.7, -4, 0.0),
+        Flavor::Transistor => (0, 0.15, 0.2, -4, 0.0),
+        Flavor::Soft => (2, 0.0, 0.0, -4, 0.0),
+        Flavor::Hard => (4, 0.0, 0.0, -4, 0.0),
+        Flavor::Custom => (1, 0.0, 0.0, -4, 0.0),
     }
 }
 
@@ -112,13 +112,17 @@ pub struct FilterParams {
     pub coupling: f64,
     pub fbtap: i32,
     pub rescomp: f64,
+    /// ladder / K35 in LOOP: % over the critical feedback gain at res 100 %
+    pub osc_pct: f64,
+    /// SVF / WARP: the Q reached at res 100 %
+    pub qmax: f64,
 }
 
 impl FilterParams {
     pub fn new(family: Family, resp: Resp, cutoff: f64, res: f64) -> Self {
         let (shape, bias, coupling, fbtap, rescomp) = flavor(Flavor::Moog);
         let (fbtap, coupling, rescomp, bias, shape) = if family == Family::K35 { (2, 0.0, 0.0, 0.05, 0) } else { (fbtap, coupling, rescomp, bias, shape) };
-        Self { family, resp, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp }
+        Self { family, resp, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0 }
     }
 
     pub fn with_flavor(mut self, f: Flavor) -> Self {
@@ -231,11 +235,11 @@ impl Filter {
         // the core runs at the oversampled rate in LOOP, at the base rate otherwise
         let sr = if in_loop { self.sr * (1u32 << self.os) as f64 } else { self.sr };
         match p.family {
-            Family::Svf | Family::Warp => self.svf.set(p.cutoff, p.res, sr, p.slope, p.resp),
+            Family::Svf | Family::Warp => self.svf.set(p.cutoff, p.res, sr, p.slope, p.resp, p.qmax),
             Family::Ladder | Family::K35 => {
                 let k35 = p.family == Family::K35;
                 let cfg = LadderCfg { resp: p.resp, n: if k35 { 2 } else { (p.slope / 6) as usize }, tap: if k35 { 2 } else { p.fbtap }, coupling: if k35 { 0.0 } else { p.coupling }, rescomp: if k35 { 0.0 } else { p.rescomp } };
-                self.ladder.set(p.cutoff, p.res, sr, cfg, in_loop);
+                self.ladder.set(p.cutoff, p.res, sr, cfg, in_loop, p.osc_pct);
             }
         }
         let fh = (0.7 * p.cutoff).max(40.0);
@@ -551,7 +555,7 @@ mod tests {
                 let base = FilterParams::new(Family::Ladder, Resp::Lp, 1000.0, res).with_flavor(fl);
                 let (mut a, mut b) = (base.stage(Stage::Off), base.stage(Stage::Loop));
                 // the same loop gain on both sides: compare through the closed-form k (in_loop only moves the 1.02 factor)
-                a.res = res * Ladder::margin(base.coupling, true) / Ladder::margin(base.coupling, false);
+                a.res = res * Ladder::margin(base.osc_pct, true) / Ladder::margin(base.osc_pct, false);
                 b.res = res;
                 let ya = render(&a, SR, &x);
                 let yb = render(&b, SR, &x);

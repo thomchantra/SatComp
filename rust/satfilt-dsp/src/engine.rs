@@ -1,0 +1,193 @@
+//! Stereo engine for the plug-in: two filters (L, R share one parameter set), cutoff ramped inside the block, output gain,
+//! dry / wet mix against the delay-matched input, bypass, the spectrum taps, plus the small-signal response probe the viewport draws.
+
+use crate::filter::{Filter, FilterParams, Stage};
+use sateq_dsp::analysis::fft;
+use satcomp_dsp::delay::StereoDelay;
+use satcomp_dsp::TapRing;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug)]
+pub struct EngineParams {
+    pub f: FilterParams,
+    pub out_gain_db: f64,
+    /// 0..100 %
+    pub mix: f64,
+    pub bypass: bool,
+}
+
+/// The cutoff and the smoothed gains move in chunks of this many samples.
+const CHUNK: usize = 32;
+
+pub struct Engine {
+    sr: f64,
+    filt: [Filter; 2],
+    dly: StereoDelay<256>,
+    p: EngineParams,
+    cut: f64,
+    gain: f64,
+    mixv: f64,
+    first: bool,
+    pub tap_out: Arc<TapRing>,
+    pub tap_dry: Arc<TapRing>,
+    pub tap_on: bool,
+    /// output peaks per channel since the last time the owner reset them
+    pub opk: [f64; 2],
+}
+
+impl Engine {
+    pub fn new(sr: f64, p: EngineParams) -> Self {
+        Self {
+            sr,
+            filt: [Filter::new(sr, p.f), Filter::new(sr, p.f)],
+            dly: StereoDelay::new(),
+            p,
+            cut: p.f.cutoff,
+            gain: 10f64.powf(p.out_gain_db / 20.0),
+            mixv: p.mix * 0.01,
+            first: true,
+            tap_out: Arc::new(TapRing::new()),
+            tap_dry: Arc::new(TapRing::new()),
+            tap_on: false,
+            opk: [0.0; 2],
+        }
+    }
+
+    pub fn sample_rate(&self) -> f64 {
+        self.sr
+    }
+
+    /// PDC latency (samples): the oversampler's, fixed by the filter type and the dropdown.
+    pub fn latency(&self) -> u32 {
+        self.filt[0].latency() as u32
+    }
+
+    pub fn set_params(&mut self, p: &EngineParams) {
+        let q = &self.p.f;
+        if !self.first && (q.family != p.f.family || q.stage != p.f.stage || q.eff_os() != p.f.eff_os() || q.shape != p.f.shape) {
+            // a different structure: start its state clean (a click once, not a hang-over of the old loop)
+            for f in self.filt.iter_mut() {
+                f.reset();
+            }
+        }
+        if self.first {
+            self.cut = p.f.cutoff;
+            self.gain = 10f64.powf(p.out_gain_db / 20.0);
+            self.mixv = p.mix * 0.01;
+        }
+        self.first = false;
+        self.p = *p;
+    }
+
+    pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let n = l.len().min(r.len());
+        let lat = self.latency() as usize;
+        let (gt, mt) = (10f64.powf(self.p.out_gain_db / 20.0), self.p.mix * 0.01);
+        let mut i = 0;
+        while i < n {
+            let m = CHUNK.min(n - i);
+            // cutoff: exponential ramp over the chunk towards the target (a block-wide jump would step)
+            let target = self.p.f.cutoff;
+            self.cut *= (target / self.cut).powf((m as f64 / (self.sr * 0.004)).min(1.0));
+            let mut fp = self.p.f;
+            fp.cutoff = self.cut;
+            self.filt[0].set(&fp);
+            self.filt[1].set(&fp);
+            let k = 1.0 - (-(m as f64) / (0.01 * self.sr)).exp();
+            self.gain += (gt - self.gain) * k;
+            self.mixv += (mt - self.mixv) * k;
+            for j in i..i + m {
+                let x = [l[j] as f64, r[j] as f64];
+                self.dly.advance();
+                self.dly.put(x);
+                let d = self.dly.tap(lat);
+                let w = [self.filt[0].tick(x[0]), self.filt[1].tick(x[1])];
+                let mut o = [0.0; 2];
+                for c in 0..2 {
+                    let wet = if self.p.bypass { d[c] } else { d[c] + (w[c] - d[c]) * self.mixv };
+                    o[c] = wet * if self.p.bypass { 1.0 } else { self.gain };
+                    self.opk[c] = self.opk[c].max(o[c].abs());
+                }
+                if self.tap_on {
+                    self.tap_out.push(((o[0] + o[1]) * 0.5) as f32);
+                    self.tap_dry.push(((d[0] + d[1]) * 0.5) as f32);
+                }
+                l[j] = o[0] as f32;
+                r[j] = o[1] as f32;
+            }
+            i += m;
+        }
+    }
+}
+
+/// Small-signal magnitude response in dB at the `n / 2 + 1` bins of an `n`-point FFT at `sr`: the linear filter (stage OFF, no
+/// drive, no oversampling) driven by an impulse. A nonlinear core shows what it does at low level.
+pub fn response(p: &FilterParams, sr: f64, n: usize) -> Vec<f32> {
+    let mut q = *p;
+    q.stage = Stage::Off;
+    q.drive_db = 0.0;
+    q.os = 0;
+    let mut f = Filter::new(sr, q);
+    let lat = f.latency();
+    let mut re: Vec<f64> = (0..n + lat).map(|i| f.tick(if i == 0 { 1.0 } else { 0.0 })).skip(lat).collect();
+    let mut im = vec![0.0; n];
+    fft(&mut re, &mut im);
+    (0..=n / 2).map(|k| (10.0 * (re[k] * re[k] + im[k] * im[k] + 1e-20).log10()) as f32).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filter::{Family, Resp};
+
+    fn params(f: FilterParams) -> EngineParams {
+        EngineParams { f, out_gain_db: 0.0, mix: 100.0, bypass: false }
+    }
+
+    #[test]
+    fn response_matches_the_analytic_lowpass() {
+        // LP12 Butterworth at 1 kHz: -3 dB at the cutoff, -12 dB per octave above
+        let p = FilterParams::new(Family::Svf, Resp::Lp, 1000.0, 0.0);
+        let r = response(&p, 48000.0, 16384);
+        let at = |f: f64| r[(f / 48000.0 * 16384.0).round() as usize];
+        assert!((at(1000.0) + 3.0).abs() < 0.3, "{}", at(1000.0));
+        assert!(at(100.0).abs() < 0.2);
+        assert!((at(4000.0) - at(8000.0) - 12.0).abs() < 2.5);
+    }
+
+    #[test]
+    fn mix_zero_and_bypass_are_the_delay_matched_input_and_latency_is_reported() {
+        let x: Vec<f32> = (0..4096).map(|i| ((i as f32) * 0.05).sin() * 0.5).collect();
+        for (mix, byp) in [(0.0, false), (100.0, true)] {
+            let fp = FilterParams::new(Family::Ladder, Resp::Lp, 500.0, 0.5).stage(Stage::Loop).drive(12.0);
+            let mut p = params(fp);
+            p.mix = mix;
+            p.bypass = byp;
+            let mut e = Engine::new(48000.0, p);
+            let lat = e.latency() as usize;
+            assert!(lat > 0);
+            let (mut l, mut r) = (x.clone(), x.clone());
+            for (a, b) in l.chunks_mut(128).zip(r.chunks_mut(128)) {
+                e.process(a, b);
+            }
+            for i in lat..x.len() {
+                assert!((l[i] - x[i - lat]).abs() < 1e-6, "mix {mix} byp {byp} @ {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn engine_with_a_static_cutoff_equals_the_filter() {
+        let fp = FilterParams::new(Family::Svf, Resp::Lp, 800.0, 0.3).stage(Stage::Pre).drive(6.0);
+        let x: Vec<f32> = (0..2048).map(|i| ((i as f32) * 0.11).sin() * 0.3).collect();
+        let mut e = Engine::new(48000.0, params(fp));
+        let (mut l, mut r) = (x.clone(), x.clone());
+        e.process(&mut l, &mut r);
+        let mut f = Filter::new(48000.0, fp);
+        for (i, v) in x.iter().enumerate() {
+            let want = f.tick(*v as f64) as f32;
+            assert!((l[i] - want).abs() < 1e-6, "{i}");
+        }
+        assert_eq!(l, r);
+    }
+}

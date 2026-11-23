@@ -2,6 +2,8 @@
 //! DELTA / DELTA-H / RESID). CLI validation turn: see `examples/filtaudit.rs`. Spec: `docs/internal/SatFilt_spec.md`.
 
 pub mod core;
+pub mod engine;
 pub mod filter;
 
+pub use engine::{response, Engine, EngineParams};
 pub use filter::{flavor, Family, Filter, FilterParams, Flavor, Resp, Stage};

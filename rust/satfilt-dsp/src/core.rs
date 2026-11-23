@@ -134,18 +134,18 @@ impl Ladder {
         self.f = 0.0;
     }
 
-    /// Fraction of the critical feedback gain at res 100 %: 5 % over in the loop (the shaper bounds the oscillation), 2 % under
-    /// otherwise (the fit is within 0.5 %).
-    pub fn margin(_coupling: f64, in_loop: bool) -> f64 {
+    /// Fraction of the critical feedback gain at res 100 %: `1 + osc_pct / 100` in the loop (over critical, the shaper bounds the
+    /// oscillation), 2 % under otherwise (the coupling fit is within 0.5 %).
+    pub fn margin(osc_pct: f64, in_loop: bool) -> f64 {
         if in_loop {
-            1.05
+            1.0 + osc_pct.max(0.0) * 0.01
         } else {
             0.98
         }
     }
 
     /// `res` 0..1, 1 = self-oscillating when the shaper is in the loop (see `margin`), just short of it otherwise.
-    pub fn set(&mut self, fc: f64, res: f64, sr: f64, cfg: LadderCfg, in_loop: bool) {
+    pub fn set(&mut self, fc: f64, res: f64, sr: f64, cfg: LadderCfg, in_loop: bool, osc_pct: f64) {
         self.g = warp_g(fc, sr);
         self.cfg = cfg;
         self.cfg.n = cfg.n.clamp(1, 4);
@@ -155,7 +155,7 @@ impl Ladder {
         let m = (cfg.tap.unsigned_abs() as usize).clamp(2, 4);
         let kc = if cfg.tap < 0 { KCRIT_NEG[m] } else { KCRIT_POS[m] };
         let c = cfg.coupling.clamp(0.0, 1.0);
-        self.k = res.clamp(0.0, 1.0) * kc * coupling_scale(cfg.tap, c) * self.kscale * Self::margin(c, in_loop);
+        self.k = res.clamp(0.0, 1.0) * kc * coupling_scale(cfg.tap, c) * self.kscale * Self::margin(osc_pct, in_loop);
         self.comp = if cfg.tap < 0 { 1.0 + self.k * cfg.rescomp.clamp(0.0, 1.0) } else { 1.0 };
     }
 
@@ -272,8 +272,8 @@ impl Svf {
         1.0 / (2.0 * ((2 * k - 1) as f64 * PI / (2.0 * n as f64)).sin())
     }
 
-    /// `slope` in dB / oct: 6 .. 48. `res` 0..1 raises the Q of the highest-Q section (Butterworth at 0).
-    pub fn set(&mut self, fc: f64, res: f64, sr: f64, slope: u32, resp: Resp) {
+    /// `slope` in dB / oct: 6 .. 48. `res` 0..1 raises the Q of the highest-Q section from Butterworth to `qmax`.
+    pub fn set(&mut self, fc: f64, res: f64, sr: f64, slope: u32, resp: Resp, qmax: f64) {
         self.g = warp_g(fc, sr);
         self.resp = resp;
         let mut n = ((slope / 6) as usize).clamp(1, 8);
@@ -285,7 +285,8 @@ impl Svf {
         for k in 0..self.n2 {
             let mut q = Self::butter_q(n, k + 1);
             if k == 0 {
-                q *= 1.0 + res.clamp(0.0, 1.0).powi(2) * 28.0;
+                // res 100 % reaches `qmax` (20 by default; a higher value runs towards self-oscillation)
+                q += res.clamp(0.0, 1.0).powi(2) * (qmax.max(q) - q);
             }
             self.r2[k] = 1.0 / q;
         }

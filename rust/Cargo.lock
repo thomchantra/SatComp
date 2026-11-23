@@ -2346,6 +2346,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "satfilt"
+version = "0.0.1"
+dependencies = [
+ "nih_plug",
+ "nih_plug_egui",
+ "parking_lot",
+ "satcomp-dsp",
+ "satcomp-ui",
+ "satfilt-dsp",
+]
+
+[[package]]
 name = "satfilt-dsp"
 version = "0.0.1"
 dependencies = [
