@@ -14,7 +14,7 @@ P = [
     ("family", "Family", "int", 0, 3, 0, None, "", "lin"),  # 0 LADDER, 1 SVF, 2 WARP, 3 K35
     ("resp", "Response", "int", 0, 3, 0, None, "", "lin"),  # LP HP BP NOTCH
     ("slope", "Slope", "int", 0, 5, 3, None, "", "lin"),  # 6 12 18 24 36 48 dB/oct
-    ("cutoff", "Cutoff", "f", 20.0, 20000.0, 1000.0, 1.0, " Hz", "skew"),
+    ("cutoff", "Cutoff", "f", 20.0, 20000.0, 1000.0, 1.0, " Hz", "lin"),  # linear: the kit maps plain <-> normalized linearly (the log taper is the widget's)
     ("res", "Resonance", "f", 0.0, 100.0, 30.0, 1.0, " %", "lin"),
     ("drive", "Drive", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),
     ("stage", "Stage", "int", 0, 6, 3, None, "", "lin"),  # OFF PRE POST LOOP DELTA DELTA-H RESID

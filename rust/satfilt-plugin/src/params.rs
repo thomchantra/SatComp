@@ -133,7 +133,7 @@ impl SatFiltParams {
             family: IntParam::new("Family", 0, IntRange::Linear { min: 0, max: 3 }),
             resp: IntParam::new("Response", 0, IntRange::Linear { min: 0, max: 3 }),
             slope: IntParam::new("Slope", 3, IntRange::Linear { min: 0, max: 5 }),
-            cutoff: FloatParam::new("Cutoff", 1000.0, FloatRange::Skewed { min: 20.0, max: 20000.0, factor: FloatRange::skew_factor(-2.0) }).with_unit(" Hz").with_step_size(1.0),
+            cutoff: FloatParam::new("Cutoff", 1000.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             res: FloatParam::new("Resonance", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             drive: FloatParam::new("Drive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             stage: IntParam::new("Stage", 3, IntRange::Linear { min: 0, max: 6 }),

@@ -194,4 +194,20 @@ mod tests {
         assert_eq!(<SatFilt as Vst3Plugin>::VST3_CLASS_ID.len(), 16);
         assert!(<SatFilt as ClapPlugin>::CLAP_ID.starts_with("com.thomchantra."));
     }
+
+    #[test]
+    fn the_kit_mapping_plain_to_normalized_is_what_the_host_parameter_uses() {
+        // the widgets write `(v - min) / (max - min)` and read `min + (max - min) * normalized`: a skewed range breaks both
+        // (the cutoff once jumped to 20 Hz and swept only above 3 kHz)
+        let p = SatFiltParams::from_defaults(None);
+        for &(n, id, mn, mx, _) in params::TABLE {
+            let ptr = p.ptr(n).unwrap();
+            for t in [0.0f32, 0.1, 0.37, 0.5, 0.9, 1.0] {
+                let want = mn + (mx - mn) * t;
+                let got = unsafe { ptr.preview_plain(t) };
+                let tol = (mx - mn) * 0.002 + 0.5; // integer parameters round to a step
+                assert!((got - want).abs() <= tol, "{id}: normalized {t} gives {got}, the kit expects {want}");
+            }
+        }
+    }
 }
