@@ -129,6 +129,9 @@ pub struct Engine {
     bands: [[Band; NB]; 2],
     taps: Taps,
     ov: [Ov; 2],
+    /// the external sidechain's own oversampler (only runs while a band's detector listens to it) and its current sample
+    ovs: [Ov; 2],
+    sc: [f64; 2],
     dry: StereoDelay<128>,
     lat: usize,
     sg: [f64; 2],
@@ -171,6 +174,8 @@ impl Engine {
             bands: [band_set(sr, &p.sets[0]), band_set(sr, &p.sets[1])],
             taps: Taps::new(),
             ov: [Ov::default(), Ov::default()],
+            ovs: [Ov::default(), Ov::default()],
+            sc: [0.0; 2],
             dry: StereoDelay::new(),
             lat: 0,
             sg: [1.0; 2],
@@ -233,6 +238,7 @@ impl Engine {
         if rebuild {
             self.bands = [band_set(sr, &p.sets[0]), band_set(sr, &p.sets[1])];
             self.ov = [Ov::default(), Ov::default()];
+            self.ovs = [Ov::default(), Ov::default()];
             self.dry.clear();
         } else {
             for s in 0..2 {
@@ -341,26 +347,29 @@ impl Engine {
             return x;
         }
         let g = [self.sg[0] * self.ag[0], self.sg[1] * self.ag[1]];
+        // each set's detector hears the sidechain the way the set hears the signal (SIDE: the side of it, MID: the mid)
+        let sc = self.sc;
+        let (scm, scs) = ((sc[0] + sc[1]) * 0.5, (sc[0] - sc[1]) * 0.5);
         if self.p.mid_side {
             let (m, s) = ((x[0] + x[1]) * 0.5, (x[0] - x[1]) * 0.5);
-            let m2 = if act[0] { self.run_set(0, [m, m])[0] * g[0] } else { m };
-            let s2 = if act[1] { self.run_set(1, [s, s])[0] * g[1] } else { s };
+            let m2 = if act[0] { self.run_set(0, [m, m], [scm; 2])[0] * g[0] } else { m };
+            let s2 = if act[1] { self.run_set(1, [s, s], [scs; 2])[0] * g[1] } else { s };
             [m2 + s2, m2 - s2]
         } else {
-            let y = if act[0] { let y = self.run_set(0, x); [y[0] * g[0], y[1] * g[0]] } else { x };
+            let y = if act[0] { let y = self.run_set(0, x, sc); [y[0] * g[0], y[1] * g[0]] } else { x };
             if !act[1] {
                 return y;
             }
             let (m, s) = ((y[0] + y[1]) * 0.5, (y[0] - y[1]) * 0.5);
-            let s2 = self.run_set(1, [s, s])[0] * g[1];
+            let s2 = self.run_set(1, [s, s], [scs; 2])[0] * g[1];
             [m + s2, m - s2]
         }
     }
 
     #[inline]
-    fn run_set(&mut self, s: usize, mut x: [f64; 2]) -> [f64; 2] {
+    fn run_set(&mut self, s: usize, mut x: [f64; 2], k: [f64; 2]) -> [f64; 2] {
         for b in self.bands[s].iter_mut() {
-            x = b.tick(x);
+            x = b.tick(x, k);
         }
         if self.tilt_on[s] {
             x = self.tilt[s][0].run(x);
@@ -375,13 +384,13 @@ impl Engine {
         let i = self.gr_idx as usize - 1;
         let (set, band) = (i / NB, i % NB);
         if set == 1 {
-            let k = self.bands[1][band].tick_gr([(x[0] - x[1]) * 0.5; 2])[0];
+            let k = self.bands[1][band].tick_gr([(x[0] - x[1]) * 0.5; 2], [(self.sc[0] - self.sc[1]) * 0.5; 2])[0];
             [k, k]
         } else if self.p.mid_side {
-            let k = self.bands[0][band].tick_gr([(x[0] + x[1]) * 0.5; 2])[0];
+            let k = self.bands[0][band].tick_gr([(x[0] + x[1]) * 0.5; 2], [(self.sc[0] + self.sc[1]) * 0.5; 2])[0];
             [k, k]
         } else {
-            self.bands[0][band].tick_gr(x)
+            self.bands[0][band].tick_gr(x, self.sc)
         }
     }
 
@@ -391,18 +400,30 @@ impl Engine {
         let i = self.solo_idx as usize - 1;
         let (set, band) = (i / NB, i % NB);
         if set == 1 {
-            let k = self.bands[1][band].tick_solo([(x[0] - x[1]) * 0.5; 2])[0];
+            let k = self.bands[1][band].tick_solo([(x[0] - x[1]) * 0.5; 2], [(self.sc[0] - self.sc[1]) * 0.5; 2])[0];
             [k, k]
         } else if self.p.mid_side {
-            let k = self.bands[0][band].tick_solo([(x[0] + x[1]) * 0.5; 2])[0];
+            let k = self.bands[0][band].tick_solo([(x[0] + x[1]) * 0.5; 2], [(self.sc[0] + self.sc[1]) * 0.5; 2])[0];
             [k, k]
         } else {
-            self.bands[0][band].tick_solo(x)
+            self.bands[0][band].tick_solo(x, self.sc)
         }
     }
 
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.process_sc(left, right, None);
+    }
+
+    /// Whether a running band's detector listens to the external sidechain.
+    pub fn uses_sidechain(&self) -> bool {
+        self.p.sets.iter().flatten().any(|b| b.on && b.dyn_on && b.ext)
+    }
+
+    /// `process` with the host's sidechain input (two channels at the host rate; `None` = no sidechain bus, EXT bands then
+    /// hear silence).
+    pub fn process_sc(&mut self, left: &mut [f32], right: &mut [f32], sc: Option<(&[f32], &[f32])>) {
         let n = left.len().min(right.len());
+        let use_sc = self.uses_sidechain();
         let os = self.p.os;
         let nb = n << os;
         for s in self.bands.iter_mut() {
@@ -431,12 +452,27 @@ impl Engine {
             let x = [left[i] as f64, right[i] as f64];
             self.dry.advance();
             self.dry.put(x);
+            let sx = match sc {
+                Some((a, b)) if use_sc && i < a.len() && i < b.len() => [a[i] as f64, b[i] as f64],
+                _ => [0.0; 2],
+            };
             let y = match os {
-                0 => self.chain(x, act),
+                0 => {
+                    self.sc = sx;
+                    self.chain(x, act)
+                }
                 1 => {
                     let (l0, l1) = self.ov[0].a.up(&ha, x[0]);
                     let (r0, r1) = self.ov[1].a.up(&ha, x[1]);
+                    let mut sub_sc = [sx; 2];
+                    if use_sc {
+                        let (a0, a1) = self.ovs[0].a.up(&ha, sx[0]);
+                        let (b0, b1) = self.ovs[1].a.up(&ha, sx[1]);
+                        sub_sc = [[a0, b0], [a1, b1]];
+                    }
+                    self.sc = sub_sc[0];
                     let y0 = self.chain([l0, r0], act);
+                    self.sc = sub_sc[1];
                     let y1 = self.chain([l1, r1], act);
                     [self.ov[0].a.down(&ha, y0[0], y1[0]), self.ov[1].a.down(&ha, y0[1], y1[1])]
                 }
@@ -451,7 +487,23 @@ impl Engine {
                         sub[2][c] = b2;
                         sub[3][c] = b3;
                     }
-                    let y: [[f64; 2]; 4] = [self.chain(sub[0], act), self.chain(sub[1], act), self.chain(sub[2], act), self.chain(sub[3], act)];
+                    let mut sub_sc = [sx; 4];
+                    if use_sc {
+                        for c in 0..2 {
+                            let (a0, a1) = self.ovs[c].a.up(&ha, sx[c]);
+                            let (b0, b1) = self.ovs[c].b.up(&hb, a0);
+                            let (b2, b3) = self.ovs[c].b.up(&hb, a1);
+                            sub_sc[0][c] = b0;
+                            sub_sc[1][c] = b1;
+                            sub_sc[2][c] = b2;
+                            sub_sc[3][c] = b3;
+                        }
+                    }
+                    let mut y = [[0.0f64; 2]; 4];
+                    for k in 0..4 {
+                        self.sc = sub_sc[k];
+                        y[k] = self.chain(sub[k], act);
+                    }
                     let mut o = [0.0; 2];
                     for c in 0..2 {
                         let c0 = self.ov[c].b.down(&hb, y[0][c], y[1][c]);
@@ -699,5 +751,32 @@ mod tests {
         // dynamics off: silence
         p.sets[0][3].dyn_on = false;
         assert!(rms_of(&p, -10.0) < -100.0, "off {}", rms_of(&p, -10.0));
+    }
+
+    #[test]
+    fn an_ext_band_follows_the_sidechain_not_its_own_input() {
+        let n = 48000;
+        let band = BandCfg { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, sat_on: false, dyn_on: true, dyn_mode: 0, ext: true, thres: -40.0, ratio: 20.0, atk: 1.0, rel: 50.0, range: 12.0, ..BandCfg::default() };
+        let quiet = sine(1000.0, -50.0, n, SR);
+        let loud: Vec<f32> = sine(1000.0, -6.0, n, SR).iter().map(|v| *v as f32).collect();
+        let silent = vec![0.0f32; n];
+        let level_with = |os: i32, sc: &[f32]| {
+            let mut p = EqParams { os, ..EqParams::default() };
+            p.sets[0][3] = band;
+            let mut e = Engine::new(SR);
+            e.set_params(&p);
+            let mut a: Vec<f32> = quiet.iter().map(|v| *v as f32).collect();
+            let mut b = a.clone();
+            for ((x, y), k) in a.chunks_mut(256).zip(b.chunks_mut(256)).zip(sc.chunks(256)) {
+                e.process_sc(x, y, Some((k, k)));
+            }
+            let v = &a[n - 12000..];
+            20.0 * ((v.iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / v.len() as f64).sqrt()).log10() + 50.0 + 3.0
+        };
+        for os in 0..3 {
+            // the quiet input alone never reaches the threshold: only the loud sidechain makes the band cut it
+            assert!(level_with(os, &silent).abs() < 1.0, "os {os} silent sc {}", level_with(os, &silent));
+            assert!(level_with(os, &loud) < -6.0, "os {os} loud sc {}", level_with(os, &loud));
+        }
     }
 }

@@ -7,7 +7,7 @@ slot = 14 + (set * 7 + band) * 24 + field (set 0 = SUM / MID, set 1 = SIDE).
 import os
 
 NB = 7
-FIELDS = ["on", "type", "freq", "q", "gain", "sat_on", "shape", "drive", "bias", "stage", "amount", "keyq", "wet", "slope", "dyn_on", "dyn_mode", "thres", "ratio", "atk", "rel", "range", "asym"]
+FIELDS = ["on", "type", "freq", "q", "gain", "sat_on", "shape", "drive", "bias", "stage", "amount", "keyq", "wet", "slope", "dyn_on", "dyn_mode", "thres", "ratio", "atk", "rel", "range", "asym", "dyn_ext"]
 FDEF = {  # name: (kind, min, max, step, unit, label)
     "on": ("bool", 0, 1, None, "", "On"),
     "type": ("int", 0, 7, None, "", "Type"),
@@ -31,13 +31,14 @@ FDEF = {  # name: (kind, min, max, step, unit, label)
     "rel": ("f", 5.0, 2000.0, 1.0, " ms", "Rel"),
     "range": ("f", 0.0, 24.0, 0.1, " dB", "Range"),
     "asym": ("f", 0.0, 100.0, 1.0, " %", "Asym"),
+    "dyn_ext": ("bool", 0, 1, None, "", "Dyn Ext"),
 }
 FREQ = [30.0, 120.0, 400.0, 1200.0, 3500.0, 8000.0, 16000.0]
 
 def band_default(b, f):
     kind = 0 if b == 0 else (1 if b == NB - 1 else 4)
     return {"on": 0, "type": kind, "freq": FREQ[b], "q": 0.707 if kind <= 1 else 1.0, "gain": 0.0, "sat_on": 0,
-            "shape": 1, "drive": 20.0, "bias": 0.0, "stage": 0, "amount": 0.0, "keyq": 0.0, "wet": 100.0, "slope": 1, "dyn_on": 0, "dyn_mode": 0, "thres": -24.0, "ratio": 3.0, "atk": 10.0, "rel": 150.0, "range": 12.0, "asym": 100.0}[f]
+            "shape": 1, "drive": 20.0, "bias": 0.0, "stage": 0, "amount": 0.0, "keyq": 0.0, "wet": 100.0, "slope": 1, "dyn_on": 0, "dyn_mode": 0, "thres": -24.0, "ratio": 3.0, "atk": 10.0, "rel": 150.0, "range": 12.0, "asym": 100.0, "dyn_ext": 0}[f]
 
 P = []  # (slot, id, name, kind, min, max, default, step, unit)
 P.append((1, "os", "Oversampling", "int", 0, 2, 0, None, ""))
@@ -131,7 +132,7 @@ w("        p.mid_side = self.mid_side.load(std::sync::atomic::Ordering::Relaxed)
 for s in range(2):
     for b in range(NB):
         pre = f"s{s + 1}_b{b + 1}_"
-        w(f"        p.sets[{s}][{b}] = BandCfg {{ on: self.{pre}on.value(), kind: self.{pre}type.value() as u8, freq: self.{pre}freq.value() as f64, q: self.{pre}q.value() as f64, gain: self.{pre}gain.value() as f64, stage: stage_of(self.{pre}stage.value()), sat_on: self.{pre}sat_on.value(), shape: self.{pre}shape.value(), drive: self.{pre}drive.value() as f64, bias: self.{pre}bias.value() as f64, amount: self.{pre}amount.value() as f64, key_q: self.{pre}keyq.value() as f64, wet: self.{pre}wet.value() as f64, slope: self.{pre}slope.value() as u8, dyn_on: self.{pre}dyn_on.value(), dyn_mode: self.{pre}dyn_mode.value() as u8, thres: self.{pre}thres.value() as f64, ratio: self.{pre}ratio.value() as f64, atk: self.{pre}atk.value() as f64, rel: self.{pre}rel.value() as f64, range: self.{pre}range.value() as f64, asym: self.{pre}asym.value() as f64, curve: curves[{s * NB + b}], os: 0, ..default_band({b}) }};")
+        w(f"        p.sets[{s}][{b}] = BandCfg {{ on: self.{pre}on.value(), kind: self.{pre}type.value() as u8, freq: self.{pre}freq.value() as f64, q: self.{pre}q.value() as f64, gain: self.{pre}gain.value() as f64, stage: stage_of(self.{pre}stage.value()), sat_on: self.{pre}sat_on.value(), shape: self.{pre}shape.value(), drive: self.{pre}drive.value() as f64, bias: self.{pre}bias.value() as f64, amount: self.{pre}amount.value() as f64, key_q: self.{pre}keyq.value() as f64, wet: self.{pre}wet.value() as f64, slope: self.{pre}slope.value() as u8, dyn_on: self.{pre}dyn_on.value(), dyn_mode: self.{pre}dyn_mode.value() as u8, ext: self.{pre}dyn_ext.value(), thres: self.{pre}thres.value() as f64, ratio: self.{pre}ratio.value() as f64, atk: self.{pre}atk.value() as f64, rel: self.{pre}rel.value() as f64, range: self.{pre}range.value() as f64, asym: self.{pre}asym.value() as f64, curve: curves[{s * NB + b}], os: 0, ..default_band({b}) }};")
 w("        p\n    }\n}\n")
 w("pub fn stage_of(v: i32) -> Stage {\n    match v {\n        0 => Stage::DeltaH,\n        1 => Stage::Delta,\n        2 => Stage::Resid,\n        3 => Stage::Excite,\n        4 => Stage::Pre,\n        _ => Stage::Post,\n    }\n}\n")
 w("const _: () = assert!(NB == 7);")

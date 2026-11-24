@@ -32,6 +32,8 @@ pub struct Shared {
     pub clip: AtomicBool,
     /// last time (ms since epoch + 1000) a spectrum view drew; the audio thread only feeds the tap while this is fresh
     pub spec_vis_ms: AtomicU64,
+    /// the host connected a sidechain bus
+    pub sc_bus: AtomicBool,
 }
 
 impl Shared {
@@ -48,6 +50,7 @@ impl Shared {
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             clip: AtomicBool::new(false),
             spec_vis_ms: AtomicU64::new(0),
+            sc_bus: AtomicBool::new(false),
         }
     }
     pub fn now_ms(&self) -> u64 {
@@ -100,11 +103,20 @@ impl Plugin for SatEq {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
-        main_input_channels: NonZeroU32::new(2),
-        main_output_channels: NonZeroU32::new(2),
-        ..AudioIOLayout::const_default()
-    }];
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            aux_input_ports: &[new_nonzero_u32(2)],
+            names: PortNames { aux_inputs: &["Sidechain"], ..PortNames::const_default() },
+            ..AudioIOLayout::const_default()
+        },
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            ..AudioIOLayout::const_default()
+        },
+    ];
 
     type SysExMessage = ();
     type BackgroundTask = ();
@@ -135,7 +147,7 @@ impl Plugin for SatEq {
         self.engine = engine;
     }
 
-    fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
+    fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
         self.engine.set_params(&self.params.to_dsp_rt(&mut self.curves));
         let lat = self.engine.latency();
@@ -144,8 +156,13 @@ impl Plugin for SatEq {
             context.set_latency_samples(lat);
         }
         self.engine.tap_on = sh.now_ms().saturating_sub(sh.spec_vis_ms.load(Ordering::Relaxed)) < 300;
+        let sc_pair = match aux.inputs.first_mut().map(|b| b.as_slice_immutable()) {
+            Some([a, b]) => Some((&a[..], &b[..])),
+            _ => None,
+        };
+        sh.sc_bus.store(sc_pair.is_some(), Ordering::Relaxed);
         if let [l, r] = buffer.as_slice() {
-            self.engine.process(l, r);
+            self.engine.process_sc(l, r, sc_pair);
         }
         let e = &mut self.engine;
         sh.opk[0].fetch_max(e.opk[0] as f32, Ordering::Relaxed);

@@ -267,7 +267,7 @@ fn bench() {
                 for &s in blk {
                     let mut y = [s * 0.2, s * 0.2];
                     for b in bands.iter_mut() {
-                        y = b.tick(y);
+                        y = b.tick(y, y);
                     }
                     acc += y[0];
                 }

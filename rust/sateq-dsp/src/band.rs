@@ -97,6 +97,8 @@ pub struct BandCfg {
     pub dyn_on: bool,
     /// 0 downward (gain goes down above the threshold), 1 upward (gain goes up below it), 2 both
     pub dyn_mode: u8,
+    /// the detector listens to the external sidechain instead of the band's own input
+    pub ext: bool,
     /// detector threshold, dB
     pub thres: f64,
     /// 1..20 : 1
@@ -110,7 +112,7 @@ pub struct BandCfg {
 
 impl Default for BandCfg {
     fn default() -> Self {
-        Self { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, stage: Stage::Off, sat_on: true, shape: 1, drive: 20.0, bias: 0.0, asym: 100.0, curve: Curve::linear(), os: 2, comp: true, amount: 0.0, wet: 100.0, slope: 1, key_q: 0.0, dyn_on: false, dyn_mode: 0, thres: -24.0, ratio: 3.0, atk: 10.0, rel: 150.0, range: 12.0 }
+        Self { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, stage: Stage::Off, sat_on: true, shape: 1, drive: 20.0, bias: 0.0, asym: 100.0, curve: Curve::linear(), os: 2, comp: true, amount: 0.0, wet: 100.0, slope: 1, key_q: 0.0, dyn_on: false, dyn_mode: 0, ext: false, thres: -24.0, ratio: 3.0, atk: 10.0, rel: 150.0, range: 12.0 }
     }
 }
 
@@ -411,8 +413,8 @@ impl Band {
     /// Solo sample: the band's key plus what the band does to the signal (`tick` output minus its input), so the soloed band
     /// sounds with its gain, its dynamics and its saturation (harmonics included) and nothing else.
     #[inline]
-    pub fn tick_solo(&mut self, x: [f64; 2]) -> [f64; 2] {
-        let y = self.tick(x);
+    pub fn tick_solo(&mut self, x: [f64; 2], sc: [f64; 2]) -> [f64; 2] {
+        let y = self.tick(x, sc);
         self.dly_s.advance();
         self.dly_k.advance();
         let k = self.sk.run(x);
@@ -544,21 +546,22 @@ impl Band {
     /// GR DELTA sample: what the dynamics do to the signal, the band at its moved gain minus the band at its set gain (linear
     /// part only: the saturator is left out). Silent while the dynamics are off or the band is.
     #[inline]
-    pub fn tick_gr(&mut self, x: [f64; 2]) -> [f64; 2] {
+    pub fn tick_gr(&mut self, x: [f64; 2], k: [f64; 2]) -> [f64; 2] {
         if !self.running || !self.dyn_on {
             return [0.0; 2];
         }
         for i in 0..5 {
             self.cur[i] += self.dc[i];
         }
-        self.detect(x);
+        self.detect(if self.cfg.ext { k } else { x });
         let f = self.filt(x);
         let s = self.gs.run(x);
         [f[0] - s[0], f[1] - s[1]]
     }
 
+    /// One sample; `sc` is the external sidechain sample (used by the detector when the band's source is EXT).
     #[inline]
-    pub fn tick(&mut self, x: [f64; 2]) -> [f64; 2] {
+    pub fn tick(&mut self, x: [f64; 2], sc: [f64; 2]) -> [f64; 2] {
         if !self.running {
             return x;
         }
@@ -569,7 +572,7 @@ impl Band {
         self.dly_d.advance();
         self.dly_f.advance();
         self.amt += (self.amt_t - self.amt) * self.en_c;
-        self.detect(x);
+        self.detect(if self.cfg.ext { sc } else { x });
         let sat = self.cfg.sat_on;
         let y = match (self.cfg.stage, sat) {
             (Stage::Off, _) | (_, false) => {
@@ -634,7 +637,7 @@ pub fn render(cfg: BandCfg, sr: f64, x: &[f64]) -> Vec<f64> {
     for blk in x.chunks(512) {
         b.begin_block(blk.len());
         for &s in blk {
-            out.push(b.tick([s, s])[0]);
+            out.push(b.tick([s, s], [s, s])[0]);
         }
     }
     out

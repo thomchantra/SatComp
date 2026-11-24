@@ -88,8 +88,9 @@ const ATK: usize = 18;
 const REL: usize = 19;
 const RANGE: usize = 20;
 const ASYM: usize = 21;
+const DYN_EXT: usize = 22;
 /// parameters per band (reset_band walks them all)
-const FIELDS: usize = 22;
+const FIELDS: usize = 23;
 /// bottom of the inspector column (the end of the icon grid)
 const COL_BOTTOM: f32 = GRID_Y + GRID_H;
 const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
@@ -1810,8 +1811,15 @@ impl<'a> Gui<'a> {
         let sy = y + 11.0 + 2.0 * ROW_P + 6.0;
         self.setc(false);
         self.cv.textc(LX, sy, LW, "SIDECHAIN SRC");
-        if self.btn(LX, sy + 11.0, 55.0, ROW_H, "INT", 1) {}
-        self.dead_btn(LX + 54.0, sy + 11.0, LW - 54.0, ROW_H, "EXT");
+        let ext = self.sget(o + DYN_EXT) > 0.5;
+        if self.btn(LX, sy + 11.0, 55.0, ROW_H, "INT", (!ext) as u8) {
+            self.click_set(o + DYN_EXT, 0.0);
+        }
+        // EXT = the host's sidechain input; a dot-less label when no bus is connected to this instance
+        let bus = self.env.shared.sc_bus.load(Ordering::Relaxed);
+        if self.btn(LX + 54.0, sy + 11.0, LW - 54.0, ROW_H, if bus || !ext { "EXT" } else { "EXT -" }, ext as u8) {
+            self.click_set(o + DYN_EXT, 1.0);
+        }
         self.set_dk(1.0);
     }
 
