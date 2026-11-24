@@ -24,6 +24,7 @@
 
 use satcomp_dsp::biquad::{bq, eq_coef, Coef};
 use satcomp_dsp::delay::StereoDelay;
+use satcomp_dsp::shapers::Curve;
 use satcomp_dsp::{SatParams, Saturator};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,9 +37,11 @@ pub enum Stage {
     /// harmonic residue of the band's key (band-pass / low-pass / high-pass at the band) added to the EQ output; independent
     /// of the band gain
     Resid,
+    /// RESID with the harmonics kept only above twice the band frequency (air / bite from a low or mid band)
+    Excite,
 }
 
-pub const STAGES: [Stage; 6] = [Stage::Off, Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH, Stage::Resid];
+pub const STAGES: [Stage; 7] = [Stage::Off, Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH, Stage::Resid, Stage::Excite];
 
 impl Stage {
     pub fn name(self) -> &'static str {
@@ -49,6 +52,7 @@ impl Stage {
             Stage::Delta => "DELTA",
             Stage::DeltaH => "DELTA-H",
             Stage::Resid => "RESID",
+            Stage::Excite => "EXCITE",
         }
     }
 }
@@ -70,6 +74,10 @@ pub struct BandCfg {
     /// 0..100 %
     pub drive: f64,
     pub bias: f64,
+    /// 0..100 %: how much of the shaper's even part is kept (SatComp's ASYM; the even part carries the DC / sub-audio pulses)
+    pub asym: f64,
+    /// the drawn transfer curve, used when `shape` is the custom shaper
+    pub curve: Curve,
     /// oversampling inside the band's saturator: 0 off, 1 x2, 2 x4. The engine oversamples the whole chain instead and
     /// leaves this at 0.
     pub os: i32,
@@ -102,7 +110,7 @@ pub struct BandCfg {
 
 impl Default for BandCfg {
     fn default() -> Self {
-        Self { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, stage: Stage::Off, sat_on: true, shape: 1, drive: 20.0, bias: 0.0, os: 2, comp: true, amount: 0.0, wet: 100.0, slope: 1, key_q: 0.0, dyn_on: false, dyn_mode: 0, thres: -24.0, ratio: 3.0, atk: 10.0, rel: 150.0, range: 12.0 }
+        Self { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, stage: Stage::Off, sat_on: true, shape: 1, drive: 20.0, bias: 0.0, asym: 100.0, curve: Curve::linear(), os: 2, comp: true, amount: 0.0, wet: 100.0, slope: 1, key_q: 0.0, dyn_on: false, dyn_mode: 0, thres: -24.0, ratio: 3.0, atk: 10.0, rel: 150.0, range: 12.0 }
     }
 }
 
@@ -271,6 +279,11 @@ pub struct Band {
     num: [f64; 2],
     den: [f64; 2],
     tc: f64,
+    /// band solo: the band's key at the band's own Q, and the input / key delayed to line up with the band's output
+    solo: bool,
+    sk: Ramped,
+    dly_s: StereoDelay<256>,
+    dly_k: StereoDelay<256>,
 }
 
 impl Band {
@@ -312,6 +325,10 @@ impl Band {
             num: [0.0; 2],
             den: [0.0; 2],
             tc: 0.0,
+            solo: false,
+            sk: Ramped::new(),
+            dly_s: StereoDelay::new(),
+            dly_k: StereoDelay::new(),
         };
         b.set(cfg, true);
         b
@@ -349,17 +366,23 @@ impl Band {
             _ => eq_coef(6, f, 0.0, qk, sr),
         };
         // the key of a band-pass / notch / all-pass follows its WET
+        let sk = match cfg.kind {
+            0 | 2 => eq_coef(1, f, 0.0, 0.7071, sr),
+            1 | 3 => eq_coef(0, f, 0.0, 0.7071, sr),
+            _ => eq_coef(6, f, 0.0, q, sr),
+        };
+        self.sk.set(sk, snap);
         let kw = if matches!(cfg.kind, 5..=7) { (cfg.wet * 0.01).clamp(0.0, 1.0) } else { 1.0 };
         self.ky.set([key[0] * kw, key[1] * kw, key[2] * kw, key[3], key[4]], snap);
         // a key at its own Q is only possible while the band is a single section
         self.kf_on = cfg.key_q != 0.0 && !(cfg.kind <= 1 && cfg.slope != 1);
         self.kf.set(chain_coefs(cfg.kind, f, cfg.gain, qk, cfg.wet, 1, sr).0[0], snap);
         self.amt_t = (cfg.amount.clamp(0.0, 36.0) * satcomp_dsp::level::LN10_20).exp();
-        let hc = (0.7 * f).max(40.0).min(sr * 0.2);
+        let hc = if cfg.stage == Stage::Excite { (2.0 * f).max(80.0).min(sr * 0.4) } else { (0.7 * f).max(40.0).min(sr * 0.2) };
         self.hp = [eq_coef(0, hc, 0.0, HP_Q[0], sr), eq_coef(0, hc, 0.0, HP_Q[1], sr)];
         let drive = if cfg.sat_on { cfg.drive } else { 0.0 };
         let bias = if cfg.sat_on { cfg.bias } else { 0.0 };
-        let p = SatParams { shape: cfg.shape, drive, bias, os: cfg.os, steep: true, ..SatParams::default() };
+        let p = SatParams { shape: cfg.shape, curve: cfg.curve, drive, bias, os: cfg.os, steep: true, asym: Some(cfg.asym.clamp(0.0, 100.0)), ..SatParams::default() };
         self.sat.derive(&p, sr, snap, !snap);
         // Saturator::derive only latches SAT OUT on a snap; the target has to follow the parameter every time
         self.sat.set_out_db(if cfg.comp { -(drive * 0.01 * 36.0) } else { 0.0 });
@@ -372,6 +395,28 @@ impl Band {
             self.amt = self.amt_t;
             self.en = self.en_t;
         }
+    }
+
+    /// Band solo on / off (the engine sets it for the soloed band only).
+    pub fn set_solo(&mut self, on: bool) {
+        self.solo = on;
+    }
+
+    /// Solo sample: the band's key plus what the band does to the signal (`tick` output minus its input), so the soloed band
+    /// sounds with its gain, its dynamics and its saturation (harmonics included) and nothing else.
+    #[inline]
+    pub fn tick_solo(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let y = self.tick(x);
+        self.dly_s.advance();
+        self.dly_k.advance();
+        let k = self.sk.run(x);
+        self.dly_s.put(x);
+        self.dly_k.put(k);
+        let (xd, kd) = if self.lat == 0 { (x, k) } else { (self.dly_s.tap(self.lat), self.dly_k.tap(self.lat)) };
+        if !self.running {
+            return kd;
+        }
+        [kd[0] + y[0] - xd[0], kd[1] + y[1] - xd[1]]
     }
 
     pub fn latency(&self) -> usize {
@@ -412,7 +457,8 @@ impl Band {
             self.ex[i].begin(rn, used);
         }
         let stg = self.cfg.stage;
-        self.ky.begin(rn, stg == Stage::Resid);
+        self.ky.begin(rn, matches!(stg, Stage::Resid | Stage::Excite));
+        self.sk.begin(rn, self.solo);
         self.kf.begin(rn, matches!(stg, Stage::Delta | Stage::DeltaH) && self.kf_on);
         if (self.en - self.en_t).abs() < 1e-6 {
             self.en = self.en_t;
@@ -524,7 +570,7 @@ impl Band {
                 let a = if self.cfg.stage == Stage::Delta { g } else { [1.0; 2] };
                 [fd[0] + (a[0] - 1.0) * dd[0] + r[0], fd[1] + (a[1] - 1.0) * dd[1] + r[1]]
             }
-            (Stage::Resid, _) => {
+            (Stage::Resid | Stage::Excite, _) => {
                 let f = self.filt(x);
                 self.dly.put(x);
                 self.dly_f.put(f);
@@ -751,5 +797,40 @@ mod tests {
         // the linear EQ is the same at the tones; the harmonics differ
         assert!((a.db_at(f1) - b.db_at(f1)).abs() < 0.5 && (a.db_at(f2) - b.db_at(f2)).abs() < 0.5);
         assert!((a.db_at(3.0 * f1) - b.db_at(3.0 * f1)).abs() > 0.5);
+    }
+
+    #[test]
+    fn excite_keeps_only_what_lies_above_twice_the_band() {
+        // two tones at 1000 / 1300 Hz through a 1 kHz band: the 3rd-order product at 700 Hz is below the band; RESID passes
+        // it (corner 700 Hz), EXCITE (corner 2 kHz) does not, while the harmonics above 2 kHz stay
+        let (f1, f2) = (bin_freq(1000.0, N, SR), bin_freq(1300.0, N, SR));
+        let x = add(&sine(f1, -12.0, N + WARM, SR), &sine(f2, -12.0, N + WARM, SR));
+        let cfg = BandCfg { kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, drive: 70.0, ..BandCfg::default() };
+        let im = bin_freq(700.0, N, SR);
+        let r = Spec::new(&run(Stage::Resid, &x, cfg), N, SR);
+        let e = Spec::new(&run(Stage::Excite, &x, cfg), N, SR);
+        assert!(e.db_at(im) < r.db_at(im) - 20.0, "700 Hz: resid {} excite {}", r.db_at(im), e.db_at(im));
+        let h = bin_freq(3900.0, N, SR);
+        assert!(e.db_at(h) > r.db_at(h) - 3.0, "3.9 kHz: resid {} excite {}", r.db_at(h), e.db_at(h));
+    }
+
+    #[test]
+    fn asym_zero_removes_the_even_harmonic_of_a_lopsided_shaper() {
+        let f = bin_freq(1000.0, N, SR);
+        let x = sine(f, -6.0, N + WARM, SR);
+        let base = BandCfg { kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, drive: 60.0, bias: 0.0, shape: 0, ..BandCfg::default() };
+        let h2 = |a: f64| Spec::new(&run(Stage::Post, &x, BandCfg { asym: a, ..base }), N, SR).db_at(2.0 * f);
+        assert!(h2(0.0) < h2(100.0) - 15.0, "asym 0 {} asym 100 {}", h2(0.0), h2(100.0));
+    }
+
+    #[test]
+    fn a_drawn_curve_is_the_shaper_of_the_custom_slot() {
+        let f = bin_freq(1000.0, N, SR);
+        let x = sine(f, -12.0, N + WARM, SR);
+        let base = BandCfg { kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, drive: 10.0, shape: satcomp_dsp::shapers::CUSTOM, ..BandCfg::default() };
+        let h3 = |c: Curve| Spec::new(&run(Stage::Post, &x, BandCfg { curve: c, ..base }), N, SR).db_at(3.0 * f);
+        let lin = h3(Curve::linear());
+        let s = h3(Curve::from_points(&[(-1.0, -1.0), (-0.2, -0.9), (0.2, 0.9), (1.0, 1.0)]));
+        assert!(s > lin + 30.0, "linear {lin} stepped {s}");
     }
 }

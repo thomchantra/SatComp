@@ -36,7 +36,7 @@ pub struct EqParams {
     /// per set: tilt (dB) and the frequency it turns about
     pub tilt: [f64; 2],
     pub pivot: [f64; 2],
-    /// band solo: 0 off, else 1 + set * 7 + band: the output is the band's key (the part of the spectrum the band acts on)
+    /// band solo: 0 off, else 1 + set * 7 + band: the output is the band alone (its key plus its gain, dynamics and saturation)
     pub solo: u8,
 }
 
@@ -114,8 +114,6 @@ pub struct Engine {
     /// tilt shelves per set, and whether a set's tilt runs in this block
     tilt: [[Ramped; 2]; 2],
     tilt_on: [bool; 2],
-    /// band solo: the key filter of the soloed band
-    solo_f: Ramped,
     solo_idx: u8,
     /// auto gain per set: smoothed and target (linear) and its smoothing coefficient
     ag: [f64; 2],
@@ -193,7 +191,6 @@ impl Engine {
             gm: Gm::default(),
             tilt: [[Ramped::new(); 2]; 2],
             tilt_on: [false; 2],
-            solo_f: Ramped::new(),
             solo_idx: 0,
             ag: [1.0; 2],
             ag_t: [1.0; 2],
@@ -265,22 +262,12 @@ impl Engine {
             self.tilt[s][0].set(c[0], snap);
             self.tilt[s][1].set(c[1], snap);
         }
-        // band solo: the soloed band's key (low-pass for an HPF / low shelf, high-pass for an LPF / high shelf, else band-pass)
-        let solo = p.solo.min((2 * NB) as u8);
-        if solo != self.solo_idx {
-            self.solo_f = Ramped::new();
-        }
-        self.solo_idx = solo;
-        if solo > 0 {
-            let (ss, bb) = ((solo as usize - 1) / NB, (solo as usize - 1) % NB);
-            let c = p.sets[ss][bb];
-            let f = c.freq.clamp(10.0, sr * 0.45);
-            let key = match c.kind {
-                0 | 2 => satcomp_dsp::biquad::eq_coef(1, f, 0.0, 0.7071, sr),
-                1 | 3 => satcomp_dsp::biquad::eq_coef(0, f, 0.0, 0.7071, sr),
-                _ => satcomp_dsp::biquad::eq_coef(6, f, 0.0, c.q.clamp(0.1, 18.0), sr),
-            };
-            self.solo_f.set(key, snap || self.solo_f.tgt == Ramped::FLAT);
+        // band solo: only the soloed band runs (key + what the band does, see `Band::tick_solo`)
+        self.solo_idx = p.solo.min((2 * NB) as u8);
+        for s in 0..2 {
+            for b in 0..NB {
+                self.bands[s][b].set_solo(self.solo_idx as usize == 1 + s * NB + b);
+            }
         }
         if snap {
             self.sg = self.sg_t;
@@ -373,19 +360,19 @@ impl Engine {
         x
     }
 
-    /// Band solo: what the soloed band's key lets through, from the signal the band's set sees (SIDE: the side signal, on
-    /// both channels).
+    /// Band solo: the soloed band alone, on the signal its set sees (SIDE: the side signal, on both channels).
     #[inline]
     fn solo_tick(&mut self, x: [f64; 2]) -> [f64; 2] {
-        let side = (self.solo_idx as usize - 1) / NB == 1;
-        if side {
-            let k = self.solo_f.run([(x[0] - x[1]) * 0.5; 2])[0];
+        let i = self.solo_idx as usize - 1;
+        let (set, band) = (i / NB, i % NB);
+        if set == 1 {
+            let k = self.bands[1][band].tick_solo([(x[0] - x[1]) * 0.5; 2])[0];
             [k, k]
         } else if self.p.mid_side {
-            let k = self.solo_f.run([(x[0] + x[1]) * 0.5; 2])[0];
+            let k = self.bands[0][band].tick_solo([(x[0] + x[1]) * 0.5; 2])[0];
             [k, k]
         } else {
-            self.solo_f.run(x)
+            self.bands[0][band].tick_solo(x)
         }
     }
 
@@ -407,7 +394,6 @@ impl Engine {
                     self.tilt[s][k].begin(rn, on);
                 }
             }
-            self.solo_f.begin(rn, self.solo_idx > 0);
         }
         if self.p.gain_match {
             for s in 0..2 {
@@ -625,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn solo_lets_only_the_bands_key_through() {
+    fn solo_is_the_band_alone_with_its_gain() {
         let n = 48000;
         let mut p = EqParams::default();
         p.sets[0][3] = BandCfg { on: true, kind: 4, freq: 1000.0, gain: 6.0, q: 4.0, sat_on: false, ..BandCfg::default() };
@@ -637,7 +623,35 @@ mod tests {
             let xf: Vec<f32> = x.iter().map(|v| *v as f32).collect();
             20.0 * (rms(&l[n - 12000..]) / rms(&xf[n - 12000..])).log10()
         };
-        assert!(lvl(1000.0).abs() < 1.0, "at the band {}", lvl(1000.0));
+        // the band's +6 dB is part of the solo
+        assert!((lvl(1000.0) - 6.0).abs() < 1.0, "at the band {}", lvl(1000.0));
         assert!(lvl(100.0) < -20.0 && lvl(10000.0) < -20.0, "{} {}", lvl(100.0), lvl(10000.0));
+    }
+
+    #[test]
+    fn solo_carries_the_bands_dynamics_and_saturation() {
+        let n = 48000;
+        let level = |p: &EqParams, f: f64, db: f64| {
+            let x = sine(f, db, n, SR);
+            let (l, _, _) = run(p, &x, &x);
+            let v = &l[n - 12000..];
+            let xf: Vec<f64> = x[n - 12000..].to_vec();
+            let r = |s: &mut dyn Iterator<Item = f64>| { let (mut a, mut c) = (0.0, 0.0); for v in s { a += v * v; c += 1.0; } (a / c).sqrt() };
+            20.0 * (r(&mut v.iter().map(|s| *s as f64)) / r(&mut xf.iter().copied())).log10()
+        };
+        // dynamics: a downward band with no static gain cuts a loud tone, so its solo is quieter than the plain key
+        let mut p = EqParams::default();
+        p.sets[0][3] = BandCfg { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, sat_on: false, dyn_on: true, dyn_mode: 0, thres: -40.0, ratio: 20.0, atk: 1.0, rel: 50.0, range: 12.0, ..BandCfg::default() };
+        p.solo = 1 + 3;
+        assert!(level(&p, 1000.0, -10.0) < -6.0, "loud {}", level(&p, 1000.0, -10.0));
+        assert!(level(&p, 1000.0, -70.0).abs() < 1.5, "quiet {}", level(&p, 1000.0, -70.0));
+        // saturation: the residue's 3rd harmonic is in the solo
+        let mut q = EqParams::default();
+        q.sets[0][3] = BandCfg { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, sat_on: true, drive: 70.0, stage: crate::band::Stage::Resid, ..BandCfg::default() };
+        q.solo = 1 + 3;
+        let x = sine(1000.0, -12.0, 1 << 15, SR);
+        let (l, _, _) = run(&q, &x, &x);
+        let sp = crate::analysis::Spec::new(&l.iter().map(|v| *v as f64).collect::<Vec<_>>(), 1 << 14, SR);
+        assert!(sp.db_at(3000.0) > sp.db_at(1000.0) - 40.0 && sp.db_at(3000.0) > -50.0, "3k {} 1k {}", sp.db_at(3000.0), sp.db_at(1000.0));
     }
 }
