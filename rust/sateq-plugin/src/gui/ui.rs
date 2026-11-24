@@ -45,6 +45,8 @@ const ACT_NODE: i32 = 1100;
 const ACT_QBR: i32 = 1120;
 /// custom-curve editor: the point being dragged
 const ACT_CURVE: i32 = 1200;
+/// vertical pixels per slope step when a cut node is dragged
+const SLOPE_STEP_PX: f32 = 14.0;
 /// pixel span of a Q bracket between closed (max Q) and open (min Q)
 const BR_SPAN: f32 = 70.0;
 
@@ -58,6 +60,7 @@ const GAIN_MATCH: usize = 7;
 const TILT: [usize; 2] = [8, 9];
 const PIVOT: [usize; 2] = [10, 11];
 const SOLO: usize = 12;
+const GR_DELTA: usize = 13;
 
 /// First UI slot of band `b` of set `s`.
 const fn bbase(s: usize, b: usize) -> usize {
@@ -153,7 +156,7 @@ pub struct State {
     rd_pk: f32,
     menu: Option<Menu>,
     page: Page,
-    /// viewport mode: 0 off, 1 spectrum
+    /// viewport mode: 0 off, 1 spectrum, 2 fast spectrum
     view: u8,
     spec_dry: Spectrum,
     /// side signal: output and aligned input
@@ -176,6 +179,9 @@ pub struct State {
     even: bool,
     edit_seen: bool,
     cpt: usize,
+    /// HPF / LPF node drag: the mouse y and the slope where the press started (a vertical drag steps the slope)
+    sl_y0: f32,
+    sl_s0: i32,
 }
 
 impl Deref for State {
@@ -270,6 +276,8 @@ impl State {
             even: false,
             edit_seen: false,
             cpt: 0,
+            sl_y0: 0.0,
+            sl_s0: 0,
         }
     }
 
@@ -416,6 +424,17 @@ impl<'a> Gui<'a> {
         }
     }
 
+    /// Level in dB of band `b`'s own filter at its corner frequency (for a cut: where its node sits on the curve).
+    fn cut_db_at_corner(&self, s: usize, b: usize) -> f32 {
+        let sr = self.env.shared.sample_rate.load(Ordering::Relaxed) as f64;
+        let o = bbase(s, b);
+        let f = (self.sget(o + FREQ) as f64).clamp(10.0, sr * 0.45);
+        let slope = (self.sget(o + SLOPE) + 0.5).floor().clamp(0.0, 3.0) as u8;
+        let (c, n) = chain_coefs(self.kind_of(s, b) as u8, f, 0.0, (self.sget(o + Q) as f64).clamp(0.1, 18.0), 100.0, slope, sr);
+        let w = 2.0 * std::f64::consts::PI * f / sr;
+        c[..n].iter().map(|c| mag_db(c, w)).sum::<f64>() as f32
+    }
+
     fn kind_of(&self, s: usize, b: usize) -> i32 {
         (self.sget(bbase(s, b) + TYPE) + 0.5).floor() as i32
     }
@@ -524,6 +543,9 @@ impl<'a> Gui<'a> {
         // an active band solo moves with the selection
         if self.sget(SOLO) > 0.5 {
             self.click_set(SOLO, (s * NB + b + 1) as f32);
+        }
+        if self.sget(GR_DELTA) > 0.5 {
+            self.click_set(GR_DELTA, (s * NB + b + 1) as f32);
         }
     }
 
@@ -742,7 +764,15 @@ impl<'a> Gui<'a> {
         let mut pos = [(0.0f32, 0.0f32); NB];
         for b in 0..NB {
             let o = bbase(ss, b);
-            let g = if has_gain(self.kind_of(ss, b)) { gy(self.sget(o + GAIN)) } else { cy };
+            let kind = self.kind_of(ss, b);
+            let g = if has_gain(kind) {
+                gy(self.sget(o + GAIN))
+            } else if kind <= 1 {
+                // a cut node sits on its curve (its level at the corner follows the slope and Q)
+                gy(self.cut_db_at_corner(ss, b)).clamp(y + 2.0, y + h - 4.0)
+            } else {
+                cy
+            };
             pos[b] = (freq_to_x(self.sget(o + FREQ), x0, pw), g);
         }
         let hv = self.hit(x, y, w, h);
@@ -792,6 +822,8 @@ impl<'a> Gui<'a> {
                         self.click_set(bbase(ss, b) + ON, 1.0);
                     }
                     self.kit.act = ACT_NODE + b as i32;
+                    self.sl_y0 = self.kit.my;
+                    self.sl_s0 = (self.sget(bbase(ss, b) + SLOPE) + 0.5).floor() as i32;
                 }
                 self.kit.press = false;
             }
@@ -801,9 +833,14 @@ impl<'a> Gui<'a> {
             let o = bbase(ss, b);
             let f = x_to_freq(self.kit.mx, x0, pw);
             self.setv(o + FREQ, f);
-            if has_gain(self.kind_of(ss, b)) {
+            let kind = self.kind_of(ss, b);
+            if has_gain(kind) {
                 let g = ((cy - self.kit.my) / span * 18.0).clamp(-18.0, 18.0);
                 self.setv(o + GAIN, g);
+            } else if kind <= 1 {
+                // a cut has no gain: the vertical drag steps the slope (6 / 12 / 24 / 48 dB/oct), up = steeper
+                let steps = ((self.sl_y0 - self.kit.my) / SLOPE_STEP_PX).round() as i32;
+                self.setv(o + SLOPE, (self.sl_s0 + steps).clamp(0, 3) as f32);
             }
         }
         // dynamics: a marker at each band's current gain, joined to its node (accent = cut, inverse accent = lift)
@@ -917,7 +954,7 @@ impl<'a> Gui<'a> {
             line = format!("{}  B{} SOLO", line, (self.sget(SOLO) as usize - 1) % NB + 1);
         }
         if self.sget(bbase(ss, sb) + SAT_ON) > 0.5 {
-            line = format!("{}  B{} {}", line, sb + 1, STAGE_NAMES[((self.sget(bbase(ss, sb) + STAGE) + 0.5).floor() as usize).min(2)]);
+            line = format!("{}  B{} {}", line, sb + 1, STAGE_NAMES[((self.sget(bbase(ss, sb) + STAGE) + 0.5).floor() as usize).min(5)]);
         }
         self.cv.text(x + 3.0, y + 2.0, &line);
     }
@@ -1754,8 +1791,11 @@ impl<'a> Gui<'a> {
         self.set_dk(if byp || !dyn_on { 0.5 } else { 1.0 });
         self.sign_cell(LX, VY + ROW_P, hw, ROW_H, "GR", if d < -0.05 { -d } else { 0.0 }, -1);
         self.sign_cell(LX + hw - 1.0, VY + ROW_P, LW - hw + 1.0, ROW_H, "GL", if d > 0.05 { d } else { 0.0 }, 1);
-        // GR DELTA (listen to what the dynamics take away) is not built yet
-        self.dead_btn(LX, VY + 2.0 * ROW_P, LW, ROW_H, "GR DELTA");
+        // GR DELTA: listen to what the dynamics change (follows the band selection, like B.SOLO)
+        let grd = self.sget(GR_DELTA) > 0.5;
+        if self.btn(LX, VY + 2.0 * ROW_P, LW, ROW_H, "GR DELTA", grd as u8) {
+            self.click_set(GR_DELTA, if grd { 0.0 } else { (ss * NB + sb + 1) as f32 });
+        }
         let y = VY + 3.0 * ROW_P + 6.0;
         for (i, (f, l)) in [(THRES, "THRES"), (RATIO, "RATIO"), (ATK, "ATK"), (REL, "REL")].iter().enumerate() {
             self.cell1(o + f, LX, y + ROW_P * i as f32, LW - 17.0, ROW_H, l);

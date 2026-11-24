@@ -281,6 +281,9 @@ pub struct Band {
     tc: f64,
     /// band solo: the band's key at the band's own Q, and the input / key delayed to line up with the band's output
     solo: bool,
+    gr: bool,
+    /// the band at its set gain (no dynamics), the reference of GR DELTA
+    gs: Ramped,
     sk: Ramped,
     dly_s: StereoDelay<256>,
     dly_k: StereoDelay<256>,
@@ -326,6 +329,8 @@ impl Band {
             den: [0.0; 2],
             tc: 0.0,
             solo: false,
+            gr: false,
+            gs: Ramped::new(),
             sk: Ramped::new(),
             dly_s: StereoDelay::new(),
             dly_k: StereoDelay::new(),
@@ -372,6 +377,7 @@ impl Band {
             _ => eq_coef(6, f, 0.0, q, sr),
         };
         self.sk.set(sk, snap);
+        self.gs.set(chain[0], snap);
         let kw = if matches!(cfg.kind, 5..=7) { (cfg.wet * 0.01).clamp(0.0, 1.0) } else { 1.0 };
         self.ky.set([key[0] * kw, key[1] * kw, key[2] * kw, key[3], key[4]], snap);
         // a key at its own Q is only possible while the band is a single section
@@ -459,6 +465,7 @@ impl Band {
         let stg = self.cfg.stage;
         self.ky.begin(rn, matches!(stg, Stage::Resid | Stage::Excite));
         self.sk.begin(rn, self.solo);
+        self.gs.begin(rn, self.gr);
         self.kf.begin(rn, matches!(stg, Stage::Delta | Stage::DeltaH) && self.kf_on);
         if (self.en - self.en_t).abs() < 1e-6 {
             self.en = self.en_t;
@@ -517,6 +524,39 @@ impl Band {
         y
     }
 
+    /// The dynamics' detector: the band's key level into the envelope.
+    #[inline]
+    fn detect(&mut self, x: [f64; 2]) {
+        if self.dyn_on {
+            let d = self.det;
+            let k0 = bq(&mut self.det_st[0], &d, x[0]).abs();
+            let k1 = bq(&mut self.det_st[1], &d, x[1]).abs();
+            let l = k0.max(k1);
+            self.env += (l - self.env) * if l > self.env { self.env_a } else { self.env_r };
+        }
+    }
+
+    /// GR DELTA on / off (the engine sets it for the monitored band only).
+    pub fn set_gr(&mut self, on: bool) {
+        self.gr = on;
+    }
+
+    /// GR DELTA sample: what the dynamics do to the signal, the band at its moved gain minus the band at its set gain (linear
+    /// part only: the saturator is left out). Silent while the dynamics are off or the band is.
+    #[inline]
+    pub fn tick_gr(&mut self, x: [f64; 2]) -> [f64; 2] {
+        if !self.running || !self.dyn_on {
+            return [0.0; 2];
+        }
+        for i in 0..5 {
+            self.cur[i] += self.dc[i];
+        }
+        self.detect(x);
+        let f = self.filt(x);
+        let s = self.gs.run(x);
+        [f[0] - s[0], f[1] - s[1]]
+    }
+
     #[inline]
     pub fn tick(&mut self, x: [f64; 2]) -> [f64; 2] {
         if !self.running {
@@ -529,13 +569,7 @@ impl Band {
         self.dly_d.advance();
         self.dly_f.advance();
         self.amt += (self.amt_t - self.amt) * self.en_c;
-        if self.dyn_on {
-            let d = self.det;
-            let k0 = bq(&mut self.det_st[0], &d, x[0]).abs();
-            let k1 = bq(&mut self.det_st[1], &d, x[1]).abs();
-            let l = k0.max(k1);
-            self.env += (l - self.env) * if l > self.env { self.env_a } else { self.env_r };
-        }
+        self.detect(x);
         let sat = self.cfg.sat_on;
         let y = match (self.cfg.stage, sat) {
             (Stage::Off, _) | (_, false) => {

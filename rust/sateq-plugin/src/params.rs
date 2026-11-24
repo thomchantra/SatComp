@@ -23,6 +23,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (10, "set1_pivot", 20.0, 20000.0, 1000.0),
     (11, "set2_pivot", 20.0, 20000.0, 1000.0),
     (12, "solo", 0.0, 14.0, 0.0),
+    (13, "gr_delta", 0.0, 14.0, 0.0),
     (5, "set1_gain", -24.0, 24.0, 0.0),
     (6, "set2_gain", -24.0, 24.0, 0.0),
     (14, "s1_b1_on", 0.0, 1.0, 0.0),
@@ -386,6 +387,8 @@ pub struct SatEqParams {
     pub set2_pivot: FloatParam,
     #[id = "solo"]
     pub solo: IntParam,
+    #[id = "gr_delta"]
+    pub gr_delta: IntParam,
     #[id = "set1_gain"]
     pub set1_gain: FloatParam,
     #[id = "set2_gain"]
@@ -1042,6 +1045,7 @@ impl SatEqParams {
             set1_pivot: FloatParam::new("Sum Pivot", 1000.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             set2_pivot: FloatParam::new("Side Pivot", 1000.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             solo: IntParam::new("Band Solo", 0, IntRange::Linear { min: 0, max: 14 }),
+            gr_delta: IntParam::new("GR Delta", 0, IntRange::Linear { min: 0, max: 14 }),
             set1_gain: FloatParam::new("Sum Gain", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             set2_gain: FloatParam::new("Side Gain", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b1_on: BoolParam::new("Sum B1 On", false),
@@ -1367,6 +1371,7 @@ impl SatEqParams {
             10 => self.set1_pivot.as_ptr(),
             11 => self.set2_pivot.as_ptr(),
             12 => self.solo.as_ptr(),
+            13 => self.gr_delta.as_ptr(),
             5 => self.set1_gain.as_ptr(),
             6 => self.set2_gain.as_ptr(),
             14 => self.s1_b1_on.as_ptr(),
@@ -1710,6 +1715,7 @@ impl SatEqParams {
         p.tilt = [self.set1_tilt.value() as f64, self.set2_tilt.value() as f64];
         p.pivot = [self.set1_pivot.value() as f64, self.set2_pivot.value() as f64];
         p.solo = self.solo.value() as u8;
+        p.gr_delta = self.gr_delta.value() as u8;
         p.set_gain = [self.set1_gain.value() as f64, self.set2_gain.value() as f64];
         p.mid_side = self.mid_side.load(std::sync::atomic::Ordering::Relaxed);
         p.sets[0][0] = BandCfg { on: self.s1_b1_on.value(), kind: self.s1_b1_type.value() as u8, freq: self.s1_b1_freq.value() as f64, q: self.s1_b1_q.value() as f64, gain: self.s1_b1_gain.value() as f64, stage: stage_of(self.s1_b1_stage.value()), sat_on: self.s1_b1_sat_on.value(), shape: self.s1_b1_shape.value(), drive: self.s1_b1_drive.value() as f64, bias: self.s1_b1_bias.value() as f64, amount: self.s1_b1_amount.value() as f64, key_q: self.s1_b1_keyq.value() as f64, wet: self.s1_b1_wet.value() as f64, slope: self.s1_b1_slope.value() as u8, dyn_on: self.s1_b1_dyn_on.value(), dyn_mode: self.s1_b1_dyn_mode.value() as u8, thres: self.s1_b1_thres.value() as f64, ratio: self.s1_b1_ratio.value() as f64, atk: self.s1_b1_atk.value() as f64, rel: self.s1_b1_rel.value() as f64, range: self.s1_b1_range.value() as f64, asym: self.s1_b1_asym.value() as f64, curve: curves[0], os: 0, ..default_band(0) };

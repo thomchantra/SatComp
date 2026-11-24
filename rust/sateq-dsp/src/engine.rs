@@ -38,6 +38,8 @@ pub struct EqParams {
     pub pivot: [f64; 2],
     /// band solo: 0 off, else 1 + set * 7 + band: the output is the band alone (its key plus its gain, dynamics and saturation)
     pub solo: u8,
+    /// GR DELTA: 0 off, else 1 + set * 7 + band: the output is what that band's dynamics add to / take from the signal
+    pub gr_delta: u8,
 }
 
 /// Factory band: band 1 HPF, bands 2-6 bells, band 7 LPF, all off, spread over the spectrum.
@@ -54,7 +56,7 @@ pub fn default_band(b: usize) -> BandCfg {
 impl Default for EqParams {
     fn default() -> Self {
         let set: [BandCfg; NB] = std::array::from_fn(default_band);
-        Self { sets: [set, set], set_gain: [0.0; 2], os: 0, out_gain: 0.0, out_mix: 100.0, bypass: false, mid_side: false, gain_match: false, tilt: [0.0; 2], pivot: [1000.0; 2], solo: 0 }
+        Self { sets: [set, set], set_gain: [0.0; 2], os: 0, out_gain: 0.0, out_mix: 100.0, bypass: false, mid_side: false, gain_match: false, tilt: [0.0; 2], pivot: [1000.0; 2], solo: 0, gr_delta: 0 }
     }
 }
 
@@ -115,6 +117,7 @@ pub struct Engine {
     tilt: [[Ramped; 2]; 2],
     tilt_on: [bool; 2],
     solo_idx: u8,
+    gr_idx: u8,
     /// auto gain per set: smoothed and target (linear) and its smoothing coefficient
     ag: [f64; 2],
     ag_t: [f64; 2],
@@ -192,6 +195,7 @@ impl Engine {
             tilt: [[Ramped::new(); 2]; 2],
             tilt_on: [false; 2],
             solo_idx: 0,
+            gr_idx: 0,
             ag: [1.0; 2],
             ag_t: [1.0; 2],
             ag_c: 0.0,
@@ -264,9 +268,11 @@ impl Engine {
         }
         // band solo: only the soloed band runs (key + what the band does, see `Band::tick_solo`)
         self.solo_idx = p.solo.min((2 * NB) as u8);
+        self.gr_idx = p.gr_delta.min((2 * NB) as u8);
         for s in 0..2 {
             for b in 0..NB {
                 self.bands[s][b].set_solo(self.solo_idx as usize == 1 + s * NB + b);
+                self.bands[s][b].set_gr(self.gr_idx as usize == 1 + s * NB + b);
             }
         }
         if snap {
@@ -325,6 +331,9 @@ impl Engine {
             self.sg[s] += (self.sg_t[s] - self.sg[s]) * self.sg_c;
             self.ag[s] += (self.ag_t[s] - self.ag[s]) * self.ag_c;
         }
+        if self.gr_idx > 0 {
+            return self.gr_tick(x);
+        }
         if self.solo_idx > 0 {
             return self.solo_tick(x);
         }
@@ -358,6 +367,22 @@ impl Engine {
             x = self.tilt[s][1].run(x);
         }
         x
+    }
+
+    /// GR DELTA: what the monitored band's dynamics change, on the signal its set sees.
+    #[inline]
+    fn gr_tick(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let i = self.gr_idx as usize - 1;
+        let (set, band) = (i / NB, i % NB);
+        if set == 1 {
+            let k = self.bands[1][band].tick_gr([(x[0] - x[1]) * 0.5; 2])[0];
+            [k, k]
+        } else if self.p.mid_side {
+            let k = self.bands[0][band].tick_gr([(x[0] + x[1]) * 0.5; 2])[0];
+            [k, k]
+        } else {
+            self.bands[0][band].tick_gr(x)
+        }
     }
 
     /// Band solo: the soloed band alone, on the signal its set sees (SIDE: the side signal, on both channels).
@@ -445,7 +470,7 @@ impl Engine {
             let mut out = [0.0; 2];
             for c in 0..2 {
                 let wet = y[c] * ga;
-                let mixed = dd[c] + (wet - dd[c]) * if self.solo_idx > 0 { 1.0 } else { self.mix };
+                let mixed = dd[c] + (wet - dd[c]) * if self.solo_idx > 0 || self.gr_idx > 0 { 1.0 } else { self.mix };
                 out[c] = mixed + (dd[c] - mixed) * self.byp;
             }
             left[i] = out[0] as f32;
@@ -653,5 +678,26 @@ mod tests {
         let (l, _, _) = run(&q, &x, &x);
         let sp = crate::analysis::Spec::new(&l.iter().map(|v| *v as f64).collect::<Vec<_>>(), 1 << 14, SR);
         assert!(sp.db_at(3000.0) > sp.db_at(1000.0) - 40.0 && sp.db_at(3000.0) > -50.0, "3k {} 1k {}", sp.db_at(3000.0), sp.db_at(1000.0));
+    }
+
+    #[test]
+    fn gr_delta_is_what_the_dynamics_change() {
+        let n = 48000;
+        let band = BandCfg { on: true, kind: 4, freq: 1000.0, gain: 0.0, q: 1.0, sat_on: false, dyn_on: true, dyn_mode: 0, thres: -40.0, ratio: 20.0, atk: 1.0, rel: 50.0, range: 12.0, ..BandCfg::default() };
+        let rms_of = |p: &EqParams, db: f64| {
+            let x = sine(1000.0, db, n, SR);
+            let (l, _, _) = run(p, &x, &x);
+            let v = &l[n - 12000..];
+            20.0 * ((v.iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / v.len() as f64).sqrt() + 1e-9).log10()
+        };
+        let mut p = EqParams::default();
+        p.sets[0][3] = band;
+        p.gr_delta = 1 + 3;
+        // loud: the band cuts ~12 dB, so the delta is most of the signal; quiet: nothing moves, nothing is heard
+        assert!(rms_of(&p, -10.0) > -16.0, "loud {}", rms_of(&p, -10.0));
+        assert!(rms_of(&p, -70.0) < -100.0, "quiet {}", rms_of(&p, -70.0));
+        // dynamics off: silence
+        p.sets[0][3].dyn_on = false;
+        assert!(rms_of(&p, -10.0) < -100.0, "off {}", rms_of(&p, -10.0));
     }
 }
