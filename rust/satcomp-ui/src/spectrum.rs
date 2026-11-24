@@ -8,6 +8,8 @@ pub struct Spectrum {
     /// smoothed magnitude per bin in dB (2049 bins)
     pub db: Vec<f32>,
     t: f64,
+    /// quick fall (a view that follows transients instead of averaging them)
+    pub fast: bool,
 }
 
 impl Default for Spectrum {
@@ -21,7 +23,7 @@ impl Spectrum {
 
     pub fn new() -> Self {
         let win = (0..Self::N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / Self::N as f32).cos()).collect();
-        Self { win, db: vec![-140.0; Self::N / 2 + 1], t: 0.0 }
+        Self { win, db: vec![-140.0; Self::N / 2 + 1], t: 0.0, fast: false }
     }
 
     /// Re-base the update clock (the egui clock restarts when the editor window is reopened).
@@ -45,7 +47,7 @@ impl Spectrum {
         for k in 0..=Self::N / 2 {
             let db = 8.6858896 * ((re[k] * re[k] + im[k] * im[k]).sqrt() * 0.0009765625 + 0.0000001).ln();
             let sp = &mut self.db[k];
-            *sp += (db - *sp) * if db > *sp { 0.6 } else { 0.12 };
+            *sp += (db - *sp) * if db > *sp { 0.6 } else if self.fast { 0.5 } else { 0.12 };
         }
     }
 

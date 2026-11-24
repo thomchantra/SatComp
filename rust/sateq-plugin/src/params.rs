@@ -2,6 +2,7 @@
 
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
+use satcomp_dsp::shapers::Curve;
 use sateq_dsp::band::{BandCfg, Stage};
 use sateq_dsp::{default_band, EqParams, NB};
 use std::sync::atomic::{AtomicBool, AtomicI32};
@@ -30,10 +31,10 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (17, "s1_b1_q", 0.1, 18.0, 0.707),
     (18, "s1_b1_gain", -18.0, 18.0, 0.0),
     (19, "s1_b1_sat_on", 0.0, 1.0, 0.0),
-    (20, "s1_b1_shape", 0.0, 13.0, 1.0),
+    (20, "s1_b1_shape", 0.0, 14.0, 1.0),
     (21, "s1_b1_drive", 0.0, 100.0, 20.0),
     (22, "s1_b1_bias", -100.0, 100.0, 0.0),
-    (23, "s1_b1_stage", 0.0, 2.0, 0.0),
+    (23, "s1_b1_stage", 0.0, 5.0, 0.0),
     (24, "s1_b1_amount", 0.0, 36.0, 0.0),
     (25, "s1_b1_keyq", -4.0, 2.0, 0.0),
     (26, "s1_b1_wet", 0.0, 100.0, 100.0),
@@ -45,16 +46,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (32, "s1_b1_atk", 0.1, 200.0, 10.0),
     (33, "s1_b1_rel", 5.0, 2000.0, 150.0),
     (34, "s1_b1_range", 0.0, 24.0, 12.0),
+    (35, "s1_b1_asym", 0.0, 100.0, 100.0),
     (38, "s1_b2_on", 0.0, 1.0, 0.0),
     (39, "s1_b2_type", 0.0, 7.0, 4.0),
     (40, "s1_b2_freq", 20.0, 20000.0, 120.0),
     (41, "s1_b2_q", 0.1, 18.0, 1.0),
     (42, "s1_b2_gain", -18.0, 18.0, 0.0),
     (43, "s1_b2_sat_on", 0.0, 1.0, 0.0),
-    (44, "s1_b2_shape", 0.0, 13.0, 1.0),
+    (44, "s1_b2_shape", 0.0, 14.0, 1.0),
     (45, "s1_b2_drive", 0.0, 100.0, 20.0),
     (46, "s1_b2_bias", -100.0, 100.0, 0.0),
-    (47, "s1_b2_stage", 0.0, 2.0, 0.0),
+    (47, "s1_b2_stage", 0.0, 5.0, 0.0),
     (48, "s1_b2_amount", 0.0, 36.0, 0.0),
     (49, "s1_b2_keyq", -4.0, 2.0, 0.0),
     (50, "s1_b2_wet", 0.0, 100.0, 100.0),
@@ -66,16 +68,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (56, "s1_b2_atk", 0.1, 200.0, 10.0),
     (57, "s1_b2_rel", 5.0, 2000.0, 150.0),
     (58, "s1_b2_range", 0.0, 24.0, 12.0),
+    (59, "s1_b2_asym", 0.0, 100.0, 100.0),
     (62, "s1_b3_on", 0.0, 1.0, 0.0),
     (63, "s1_b3_type", 0.0, 7.0, 4.0),
     (64, "s1_b3_freq", 20.0, 20000.0, 400.0),
     (65, "s1_b3_q", 0.1, 18.0, 1.0),
     (66, "s1_b3_gain", -18.0, 18.0, 0.0),
     (67, "s1_b3_sat_on", 0.0, 1.0, 0.0),
-    (68, "s1_b3_shape", 0.0, 13.0, 1.0),
+    (68, "s1_b3_shape", 0.0, 14.0, 1.0),
     (69, "s1_b3_drive", 0.0, 100.0, 20.0),
     (70, "s1_b3_bias", -100.0, 100.0, 0.0),
-    (71, "s1_b3_stage", 0.0, 2.0, 0.0),
+    (71, "s1_b3_stage", 0.0, 5.0, 0.0),
     (72, "s1_b3_amount", 0.0, 36.0, 0.0),
     (73, "s1_b3_keyq", -4.0, 2.0, 0.0),
     (74, "s1_b3_wet", 0.0, 100.0, 100.0),
@@ -87,16 +90,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (80, "s1_b3_atk", 0.1, 200.0, 10.0),
     (81, "s1_b3_rel", 5.0, 2000.0, 150.0),
     (82, "s1_b3_range", 0.0, 24.0, 12.0),
+    (83, "s1_b3_asym", 0.0, 100.0, 100.0),
     (86, "s1_b4_on", 0.0, 1.0, 0.0),
     (87, "s1_b4_type", 0.0, 7.0, 4.0),
     (88, "s1_b4_freq", 20.0, 20000.0, 1200.0),
     (89, "s1_b4_q", 0.1, 18.0, 1.0),
     (90, "s1_b4_gain", -18.0, 18.0, 0.0),
     (91, "s1_b4_sat_on", 0.0, 1.0, 0.0),
-    (92, "s1_b4_shape", 0.0, 13.0, 1.0),
+    (92, "s1_b4_shape", 0.0, 14.0, 1.0),
     (93, "s1_b4_drive", 0.0, 100.0, 20.0),
     (94, "s1_b4_bias", -100.0, 100.0, 0.0),
-    (95, "s1_b4_stage", 0.0, 2.0, 0.0),
+    (95, "s1_b4_stage", 0.0, 5.0, 0.0),
     (96, "s1_b4_amount", 0.0, 36.0, 0.0),
     (97, "s1_b4_keyq", -4.0, 2.0, 0.0),
     (98, "s1_b4_wet", 0.0, 100.0, 100.0),
@@ -108,16 +112,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (104, "s1_b4_atk", 0.1, 200.0, 10.0),
     (105, "s1_b4_rel", 5.0, 2000.0, 150.0),
     (106, "s1_b4_range", 0.0, 24.0, 12.0),
+    (107, "s1_b4_asym", 0.0, 100.0, 100.0),
     (110, "s1_b5_on", 0.0, 1.0, 0.0),
     (111, "s1_b5_type", 0.0, 7.0, 4.0),
     (112, "s1_b5_freq", 20.0, 20000.0, 3500.0),
     (113, "s1_b5_q", 0.1, 18.0, 1.0),
     (114, "s1_b5_gain", -18.0, 18.0, 0.0),
     (115, "s1_b5_sat_on", 0.0, 1.0, 0.0),
-    (116, "s1_b5_shape", 0.0, 13.0, 1.0),
+    (116, "s1_b5_shape", 0.0, 14.0, 1.0),
     (117, "s1_b5_drive", 0.0, 100.0, 20.0),
     (118, "s1_b5_bias", -100.0, 100.0, 0.0),
-    (119, "s1_b5_stage", 0.0, 2.0, 0.0),
+    (119, "s1_b5_stage", 0.0, 5.0, 0.0),
     (120, "s1_b5_amount", 0.0, 36.0, 0.0),
     (121, "s1_b5_keyq", -4.0, 2.0, 0.0),
     (122, "s1_b5_wet", 0.0, 100.0, 100.0),
@@ -129,16 +134,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (128, "s1_b5_atk", 0.1, 200.0, 10.0),
     (129, "s1_b5_rel", 5.0, 2000.0, 150.0),
     (130, "s1_b5_range", 0.0, 24.0, 12.0),
+    (131, "s1_b5_asym", 0.0, 100.0, 100.0),
     (134, "s1_b6_on", 0.0, 1.0, 0.0),
     (135, "s1_b6_type", 0.0, 7.0, 4.0),
     (136, "s1_b6_freq", 20.0, 20000.0, 8000.0),
     (137, "s1_b6_q", 0.1, 18.0, 1.0),
     (138, "s1_b6_gain", -18.0, 18.0, 0.0),
     (139, "s1_b6_sat_on", 0.0, 1.0, 0.0),
-    (140, "s1_b6_shape", 0.0, 13.0, 1.0),
+    (140, "s1_b6_shape", 0.0, 14.0, 1.0),
     (141, "s1_b6_drive", 0.0, 100.0, 20.0),
     (142, "s1_b6_bias", -100.0, 100.0, 0.0),
-    (143, "s1_b6_stage", 0.0, 2.0, 0.0),
+    (143, "s1_b6_stage", 0.0, 5.0, 0.0),
     (144, "s1_b6_amount", 0.0, 36.0, 0.0),
     (145, "s1_b6_keyq", -4.0, 2.0, 0.0),
     (146, "s1_b6_wet", 0.0, 100.0, 100.0),
@@ -150,16 +156,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (152, "s1_b6_atk", 0.1, 200.0, 10.0),
     (153, "s1_b6_rel", 5.0, 2000.0, 150.0),
     (154, "s1_b6_range", 0.0, 24.0, 12.0),
+    (155, "s1_b6_asym", 0.0, 100.0, 100.0),
     (158, "s1_b7_on", 0.0, 1.0, 0.0),
     (159, "s1_b7_type", 0.0, 7.0, 1.0),
     (160, "s1_b7_freq", 20.0, 20000.0, 16000.0),
     (161, "s1_b7_q", 0.1, 18.0, 0.707),
     (162, "s1_b7_gain", -18.0, 18.0, 0.0),
     (163, "s1_b7_sat_on", 0.0, 1.0, 0.0),
-    (164, "s1_b7_shape", 0.0, 13.0, 1.0),
+    (164, "s1_b7_shape", 0.0, 14.0, 1.0),
     (165, "s1_b7_drive", 0.0, 100.0, 20.0),
     (166, "s1_b7_bias", -100.0, 100.0, 0.0),
-    (167, "s1_b7_stage", 0.0, 2.0, 0.0),
+    (167, "s1_b7_stage", 0.0, 5.0, 0.0),
     (168, "s1_b7_amount", 0.0, 36.0, 0.0),
     (169, "s1_b7_keyq", -4.0, 2.0, 0.0),
     (170, "s1_b7_wet", 0.0, 100.0, 100.0),
@@ -171,16 +178,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (176, "s1_b7_atk", 0.1, 200.0, 10.0),
     (177, "s1_b7_rel", 5.0, 2000.0, 150.0),
     (178, "s1_b7_range", 0.0, 24.0, 12.0),
+    (179, "s1_b7_asym", 0.0, 100.0, 100.0),
     (182, "s2_b1_on", 0.0, 1.0, 0.0),
     (183, "s2_b1_type", 0.0, 7.0, 0.0),
     (184, "s2_b1_freq", 20.0, 20000.0, 30.0),
     (185, "s2_b1_q", 0.1, 18.0, 0.707),
     (186, "s2_b1_gain", -18.0, 18.0, 0.0),
     (187, "s2_b1_sat_on", 0.0, 1.0, 0.0),
-    (188, "s2_b1_shape", 0.0, 13.0, 1.0),
+    (188, "s2_b1_shape", 0.0, 14.0, 1.0),
     (189, "s2_b1_drive", 0.0, 100.0, 20.0),
     (190, "s2_b1_bias", -100.0, 100.0, 0.0),
-    (191, "s2_b1_stage", 0.0, 2.0, 0.0),
+    (191, "s2_b1_stage", 0.0, 5.0, 0.0),
     (192, "s2_b1_amount", 0.0, 36.0, 0.0),
     (193, "s2_b1_keyq", -4.0, 2.0, 0.0),
     (194, "s2_b1_wet", 0.0, 100.0, 100.0),
@@ -192,16 +200,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (200, "s2_b1_atk", 0.1, 200.0, 10.0),
     (201, "s2_b1_rel", 5.0, 2000.0, 150.0),
     (202, "s2_b1_range", 0.0, 24.0, 12.0),
+    (203, "s2_b1_asym", 0.0, 100.0, 100.0),
     (206, "s2_b2_on", 0.0, 1.0, 0.0),
     (207, "s2_b2_type", 0.0, 7.0, 4.0),
     (208, "s2_b2_freq", 20.0, 20000.0, 120.0),
     (209, "s2_b2_q", 0.1, 18.0, 1.0),
     (210, "s2_b2_gain", -18.0, 18.0, 0.0),
     (211, "s2_b2_sat_on", 0.0, 1.0, 0.0),
-    (212, "s2_b2_shape", 0.0, 13.0, 1.0),
+    (212, "s2_b2_shape", 0.0, 14.0, 1.0),
     (213, "s2_b2_drive", 0.0, 100.0, 20.0),
     (214, "s2_b2_bias", -100.0, 100.0, 0.0),
-    (215, "s2_b2_stage", 0.0, 2.0, 0.0),
+    (215, "s2_b2_stage", 0.0, 5.0, 0.0),
     (216, "s2_b2_amount", 0.0, 36.0, 0.0),
     (217, "s2_b2_keyq", -4.0, 2.0, 0.0),
     (218, "s2_b2_wet", 0.0, 100.0, 100.0),
@@ -213,16 +222,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (224, "s2_b2_atk", 0.1, 200.0, 10.0),
     (225, "s2_b2_rel", 5.0, 2000.0, 150.0),
     (226, "s2_b2_range", 0.0, 24.0, 12.0),
+    (227, "s2_b2_asym", 0.0, 100.0, 100.0),
     (230, "s2_b3_on", 0.0, 1.0, 0.0),
     (231, "s2_b3_type", 0.0, 7.0, 4.0),
     (232, "s2_b3_freq", 20.0, 20000.0, 400.0),
     (233, "s2_b3_q", 0.1, 18.0, 1.0),
     (234, "s2_b3_gain", -18.0, 18.0, 0.0),
     (235, "s2_b3_sat_on", 0.0, 1.0, 0.0),
-    (236, "s2_b3_shape", 0.0, 13.0, 1.0),
+    (236, "s2_b3_shape", 0.0, 14.0, 1.0),
     (237, "s2_b3_drive", 0.0, 100.0, 20.0),
     (238, "s2_b3_bias", -100.0, 100.0, 0.0),
-    (239, "s2_b3_stage", 0.0, 2.0, 0.0),
+    (239, "s2_b3_stage", 0.0, 5.0, 0.0),
     (240, "s2_b3_amount", 0.0, 36.0, 0.0),
     (241, "s2_b3_keyq", -4.0, 2.0, 0.0),
     (242, "s2_b3_wet", 0.0, 100.0, 100.0),
@@ -234,16 +244,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (248, "s2_b3_atk", 0.1, 200.0, 10.0),
     (249, "s2_b3_rel", 5.0, 2000.0, 150.0),
     (250, "s2_b3_range", 0.0, 24.0, 12.0),
+    (251, "s2_b3_asym", 0.0, 100.0, 100.0),
     (254, "s2_b4_on", 0.0, 1.0, 0.0),
     (255, "s2_b4_type", 0.0, 7.0, 4.0),
     (256, "s2_b4_freq", 20.0, 20000.0, 1200.0),
     (257, "s2_b4_q", 0.1, 18.0, 1.0),
     (258, "s2_b4_gain", -18.0, 18.0, 0.0),
     (259, "s2_b4_sat_on", 0.0, 1.0, 0.0),
-    (260, "s2_b4_shape", 0.0, 13.0, 1.0),
+    (260, "s2_b4_shape", 0.0, 14.0, 1.0),
     (261, "s2_b4_drive", 0.0, 100.0, 20.0),
     (262, "s2_b4_bias", -100.0, 100.0, 0.0),
-    (263, "s2_b4_stage", 0.0, 2.0, 0.0),
+    (263, "s2_b4_stage", 0.0, 5.0, 0.0),
     (264, "s2_b4_amount", 0.0, 36.0, 0.0),
     (265, "s2_b4_keyq", -4.0, 2.0, 0.0),
     (266, "s2_b4_wet", 0.0, 100.0, 100.0),
@@ -255,16 +266,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (272, "s2_b4_atk", 0.1, 200.0, 10.0),
     (273, "s2_b4_rel", 5.0, 2000.0, 150.0),
     (274, "s2_b4_range", 0.0, 24.0, 12.0),
+    (275, "s2_b4_asym", 0.0, 100.0, 100.0),
     (278, "s2_b5_on", 0.0, 1.0, 0.0),
     (279, "s2_b5_type", 0.0, 7.0, 4.0),
     (280, "s2_b5_freq", 20.0, 20000.0, 3500.0),
     (281, "s2_b5_q", 0.1, 18.0, 1.0),
     (282, "s2_b5_gain", -18.0, 18.0, 0.0),
     (283, "s2_b5_sat_on", 0.0, 1.0, 0.0),
-    (284, "s2_b5_shape", 0.0, 13.0, 1.0),
+    (284, "s2_b5_shape", 0.0, 14.0, 1.0),
     (285, "s2_b5_drive", 0.0, 100.0, 20.0),
     (286, "s2_b5_bias", -100.0, 100.0, 0.0),
-    (287, "s2_b5_stage", 0.0, 2.0, 0.0),
+    (287, "s2_b5_stage", 0.0, 5.0, 0.0),
     (288, "s2_b5_amount", 0.0, 36.0, 0.0),
     (289, "s2_b5_keyq", -4.0, 2.0, 0.0),
     (290, "s2_b5_wet", 0.0, 100.0, 100.0),
@@ -276,16 +288,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (296, "s2_b5_atk", 0.1, 200.0, 10.0),
     (297, "s2_b5_rel", 5.0, 2000.0, 150.0),
     (298, "s2_b5_range", 0.0, 24.0, 12.0),
+    (299, "s2_b5_asym", 0.0, 100.0, 100.0),
     (302, "s2_b6_on", 0.0, 1.0, 0.0),
     (303, "s2_b6_type", 0.0, 7.0, 4.0),
     (304, "s2_b6_freq", 20.0, 20000.0, 8000.0),
     (305, "s2_b6_q", 0.1, 18.0, 1.0),
     (306, "s2_b6_gain", -18.0, 18.0, 0.0),
     (307, "s2_b6_sat_on", 0.0, 1.0, 0.0),
-    (308, "s2_b6_shape", 0.0, 13.0, 1.0),
+    (308, "s2_b6_shape", 0.0, 14.0, 1.0),
     (309, "s2_b6_drive", 0.0, 100.0, 20.0),
     (310, "s2_b6_bias", -100.0, 100.0, 0.0),
-    (311, "s2_b6_stage", 0.0, 2.0, 0.0),
+    (311, "s2_b6_stage", 0.0, 5.0, 0.0),
     (312, "s2_b6_amount", 0.0, 36.0, 0.0),
     (313, "s2_b6_keyq", -4.0, 2.0, 0.0),
     (314, "s2_b6_wet", 0.0, 100.0, 100.0),
@@ -297,16 +310,17 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (320, "s2_b6_atk", 0.1, 200.0, 10.0),
     (321, "s2_b6_rel", 5.0, 2000.0, 150.0),
     (322, "s2_b6_range", 0.0, 24.0, 12.0),
+    (323, "s2_b6_asym", 0.0, 100.0, 100.0),
     (326, "s2_b7_on", 0.0, 1.0, 0.0),
     (327, "s2_b7_type", 0.0, 7.0, 1.0),
     (328, "s2_b7_freq", 20.0, 20000.0, 16000.0),
     (329, "s2_b7_q", 0.1, 18.0, 0.707),
     (330, "s2_b7_gain", -18.0, 18.0, 0.0),
     (331, "s2_b7_sat_on", 0.0, 1.0, 0.0),
-    (332, "s2_b7_shape", 0.0, 13.0, 1.0),
+    (332, "s2_b7_shape", 0.0, 14.0, 1.0),
     (333, "s2_b7_drive", 0.0, 100.0, 20.0),
     (334, "s2_b7_bias", -100.0, 100.0, 0.0),
-    (335, "s2_b7_stage", 0.0, 2.0, 0.0),
+    (335, "s2_b7_stage", 0.0, 5.0, 0.0),
     (336, "s2_b7_amount", 0.0, 36.0, 0.0),
     (337, "s2_b7_keyq", -4.0, 2.0, 0.0),
     (338, "s2_b7_wet", 0.0, 100.0, 100.0),
@@ -318,6 +332,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (344, "s2_b7_atk", 0.1, 200.0, 10.0),
     (345, "s2_b7_rel", 5.0, 2000.0, 150.0),
     (346, "s2_b7_range", 0.0, 24.0, 12.0),
+    (347, "s2_b7_asym", 0.0, 100.0, 100.0),
 ];
 
 #[derive(Params)]
@@ -345,6 +360,9 @@ pub struct SatEqParams {
     pub sel_band: Arc<AtomicI32>,
     #[persist = "sel-set"]
     pub sel_set: Arc<AtomicI32>,
+    /// Drawn waveshaper curves, one per band (index set * 7 + band; shaper 14 "Custom"); points on [-1, 1]^2, saved with the project.
+    #[persist = "custom-curves"]
+    pub custom_curves: Arc<parking_lot::Mutex<Vec<Vec<(f32, f32)>>>>,
     /// Plug-in preference: the pair is isolated MID + SIDE instead of SUM + SIDE.
     #[persist = "mid-side"]
     pub mid_side: Arc<AtomicBool>,
@@ -414,6 +432,8 @@ pub struct SatEqParams {
     pub s1_b1_rel: FloatParam,
     #[id = "s1_b1_range"]
     pub s1_b1_range: FloatParam,
+    #[id = "s1_b1_asym"]
+    pub s1_b1_asym: FloatParam,
     #[id = "s1_b2_on"]
     pub s1_b2_on: BoolParam,
     #[id = "s1_b2_type"]
@@ -456,6 +476,8 @@ pub struct SatEqParams {
     pub s1_b2_rel: FloatParam,
     #[id = "s1_b2_range"]
     pub s1_b2_range: FloatParam,
+    #[id = "s1_b2_asym"]
+    pub s1_b2_asym: FloatParam,
     #[id = "s1_b3_on"]
     pub s1_b3_on: BoolParam,
     #[id = "s1_b3_type"]
@@ -498,6 +520,8 @@ pub struct SatEqParams {
     pub s1_b3_rel: FloatParam,
     #[id = "s1_b3_range"]
     pub s1_b3_range: FloatParam,
+    #[id = "s1_b3_asym"]
+    pub s1_b3_asym: FloatParam,
     #[id = "s1_b4_on"]
     pub s1_b4_on: BoolParam,
     #[id = "s1_b4_type"]
@@ -540,6 +564,8 @@ pub struct SatEqParams {
     pub s1_b4_rel: FloatParam,
     #[id = "s1_b4_range"]
     pub s1_b4_range: FloatParam,
+    #[id = "s1_b4_asym"]
+    pub s1_b4_asym: FloatParam,
     #[id = "s1_b5_on"]
     pub s1_b5_on: BoolParam,
     #[id = "s1_b5_type"]
@@ -582,6 +608,8 @@ pub struct SatEqParams {
     pub s1_b5_rel: FloatParam,
     #[id = "s1_b5_range"]
     pub s1_b5_range: FloatParam,
+    #[id = "s1_b5_asym"]
+    pub s1_b5_asym: FloatParam,
     #[id = "s1_b6_on"]
     pub s1_b6_on: BoolParam,
     #[id = "s1_b6_type"]
@@ -624,6 +652,8 @@ pub struct SatEqParams {
     pub s1_b6_rel: FloatParam,
     #[id = "s1_b6_range"]
     pub s1_b6_range: FloatParam,
+    #[id = "s1_b6_asym"]
+    pub s1_b6_asym: FloatParam,
     #[id = "s1_b7_on"]
     pub s1_b7_on: BoolParam,
     #[id = "s1_b7_type"]
@@ -666,6 +696,8 @@ pub struct SatEqParams {
     pub s1_b7_rel: FloatParam,
     #[id = "s1_b7_range"]
     pub s1_b7_range: FloatParam,
+    #[id = "s1_b7_asym"]
+    pub s1_b7_asym: FloatParam,
     #[id = "s2_b1_on"]
     pub s2_b1_on: BoolParam,
     #[id = "s2_b1_type"]
@@ -708,6 +740,8 @@ pub struct SatEqParams {
     pub s2_b1_rel: FloatParam,
     #[id = "s2_b1_range"]
     pub s2_b1_range: FloatParam,
+    #[id = "s2_b1_asym"]
+    pub s2_b1_asym: FloatParam,
     #[id = "s2_b2_on"]
     pub s2_b2_on: BoolParam,
     #[id = "s2_b2_type"]
@@ -750,6 +784,8 @@ pub struct SatEqParams {
     pub s2_b2_rel: FloatParam,
     #[id = "s2_b2_range"]
     pub s2_b2_range: FloatParam,
+    #[id = "s2_b2_asym"]
+    pub s2_b2_asym: FloatParam,
     #[id = "s2_b3_on"]
     pub s2_b3_on: BoolParam,
     #[id = "s2_b3_type"]
@@ -792,6 +828,8 @@ pub struct SatEqParams {
     pub s2_b3_rel: FloatParam,
     #[id = "s2_b3_range"]
     pub s2_b3_range: FloatParam,
+    #[id = "s2_b3_asym"]
+    pub s2_b3_asym: FloatParam,
     #[id = "s2_b4_on"]
     pub s2_b4_on: BoolParam,
     #[id = "s2_b4_type"]
@@ -834,6 +872,8 @@ pub struct SatEqParams {
     pub s2_b4_rel: FloatParam,
     #[id = "s2_b4_range"]
     pub s2_b4_range: FloatParam,
+    #[id = "s2_b4_asym"]
+    pub s2_b4_asym: FloatParam,
     #[id = "s2_b5_on"]
     pub s2_b5_on: BoolParam,
     #[id = "s2_b5_type"]
@@ -876,6 +916,8 @@ pub struct SatEqParams {
     pub s2_b5_rel: FloatParam,
     #[id = "s2_b5_range"]
     pub s2_b5_range: FloatParam,
+    #[id = "s2_b5_asym"]
+    pub s2_b5_asym: FloatParam,
     #[id = "s2_b6_on"]
     pub s2_b6_on: BoolParam,
     #[id = "s2_b6_type"]
@@ -918,6 +960,8 @@ pub struct SatEqParams {
     pub s2_b6_rel: FloatParam,
     #[id = "s2_b6_range"]
     pub s2_b6_range: FloatParam,
+    #[id = "s2_b6_asym"]
+    pub s2_b6_asym: FloatParam,
     #[id = "s2_b7_on"]
     pub s2_b7_on: BoolParam,
     #[id = "s2_b7_type"]
@@ -960,6 +1004,8 @@ pub struct SatEqParams {
     pub s2_b7_rel: FloatParam,
     #[id = "s2_b7_range"]
     pub s2_b7_range: FloatParam,
+    #[id = "s2_b7_asym"]
+    pub s2_b7_asym: FloatParam,
 }
 
 impl Default for SatEqParams {
@@ -982,6 +1028,7 @@ impl SatEqParams {
             spec_diff: Arc::new(AtomicBool::new(true)),
             spec_tip: Arc::new(AtomicBool::new(true)),
             font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),
+            custom_curves: Arc::new(parking_lot::Mutex::new(vec![vec![(-1.0, -1.0), (1.0, 1.0)]; 2 * NB])),
             sel_band: Arc::new(AtomicI32::new(0)),
             sel_set: Arc::new(AtomicI32::new(0)),
             mid_side: Arc::new(AtomicBool::new(false)),
@@ -1003,10 +1050,10 @@ impl SatEqParams {
             s1_b1_q: FloatParam::new("Sum B1 Q", 0.707, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s1_b1_gain: FloatParam::new("Sum B1 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b1_sat_on: BoolParam::new("Sum B1 Sat On", false),
-            s1_b1_shape: IntParam::new("Sum B1 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s1_b1_shape: IntParam::new("Sum B1 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s1_b1_drive: FloatParam::new("Sum B1 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s1_b1_bias: FloatParam::new("Sum B1 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s1_b1_stage: IntParam::new("Sum B1 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s1_b1_stage: IntParam::new("Sum B1 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s1_b1_amount: FloatParam::new("Sum B1 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b1_keyq: FloatParam::new("Sum B1 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s1_b1_wet: FloatParam::new("Sum B1 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1018,16 +1065,17 @@ impl SatEqParams {
             s1_b1_atk: FloatParam::new("Sum B1 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s1_b1_rel: FloatParam::new("Sum B1 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s1_b1_range: FloatParam::new("Sum B1 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s1_b1_asym: FloatParam::new("Sum B1 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s1_b2_on: BoolParam::new("Sum B2 On", false),
             s1_b2_type: IntParam::new("Sum B2 Type", 4, IntRange::Linear { min: 0, max: 7 }),
             s1_b2_freq: FloatParam::new("Sum B2 Freq", 120.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s1_b2_q: FloatParam::new("Sum B2 Q", 1.0, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s1_b2_gain: FloatParam::new("Sum B2 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b2_sat_on: BoolParam::new("Sum B2 Sat On", false),
-            s1_b2_shape: IntParam::new("Sum B2 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s1_b2_shape: IntParam::new("Sum B2 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s1_b2_drive: FloatParam::new("Sum B2 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s1_b2_bias: FloatParam::new("Sum B2 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s1_b2_stage: IntParam::new("Sum B2 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s1_b2_stage: IntParam::new("Sum B2 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s1_b2_amount: FloatParam::new("Sum B2 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b2_keyq: FloatParam::new("Sum B2 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s1_b2_wet: FloatParam::new("Sum B2 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1039,16 +1087,17 @@ impl SatEqParams {
             s1_b2_atk: FloatParam::new("Sum B2 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s1_b2_rel: FloatParam::new("Sum B2 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s1_b2_range: FloatParam::new("Sum B2 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s1_b2_asym: FloatParam::new("Sum B2 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s1_b3_on: BoolParam::new("Sum B3 On", false),
             s1_b3_type: IntParam::new("Sum B3 Type", 4, IntRange::Linear { min: 0, max: 7 }),
             s1_b3_freq: FloatParam::new("Sum B3 Freq", 400.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s1_b3_q: FloatParam::new("Sum B3 Q", 1.0, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s1_b3_gain: FloatParam::new("Sum B3 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b3_sat_on: BoolParam::new("Sum B3 Sat On", false),
-            s1_b3_shape: IntParam::new("Sum B3 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s1_b3_shape: IntParam::new("Sum B3 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s1_b3_drive: FloatParam::new("Sum B3 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s1_b3_bias: FloatParam::new("Sum B3 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s1_b3_stage: IntParam::new("Sum B3 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s1_b3_stage: IntParam::new("Sum B3 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s1_b3_amount: FloatParam::new("Sum B3 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b3_keyq: FloatParam::new("Sum B3 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s1_b3_wet: FloatParam::new("Sum B3 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1060,16 +1109,17 @@ impl SatEqParams {
             s1_b3_atk: FloatParam::new("Sum B3 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s1_b3_rel: FloatParam::new("Sum B3 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s1_b3_range: FloatParam::new("Sum B3 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s1_b3_asym: FloatParam::new("Sum B3 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s1_b4_on: BoolParam::new("Sum B4 On", false),
             s1_b4_type: IntParam::new("Sum B4 Type", 4, IntRange::Linear { min: 0, max: 7 }),
             s1_b4_freq: FloatParam::new("Sum B4 Freq", 1200.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s1_b4_q: FloatParam::new("Sum B4 Q", 1.0, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s1_b4_gain: FloatParam::new("Sum B4 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b4_sat_on: BoolParam::new("Sum B4 Sat On", false),
-            s1_b4_shape: IntParam::new("Sum B4 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s1_b4_shape: IntParam::new("Sum B4 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s1_b4_drive: FloatParam::new("Sum B4 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s1_b4_bias: FloatParam::new("Sum B4 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s1_b4_stage: IntParam::new("Sum B4 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s1_b4_stage: IntParam::new("Sum B4 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s1_b4_amount: FloatParam::new("Sum B4 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b4_keyq: FloatParam::new("Sum B4 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s1_b4_wet: FloatParam::new("Sum B4 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1081,16 +1131,17 @@ impl SatEqParams {
             s1_b4_atk: FloatParam::new("Sum B4 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s1_b4_rel: FloatParam::new("Sum B4 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s1_b4_range: FloatParam::new("Sum B4 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s1_b4_asym: FloatParam::new("Sum B4 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s1_b5_on: BoolParam::new("Sum B5 On", false),
             s1_b5_type: IntParam::new("Sum B5 Type", 4, IntRange::Linear { min: 0, max: 7 }),
             s1_b5_freq: FloatParam::new("Sum B5 Freq", 3500.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s1_b5_q: FloatParam::new("Sum B5 Q", 1.0, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s1_b5_gain: FloatParam::new("Sum B5 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b5_sat_on: BoolParam::new("Sum B5 Sat On", false),
-            s1_b5_shape: IntParam::new("Sum B5 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s1_b5_shape: IntParam::new("Sum B5 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s1_b5_drive: FloatParam::new("Sum B5 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s1_b5_bias: FloatParam::new("Sum B5 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s1_b5_stage: IntParam::new("Sum B5 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s1_b5_stage: IntParam::new("Sum B5 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s1_b5_amount: FloatParam::new("Sum B5 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b5_keyq: FloatParam::new("Sum B5 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s1_b5_wet: FloatParam::new("Sum B5 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1102,16 +1153,17 @@ impl SatEqParams {
             s1_b5_atk: FloatParam::new("Sum B5 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s1_b5_rel: FloatParam::new("Sum B5 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s1_b5_range: FloatParam::new("Sum B5 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s1_b5_asym: FloatParam::new("Sum B5 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s1_b6_on: BoolParam::new("Sum B6 On", false),
             s1_b6_type: IntParam::new("Sum B6 Type", 4, IntRange::Linear { min: 0, max: 7 }),
             s1_b6_freq: FloatParam::new("Sum B6 Freq", 8000.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s1_b6_q: FloatParam::new("Sum B6 Q", 1.0, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s1_b6_gain: FloatParam::new("Sum B6 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b6_sat_on: BoolParam::new("Sum B6 Sat On", false),
-            s1_b6_shape: IntParam::new("Sum B6 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s1_b6_shape: IntParam::new("Sum B6 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s1_b6_drive: FloatParam::new("Sum B6 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s1_b6_bias: FloatParam::new("Sum B6 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s1_b6_stage: IntParam::new("Sum B6 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s1_b6_stage: IntParam::new("Sum B6 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s1_b6_amount: FloatParam::new("Sum B6 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b6_keyq: FloatParam::new("Sum B6 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s1_b6_wet: FloatParam::new("Sum B6 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1123,16 +1175,17 @@ impl SatEqParams {
             s1_b6_atk: FloatParam::new("Sum B6 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s1_b6_rel: FloatParam::new("Sum B6 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s1_b6_range: FloatParam::new("Sum B6 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s1_b6_asym: FloatParam::new("Sum B6 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s1_b7_on: BoolParam::new("Sum B7 On", false),
             s1_b7_type: IntParam::new("Sum B7 Type", 1, IntRange::Linear { min: 0, max: 7 }),
             s1_b7_freq: FloatParam::new("Sum B7 Freq", 16000.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s1_b7_q: FloatParam::new("Sum B7 Q", 0.707, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s1_b7_gain: FloatParam::new("Sum B7 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b7_sat_on: BoolParam::new("Sum B7 Sat On", false),
-            s1_b7_shape: IntParam::new("Sum B7 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s1_b7_shape: IntParam::new("Sum B7 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s1_b7_drive: FloatParam::new("Sum B7 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s1_b7_bias: FloatParam::new("Sum B7 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s1_b7_stage: IntParam::new("Sum B7 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s1_b7_stage: IntParam::new("Sum B7 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s1_b7_amount: FloatParam::new("Sum B7 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s1_b7_keyq: FloatParam::new("Sum B7 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s1_b7_wet: FloatParam::new("Sum B7 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1144,16 +1197,17 @@ impl SatEqParams {
             s1_b7_atk: FloatParam::new("Sum B7 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s1_b7_rel: FloatParam::new("Sum B7 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s1_b7_range: FloatParam::new("Sum B7 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s1_b7_asym: FloatParam::new("Sum B7 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s2_b1_on: BoolParam::new("Side B1 On", false),
             s2_b1_type: IntParam::new("Side B1 Type", 0, IntRange::Linear { min: 0, max: 7 }),
             s2_b1_freq: FloatParam::new("Side B1 Freq", 30.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s2_b1_q: FloatParam::new("Side B1 Q", 0.707, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s2_b1_gain: FloatParam::new("Side B1 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b1_sat_on: BoolParam::new("Side B1 Sat On", false),
-            s2_b1_shape: IntParam::new("Side B1 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s2_b1_shape: IntParam::new("Side B1 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s2_b1_drive: FloatParam::new("Side B1 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s2_b1_bias: FloatParam::new("Side B1 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s2_b1_stage: IntParam::new("Side B1 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s2_b1_stage: IntParam::new("Side B1 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s2_b1_amount: FloatParam::new("Side B1 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b1_keyq: FloatParam::new("Side B1 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s2_b1_wet: FloatParam::new("Side B1 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1165,16 +1219,17 @@ impl SatEqParams {
             s2_b1_atk: FloatParam::new("Side B1 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s2_b1_rel: FloatParam::new("Side B1 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s2_b1_range: FloatParam::new("Side B1 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s2_b1_asym: FloatParam::new("Side B1 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s2_b2_on: BoolParam::new("Side B2 On", false),
             s2_b2_type: IntParam::new("Side B2 Type", 4, IntRange::Linear { min: 0, max: 7 }),
             s2_b2_freq: FloatParam::new("Side B2 Freq", 120.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s2_b2_q: FloatParam::new("Side B2 Q", 1.0, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s2_b2_gain: FloatParam::new("Side B2 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b2_sat_on: BoolParam::new("Side B2 Sat On", false),
-            s2_b2_shape: IntParam::new("Side B2 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s2_b2_shape: IntParam::new("Side B2 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s2_b2_drive: FloatParam::new("Side B2 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s2_b2_bias: FloatParam::new("Side B2 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s2_b2_stage: IntParam::new("Side B2 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s2_b2_stage: IntParam::new("Side B2 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s2_b2_amount: FloatParam::new("Side B2 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b2_keyq: FloatParam::new("Side B2 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s2_b2_wet: FloatParam::new("Side B2 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1186,16 +1241,17 @@ impl SatEqParams {
             s2_b2_atk: FloatParam::new("Side B2 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s2_b2_rel: FloatParam::new("Side B2 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s2_b2_range: FloatParam::new("Side B2 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s2_b2_asym: FloatParam::new("Side B2 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s2_b3_on: BoolParam::new("Side B3 On", false),
             s2_b3_type: IntParam::new("Side B3 Type", 4, IntRange::Linear { min: 0, max: 7 }),
             s2_b3_freq: FloatParam::new("Side B3 Freq", 400.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s2_b3_q: FloatParam::new("Side B3 Q", 1.0, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s2_b3_gain: FloatParam::new("Side B3 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b3_sat_on: BoolParam::new("Side B3 Sat On", false),
-            s2_b3_shape: IntParam::new("Side B3 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s2_b3_shape: IntParam::new("Side B3 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s2_b3_drive: FloatParam::new("Side B3 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s2_b3_bias: FloatParam::new("Side B3 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s2_b3_stage: IntParam::new("Side B3 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s2_b3_stage: IntParam::new("Side B3 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s2_b3_amount: FloatParam::new("Side B3 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b3_keyq: FloatParam::new("Side B3 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s2_b3_wet: FloatParam::new("Side B3 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1207,16 +1263,17 @@ impl SatEqParams {
             s2_b3_atk: FloatParam::new("Side B3 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s2_b3_rel: FloatParam::new("Side B3 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s2_b3_range: FloatParam::new("Side B3 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s2_b3_asym: FloatParam::new("Side B3 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s2_b4_on: BoolParam::new("Side B4 On", false),
             s2_b4_type: IntParam::new("Side B4 Type", 4, IntRange::Linear { min: 0, max: 7 }),
             s2_b4_freq: FloatParam::new("Side B4 Freq", 1200.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s2_b4_q: FloatParam::new("Side B4 Q", 1.0, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s2_b4_gain: FloatParam::new("Side B4 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b4_sat_on: BoolParam::new("Side B4 Sat On", false),
-            s2_b4_shape: IntParam::new("Side B4 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s2_b4_shape: IntParam::new("Side B4 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s2_b4_drive: FloatParam::new("Side B4 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s2_b4_bias: FloatParam::new("Side B4 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s2_b4_stage: IntParam::new("Side B4 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s2_b4_stage: IntParam::new("Side B4 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s2_b4_amount: FloatParam::new("Side B4 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b4_keyq: FloatParam::new("Side B4 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s2_b4_wet: FloatParam::new("Side B4 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1228,16 +1285,17 @@ impl SatEqParams {
             s2_b4_atk: FloatParam::new("Side B4 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s2_b4_rel: FloatParam::new("Side B4 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s2_b4_range: FloatParam::new("Side B4 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s2_b4_asym: FloatParam::new("Side B4 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s2_b5_on: BoolParam::new("Side B5 On", false),
             s2_b5_type: IntParam::new("Side B5 Type", 4, IntRange::Linear { min: 0, max: 7 }),
             s2_b5_freq: FloatParam::new("Side B5 Freq", 3500.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s2_b5_q: FloatParam::new("Side B5 Q", 1.0, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s2_b5_gain: FloatParam::new("Side B5 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b5_sat_on: BoolParam::new("Side B5 Sat On", false),
-            s2_b5_shape: IntParam::new("Side B5 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s2_b5_shape: IntParam::new("Side B5 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s2_b5_drive: FloatParam::new("Side B5 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s2_b5_bias: FloatParam::new("Side B5 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s2_b5_stage: IntParam::new("Side B5 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s2_b5_stage: IntParam::new("Side B5 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s2_b5_amount: FloatParam::new("Side B5 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b5_keyq: FloatParam::new("Side B5 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s2_b5_wet: FloatParam::new("Side B5 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1249,16 +1307,17 @@ impl SatEqParams {
             s2_b5_atk: FloatParam::new("Side B5 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s2_b5_rel: FloatParam::new("Side B5 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s2_b5_range: FloatParam::new("Side B5 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s2_b5_asym: FloatParam::new("Side B5 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s2_b6_on: BoolParam::new("Side B6 On", false),
             s2_b6_type: IntParam::new("Side B6 Type", 4, IntRange::Linear { min: 0, max: 7 }),
             s2_b6_freq: FloatParam::new("Side B6 Freq", 8000.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s2_b6_q: FloatParam::new("Side B6 Q", 1.0, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s2_b6_gain: FloatParam::new("Side B6 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b6_sat_on: BoolParam::new("Side B6 Sat On", false),
-            s2_b6_shape: IntParam::new("Side B6 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s2_b6_shape: IntParam::new("Side B6 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s2_b6_drive: FloatParam::new("Side B6 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s2_b6_bias: FloatParam::new("Side B6 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s2_b6_stage: IntParam::new("Side B6 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s2_b6_stage: IntParam::new("Side B6 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s2_b6_amount: FloatParam::new("Side B6 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b6_keyq: FloatParam::new("Side B6 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s2_b6_wet: FloatParam::new("Side B6 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1270,16 +1329,17 @@ impl SatEqParams {
             s2_b6_atk: FloatParam::new("Side B6 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s2_b6_rel: FloatParam::new("Side B6 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s2_b6_range: FloatParam::new("Side B6 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s2_b6_asym: FloatParam::new("Side B6 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             s2_b7_on: BoolParam::new("Side B7 On", false),
             s2_b7_type: IntParam::new("Side B7 Type", 1, IntRange::Linear { min: 0, max: 7 }),
             s2_b7_freq: FloatParam::new("Side B7 Freq", 16000.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             s2_b7_q: FloatParam::new("Side B7 Q", 0.707, FloatRange::Linear { min: 0.1, max: 18.0 }).with_step_size(0.01),
             s2_b7_gain: FloatParam::new("Side B7 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b7_sat_on: BoolParam::new("Side B7 Sat On", false),
-            s2_b7_shape: IntParam::new("Side B7 Shape", 1, IntRange::Linear { min: 0, max: 13 }),
+            s2_b7_shape: IntParam::new("Side B7 Shape", 1, IntRange::Linear { min: 0, max: 14 }),
             s2_b7_drive: FloatParam::new("Side B7 Drive", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             s2_b7_bias: FloatParam::new("Side B7 Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            s2_b7_stage: IntParam::new("Side B7 Stage", 0, IntRange::Linear { min: 0, max: 2 }),
+            s2_b7_stage: IntParam::new("Side B7 Stage", 0, IntRange::Linear { min: 0, max: 5 }),
             s2_b7_amount: FloatParam::new("Side B7 Overdrive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             s2_b7_keyq: FloatParam::new("Side B7 Key Q", 0.0, FloatRange::Linear { min: -4.0, max: 2.0 }).with_unit(" oct").with_step_size(0.05),
             s2_b7_wet: FloatParam::new("Side B7 Wet", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -1291,6 +1351,7 @@ impl SatEqParams {
             s2_b7_atk: FloatParam::new("Side B7 Atk", 10.0, FloatRange::Linear { min: 0.1, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
             s2_b7_rel: FloatParam::new("Side B7 Rel", 150.0, FloatRange::Linear { min: 5.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             s2_b7_range: FloatParam::new("Side B7 Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            s2_b7_asym: FloatParam::new("Side B7 Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
         }
     }
 
@@ -1329,6 +1390,7 @@ impl SatEqParams {
             32 => self.s1_b1_atk.as_ptr(),
             33 => self.s1_b1_rel.as_ptr(),
             34 => self.s1_b1_range.as_ptr(),
+            35 => self.s1_b1_asym.as_ptr(),
             38 => self.s1_b2_on.as_ptr(),
             39 => self.s1_b2_type.as_ptr(),
             40 => self.s1_b2_freq.as_ptr(),
@@ -1350,6 +1412,7 @@ impl SatEqParams {
             56 => self.s1_b2_atk.as_ptr(),
             57 => self.s1_b2_rel.as_ptr(),
             58 => self.s1_b2_range.as_ptr(),
+            59 => self.s1_b2_asym.as_ptr(),
             62 => self.s1_b3_on.as_ptr(),
             63 => self.s1_b3_type.as_ptr(),
             64 => self.s1_b3_freq.as_ptr(),
@@ -1371,6 +1434,7 @@ impl SatEqParams {
             80 => self.s1_b3_atk.as_ptr(),
             81 => self.s1_b3_rel.as_ptr(),
             82 => self.s1_b3_range.as_ptr(),
+            83 => self.s1_b3_asym.as_ptr(),
             86 => self.s1_b4_on.as_ptr(),
             87 => self.s1_b4_type.as_ptr(),
             88 => self.s1_b4_freq.as_ptr(),
@@ -1392,6 +1456,7 @@ impl SatEqParams {
             104 => self.s1_b4_atk.as_ptr(),
             105 => self.s1_b4_rel.as_ptr(),
             106 => self.s1_b4_range.as_ptr(),
+            107 => self.s1_b4_asym.as_ptr(),
             110 => self.s1_b5_on.as_ptr(),
             111 => self.s1_b5_type.as_ptr(),
             112 => self.s1_b5_freq.as_ptr(),
@@ -1413,6 +1478,7 @@ impl SatEqParams {
             128 => self.s1_b5_atk.as_ptr(),
             129 => self.s1_b5_rel.as_ptr(),
             130 => self.s1_b5_range.as_ptr(),
+            131 => self.s1_b5_asym.as_ptr(),
             134 => self.s1_b6_on.as_ptr(),
             135 => self.s1_b6_type.as_ptr(),
             136 => self.s1_b6_freq.as_ptr(),
@@ -1434,6 +1500,7 @@ impl SatEqParams {
             152 => self.s1_b6_atk.as_ptr(),
             153 => self.s1_b6_rel.as_ptr(),
             154 => self.s1_b6_range.as_ptr(),
+            155 => self.s1_b6_asym.as_ptr(),
             158 => self.s1_b7_on.as_ptr(),
             159 => self.s1_b7_type.as_ptr(),
             160 => self.s1_b7_freq.as_ptr(),
@@ -1455,6 +1522,7 @@ impl SatEqParams {
             176 => self.s1_b7_atk.as_ptr(),
             177 => self.s1_b7_rel.as_ptr(),
             178 => self.s1_b7_range.as_ptr(),
+            179 => self.s1_b7_asym.as_ptr(),
             182 => self.s2_b1_on.as_ptr(),
             183 => self.s2_b1_type.as_ptr(),
             184 => self.s2_b1_freq.as_ptr(),
@@ -1476,6 +1544,7 @@ impl SatEqParams {
             200 => self.s2_b1_atk.as_ptr(),
             201 => self.s2_b1_rel.as_ptr(),
             202 => self.s2_b1_range.as_ptr(),
+            203 => self.s2_b1_asym.as_ptr(),
             206 => self.s2_b2_on.as_ptr(),
             207 => self.s2_b2_type.as_ptr(),
             208 => self.s2_b2_freq.as_ptr(),
@@ -1497,6 +1566,7 @@ impl SatEqParams {
             224 => self.s2_b2_atk.as_ptr(),
             225 => self.s2_b2_rel.as_ptr(),
             226 => self.s2_b2_range.as_ptr(),
+            227 => self.s2_b2_asym.as_ptr(),
             230 => self.s2_b3_on.as_ptr(),
             231 => self.s2_b3_type.as_ptr(),
             232 => self.s2_b3_freq.as_ptr(),
@@ -1518,6 +1588,7 @@ impl SatEqParams {
             248 => self.s2_b3_atk.as_ptr(),
             249 => self.s2_b3_rel.as_ptr(),
             250 => self.s2_b3_range.as_ptr(),
+            251 => self.s2_b3_asym.as_ptr(),
             254 => self.s2_b4_on.as_ptr(),
             255 => self.s2_b4_type.as_ptr(),
             256 => self.s2_b4_freq.as_ptr(),
@@ -1539,6 +1610,7 @@ impl SatEqParams {
             272 => self.s2_b4_atk.as_ptr(),
             273 => self.s2_b4_rel.as_ptr(),
             274 => self.s2_b4_range.as_ptr(),
+            275 => self.s2_b4_asym.as_ptr(),
             278 => self.s2_b5_on.as_ptr(),
             279 => self.s2_b5_type.as_ptr(),
             280 => self.s2_b5_freq.as_ptr(),
@@ -1560,6 +1632,7 @@ impl SatEqParams {
             296 => self.s2_b5_atk.as_ptr(),
             297 => self.s2_b5_rel.as_ptr(),
             298 => self.s2_b5_range.as_ptr(),
+            299 => self.s2_b5_asym.as_ptr(),
             302 => self.s2_b6_on.as_ptr(),
             303 => self.s2_b6_type.as_ptr(),
             304 => self.s2_b6_freq.as_ptr(),
@@ -1581,6 +1654,7 @@ impl SatEqParams {
             320 => self.s2_b6_atk.as_ptr(),
             321 => self.s2_b6_rel.as_ptr(),
             322 => self.s2_b6_range.as_ptr(),
+            323 => self.s2_b6_asym.as_ptr(),
             326 => self.s2_b7_on.as_ptr(),
             327 => self.s2_b7_type.as_ptr(),
             328 => self.s2_b7_freq.as_ptr(),
@@ -1602,12 +1676,31 @@ impl SatEqParams {
             344 => self.s2_b7_atk.as_ptr(),
             345 => self.s2_b7_rel.as_ptr(),
             346 => self.s2_b7_range.as_ptr(),
+            347 => self.s2_b7_asym.as_ptr(),
             _ => return None,
         })
     }
 
-    /// Engine snapshot of the current parameter values.
+    /// Engine snapshot of the current parameter values (UI / setup side: may wait briefly for the curve lock).
     pub fn to_dsp(&self) -> EqParams {
+        let mut cache = [Curve::linear(); 2 * NB];
+        for (i, c) in self.custom_curves.lock().iter().take(2 * NB).enumerate() {
+            cache[i] = Curve::from_points(c);
+        }
+        self.to_dsp_with(&cache)
+    }
+
+    /// Audio-thread snapshot: never blocks on the curve lock; while the UI holds it the previous curves are reused.
+    pub fn to_dsp_rt(&self, cache: &mut [Curve; 2 * NB]) -> EqParams {
+        if let Some(g) = self.custom_curves.try_lock() {
+            for (i, c) in g.iter().take(2 * NB).enumerate() {
+                cache[i] = Curve::from_points(c);
+            }
+        }
+        self.to_dsp_with(cache)
+    }
+
+    fn to_dsp_with(&self, curves: &[Curve; 2 * NB]) -> EqParams {
         let mut p = EqParams::default();
         p.os = self.os.value();
         p.out_gain = self.out_gain.value() as f64;
@@ -1619,20 +1712,20 @@ impl SatEqParams {
         p.solo = self.solo.value() as u8;
         p.set_gain = [self.set1_gain.value() as f64, self.set2_gain.value() as f64];
         p.mid_side = self.mid_side.load(std::sync::atomic::Ordering::Relaxed);
-        p.sets[0][0] = BandCfg { on: self.s1_b1_on.value(), kind: self.s1_b1_type.value() as u8, freq: self.s1_b1_freq.value() as f64, q: self.s1_b1_q.value() as f64, gain: self.s1_b1_gain.value() as f64, stage: stage_of(self.s1_b1_stage.value()), sat_on: self.s1_b1_sat_on.value(), shape: self.s1_b1_shape.value(), drive: self.s1_b1_drive.value() as f64, bias: self.s1_b1_bias.value() as f64, amount: self.s1_b1_amount.value() as f64, key_q: self.s1_b1_keyq.value() as f64, wet: self.s1_b1_wet.value() as f64, slope: self.s1_b1_slope.value() as u8, dyn_on: self.s1_b1_dyn_on.value(), dyn_mode: self.s1_b1_dyn_mode.value() as u8, thres: self.s1_b1_thres.value() as f64, ratio: self.s1_b1_ratio.value() as f64, atk: self.s1_b1_atk.value() as f64, rel: self.s1_b1_rel.value() as f64, range: self.s1_b1_range.value() as f64, os: 0, ..default_band(0) };
-        p.sets[0][1] = BandCfg { on: self.s1_b2_on.value(), kind: self.s1_b2_type.value() as u8, freq: self.s1_b2_freq.value() as f64, q: self.s1_b2_q.value() as f64, gain: self.s1_b2_gain.value() as f64, stage: stage_of(self.s1_b2_stage.value()), sat_on: self.s1_b2_sat_on.value(), shape: self.s1_b2_shape.value(), drive: self.s1_b2_drive.value() as f64, bias: self.s1_b2_bias.value() as f64, amount: self.s1_b2_amount.value() as f64, key_q: self.s1_b2_keyq.value() as f64, wet: self.s1_b2_wet.value() as f64, slope: self.s1_b2_slope.value() as u8, dyn_on: self.s1_b2_dyn_on.value(), dyn_mode: self.s1_b2_dyn_mode.value() as u8, thres: self.s1_b2_thres.value() as f64, ratio: self.s1_b2_ratio.value() as f64, atk: self.s1_b2_atk.value() as f64, rel: self.s1_b2_rel.value() as f64, range: self.s1_b2_range.value() as f64, os: 0, ..default_band(1) };
-        p.sets[0][2] = BandCfg { on: self.s1_b3_on.value(), kind: self.s1_b3_type.value() as u8, freq: self.s1_b3_freq.value() as f64, q: self.s1_b3_q.value() as f64, gain: self.s1_b3_gain.value() as f64, stage: stage_of(self.s1_b3_stage.value()), sat_on: self.s1_b3_sat_on.value(), shape: self.s1_b3_shape.value(), drive: self.s1_b3_drive.value() as f64, bias: self.s1_b3_bias.value() as f64, amount: self.s1_b3_amount.value() as f64, key_q: self.s1_b3_keyq.value() as f64, wet: self.s1_b3_wet.value() as f64, slope: self.s1_b3_slope.value() as u8, dyn_on: self.s1_b3_dyn_on.value(), dyn_mode: self.s1_b3_dyn_mode.value() as u8, thres: self.s1_b3_thres.value() as f64, ratio: self.s1_b3_ratio.value() as f64, atk: self.s1_b3_atk.value() as f64, rel: self.s1_b3_rel.value() as f64, range: self.s1_b3_range.value() as f64, os: 0, ..default_band(2) };
-        p.sets[0][3] = BandCfg { on: self.s1_b4_on.value(), kind: self.s1_b4_type.value() as u8, freq: self.s1_b4_freq.value() as f64, q: self.s1_b4_q.value() as f64, gain: self.s1_b4_gain.value() as f64, stage: stage_of(self.s1_b4_stage.value()), sat_on: self.s1_b4_sat_on.value(), shape: self.s1_b4_shape.value(), drive: self.s1_b4_drive.value() as f64, bias: self.s1_b4_bias.value() as f64, amount: self.s1_b4_amount.value() as f64, key_q: self.s1_b4_keyq.value() as f64, wet: self.s1_b4_wet.value() as f64, slope: self.s1_b4_slope.value() as u8, dyn_on: self.s1_b4_dyn_on.value(), dyn_mode: self.s1_b4_dyn_mode.value() as u8, thres: self.s1_b4_thres.value() as f64, ratio: self.s1_b4_ratio.value() as f64, atk: self.s1_b4_atk.value() as f64, rel: self.s1_b4_rel.value() as f64, range: self.s1_b4_range.value() as f64, os: 0, ..default_band(3) };
-        p.sets[0][4] = BandCfg { on: self.s1_b5_on.value(), kind: self.s1_b5_type.value() as u8, freq: self.s1_b5_freq.value() as f64, q: self.s1_b5_q.value() as f64, gain: self.s1_b5_gain.value() as f64, stage: stage_of(self.s1_b5_stage.value()), sat_on: self.s1_b5_sat_on.value(), shape: self.s1_b5_shape.value(), drive: self.s1_b5_drive.value() as f64, bias: self.s1_b5_bias.value() as f64, amount: self.s1_b5_amount.value() as f64, key_q: self.s1_b5_keyq.value() as f64, wet: self.s1_b5_wet.value() as f64, slope: self.s1_b5_slope.value() as u8, dyn_on: self.s1_b5_dyn_on.value(), dyn_mode: self.s1_b5_dyn_mode.value() as u8, thres: self.s1_b5_thres.value() as f64, ratio: self.s1_b5_ratio.value() as f64, atk: self.s1_b5_atk.value() as f64, rel: self.s1_b5_rel.value() as f64, range: self.s1_b5_range.value() as f64, os: 0, ..default_band(4) };
-        p.sets[0][5] = BandCfg { on: self.s1_b6_on.value(), kind: self.s1_b6_type.value() as u8, freq: self.s1_b6_freq.value() as f64, q: self.s1_b6_q.value() as f64, gain: self.s1_b6_gain.value() as f64, stage: stage_of(self.s1_b6_stage.value()), sat_on: self.s1_b6_sat_on.value(), shape: self.s1_b6_shape.value(), drive: self.s1_b6_drive.value() as f64, bias: self.s1_b6_bias.value() as f64, amount: self.s1_b6_amount.value() as f64, key_q: self.s1_b6_keyq.value() as f64, wet: self.s1_b6_wet.value() as f64, slope: self.s1_b6_slope.value() as u8, dyn_on: self.s1_b6_dyn_on.value(), dyn_mode: self.s1_b6_dyn_mode.value() as u8, thres: self.s1_b6_thres.value() as f64, ratio: self.s1_b6_ratio.value() as f64, atk: self.s1_b6_atk.value() as f64, rel: self.s1_b6_rel.value() as f64, range: self.s1_b6_range.value() as f64, os: 0, ..default_band(5) };
-        p.sets[0][6] = BandCfg { on: self.s1_b7_on.value(), kind: self.s1_b7_type.value() as u8, freq: self.s1_b7_freq.value() as f64, q: self.s1_b7_q.value() as f64, gain: self.s1_b7_gain.value() as f64, stage: stage_of(self.s1_b7_stage.value()), sat_on: self.s1_b7_sat_on.value(), shape: self.s1_b7_shape.value(), drive: self.s1_b7_drive.value() as f64, bias: self.s1_b7_bias.value() as f64, amount: self.s1_b7_amount.value() as f64, key_q: self.s1_b7_keyq.value() as f64, wet: self.s1_b7_wet.value() as f64, slope: self.s1_b7_slope.value() as u8, dyn_on: self.s1_b7_dyn_on.value(), dyn_mode: self.s1_b7_dyn_mode.value() as u8, thres: self.s1_b7_thres.value() as f64, ratio: self.s1_b7_ratio.value() as f64, atk: self.s1_b7_atk.value() as f64, rel: self.s1_b7_rel.value() as f64, range: self.s1_b7_range.value() as f64, os: 0, ..default_band(6) };
-        p.sets[1][0] = BandCfg { on: self.s2_b1_on.value(), kind: self.s2_b1_type.value() as u8, freq: self.s2_b1_freq.value() as f64, q: self.s2_b1_q.value() as f64, gain: self.s2_b1_gain.value() as f64, stage: stage_of(self.s2_b1_stage.value()), sat_on: self.s2_b1_sat_on.value(), shape: self.s2_b1_shape.value(), drive: self.s2_b1_drive.value() as f64, bias: self.s2_b1_bias.value() as f64, amount: self.s2_b1_amount.value() as f64, key_q: self.s2_b1_keyq.value() as f64, wet: self.s2_b1_wet.value() as f64, slope: self.s2_b1_slope.value() as u8, dyn_on: self.s2_b1_dyn_on.value(), dyn_mode: self.s2_b1_dyn_mode.value() as u8, thres: self.s2_b1_thres.value() as f64, ratio: self.s2_b1_ratio.value() as f64, atk: self.s2_b1_atk.value() as f64, rel: self.s2_b1_rel.value() as f64, range: self.s2_b1_range.value() as f64, os: 0, ..default_band(0) };
-        p.sets[1][1] = BandCfg { on: self.s2_b2_on.value(), kind: self.s2_b2_type.value() as u8, freq: self.s2_b2_freq.value() as f64, q: self.s2_b2_q.value() as f64, gain: self.s2_b2_gain.value() as f64, stage: stage_of(self.s2_b2_stage.value()), sat_on: self.s2_b2_sat_on.value(), shape: self.s2_b2_shape.value(), drive: self.s2_b2_drive.value() as f64, bias: self.s2_b2_bias.value() as f64, amount: self.s2_b2_amount.value() as f64, key_q: self.s2_b2_keyq.value() as f64, wet: self.s2_b2_wet.value() as f64, slope: self.s2_b2_slope.value() as u8, dyn_on: self.s2_b2_dyn_on.value(), dyn_mode: self.s2_b2_dyn_mode.value() as u8, thres: self.s2_b2_thres.value() as f64, ratio: self.s2_b2_ratio.value() as f64, atk: self.s2_b2_atk.value() as f64, rel: self.s2_b2_rel.value() as f64, range: self.s2_b2_range.value() as f64, os: 0, ..default_band(1) };
-        p.sets[1][2] = BandCfg { on: self.s2_b3_on.value(), kind: self.s2_b3_type.value() as u8, freq: self.s2_b3_freq.value() as f64, q: self.s2_b3_q.value() as f64, gain: self.s2_b3_gain.value() as f64, stage: stage_of(self.s2_b3_stage.value()), sat_on: self.s2_b3_sat_on.value(), shape: self.s2_b3_shape.value(), drive: self.s2_b3_drive.value() as f64, bias: self.s2_b3_bias.value() as f64, amount: self.s2_b3_amount.value() as f64, key_q: self.s2_b3_keyq.value() as f64, wet: self.s2_b3_wet.value() as f64, slope: self.s2_b3_slope.value() as u8, dyn_on: self.s2_b3_dyn_on.value(), dyn_mode: self.s2_b3_dyn_mode.value() as u8, thres: self.s2_b3_thres.value() as f64, ratio: self.s2_b3_ratio.value() as f64, atk: self.s2_b3_atk.value() as f64, rel: self.s2_b3_rel.value() as f64, range: self.s2_b3_range.value() as f64, os: 0, ..default_band(2) };
-        p.sets[1][3] = BandCfg { on: self.s2_b4_on.value(), kind: self.s2_b4_type.value() as u8, freq: self.s2_b4_freq.value() as f64, q: self.s2_b4_q.value() as f64, gain: self.s2_b4_gain.value() as f64, stage: stage_of(self.s2_b4_stage.value()), sat_on: self.s2_b4_sat_on.value(), shape: self.s2_b4_shape.value(), drive: self.s2_b4_drive.value() as f64, bias: self.s2_b4_bias.value() as f64, amount: self.s2_b4_amount.value() as f64, key_q: self.s2_b4_keyq.value() as f64, wet: self.s2_b4_wet.value() as f64, slope: self.s2_b4_slope.value() as u8, dyn_on: self.s2_b4_dyn_on.value(), dyn_mode: self.s2_b4_dyn_mode.value() as u8, thres: self.s2_b4_thres.value() as f64, ratio: self.s2_b4_ratio.value() as f64, atk: self.s2_b4_atk.value() as f64, rel: self.s2_b4_rel.value() as f64, range: self.s2_b4_range.value() as f64, os: 0, ..default_band(3) };
-        p.sets[1][4] = BandCfg { on: self.s2_b5_on.value(), kind: self.s2_b5_type.value() as u8, freq: self.s2_b5_freq.value() as f64, q: self.s2_b5_q.value() as f64, gain: self.s2_b5_gain.value() as f64, stage: stage_of(self.s2_b5_stage.value()), sat_on: self.s2_b5_sat_on.value(), shape: self.s2_b5_shape.value(), drive: self.s2_b5_drive.value() as f64, bias: self.s2_b5_bias.value() as f64, amount: self.s2_b5_amount.value() as f64, key_q: self.s2_b5_keyq.value() as f64, wet: self.s2_b5_wet.value() as f64, slope: self.s2_b5_slope.value() as u8, dyn_on: self.s2_b5_dyn_on.value(), dyn_mode: self.s2_b5_dyn_mode.value() as u8, thres: self.s2_b5_thres.value() as f64, ratio: self.s2_b5_ratio.value() as f64, atk: self.s2_b5_atk.value() as f64, rel: self.s2_b5_rel.value() as f64, range: self.s2_b5_range.value() as f64, os: 0, ..default_band(4) };
-        p.sets[1][5] = BandCfg { on: self.s2_b6_on.value(), kind: self.s2_b6_type.value() as u8, freq: self.s2_b6_freq.value() as f64, q: self.s2_b6_q.value() as f64, gain: self.s2_b6_gain.value() as f64, stage: stage_of(self.s2_b6_stage.value()), sat_on: self.s2_b6_sat_on.value(), shape: self.s2_b6_shape.value(), drive: self.s2_b6_drive.value() as f64, bias: self.s2_b6_bias.value() as f64, amount: self.s2_b6_amount.value() as f64, key_q: self.s2_b6_keyq.value() as f64, wet: self.s2_b6_wet.value() as f64, slope: self.s2_b6_slope.value() as u8, dyn_on: self.s2_b6_dyn_on.value(), dyn_mode: self.s2_b6_dyn_mode.value() as u8, thres: self.s2_b6_thres.value() as f64, ratio: self.s2_b6_ratio.value() as f64, atk: self.s2_b6_atk.value() as f64, rel: self.s2_b6_rel.value() as f64, range: self.s2_b6_range.value() as f64, os: 0, ..default_band(5) };
-        p.sets[1][6] = BandCfg { on: self.s2_b7_on.value(), kind: self.s2_b7_type.value() as u8, freq: self.s2_b7_freq.value() as f64, q: self.s2_b7_q.value() as f64, gain: self.s2_b7_gain.value() as f64, stage: stage_of(self.s2_b7_stage.value()), sat_on: self.s2_b7_sat_on.value(), shape: self.s2_b7_shape.value(), drive: self.s2_b7_drive.value() as f64, bias: self.s2_b7_bias.value() as f64, amount: self.s2_b7_amount.value() as f64, key_q: self.s2_b7_keyq.value() as f64, wet: self.s2_b7_wet.value() as f64, slope: self.s2_b7_slope.value() as u8, dyn_on: self.s2_b7_dyn_on.value(), dyn_mode: self.s2_b7_dyn_mode.value() as u8, thres: self.s2_b7_thres.value() as f64, ratio: self.s2_b7_ratio.value() as f64, atk: self.s2_b7_atk.value() as f64, rel: self.s2_b7_rel.value() as f64, range: self.s2_b7_range.value() as f64, os: 0, ..default_band(6) };
+        p.sets[0][0] = BandCfg { on: self.s1_b1_on.value(), kind: self.s1_b1_type.value() as u8, freq: self.s1_b1_freq.value() as f64, q: self.s1_b1_q.value() as f64, gain: self.s1_b1_gain.value() as f64, stage: stage_of(self.s1_b1_stage.value()), sat_on: self.s1_b1_sat_on.value(), shape: self.s1_b1_shape.value(), drive: self.s1_b1_drive.value() as f64, bias: self.s1_b1_bias.value() as f64, amount: self.s1_b1_amount.value() as f64, key_q: self.s1_b1_keyq.value() as f64, wet: self.s1_b1_wet.value() as f64, slope: self.s1_b1_slope.value() as u8, dyn_on: self.s1_b1_dyn_on.value(), dyn_mode: self.s1_b1_dyn_mode.value() as u8, thres: self.s1_b1_thres.value() as f64, ratio: self.s1_b1_ratio.value() as f64, atk: self.s1_b1_atk.value() as f64, rel: self.s1_b1_rel.value() as f64, range: self.s1_b1_range.value() as f64, asym: self.s1_b1_asym.value() as f64, curve: curves[0], os: 0, ..default_band(0) };
+        p.sets[0][1] = BandCfg { on: self.s1_b2_on.value(), kind: self.s1_b2_type.value() as u8, freq: self.s1_b2_freq.value() as f64, q: self.s1_b2_q.value() as f64, gain: self.s1_b2_gain.value() as f64, stage: stage_of(self.s1_b2_stage.value()), sat_on: self.s1_b2_sat_on.value(), shape: self.s1_b2_shape.value(), drive: self.s1_b2_drive.value() as f64, bias: self.s1_b2_bias.value() as f64, amount: self.s1_b2_amount.value() as f64, key_q: self.s1_b2_keyq.value() as f64, wet: self.s1_b2_wet.value() as f64, slope: self.s1_b2_slope.value() as u8, dyn_on: self.s1_b2_dyn_on.value(), dyn_mode: self.s1_b2_dyn_mode.value() as u8, thres: self.s1_b2_thres.value() as f64, ratio: self.s1_b2_ratio.value() as f64, atk: self.s1_b2_atk.value() as f64, rel: self.s1_b2_rel.value() as f64, range: self.s1_b2_range.value() as f64, asym: self.s1_b2_asym.value() as f64, curve: curves[1], os: 0, ..default_band(1) };
+        p.sets[0][2] = BandCfg { on: self.s1_b3_on.value(), kind: self.s1_b3_type.value() as u8, freq: self.s1_b3_freq.value() as f64, q: self.s1_b3_q.value() as f64, gain: self.s1_b3_gain.value() as f64, stage: stage_of(self.s1_b3_stage.value()), sat_on: self.s1_b3_sat_on.value(), shape: self.s1_b3_shape.value(), drive: self.s1_b3_drive.value() as f64, bias: self.s1_b3_bias.value() as f64, amount: self.s1_b3_amount.value() as f64, key_q: self.s1_b3_keyq.value() as f64, wet: self.s1_b3_wet.value() as f64, slope: self.s1_b3_slope.value() as u8, dyn_on: self.s1_b3_dyn_on.value(), dyn_mode: self.s1_b3_dyn_mode.value() as u8, thres: self.s1_b3_thres.value() as f64, ratio: self.s1_b3_ratio.value() as f64, atk: self.s1_b3_atk.value() as f64, rel: self.s1_b3_rel.value() as f64, range: self.s1_b3_range.value() as f64, asym: self.s1_b3_asym.value() as f64, curve: curves[2], os: 0, ..default_band(2) };
+        p.sets[0][3] = BandCfg { on: self.s1_b4_on.value(), kind: self.s1_b4_type.value() as u8, freq: self.s1_b4_freq.value() as f64, q: self.s1_b4_q.value() as f64, gain: self.s1_b4_gain.value() as f64, stage: stage_of(self.s1_b4_stage.value()), sat_on: self.s1_b4_sat_on.value(), shape: self.s1_b4_shape.value(), drive: self.s1_b4_drive.value() as f64, bias: self.s1_b4_bias.value() as f64, amount: self.s1_b4_amount.value() as f64, key_q: self.s1_b4_keyq.value() as f64, wet: self.s1_b4_wet.value() as f64, slope: self.s1_b4_slope.value() as u8, dyn_on: self.s1_b4_dyn_on.value(), dyn_mode: self.s1_b4_dyn_mode.value() as u8, thres: self.s1_b4_thres.value() as f64, ratio: self.s1_b4_ratio.value() as f64, atk: self.s1_b4_atk.value() as f64, rel: self.s1_b4_rel.value() as f64, range: self.s1_b4_range.value() as f64, asym: self.s1_b4_asym.value() as f64, curve: curves[3], os: 0, ..default_band(3) };
+        p.sets[0][4] = BandCfg { on: self.s1_b5_on.value(), kind: self.s1_b5_type.value() as u8, freq: self.s1_b5_freq.value() as f64, q: self.s1_b5_q.value() as f64, gain: self.s1_b5_gain.value() as f64, stage: stage_of(self.s1_b5_stage.value()), sat_on: self.s1_b5_sat_on.value(), shape: self.s1_b5_shape.value(), drive: self.s1_b5_drive.value() as f64, bias: self.s1_b5_bias.value() as f64, amount: self.s1_b5_amount.value() as f64, key_q: self.s1_b5_keyq.value() as f64, wet: self.s1_b5_wet.value() as f64, slope: self.s1_b5_slope.value() as u8, dyn_on: self.s1_b5_dyn_on.value(), dyn_mode: self.s1_b5_dyn_mode.value() as u8, thres: self.s1_b5_thres.value() as f64, ratio: self.s1_b5_ratio.value() as f64, atk: self.s1_b5_atk.value() as f64, rel: self.s1_b5_rel.value() as f64, range: self.s1_b5_range.value() as f64, asym: self.s1_b5_asym.value() as f64, curve: curves[4], os: 0, ..default_band(4) };
+        p.sets[0][5] = BandCfg { on: self.s1_b6_on.value(), kind: self.s1_b6_type.value() as u8, freq: self.s1_b6_freq.value() as f64, q: self.s1_b6_q.value() as f64, gain: self.s1_b6_gain.value() as f64, stage: stage_of(self.s1_b6_stage.value()), sat_on: self.s1_b6_sat_on.value(), shape: self.s1_b6_shape.value(), drive: self.s1_b6_drive.value() as f64, bias: self.s1_b6_bias.value() as f64, amount: self.s1_b6_amount.value() as f64, key_q: self.s1_b6_keyq.value() as f64, wet: self.s1_b6_wet.value() as f64, slope: self.s1_b6_slope.value() as u8, dyn_on: self.s1_b6_dyn_on.value(), dyn_mode: self.s1_b6_dyn_mode.value() as u8, thres: self.s1_b6_thres.value() as f64, ratio: self.s1_b6_ratio.value() as f64, atk: self.s1_b6_atk.value() as f64, rel: self.s1_b6_rel.value() as f64, range: self.s1_b6_range.value() as f64, asym: self.s1_b6_asym.value() as f64, curve: curves[5], os: 0, ..default_band(5) };
+        p.sets[0][6] = BandCfg { on: self.s1_b7_on.value(), kind: self.s1_b7_type.value() as u8, freq: self.s1_b7_freq.value() as f64, q: self.s1_b7_q.value() as f64, gain: self.s1_b7_gain.value() as f64, stage: stage_of(self.s1_b7_stage.value()), sat_on: self.s1_b7_sat_on.value(), shape: self.s1_b7_shape.value(), drive: self.s1_b7_drive.value() as f64, bias: self.s1_b7_bias.value() as f64, amount: self.s1_b7_amount.value() as f64, key_q: self.s1_b7_keyq.value() as f64, wet: self.s1_b7_wet.value() as f64, slope: self.s1_b7_slope.value() as u8, dyn_on: self.s1_b7_dyn_on.value(), dyn_mode: self.s1_b7_dyn_mode.value() as u8, thres: self.s1_b7_thres.value() as f64, ratio: self.s1_b7_ratio.value() as f64, atk: self.s1_b7_atk.value() as f64, rel: self.s1_b7_rel.value() as f64, range: self.s1_b7_range.value() as f64, asym: self.s1_b7_asym.value() as f64, curve: curves[6], os: 0, ..default_band(6) };
+        p.sets[1][0] = BandCfg { on: self.s2_b1_on.value(), kind: self.s2_b1_type.value() as u8, freq: self.s2_b1_freq.value() as f64, q: self.s2_b1_q.value() as f64, gain: self.s2_b1_gain.value() as f64, stage: stage_of(self.s2_b1_stage.value()), sat_on: self.s2_b1_sat_on.value(), shape: self.s2_b1_shape.value(), drive: self.s2_b1_drive.value() as f64, bias: self.s2_b1_bias.value() as f64, amount: self.s2_b1_amount.value() as f64, key_q: self.s2_b1_keyq.value() as f64, wet: self.s2_b1_wet.value() as f64, slope: self.s2_b1_slope.value() as u8, dyn_on: self.s2_b1_dyn_on.value(), dyn_mode: self.s2_b1_dyn_mode.value() as u8, thres: self.s2_b1_thres.value() as f64, ratio: self.s2_b1_ratio.value() as f64, atk: self.s2_b1_atk.value() as f64, rel: self.s2_b1_rel.value() as f64, range: self.s2_b1_range.value() as f64, asym: self.s2_b1_asym.value() as f64, curve: curves[7], os: 0, ..default_band(0) };
+        p.sets[1][1] = BandCfg { on: self.s2_b2_on.value(), kind: self.s2_b2_type.value() as u8, freq: self.s2_b2_freq.value() as f64, q: self.s2_b2_q.value() as f64, gain: self.s2_b2_gain.value() as f64, stage: stage_of(self.s2_b2_stage.value()), sat_on: self.s2_b2_sat_on.value(), shape: self.s2_b2_shape.value(), drive: self.s2_b2_drive.value() as f64, bias: self.s2_b2_bias.value() as f64, amount: self.s2_b2_amount.value() as f64, key_q: self.s2_b2_keyq.value() as f64, wet: self.s2_b2_wet.value() as f64, slope: self.s2_b2_slope.value() as u8, dyn_on: self.s2_b2_dyn_on.value(), dyn_mode: self.s2_b2_dyn_mode.value() as u8, thres: self.s2_b2_thres.value() as f64, ratio: self.s2_b2_ratio.value() as f64, atk: self.s2_b2_atk.value() as f64, rel: self.s2_b2_rel.value() as f64, range: self.s2_b2_range.value() as f64, asym: self.s2_b2_asym.value() as f64, curve: curves[8], os: 0, ..default_band(1) };
+        p.sets[1][2] = BandCfg { on: self.s2_b3_on.value(), kind: self.s2_b3_type.value() as u8, freq: self.s2_b3_freq.value() as f64, q: self.s2_b3_q.value() as f64, gain: self.s2_b3_gain.value() as f64, stage: stage_of(self.s2_b3_stage.value()), sat_on: self.s2_b3_sat_on.value(), shape: self.s2_b3_shape.value(), drive: self.s2_b3_drive.value() as f64, bias: self.s2_b3_bias.value() as f64, amount: self.s2_b3_amount.value() as f64, key_q: self.s2_b3_keyq.value() as f64, wet: self.s2_b3_wet.value() as f64, slope: self.s2_b3_slope.value() as u8, dyn_on: self.s2_b3_dyn_on.value(), dyn_mode: self.s2_b3_dyn_mode.value() as u8, thres: self.s2_b3_thres.value() as f64, ratio: self.s2_b3_ratio.value() as f64, atk: self.s2_b3_atk.value() as f64, rel: self.s2_b3_rel.value() as f64, range: self.s2_b3_range.value() as f64, asym: self.s2_b3_asym.value() as f64, curve: curves[9], os: 0, ..default_band(2) };
+        p.sets[1][3] = BandCfg { on: self.s2_b4_on.value(), kind: self.s2_b4_type.value() as u8, freq: self.s2_b4_freq.value() as f64, q: self.s2_b4_q.value() as f64, gain: self.s2_b4_gain.value() as f64, stage: stage_of(self.s2_b4_stage.value()), sat_on: self.s2_b4_sat_on.value(), shape: self.s2_b4_shape.value(), drive: self.s2_b4_drive.value() as f64, bias: self.s2_b4_bias.value() as f64, amount: self.s2_b4_amount.value() as f64, key_q: self.s2_b4_keyq.value() as f64, wet: self.s2_b4_wet.value() as f64, slope: self.s2_b4_slope.value() as u8, dyn_on: self.s2_b4_dyn_on.value(), dyn_mode: self.s2_b4_dyn_mode.value() as u8, thres: self.s2_b4_thres.value() as f64, ratio: self.s2_b4_ratio.value() as f64, atk: self.s2_b4_atk.value() as f64, rel: self.s2_b4_rel.value() as f64, range: self.s2_b4_range.value() as f64, asym: self.s2_b4_asym.value() as f64, curve: curves[10], os: 0, ..default_band(3) };
+        p.sets[1][4] = BandCfg { on: self.s2_b5_on.value(), kind: self.s2_b5_type.value() as u8, freq: self.s2_b5_freq.value() as f64, q: self.s2_b5_q.value() as f64, gain: self.s2_b5_gain.value() as f64, stage: stage_of(self.s2_b5_stage.value()), sat_on: self.s2_b5_sat_on.value(), shape: self.s2_b5_shape.value(), drive: self.s2_b5_drive.value() as f64, bias: self.s2_b5_bias.value() as f64, amount: self.s2_b5_amount.value() as f64, key_q: self.s2_b5_keyq.value() as f64, wet: self.s2_b5_wet.value() as f64, slope: self.s2_b5_slope.value() as u8, dyn_on: self.s2_b5_dyn_on.value(), dyn_mode: self.s2_b5_dyn_mode.value() as u8, thres: self.s2_b5_thres.value() as f64, ratio: self.s2_b5_ratio.value() as f64, atk: self.s2_b5_atk.value() as f64, rel: self.s2_b5_rel.value() as f64, range: self.s2_b5_range.value() as f64, asym: self.s2_b5_asym.value() as f64, curve: curves[11], os: 0, ..default_band(4) };
+        p.sets[1][5] = BandCfg { on: self.s2_b6_on.value(), kind: self.s2_b6_type.value() as u8, freq: self.s2_b6_freq.value() as f64, q: self.s2_b6_q.value() as f64, gain: self.s2_b6_gain.value() as f64, stage: stage_of(self.s2_b6_stage.value()), sat_on: self.s2_b6_sat_on.value(), shape: self.s2_b6_shape.value(), drive: self.s2_b6_drive.value() as f64, bias: self.s2_b6_bias.value() as f64, amount: self.s2_b6_amount.value() as f64, key_q: self.s2_b6_keyq.value() as f64, wet: self.s2_b6_wet.value() as f64, slope: self.s2_b6_slope.value() as u8, dyn_on: self.s2_b6_dyn_on.value(), dyn_mode: self.s2_b6_dyn_mode.value() as u8, thres: self.s2_b6_thres.value() as f64, ratio: self.s2_b6_ratio.value() as f64, atk: self.s2_b6_atk.value() as f64, rel: self.s2_b6_rel.value() as f64, range: self.s2_b6_range.value() as f64, asym: self.s2_b6_asym.value() as f64, curve: curves[12], os: 0, ..default_band(5) };
+        p.sets[1][6] = BandCfg { on: self.s2_b7_on.value(), kind: self.s2_b7_type.value() as u8, freq: self.s2_b7_freq.value() as f64, q: self.s2_b7_q.value() as f64, gain: self.s2_b7_gain.value() as f64, stage: stage_of(self.s2_b7_stage.value()), sat_on: self.s2_b7_sat_on.value(), shape: self.s2_b7_shape.value(), drive: self.s2_b7_drive.value() as f64, bias: self.s2_b7_bias.value() as f64, amount: self.s2_b7_amount.value() as f64, key_q: self.s2_b7_keyq.value() as f64, wet: self.s2_b7_wet.value() as f64, slope: self.s2_b7_slope.value() as u8, dyn_on: self.s2_b7_dyn_on.value(), dyn_mode: self.s2_b7_dyn_mode.value() as u8, thres: self.s2_b7_thres.value() as f64, ratio: self.s2_b7_ratio.value() as f64, atk: self.s2_b7_atk.value() as f64, rel: self.s2_b7_rel.value() as f64, range: self.s2_b7_range.value() as f64, asym: self.s2_b7_asym.value() as f64, curve: curves[13], os: 0, ..default_band(6) };
         p
     }
 }
@@ -1641,7 +1734,10 @@ pub fn stage_of(v: i32) -> Stage {
     match v {
         0 => Stage::DeltaH,
         1 => Stage::Delta,
-        _ => Stage::Resid,
+        2 => Stage::Resid,
+        3 => Stage::Excite,
+        4 => Stage::Pre,
+        _ => Stage::Post,
     }
 }
 

@@ -66,6 +66,8 @@ pub struct SatEq {
     shared: Arc<Shared>,
     engine: Engine,
     last_latency: u32,
+    /// the drawn curves as last read (the audio thread never waits for the UI's lock)
+    curves: [satcomp_dsp::shapers::Curve; 2 * sateq_dsp::NB],
 }
 
 impl SatEq {
@@ -87,7 +89,7 @@ impl Default for SatEq {
         engine.tap_dry = shared.tap_dry.clone();
         engine.tap_s_out = shared.tap_s_out.clone();
         engine.tap_s_dry = shared.tap_s_dry.clone();
-        Self { params: Arc::new(SatEqParams::default()), shared, engine, last_latency: u32::MAX }
+        Self { params: Arc::new(SatEqParams::default()), shared, engine, last_latency: u32::MAX, curves: [satcomp_dsp::shapers::Curve::linear(); 2 * sateq_dsp::NB] }
     }
 }
 
@@ -135,7 +137,7 @@ impl Plugin for SatEq {
 
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
-        self.engine.set_params(&self.params.to_dsp());
+        self.engine.set_params(&self.params.to_dsp_rt(&mut self.curves));
         let lat = self.engine.latency();
         if lat != self.last_latency {
             self.last_latency = lat;
