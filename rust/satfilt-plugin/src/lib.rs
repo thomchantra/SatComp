@@ -24,6 +24,8 @@ pub struct Shared {
     pub ipk: [AtomicF32; 2],
     /// the LFO's last value per channel (-1..1)
     pub lfo: [AtomicF32; 2],
+    /// scene B's LFO, the same
+    pub lfo_b: [AtomicF32; 2],
     pub epoch: Instant,
     pub sample_rate: AtomicF32,
     /// output peaks (L, R), accumulated with fetch_max and consumed with swap(0)
@@ -44,6 +46,7 @@ impl Shared {
             tap_dry_s: Arc::new(TapRing::new()),
             ipk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             lfo: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
+            lfo_b: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             epoch: Instant::now(),
             sample_rate: AtomicF32::new(48000.0),
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
@@ -158,6 +161,8 @@ impl Plugin for SatFilt {
         e.ipk = [0.0; 2];
         sh.lfo[0].store(e.lfo_now[0] as f32, Ordering::Relaxed);
         sh.lfo[1].store(e.lfo_now[1] as f32, Ordering::Relaxed);
+        sh.lfo_b[0].store(e.lfo_now_b[0] as f32, Ordering::Relaxed);
+        sh.lfo_b[1].store(e.lfo_now_b[1] as f32, Ordering::Relaxed);
         sh.gr.fetch_max(e.gr_max as f32, Ordering::Relaxed);
         e.gr_max = 0.0;
         ProcessStatus::Normal
@@ -215,6 +220,31 @@ mod tests {
         assert_eq!(at(0.0, 3.0), 24);
         assert_eq!(at(1.0, 5.0), 48);
         assert_eq!(at(1.0, 4.0), 36);
+    }
+
+    #[test]
+    fn scene_b_reads_its_own_slots_and_the_defaults_park_it() {
+        let d = |n: usize| params::TABLE.iter().find(|t| t.0 == n).map(|t| t.4).unwrap_or(0.0);
+        let p = params::engine_params(d);
+        assert_eq!(p.route, satfilt_dsp::ROUTE_A);
+        assert_eq!((p.wet_a, p.wet_b), (100.0, 100.0));
+        assert_eq!(p.fb.family, p.f.family);
+        // every B parameter is the A one's twin: same range and default, a distinct slot, and B writes reach scene B only
+        for &(n, id, mn, mx, df) in params::TABLE {
+            if let Some(&(bn, bid, bmn, bmx, bdf)) = params::TABLE.iter().find(|t| t.1 == format!("b_{id}")) {
+                assert_eq!(params::bslot(n), bn, "{id}");
+                assert_eq!((mn, mx, df), (bmn, bmx, bdf), "{bid}");
+            }
+        }
+        let q = params::engine_params(|n| match n {
+            params::S_ROUTE => 1.0,
+            n if n == params::bslot(params::S_CUTOFF) => 3000.0,
+            n if n == params::bslot(params::S_FAMILY) => 4.0,
+            _ => d(n),
+        });
+        assert_eq!((q.route, q.fb.cutoff, q.f.cutoff), (1, 3000.0, 1000.0));
+        assert_eq!(q.fb.family, Family::Dual);
+        assert_eq!(q.f.family, Family::Ladder);
     }
 
     #[test]

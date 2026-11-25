@@ -42,7 +42,20 @@ P = [
     ("lfo_width", "LFO Width", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),  # L / R phase offset, 100 % = 180 deg
     ("lfo_phase", "LFO Phase", "f", 0.0, 360.0, 0.0, 1.0, " deg", "lin"),  # start phase
     ("p4", "Family 4", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),  # appended 2026-11-25: TANK output low-pass
+    # scenes (appended 2026-11-26, pass 4): the routing and each scene's filter wet, then scene B = a copy of the scene block above
+    ("route", "Scene Route", "int", 0, 3, 0, None, "", "lin"),  # 0 A only, 1 A>B series, 2 B>A series, 3 A||B parallel
+    ("a_wet", "A Wet", "f", 0.0, 100.0, 100.0, 1.0, " %", "lin"),  # dry / wet around scene A's filter
+    ("b_wet", "B Wet", "f", 0.0, 100.0, 100.0, 1.0, " %", "lin"),
 ]
+# scene B: the same parameters as scene A (everything between "family" and "lfo_phase" except mode_cls, then p4), ids prefixed b_
+_ids = [p[0] for p in P]
+_scene = _ids[_ids.index("family"):_ids.index("lfo_phase") + 1]
+_scene = [i for i in _scene if i != "mode_cls"] + ["p4"]
+BMAP = {}  # A slot -> B slot
+for _i in _scene:
+    _a = next(p for p in P if p[0] == _i)
+    P.append(("b_" + _i, "B " + _a[1], _a[2], _a[3], _a[4], _a[5], _a[6], _a[7], _a[8]))
+    BMAP[_ids.index(_i) + 1] = len(P)
 SLOTS = len(P) + 1
 
 def num(v, kind):
@@ -162,41 +175,57 @@ pub fn stage_of(v: i32) -> Stage {
     }
 }
 
-/// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
-/// values it has just written, so both go through this). Reserved ids (sat_asym) are frozen
-/// but not wired yet.
-pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
-    let i = |n: usize| (get(n) + 0.5).floor() as i32;
+/// Scene B's slot for a scene A slot (the parameters that are not per scene, and mode_cls, map to themselves).
+pub fn bslot(n: usize) -> usize {
+    match n {
+%BMAP%
+        _ => n,
+    }
+}
+
+/// One scene's filter and LFO from the slot values (`b`: read scene B's slots).
+fn scene_params(get: &impl Fn(usize) -> f32, b: bool) -> (FilterParams, LfoParams) {
+    let g = |n: usize| get(if b { bslot(n) } else { n });
+    let i = |n: usize| (g(n) + 0.5).floor() as i32;
     let family = family_of(i(S_FAMILY));
-    let mut f = FilterParams::new(family, if i(S_MODE_CLS) == 1 { Resp::Notch } else { Resp::Lp }, get(S_CUTOFF) as f64, get(S_RES) as f64 * 0.01);
-    f.mode = get(S_MODE) as f64 * 0.01;
+    let mut f = FilterParams::new(family, if i(S_MODE_CLS) == 1 { Resp::Notch } else { Resp::Lp }, g(S_CUTOFF) as f64, g(S_RES) as f64 * 0.01);
+    f.mode = g(S_MODE) as f64 * 0.01;
     f.slope = SLOPES[(i(S_SLOPE)).clamp(0, max_slope(family) as i32) as usize];
-    f.drive_db = get(S_GAIN) as f64;
-    f.sat_drive_db = get(S_SAT_DRIVE) as f64;
-    f.stage = if get(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
+    f.drive_db = g(S_GAIN) as f64;
+    f.sat_drive_db = g(S_SAT_DRIVE) as f64;
+    f.stage = if g(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
     f.shape = i(S_SHAPE).clamp(0, 13);
-    f.bias = get(S_BIAS) as f64 * 0.01;
-    f.os = i(S_OS).clamp(0, 3);
+    f.bias = g(S_BIAS) as f64 * 0.01;
+    f.os = ((get(S_OS) + 0.5).floor() as i32).clamp(0, 3); // the oversampling dropdown is global
     f.coupling = 0.0; // dropped (audit 2026-11-25)
     f.fbtap = FB_TAPS[(i(S_FBTAP)).clamp(0, 5) as usize];
     f.rescomp = 1.0; // baked at 100 % (audit 2026-11-25)
-    f.p1 = get(S_P1) as f64 * 0.01;
-    f.p2 = get(S_P2) as f64 * 0.01;
-    f.p3 = get(S_P3) as f64 * 0.01;
-    f.p4 = get(S_P4) as f64 * 0.01;
+    f.p1 = g(S_P1) as f64 * 0.01;
+    f.p2 = g(S_P2) as f64 * 0.01;
+    f.p3 = g(S_P3) as f64 * 0.01;
+    f.p4 = g(S_P4) as f64 * 0.01;
     f.qmax = 10.0; // SVF Q range capped (audit 2026-11-25)
     let lfo = LfoParams {
-        on: get(S_LFO_ON) > 0.5,
-        sync: get(S_LFO_SYNC) > 0.5,
+        on: g(S_LFO_ON) > 0.5,
+        sync: g(S_LFO_SYNC) > 0.5,
         shape: i(S_LFO_SHAPE).clamp(0, 5),
-        hz: get(S_LFO_HZ) as f64,
+        hz: g(S_LFO_HZ) as f64,
         div: i(S_LFO_DIV).clamp(0, 19),
-        depth_oct: get(S_LFO_DEPTH) as f64 * 0.04,
-        width_deg: get(S_LFO_WIDTH) as f64 * 1.8,
-        phase_deg: get(S_LFO_PHASE) as f64,
+        depth_oct: g(S_LFO_DEPTH) as f64 * 0.04,
+        width_deg: g(S_LFO_WIDTH) as f64 * 1.8,
+        phase_deg: g(S_LFO_PHASE) as f64,
     };
-    EngineParams { f, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5, lfo }
-}""")
+    (f, lfo)
+}
+
+/// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
+/// values it has just written, so both go through this). Reserved ids (sat_asym, b_sat_asym) are frozen
+/// but not wired yet.
+pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
+    let (f, lfo) = scene_params(&get, false);
+    let (fb, lfo_b) = scene_params(&get, true);
+    EngineParams { f, lfo, fb, lfo_b, route: ((get(S_ROUTE) + 0.5).floor() as i32).clamp(0, 3) as u8, wet_a: get(S_A_WET) as f64, wet_b: get(S_B_WET) as f64, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
+}""".replace("%BMAP%", "\n".join(f"        {a} => {b}," for a, b in BMAP.items())))
 path = os.path.join("satfilt-plugin", "src", "params.rs")
 os.makedirs(os.path.dirname(path), exist_ok=True)
 open(path, "w").write("\n".join(out) + "\n")

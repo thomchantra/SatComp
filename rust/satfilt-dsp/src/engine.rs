@@ -1,24 +1,65 @@
-//! Stereo engine for the plug-in: two filters (L, R share one parameter set), cutoff ramped inside the block, output gain,
-//! dry / wet mix against the delay-matched input, bypass, the spectrum taps, plus the small-signal response probe the viewport draws.
+//! Stereo engine for the plug-in: two filter scenes (A and B, each with its own cutoff LFO and wet level) routed single / series /
+//! parallel, output gain, dry / wet mix against the delay-matched input, bypass, the spectrum taps, plus the small-signal
+//! response probe the viewport draws.
 
 use crate::filter::{Filter, FilterParams, Stage};
 use crate::lfo::{Lfo, LfoParams, Transport};
 use sateq_dsp::analysis::fft;
 use satcomp_dsp::delay::StereoDelay;
+use satcomp_dsp::halfband::latency as os_latency;
 use satcomp_dsp::TapRing;
 use std::sync::Arc;
 
+/// Scene routing (the `route` parameter): A alone, A into B, B into A, A and B side by side.
+pub const ROUTE_A: u8 = 0;
+pub const ROUTE_AB: u8 = 1;
+pub const ROUTE_BA: u8 = 2;
+pub const ROUTE_PAR: u8 = 3;
+
 #[derive(Clone, Copy, Debug)]
 pub struct EngineParams {
+    /// scene A
     pub f: FilterParams,
+    /// scene A's cutoff LFO
+    pub lfo: LfoParams,
+    /// scene B (runs only when the route uses it)
+    pub fb: FilterParams,
+    pub lfo_b: LfoParams,
+    /// ROUTE_A / ROUTE_AB / ROUTE_BA / ROUTE_PAR
+    pub route: u8,
+    /// each scene's filter wet, 0..100 % (the dry / wet around that one filter; the global MIX is separate)
+    pub wet_a: f64,
+    pub wet_b: f64,
     pub out_gain_db: f64,
     /// 0..100 %
     pub mix: f64,
     pub bypass: bool,
     /// zero-latency safety limiter on the output (a buffer safety net, not a mastering limiter)
     pub limit: bool,
-    /// the cutoff LFO
-    pub lfo: LfoParams,
+}
+
+impl EngineParams {
+    /// Scene A only, everything else at its default (B parked, 100 % wet, unity).
+    pub fn single(f: FilterParams) -> Self {
+        Self { f, lfo: LfoParams::default(), fb: f, lfo_b: LfoParams::default(), route: ROUTE_A, wet_a: 100.0, wet_b: 100.0, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false }
+    }
+
+    /// Does the route run scene B?
+    pub fn b_in_route(&self) -> bool {
+        self.route != ROUTE_A
+    }
+
+    /// PDC latency (samples) of the whole chain: the oversampler of each scene the route uses (series adds them, parallel takes
+    /// the longer path and delays the shorter one to match).
+    pub fn latency(&self) -> usize {
+        let la = os_latency(self.f.eff_os());
+        let lb = os_latency(self.fb.eff_os());
+        match self.route {
+            ROUTE_A => la,
+            ROUTE_PAR => la.max(lb),
+            _ => la + lb,
+        }
+    }
 }
 
 /// Output ceiling of the safety limiter (linear): 0 dBFS.
@@ -27,15 +68,100 @@ const CEIL: f64 = 1.0;
 /// The cutoff and the smoothed gains move in chunks of this many samples.
 const CHUNK: usize = 32;
 
+/// Below this wet level a scene in the chain is skipped (no filter work, the signal passes aligned).
+const WET_OFF: f64 = 0.0005;
+
+/// One filter scene: the L / R filters, the cutoff ramp and LFO, the smoothed wet, and the delays that keep its dry input and its
+/// output aligned (the input at the scene's own latency, the output at the parallel path's).
+struct Scene {
+    filt: [Filter; 2],
+    lfo: Lfo,
+    cut: f64,
+    /// smoothed wet 0..1
+    wet: f64,
+    /// the input delayed by this scene's latency
+    dly: StereoDelay<64>,
+    /// the output, delayed to match a longer parallel path
+    out: StereoDelay<64>,
+    /// the LFO's last value per channel (-1..1)
+    lfo_now: [f64; 2],
+    /// does the filter run (false: skipped, bypassing at its latency)
+    run: bool,
+}
+
+impl Scene {
+    fn new(sr: f64, p: &FilterParams, wet: f64) -> Self {
+        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: Lfo::new(sr), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true }
+    }
+
+    fn reset_filters(&mut self) {
+        for f in self.filt.iter_mut() {
+            f.reset();
+        }
+    }
+
+    fn reset(&mut self) {
+        self.reset_filters();
+        self.dly.clear();
+        self.out.clear();
+    }
+
+    /// Start of a chunk of `m` samples: ramp the cutoff, step the LFO, hand the filters their parameters, smooth the wet.
+    fn chunk(&mut self, sr: f64, f: &FilterParams, lfo: &LfoParams, wet_target: f64, m: usize) {
+        self.cut *= (f.cutoff / self.cut).powf((m as f64 / (sr * 0.004)).min(1.0));
+        let lv = if lfo.on { self.lfo.step(lfo, m) } else { [0.0; 2] };
+        self.lfo_now = lv;
+        let top = (sr * 0.45).min(20000.0);
+        for c in 0..2 {
+            let mut fp = *f;
+            fp.cutoff = (self.cut * (lv[c] * lfo.depth_oct).exp2()).clamp(20.0, top);
+            fp.ch = c as u8;
+            self.filt[c].set(&fp);
+        }
+        let k = 1.0 - (-(m as f64) / (0.01 * sr)).exp();
+        let was = self.run;
+        self.wet += (wet_target * 0.01 - self.wet) * k;
+        self.run = self.wet > WET_OFF || wet_target > 0.05;
+        if self.run && !was {
+            // woken from a skip: the filters hold stale state, start them clean
+            for f in self.filt.iter_mut() {
+                f.reset();
+            }
+        }
+    }
+
+    /// One sample in: the filter output `y` and the input `d`, both at this scene's latency `lat`.
+    #[inline]
+    fn tick(&mut self, x: [f64; 2], lat: usize) -> ([f64; 2], [f64; 2]) {
+        self.dly.advance();
+        self.dly.put(x);
+        let d = self.dly.tap(lat);
+        let y = if self.run { [self.filt[0].tick(x[0]), self.filt[1].tick(x[1])] } else { d };
+        (y, d)
+    }
+
+    /// The scene's wet applied to `(y, d)`.
+    #[inline]
+    fn blend(&self, y: [f64; 2], d: [f64; 2]) -> [f64; 2] {
+        if self.wet >= 0.9999 {
+            y
+        } else {
+            [d[0] + (y[0] - d[0]) * self.wet, d[1] + (y[1] - d[1]) * self.wet]
+        }
+    }
+}
+
 pub struct Engine {
     sr: f64,
-    filt: [Filter; 2],
+    a: Scene,
+    b: Scene,
+    /// the input, for the global dry / wet (aligned at the chain's latency)
     dly: StereoDelay<256>,
     p: EngineParams,
-    cut: f64,
     gain: f64,
     mixv: f64,
     first: bool,
+    b_was: bool,
     pub tap_out: Arc<TapRing>,
     pub tap_dry: Arc<TapRing>,
     /// the side signal (L - R) / 2 of the output and of the aligned input, for the viewport's SIDE view
@@ -44,15 +170,15 @@ pub struct Engine {
     pub tap_on: bool,
     /// input peaks per channel since the owner last reset them
     pub ipk: [f64; 2],
-    /// the LFO's last value (-1..1) per channel, for the viewport's modulation underlay
+    /// each scene's LFO last value (-1..1) per channel, for the viewport's modulation underlay
     pub lfo_now: [f64; 2],
+    pub lfo_now_b: [f64; 2],
     /// output peaks per channel since the last time the owner reset them
     pub opk: [f64; 2],
     /// deepest gain reduction (dB, positive) of the limiter since the owner last reset it
     pub gr_max: f64,
     lim_g: f64,
     lim_rel: f64,
-    lfo: Lfo,
     tr: Transport,
 }
 
@@ -60,13 +186,14 @@ impl Engine {
     pub fn new(sr: f64, p: EngineParams) -> Self {
         Self {
             sr,
-            filt: [Filter::new(sr, p.f), Filter::new(sr, p.f)],
+            a: Scene::new(sr, &p.f, p.wet_a),
+            b: Scene::new(sr, &p.fb, p.wet_b),
             dly: StereoDelay::new(),
             p,
-            cut: p.f.cutoff,
             gain: 10f64.powf(p.out_gain_db / 20.0),
             mixv: p.mix * 0.01,
             first: true,
+            b_was: p.b_in_route(),
             tap_out: Arc::new(TapRing::new()),
             tap_dry: Arc::new(TapRing::new()),
             tap_out_s: Arc::new(TapRing::new()),
@@ -74,11 +201,11 @@ impl Engine {
             tap_on: false,
             ipk: [0.0; 2],
             lfo_now: [0.0; 2],
+            lfo_now_b: [0.0; 2],
             opk: [0.0; 2],
             gr_max: 0.0,
             lim_g: 1.0,
             lim_rel: (-1.0 / (0.08 * sr)).exp(),
-            lfo: Lfo::new(sr),
             tr: Transport::default(),
         }
     }
@@ -92,21 +219,33 @@ impl Engine {
         self.sr
     }
 
-    /// PDC latency (samples): the oversampler's, fixed by the filter type and the dropdown.
+    /// PDC latency (samples): the oversamplers of the scenes the route uses, fixed by the type and the dropdown.
     pub fn latency(&self) -> u32 {
-        self.filt[0].latency() as u32
+        self.p.latency() as u32
     }
 
     pub fn set_params(&mut self, p: &EngineParams) {
-        let q = &self.p.f;
-        if !self.first && (q.family != p.f.family || q.stage != p.f.stage || q.eff_os() != p.f.eff_os() || q.shape != p.f.shape) {
+        let (q, bq) = (&self.p.f, &self.p.fb);
+        if !self.first {
+            let diff = |q: &FilterParams, p: &FilterParams| q.family != p.family || q.stage != p.stage || q.eff_os() != p.eff_os() || q.shape != p.shape;
             // a different structure: start its state clean (a click once, not a hang-over of the old loop)
-            for f in self.filt.iter_mut() {
-                f.reset();
+            if diff(q, &p.f) {
+                self.a.reset_filters();
+            }
+            if diff(bq, &p.fb) {
+                self.b.reset_filters();
+            }
+            // B joining the chain starts clean (its delay lines hold whatever ran last)
+            if p.b_in_route() && !self.b_was {
+                self.b.reset();
             }
         }
+        self.b_was = p.b_in_route();
         if self.first {
-            self.cut = p.f.cutoff;
+            self.a.cut = p.f.cutoff;
+            self.b.cut = p.fb.cutoff;
+            self.a.wet = p.wet_a * 0.01;
+            self.b.wet = p.wet_b * 0.01;
             self.gain = 10f64.powf(p.out_gain_db / 20.0);
             self.mixv = p.mix * 0.01;
         }
@@ -116,24 +255,21 @@ impl Engine {
 
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
         let n = l.len().min(r.len());
-        let lat = self.latency() as usize;
-        let (gt, mt) = (10f64.powf(self.p.out_gain_db / 20.0), self.p.mix * 0.01);
-        self.lfo.begin_block(&self.tr);
+        let p = self.p;
+        let (la, lb) = (os_latency(p.f.eff_os()), os_latency(p.fb.eff_os()));
+        let lat = p.latency();
+        let (gt, mt) = (10f64.powf(p.out_gain_db / 20.0), p.mix * 0.01);
+        self.a.lfo.begin_block(&self.tr);
+        self.b.lfo.begin_block(&self.tr);
+        let use_b = p.b_in_route();
         let mut i = 0;
         while i < n {
             let m = CHUNK.min(n - i);
-            // cutoff: exponential ramp over the chunk towards the target (a block-wide jump would step)
-            let target = self.p.f.cutoff;
-            self.cut *= (target / self.cut).powf((m as f64 / (self.sr * 0.004)).min(1.0));
-            // the LFO moves the cutoff in octaves, per channel (WIDTH offsets R); the filters take it every chunk
-            let lv = if self.p.lfo.on { self.lfo.step(&self.p.lfo, m) } else { [0.0; 2] };
-            self.lfo_now = lv;
-            let top = (self.sr * 0.45).min(20000.0);
-            for c in 0..2 {
-                let mut fp = self.p.f;
-                fp.cutoff = (self.cut * (lv[c] * self.p.lfo.depth_oct).exp2()).clamp(20.0, top);
-                fp.ch = c as u8;
-                self.filt[c].set(&fp);
+            self.a.chunk(self.sr, &p.f, &p.lfo, p.wet_a, m);
+            self.lfo_now = self.a.lfo_now;
+            if use_b {
+                self.b.chunk(self.sr, &p.fb, &p.lfo_b, p.wet_b, m);
+                self.lfo_now_b = self.b.lfo_now;
             }
             let k = 1.0 - (-(m as f64) / (0.01 * self.sr)).exp();
             self.gain += (gt - self.gain) * k;
@@ -145,13 +281,44 @@ impl Engine {
                 self.dly.advance();
                 self.dly.put(x);
                 let d = self.dly.tap(lat);
-                let w = [self.filt[0].tick(x[0]), self.filt[1].tick(x[1])];
+                let z = match p.route {
+                    ROUTE_A => {
+                        let (y, dd) = self.a.tick(x, la);
+                        self.a.blend(y, dd)
+                    }
+                    ROUTE_AB => {
+                        let (y, dd) = self.a.tick(x, la);
+                        let za = self.a.blend(y, dd);
+                        let (y, dd) = self.b.tick(za, lb);
+                        self.b.blend(y, dd)
+                    }
+                    ROUTE_BA => {
+                        let (y, dd) = self.b.tick(x, lb);
+                        let zb = self.b.blend(y, dd);
+                        let (y, dd) = self.a.tick(zb, la);
+                        self.a.blend(y, dd)
+                    }
+                    _ => {
+                        // side by side: each filter's output scaled by its wet plus the dry input for what the wets leave under 100 %
+                        // (A alone at w is the usual dry / wet, both at 100 % add, both at 50 % of the same filter is that filter)
+                        let (ya, _) = self.a.tick(x, la);
+                        let (yb, _) = self.b.tick(x, lb);
+                        self.a.out.advance();
+                        self.a.out.put(ya);
+                        self.b.out.advance();
+                        self.b.out.put(yb);
+                        let (ya, yb) = (self.a.out.tap(lat - la), self.b.out.tap(lat - lb));
+                        let (wa, wb) = (self.a.wet, self.b.wet);
+                        let rest = (1.0 - wa - wb).max(0.0);
+                        [ya[0] * wa + yb[0] * wb + d[0] * rest, ya[1] * wa + yb[1] * wb + d[1] * rest]
+                    }
+                };
                 let mut o = [0.0; 2];
                 for c in 0..2 {
-                    let wet = if self.p.bypass { d[c] } else { d[c] + (w[c] - d[c]) * self.mixv };
-                    o[c] = wet * if self.p.bypass { 1.0 } else { self.gain };
+                    let wet = if p.bypass { d[c] } else { d[c] + (z[c] - d[c]) * self.mixv };
+                    o[c] = wet * if p.bypass { 1.0 } else { self.gain };
                 }
-                if self.p.limit && !self.p.bypass {
+                if p.limit && !p.bypass {
                     // instant attack on the linked peak (no lookahead, no latency: the output never exceeds the ceiling),
                     // 80 ms release; unity and bit-exact while the signal stays under the ceiling
                     let pk = o[0].abs().max(o[1].abs());
@@ -204,7 +371,7 @@ mod tests {
     use crate::filter::{Family, Resp};
 
     fn params(f: FilterParams) -> EngineParams {
-        EngineParams { f, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false, lfo: LfoParams::default() }
+        EngineParams::single(f)
     }
 
     #[test]
@@ -299,5 +466,99 @@ mod tests {
             assert!((l[i] - want).abs() < 1e-6, "{i}");
         }
         assert_eq!(l, r);
+    }
+
+    fn run_engine(p: EngineParams, x: &[f32]) -> Vec<f32> {
+        let mut e = Engine::new(48000.0, p);
+        let (mut l, mut r) = (x.to_vec(), x.to_vec());
+        for (a, b) in l.chunks_mut(96).zip(r.chunks_mut(96)) {
+            e.process(a, b);
+        }
+        l
+    }
+
+    fn tone(n: usize) -> Vec<f32> {
+        (0..n).map(|i| ((i as f32) * 0.07).sin() * 0.3 + ((i as f32) * 0.9).sin() * 0.2).collect()
+    }
+
+    #[test]
+    fn series_is_the_cascade_of_the_two_filters_and_the_latencies_add() {
+        let fa = FilterParams::new(Family::Svf, Resp::Lp, 800.0, 0.2);
+        let fb = FilterParams::new(Family::Svf, Resp::Hp, 300.0, 0.2);
+        let x = tone(4096);
+        for route in [ROUTE_AB, ROUTE_BA] {
+            let mut p = params(fa);
+            p.fb = fb;
+            p.route = route;
+            assert_eq!(p.latency(), 0);
+            let y = run_engine(p, &x);
+            let (mut f1, mut f2) = if route == ROUTE_AB { (Filter::new(48000.0, fa), Filter::new(48000.0, fb)) } else { (Filter::new(48000.0, fb), Filter::new(48000.0, fa)) };
+            for (i, v) in x.iter().enumerate() {
+                let want = f2.tick(f1.tick(*v as f64)) as f32;
+                assert!((y[i] - want).abs() < 1e-5, "route {route} @ {i}");
+            }
+        }
+        // two oversampled scenes: the reported latency is the sum
+        let mut p = params(FilterParams::new(Family::Ladder, Resp::Lp, 800.0, 0.2));
+        p.fb = p.f;
+        p.route = ROUTE_AB;
+        assert_eq!(p.latency(), 48);
+        assert_eq!(Engine::new(48000.0, p).latency(), 48);
+    }
+
+    #[test]
+    fn a_scene_at_zero_wet_passes_the_signal_at_its_own_latency() {
+        // A (no latency) then B (ladder, 24 samples) at 0 % wet: the output is A alone, 24 samples later
+        let fa = FilterParams::new(Family::Svf, Resp::Lp, 900.0, 0.3);
+        let fb = FilterParams::new(Family::Ladder, Resp::Lp, 300.0, 0.3);
+        let x = tone(4096);
+        let alone = run_engine(params(fa), &x);
+        let mut p = params(fa);
+        p.fb = fb;
+        p.route = ROUTE_AB;
+        p.wet_b = 0.0;
+        let y = run_engine(p, &x);
+        assert_eq!(p.latency(), 24);
+        for i in 24..x.len() {
+            assert!((y[i] - alone[i - 24]).abs() < 1e-5, "{i}");
+        }
+        // parallel with B at 0 %: the same
+        p.route = ROUTE_PAR;
+        let y = run_engine(p, &x);
+        for i in 24..x.len() {
+            assert!((y[i] - alone[i - 24]).abs() < 1e-5, "par {i}");
+        }
+    }
+
+    #[test]
+    fn parallel_adds_the_two_paths_aligned_and_a_complementary_pair_is_flat() {
+        // LP + HP at the same cutoff and Q: the sum keeps the level (unlike one filter), whatever the path latencies
+        let fa = FilterParams::new(Family::Svf, Resp::Lp, 1000.0, 0.0);
+        let mut fb = FilterParams::new(Family::Ladder, Resp::Hp, 1000.0, 0.0);
+        fb.slope = 12;
+        let x = tone(8192);
+        let mut p = params(fa);
+        p.fb = fb;
+        p.route = ROUTE_PAR;
+        let y = run_engine(p, &x);
+        // the same sum by hand: A delayed by the 24-sample gap
+        let (mut f1, mut f2) = (Filter::new(48000.0, fa), Filter::new(48000.0, fb));
+        let ya: Vec<f64> = x.iter().map(|v| f1.tick(*v as f64)).collect();
+        let yb: Vec<f64> = x.iter().map(|v| f2.tick(*v as f64)).collect();
+        for i in 24..x.len() {
+            let want = (ya[i - 24] + yb[i]) as f32;
+            assert!((y[i] - want).abs() < 1e-4, "{i}: {} {}", y[i], want);
+        }
+        // and 50 / 50 of one filter is that filter
+        let mut q = params(fa);
+        q.fb = fa;
+        q.route = ROUTE_PAR;
+        q.wet_a = 50.0;
+        q.wet_b = 50.0;
+        let a = run_engine(params(fa), &x);
+        let b = run_engine(q, &x);
+        for i in 0..x.len() {
+            assert!((a[i] - b[i]).abs() < 1e-4, "{i}");
+        }
     }
 }

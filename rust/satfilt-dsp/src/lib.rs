@@ -7,6 +7,6 @@ pub mod filter;
 pub mod fx;
 pub mod lfo;
 
-pub use engine::{response, Engine, EngineParams};
+pub use engine::{response, Engine, EngineParams, ROUTE_A, ROUTE_AB, ROUTE_BA, ROUTE_PAR};
 pub use lfo::{Lfo, LfoParams, Transport};
 pub use filter::{flavor, Family, Filter, FilterParams, Flavor, Resp, Stage};
