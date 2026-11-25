@@ -92,6 +92,9 @@ w("    #[persist = \"ui-font\"]\n    pub font: Arc<AtomicI32>,")
 w("    /// Band shown in the inspector (0..6) and the set being edited (0 SUM / MID, 1 SIDE); UI-only.\n    #[persist = \"sel-band\"]\n    pub sel_band: Arc<AtomicI32>,\n    #[persist = \"sel-set\"]\n    pub sel_set: Arc<AtomicI32>,")
 w("    /// Drawn waveshaper curves, one per band (index set * 7 + band; shaper 14 \"Custom\"); points on [-1, 1]^2, saved with the project.\n    #[persist = \"custom-curves\"]\n    pub custom_curves: Arc<parking_lot::Mutex<Vec<Vec<(f32, f32)>>>>,")
 w("    /// Plug-in preference: the pair is isolated MID + SIDE instead of SUM + SIDE.\n    #[persist = \"mid-side\"]\n    pub mid_side: Arc<AtomicBool>,")
+w("    /// Active user colour theme (`name|` + 36 hex digits) so a project keeps its look on a machine without the themes file.\n    #[persist = \"custom-theme\"]\n    pub custom_theme: Arc<parking_lot::Mutex<String>>,")
+w("    /// Name of the loaded preset (empty = INIT).\n    #[persist = \"preset-name\"]\n    pub preset_name: Arc<parking_lot::Mutex<String>>,")
+w("    /// A / B scenes: the scene being edited (0 = A, 1 = B; its values are the live parameters), and per scene the parameter values\n    /// in TABLE order and the drawn curves. The edited scene's entry is stale until the next switch; empty = not stored yet.\n    #[persist = \"scene-active\"]\n    pub scene_active: Arc<AtomicI32>,\n    #[persist = \"scene-vals\"]\n    pub scene_vals: Arc<parking_lot::Mutex<Vec<Vec<f32>>>>,\n    #[persist = \"scene-curves\"]\n    pub scene_curves: Arc<parking_lot::Mutex<Vec<Vec<Vec<(f32, f32)>>>>>,")
 for (n, i, nm, kind, *_r) in P:
     t = {"f": "FloatParam", "int": "IntParam", "bool": "BoolParam"}[kind]
     w(f"    #[id = \"{i}\"]\n    pub {i}: {t},")
@@ -106,6 +109,8 @@ w("            spec_other: Arc::new(AtomicBool::new(true)),\n            spec_di
 w("            font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),")
 w("            custom_curves: Arc::new(parking_lot::Mutex::new(vec![vec![(-1.0, -1.0), (1.0, 1.0)]; 2 * NB])),")
 w("            sel_band: Arc::new(AtomicI32::new(0)),\n            sel_set: Arc::new(AtomicI32::new(0)),\n            mid_side: Arc::new(AtomicBool::new(false)),")
+w("            custom_theme: Arc::new(parking_lot::Mutex::new(String::new())),")
+w("            preset_name: Arc::new(parking_lot::Mutex::new(String::new())),\n            scene_active: Arc::new(AtomicI32::new(0)),\n            scene_vals: Arc::new(parking_lot::Mutex::new(vec![Vec::new(), Vec::new()])),\n            scene_curves: Arc::new(parking_lot::Mutex::new(vec![Vec::new(), Vec::new()])),")
 for (n, i, nm, kind, mn, mx, df, step, unit) in P:
     if kind == "bool":
         w(f"            {i}: BoolParam::new(\"{nm}\", {'true' if df else 'false'}),")

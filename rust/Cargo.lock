@@ -2328,14 +2328,18 @@ dependencies = [
 
 [[package]]
 name = "sateq"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
+ "include_dir",
  "nih_plug",
  "nih_plug_egui",
  "parking_lot",
+ "rfd",
  "satcomp-dsp",
  "satcomp-ui",
  "sateq-dsp",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

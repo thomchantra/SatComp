@@ -381,6 +381,20 @@ pub struct SatEqParams {
     /// Plug-in preference: the pair is isolated MID + SIDE instead of SUM + SIDE.
     #[persist = "mid-side"]
     pub mid_side: Arc<AtomicBool>,
+    /// Active user colour theme (`name|` + 36 hex digits) so a project keeps its look on a machine without the themes file.
+    #[persist = "custom-theme"]
+    pub custom_theme: Arc<parking_lot::Mutex<String>>,
+    /// Name of the loaded preset (empty = INIT).
+    #[persist = "preset-name"]
+    pub preset_name: Arc<parking_lot::Mutex<String>>,
+    /// A / B scenes: the scene being edited (0 = A, 1 = B; its values are the live parameters), and per scene the parameter values
+    /// in TABLE order and the drawn curves. The edited scene's entry is stale until the next switch; empty = not stored yet.
+    #[persist = "scene-active"]
+    pub scene_active: Arc<AtomicI32>,
+    #[persist = "scene-vals"]
+    pub scene_vals: Arc<parking_lot::Mutex<Vec<Vec<f32>>>>,
+    #[persist = "scene-curves"]
+    pub scene_curves: Arc<parking_lot::Mutex<Vec<Vec<Vec<(f32, f32)>>>>>,
     #[id = "os"]
     pub os: IntParam,
     #[id = "out_gain"]
@@ -1077,6 +1091,11 @@ impl SatEqParams {
             sel_band: Arc::new(AtomicI32::new(0)),
             sel_set: Arc::new(AtomicI32::new(0)),
             mid_side: Arc::new(AtomicBool::new(false)),
+            custom_theme: Arc::new(parking_lot::Mutex::new(String::new())),
+            preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
+            scene_active: Arc::new(AtomicI32::new(0)),
+            scene_vals: Arc::new(parking_lot::Mutex::new(vec![Vec::new(), Vec::new()])),
+            scene_curves: Arc::new(parking_lot::Mutex::new(vec![Vec::new(), Vec::new()])),
             os: IntParam::new("Oversampling", 0, IntRange::Linear { min: 0, max: 2 }),
             out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             out_mix: FloatParam::new("Out Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),

@@ -1,6 +1,6 @@
 [package]
 name = "sateq"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -15,6 +15,12 @@ sateq-dsp = { path = "../sateq-dsp" }
 satcomp-ui = { path = "../satcomp-ui" }
 nih_plug_egui = { path = "../vendor/nih_plug_egui" }
 parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+include_dir = "0.7"
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+rfd = { version = "0.15", default-features = false }
 
 [features]
 # `cargo run -p sateq --features standalone --bin sateq-standalone` opens the editor in a plain window (dev aid)

@@ -3,6 +3,7 @@
 
 mod gui;
 mod params;
+mod presets;
 
 use nih_plug::prelude::*;
 use params::SatEqParams;
@@ -23,8 +24,12 @@ pub struct Shared {
     pub tap_s_dry: Arc<TapRing>,
     /// output level against input level, dB
     pub io_db: AtomicF32,
+    /// output RMS, dB
+    pub rms_db: AtomicF32,
     /// per band (set * 7 + band): the dynamics' gain move at the end of the last block, dB
     pub dyn_db: [AtomicF32; 2 * sateq_dsp::NB],
+    /// per band: peak into the shaper, accumulated with fetch_max and consumed with swap(0)
+    pub sat_pk: [AtomicF32; 2 * sateq_dsp::NB],
     pub epoch: Instant,
     pub sample_rate: AtomicF32,
     /// output peaks (L, R), accumulated with fetch_max and consumed with swap(0)
@@ -44,7 +49,9 @@ impl Shared {
             tap_s_out: Arc::new(TapRing::new()),
             tap_s_dry: Arc::new(TapRing::new()),
             io_db: AtomicF32::new(0.0),
+            rms_db: AtomicF32::new(-120.0),
             dyn_db: std::array::from_fn(|_| AtomicF32::new(0.0)),
+            sat_pk: std::array::from_fn(|_| AtomicF32::new(0.0)),
             epoch: Instant::now(),
             sample_rate: AtomicF32::new(48000.0),
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
@@ -172,9 +179,11 @@ impl Plugin for SatEq {
         }
         e.opk = [0.0; 2];
         sh.io_db.store(e.io_db, Ordering::Relaxed);
+        sh.rms_db.store(e.rms_db, Ordering::Relaxed);
         for s in 0..2 {
             for b in 0..sateq_dsp::NB {
                 sh.dyn_db[s * sateq_dsp::NB + b].store(e.dyn_db[s][b], Ordering::Relaxed);
+                sh.sat_pk[s * sateq_dsp::NB + b].fetch_max(std::mem::take(&mut e.sat_pk[s][b]), Ordering::Relaxed);
             }
         }
         ProcessStatus::Normal
