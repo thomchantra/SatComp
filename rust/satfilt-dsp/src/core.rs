@@ -7,6 +7,9 @@
 use satcomp_dsp::shapers::ShaperLut;
 use std::f64::consts::PI;
 
+/// Default saturation drive (dB): the level reference for `Shaper::norm`.
+pub const DEFAULT_DRIVE_DB: f64 = 12.0;
+
 /// Response of a core. The ladder has no notch (spec 4.2).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Resp {
@@ -26,13 +29,18 @@ pub struct Shaper {
     slope0: f64,
     /// shaper pre-gain (linear): the saturation intensity, independent of the filter's staging gain
     g: f64,
+    /// output level constant: 1 / the RMS gain of `S(g_ref x)` at the reference level, so every shaper sits at about the same
+    /// level at the default drive; the drive itself is NOT compensated (it adds level like any saturator)
+    pub norm: f64,
+    /// raw small-signal slope of S at the bias
+    sl: f64,
     keyed: bool,
     pub on: bool,
 }
 
 impl Shaper {
     pub fn new() -> Self {
-        let mut s = Self { lut: ShaperLut::new(1), sel: 1, bias: 0.0, f0: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false };
+        let mut s = Self { lut: ShaperLut::new(1), sel: 1, bias: 0.0, f0: 0.0, slope0: 1.0, g: 1.0, norm: 1.0, sl: 1.0, keyed: false, on: false };
         s.set(1, 0.0);
         s
     }
@@ -50,8 +58,10 @@ impl Shaper {
         self.keyed = true;
         let e = 1e-3;
         let sl = (self.lut.eval(bias + e) - self.lut.eval(bias - e)) / (2.0 * e);
+        self.sl = sl;
         // RMS gain of the shaper on a fixed noise at a reference level (sigma ~0.1, -20 dBFS), the audit's level reference
-        let (mut i2, mut o2) = (0.0, 0.0);
+        let (mut i2, mut o2, mut o2g) = (0.0, 0.0, 0.0);
+        let gref = 10f64.powf(DEFAULT_DRIVE_DB / 20.0);
         let mut st = 0x2545_f491_4f6c_dd1du64;
         for _ in 0..2048 {
             let mut u = 0.0;
@@ -61,10 +71,14 @@ impl Shaper {
             }
             let x = u * 0.35;
             let y = self.lut.eval(x + bias) - self.f0;
+            let yg = self.lut.eval(x * gref + bias) - self.f0;
             i2 += x * x;
             o2 += y * y;
+            o2g += yg * yg;
         }
         let g_rms = (o2 / i2).sqrt();
+        let gg = (o2g / i2).sqrt();
+        self.norm = if gg > 1e-3 { 1.0 / gg } else { 1.0 };
         // small-signal gain 1 is the rule; where the shaper's RMS gain at the reference level disagrees with it by more than
         // about 3 dB (Crossover, Rectify, Bitcrush: a dead zone or a fold at 0, or a steep outer slope) the reference level is
         // the normaliser instead, so these sit at the level of the others (audit 2026-11-25: +3 .. +13 dB, -16 dB)
@@ -83,9 +97,39 @@ impl Shaper {
         self.g = 10f64.powf(db / 20.0);
     }
 
+    /// Level-neutral form (small-signal gain 1 whatever the drive): the DELTA / DELTA-H / RESID blocks, which add only a cleaned
+    /// harmonic residue and must not change the level of the clean signal.
     #[inline]
     pub fn apply(&self, x: f64) -> f64 {
         (self.lut.eval(x * self.g + self.bias) - self.f0) / (self.slope0 * self.g)
+    }
+
+    /// Saturator form (PRE / POST): the drive is a plain pre-gain with no makeup, the output is scaled by the fixed `norm`.
+    #[inline]
+    pub fn apply_bleed(&self, x: f64) -> f64 {
+        (self.lut.eval(x * self.g + self.bias) - self.f0) * self.norm
+    }
+
+    /// Small-signal gain of the PRE / POST saturator (drive x raw slope x level constant).
+    pub fn ss_gain_bleed(&self) -> f64 {
+        self.g * self.sl * self.norm
+    }
+
+    /// Small-signal gain of the in-loop form (drive x level constant; the loop element itself is unity).
+    pub fn ss_gain_loop(&self) -> f64 {
+        self.g * self.norm
+    }
+
+    /// Pre-gain (linear) of the saturation drive.
+    #[inline]
+    pub fn gain(&self) -> f64 {
+        self.g
+    }
+
+    /// Un-driven shaper, small-signal gain 1: the in-loop element (the drive is applied to the signal entering the loop).
+    #[inline]
+    fn plain(&self, x: f64) -> f64 {
+        (self.lut.eval(x + self.bias) - self.f0) / self.slope0
     }
 
     /// Effective conductance `S(x) / x` in 0..1 (1 when the in-loop shaper is off).
@@ -95,7 +139,7 @@ impl Shaper {
             return 1.0;
         }
         // abs: a shaper that reverses the sign (Rectify) still gives a bounded conductance 0..1 for the ratio form
-        (self.apply(x) / x).abs().clamp(0.0, 1.0)
+        (self.plain(x) / x).abs().clamp(0.0, 1.0)
     }
 }
 

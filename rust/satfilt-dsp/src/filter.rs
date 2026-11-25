@@ -268,6 +268,13 @@ impl Filter {
         }
     }
 
+    /// PRE / POST saturator: drive as plain pre-gain, fixed level constant, no drive compensation.
+    #[inline]
+    fn sat_bleed(&mut self, v: f64) -> f64 {
+        let sh = &self.sh;
+        self.ov.process_fn(&self.taps, self.os, v, |u| sh.apply_bleed(u))
+    }
+
     #[inline]
     fn sat(&mut self, v: f64) -> f64 {
         let sh = &self.sh;
@@ -298,18 +305,21 @@ impl Filter {
                 self.d_f.tap(l)
             }
             Stage::Pre => {
-                let s = self.sat(xg);
+                let s = self.sat_bleed(xg);
                 let s = self.dcb.run(s);
                 self.core(s)
             }
             Stage::Post => {
                 let f = self.core(xg);
-                let s = self.sat(f);
+                let s = self.sat_bleed(f);
                 self.dcb.run(s)
             }
             Stage::Loop => {
                 let sh = &self.sh;
-                let y = match self.p.family {
+                // drive = pre-gain into the loop, the output carries the shaper's fixed level constant
+                let xg = xg * sh.gain();
+                let nrm = sh.norm;
+                let y = nrm * match self.p.family {
                     Family::Svf | Family::Warp => {
                         let c = RefCell::new(&mut self.svf);
                         self.ov.process_fn(&self.taps, self.os, xg, |u| c.borrow_mut().tick(u, sh))
@@ -565,7 +575,12 @@ mod tests {
                 let l = Filter::new(SR, a).latency();
                 // coupling uses a 1-sample delay, the oversampled run differs from base rate: compare spectrally
                 let (sa, sb) = (Spec::new(&ya, N, SR).db_at(bin_freq(300.0, N, SR)), Spec::new(&yb, N, SR).db_at(bin_freq(300.0, N, SR)));
-                assert!((sa - sb).abs() < 0.3, "{} res {res}: {sa} vs {sb} (lat {l})", fl.name());
+                // the drive is a plain pre-gain now: the loop's small-signal gain is drive x the shaper's level constant
+                let mut sh = crate::core::Shaper::new();
+                sh.set(b.shape, b.bias);
+                sh.set_drive_db(b.sat_drive_db);
+                let off = 20.0 * sh.ss_gain_loop().log10();
+                assert!((sa + off - sb).abs() < 0.3, "{} res {res}: {sa} + {off} vs {sb} (lat {l})", fl.name());
             }
         }
     }
@@ -582,7 +597,16 @@ mod tests {
                     // magnitude at the tone (the PRE / POST DC blocker turns the phase by a degree or so at 300 Hz)
                     let fb = bin_freq(300.0, N, SR);
                     let (a, b) = (Spec::new(&off, N, SR).db_at(fb), Spec::new(&y, N, SR).db_at(fb));
-                    assert!((a - b).abs() < 0.05, "{fam:?} os{os} {}: {b} vs off {a}", st.name());
+                    // PRE / POST add the drive and the level constant at small signal; the delta stages add nothing
+                    let off = if matches!(st, Stage::Pre | Stage::Post) {
+                        let mut sh = crate::core::Shaper::new();
+                        sh.set(base.shape, base.bias);
+                        sh.set_drive_db(base.sat_drive_db);
+                        20.0 * sh.ss_gain_bleed().log10()
+                    } else {
+                        0.0
+                    };
+                    assert!((a + off - b).abs() < 0.05, "{fam:?} os{os} {}: {b} vs off {a} + {off}", st.name());
                 }
             }
         }
@@ -629,10 +653,10 @@ mod tests {
     }
 
     #[test]
-    fn sat_drive_is_intensity_only_and_gain_is_staging() {
-        // a quiet tone through a post-filter shaper: the saturation drive leaves its level alone (small-signal gain 1), the
-        // filter gain moves it by exactly the dB set
-        let x: Vec<f64> = (0..8192).map(|i| (i as f64 * 0.05).sin() * 0.001).collect();
+    fn sat_drive_and_gain_are_plain_gains_into_the_shaper() {
+        // a quiet tone through a post-filter shaper: the saturation drive is a pre-gain with no makeup (it adds its dB at small
+        // signal, like any saturator), the filter gain moves the level by exactly the dB set, and the two add up
+        let x: Vec<f64> = (0..8192).map(|i| (i as f64 * 0.05).sin() * 0.0001).collect();
         let rms = |p: FilterParams| {
             let mut f = Filter::new(48000.0, p);
             let y: Vec<f64> = x.iter().map(|v| f.tick(*v)).collect();
@@ -640,11 +664,32 @@ mod tests {
         };
         let base = FilterParams::new(Family::Svf, Resp::Lp, 8000.0, 0.0).stage(Stage::Post);
         let r0 = rms(base);
-        let mut hard = base;
-        hard.sat_drive_db = 24.0;
-        assert!((20.0 * (rms(hard) / r0).log10()).abs() < 0.3, "sat drive moved the small-signal level");
+        let db = |r: f64| 20.0 * (r / r0).log10();
+        let mut d = base;
+        d.sat_drive_db = 24.0;
+        assert!((db(rms(d)) - 24.0).abs() < 0.3, "sat drive did not add its dB: {}", db(rms(d)));
         let mut g = base;
         g.drive_db = 12.0;
-        assert!((20.0 * (rms(g) / r0).log10() - 12.0).abs() < 0.3, "filter gain is not a plain gain");
+        assert!((db(rms(g)) - 12.0).abs() < 0.3, "filter gain is not a plain gain: {}", db(rms(g)));
+        g.sat_drive_db = 24.0;
+        assert!((db(rms(g)) - 36.0).abs() < 0.3);
+    }
+
+    #[test]
+    fn the_default_drive_puts_every_shaper_in_the_same_ballpark() {
+        // the fixed level constant: noise at the reference level through each shaper at the default drive stays near unity
+        let x: Vec<f64> = noise(1 << 15, 4).iter().map(|v| v * 0.14).collect();
+        let lvl = rms_db(&x[1 << 14..]);
+        for sh in 0..14 {
+            if sh == 11 {
+                continue; // Bitcrush: the quantiser makes its level the least predictable
+            }
+            let mut p = FilterParams::new(Family::Svf, Resp::Lp, 20000.0, 0.0).stage(Stage::Post);
+            p.shape = sh;
+            p.sat_drive_db = 12.0;
+            let y = render(&p, 48000.0, &x);
+            let d = rms_db(&y[1 << 14..]) - lvl;
+            assert!(d.abs() < 4.0, "shaper {sh}: {d} dB at the default drive");
+        }
     }
 }
