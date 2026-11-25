@@ -50,9 +50,9 @@ const FAMILY_CELLS: [(&str, [&str; 3]); 13] = [
     ("POLARITY", ["DAMP", "", ""]),
     ("RING-AM", ["HPF", "LPF", ""]),
     ("DOWN-UP", ["HPF", "LPF", ""]),
-    ("HOLD-GLIDE", ["BITS", "JITTER", ""]),
+    ("HOLD-DIFF-GLIDE", ["BITS", "JITTER", ""]),
     ("VOWEL", ["VOICE", "", ""]),
-    ("", ["SIZE", "DIFFUSION", "WIDTH"]),
+    ("LOW CUT", ["SIZE", "DIFFUSION", "WIDTH"]),
 ];
 const RESP_NAMES: [&str; 4] = ["LP", "HP", "BP", "NOTCH"];
 const SLOPE_NAMES: [&str; 6] = ["6 dB", "12 dB", "18 dB", "24 dB", "36 dB", "48 dB"];
@@ -106,7 +106,7 @@ pub struct State {
     gr_hold: f32,
     menu: Option<Menu>,
     /// cached small-signal response: the parameters it was made for, sample rate, dB per FFT bin
-    resp_key: [f32; 12],
+    resp_key: [f32; 16],
     resp_sr: f32,
     resp_db: Vec<f32>,
     pub ptr_pt: (f32, f32),
@@ -166,7 +166,7 @@ impl State {
             pk_hold: 0.0,
             gr_hold: 0.0,
             menu: None,
-            resp_key: [f32::NAN; 12],
+            resp_key: [f32::NAN; 16],
             resp_sr: 0.0,
             resp_db: vec![],
             ptr_pt: (0.0, 0.0),
@@ -253,6 +253,20 @@ fn hz(v: f32) -> String {
     }
 }
 
+/// Per family: the starting MODE and p1..p3 (percent). Switching the family snaps to these.
+fn family_defaults(fam: i32) -> (f32, [f32; 3]) {
+    match fam {
+        4 | 5 => (0.0, [50.0, 0.0, 0.0]),   // DUAL, TRIPLE: SPREAD one octave
+        6 => (30.0, [50.0, 0.0, 0.0]),      // ALLPASS: four stages
+        7 => (0.0, [30.0, 0.0, 0.0]),       // COMB: + polarity, a little damping
+        8 | 9 => (0.0, [0.0, 0.0, 0.0]),    // RINGMOD / FSHIFT: the wet band wide open
+        10 => (0.0, [0.0, 0.0, 0.0]),       // CRUSH: plain hold, no bit crush, no jitter
+        11 => (0.0, [50.0, 0.0, 0.0]),      // FORMANT: A, tenor
+        12 => (0.0, [50.0, 50.0, 50.0]),    // TANK: no low cut
+        _ => (0.0, [50.0, 50.0, 50.0]),
+    }
+}
+
 fn fmt_slot(n: usize, v: f32) -> String {
     match n {
         S_CUTOFF => hz(v),
@@ -285,7 +299,16 @@ impl<'a> Gui<'a> {
     // ------------------------------------------------------------------ choices and presets
     /// A click on a choice slot.
     fn choose(&mut self, n: usize, v: f32) {
+        let changed = n == S_FAMILY && (v - self.sget(S_FAMILY)).abs() > 0.5;
         self.click_set(n, v);
+        if changed {
+            // a new family starts from its own mode / p1..p3 (the generic slots mean something else in each)
+            let (m, p) = family_defaults(v.round() as i32);
+            self.click_set(S_MODE, m);
+            for (s, d) in [S_P1, S_P2, S_P3].into_iter().zip(p) {
+                self.click_set(s, d);
+            }
+        }
     }
 
     fn resp_name(&self) -> String {
@@ -529,10 +552,14 @@ impl<'a> Gui<'a> {
             self.sget(S_RES),
             self.sget(S_FBTAP),
             self.sget(S_STAGE),
-            f.osc_pct as f32,
+            self.sget(S_P1),
+            self.sget(S_P2),
+            self.sget(S_P3),
+            self.sget(S_SAT_ON),
+            self.sget(S_SAT_DRIVE),
+            self.sget(S_SHAPE),
+            self.sget(S_BIAS),
             f.fbtap as f32,
-            0.0,
-            0.0,
         ];
         if key != self.resp_key || sr != self.resp_sr || self.resp_db.is_empty() {
             self.resp_db = response(f, sr as f64, RESP_N);

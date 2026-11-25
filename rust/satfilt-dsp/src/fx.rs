@@ -10,9 +10,9 @@
 //! COMB     mode: + / - / both                      p1 DAMP                         res = feedback
 //! RINGMOD  mode: ring .. AM                        p1 HPF  p2 LPF  (wet band)
 //! FSHIFT   mode: down .. both .. up                p1 HPF  p2 LPF  (cutoff = shift in Hz)
-//! CRUSH    mode: hold .. glide                     p1 BITS p2 JITTER               cutoff = hold rate
+//! CRUSH    mode: hold / hold- / glide              p1 BITS p2 JITTER               cutoff = bandwidth (hold rate 2x)
 //! FORMANT  mode: vowel A E I O U                   p1 VOICE (bass .. soprano)      cutoff = shift  res = sharpness
-//! TANK     mode: -                                 p1 SIZE p2 DIFFUSION p3 WIDTH   cutoff = damping  res = decay
+//! TANK     mode: low cut                           p1 SIZE p2 DIFFUSION p3 WIDTH   cutoff = damping  res = decay
 //! ```
 //! The shaper is in the feedback of ALLPASS / COMB / TANK, on each tap of DUAL / TRIPLE and on each band of FORMANT when
 //! `Shaper::on` (the LOOP stage); RINGMOD / FSHIFT / CRUSH have no loop (the filter runs LOOP as POST for them).
@@ -155,6 +155,8 @@ pub struct Fx {
     tw: usize,
     t_len: [f64; 4],
     t_lp: [OnePole; 4],
+    t_hp: [OnePole; 4],
+    t_hpa: f64,
     t_a: f64,
     t_fb: f64,
     t_dif: f64,
@@ -211,6 +213,8 @@ impl Fx {
             tw: 0,
             t_len: [1000.0; 4],
             t_lp: [OnePole::default(); 4],
+            t_hp: [OnePole::default(); 4],
+            t_hpa: 0.0,
             t_a: 1.0,
             t_fb: 0.5,
             t_dif: 0.0,
@@ -239,15 +243,16 @@ impl Fx {
         self.fm = [Sec2::default(); 3];
         self.tb.iter_mut().for_each(|v| *v = 0.0);
         self.t_lp = [OnePole::default(); 4];
+        self.t_hp = [OnePole::default(); 4];
         for a in self.t_ap.iter_mut() {
             a.0.iter_mut().for_each(|v| *v = 0.0);
         }
     }
 
-    /// Band-limit of the shift / ring wet signal: p1 sets a high-pass 20 Hz .. 2 kHz, p2 a low-pass 20 kHz .. 2 kHz.
+    /// Band-limit of the shift / ring wet signal: p1 sets a high-pass 20 Hz .. 2 kHz, p2 a low-pass 20 kHz .. 200 Hz.
     fn band(&mut self) {
         self.hp_a = coef(20.0 * 100f64.powf(self.p[0]), self.sr);
-        self.lp_a = coef(20000.0 * 0.1f64.powf(self.p[1]), self.sr);
+        self.lp_a = coef(20000.0 * 0.01f64.powf(self.p[1]), self.sr);
     }
 
     pub fn set(&mut self, p: &FilterParams, sr: f64) {
@@ -336,7 +341,8 @@ impl Fx {
     }
 
     fn set_crush(&mut self) {
-        self.interval = (self.sr / self.fc).max(1.0);
+        // the cutoff is the bandwidth of the reduced rate: hold rate = 2 x cutoff (measured on Serum 2's SampHold)
+        self.interval = (self.sr / (2.0 * self.fc)).max(1.0);
     }
 
     fn set_formant(&mut self) {
@@ -368,6 +374,8 @@ impl Fx {
             self.t_len[k] = (MS[k] * 0.001 * self.sr * size * width).clamp(8.0, (TANK_N - 4) as f64);
         }
         self.t_a = coef(self.fc, self.sr);
+        // MODE = low cut in the loop, 20 Hz .. 1 kHz (0 = off)
+        self.t_hpa = if self.mode < 0.005 { 0.0 } else { coef(20.0 * 50f64.powf(self.mode), self.sr) };
         self.t_fb = 0.3 + self.res * 0.69;
         self.t_dif = self.p[1] * 0.7;
     }
@@ -423,11 +431,14 @@ impl Fx {
                     let levels = 2f64.powf(15.0 - 14.0 * self.p[0]);
                     self.held = (x * levels).round() / levels;
                 }
-                if self.mode > 0.5 {
+                // HOLD, HOLD- (the input minus the held signal: only the error remains) and GLIDE (linear between the holds)
+                if self.mode < 1.0 / 3.0 {
+                    self.held
+                } else if self.mode < 2.0 / 3.0 {
+                    x - self.held
+                } else {
                     let t = (self.phase / self.interval).clamp(0.0, 1.0);
                     self.held_prev + (self.held - self.held_prev) * t
-                } else {
-                    self.held
                 }
             }
             Family::RingMod | Family::FShift => {
@@ -485,7 +496,8 @@ impl Fx {
                     let fr = rd - rd.floor();
                     let b = &self.tb[k * n..(k + 1) * n];
                     let d = b[i0] * (1.0 - fr) + b[(i0 + 1) % n] * fr;
-                    out[k] = self.t_lp[k].lp(d, self.t_a);
+                    let l = self.t_lp[k].lp(d, self.t_a);
+                    out[k] = if self.t_hpa > 0.0 { l - self.t_hp[k].lp(l, self.t_hpa) } else { l };
                 }
                 // Hadamard / 2 mixing, an orthogonal matrix: the loop gain is exactly the feedback gain
                 let m = [
@@ -600,7 +612,7 @@ mod tests {
 
     #[test]
     fn crush_holds_at_the_rate_and_quantises() {
-        let mut c = p(Family::Crush, 4800.0);
+        let mut c = p(Family::Crush, 2400.0); // hold rate 4.8 kHz
         c.p1 = 1.0; // 2 bits
         c.p2 = 0.0;
         let x = sine(bin_freq(300.0, N, SR), -6.0, N + WARM, SR);
@@ -612,6 +624,28 @@ mod tests {
         // 4.8 kHz hold at 48 kHz: ten samples
         let runs = y[WARM..WARM + 400].windows(2).filter(|w| w[0] != w[1]).count();
         assert!(runs <= 400 / 10 + 2, "{runs} changes in 400 samples");
+    }
+
+    #[test]
+    fn crush_hold_minus_is_the_input_minus_the_held_signal_and_the_rate_is_twice_the_cutoff() {
+        // measured on Serum 2: a 220 Hz sine through a 140 Hz SampHold shows images at k R +- 220 with R = 282 Hz = 2 x cutoff
+        let x = sine(bin_freq(220.0, N, SR), -10.0, N + WARM, SR);
+        let mut c = p(Family::Crush, 140.0);
+        c.p1 = 0.0;
+        c.p2 = 0.0;
+        let y = render(&c, SR, &x);
+        let s = Spec::new(&y[WARM..], N, SR);
+        let at = |f: f64| s.db_at(bin_freq(f, N, SR));
+        // zero-order hold: the image at R - f is louder than the signal by f / (R - f) (about +11 dB here)
+        assert!(at(62.0) > at(220.0) + 8.0, "image at 62 Hz {} vs 220 Hz {}", at(62.0), at(220.0));
+        assert!((at(502.0) - at(220.0) + 7.2).abs() < 3.0, "image at R + f {} vs signal {}", at(502.0), at(220.0));
+        // HOLD- = input - held: sums back to the input with HOLD
+        let mut d = c;
+        d.mode = 0.5;
+        let yd = render(&d, SR, &x);
+        for i in WARM..WARM + 2000 {
+            assert!((y[i] + yd[i] - x[i]).abs() < 1e-9, "{i}");
+        }
     }
 
     #[test]
