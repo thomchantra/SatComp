@@ -269,3 +269,69 @@ fn the_draw_view_survives_a_storm_of_clicks_and_drags() {
     let c = r.params.curve_snapshot(0);
     assert!(c.n >= 2);
 }
+
+#[test]
+fn the_logo_cycles_schemes_and_flips_light_and_the_title_opens_the_pages() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    let pal0 = r.params.palette_v2.load(Relaxed);
+    r.click(20.0, 16.0); // one click: the next scheme once the double-click window has passed
+    for _ in 0..14 {
+        r.frame(vec![]);
+    }
+    assert_ne!(r.params.palette_v2.load(Relaxed), pal0, "a logo click picks the next scheme");
+    assert!(!r.params.light.load(Relaxed));
+    r.click(20.0, 16.0); // two clicks inside the window: light / dark
+    r.click(20.0, 16.0);
+    for _ in 0..14 {
+        r.frame(vec![]);
+    }
+    assert!(r.params.light.load(Relaxed), "a double click flips light / dark");
+    // the title opens the pages; the tabs switch, the cross closes
+    r.click(60.0, 16.0);
+    assert!(r.st.app.about > 0, "the title opens About");
+    r.click(300.0, 64.0);
+    assert_eq!(r.st.app.about, 2, "CHANGELOG");
+    r.click(170.0, 64.0);
+    assert_eq!(r.st.app.about, 3, "PREFERENCES");
+    for _ in 0..5 {
+        r.frame(vec![]);
+    }
+    r.click(335.0, 64.0);
+    assert_eq!(r.st.app.about, 0, "the cross closes the pages");
+}
+
+/// The theme editor over SatFilt's layout: random clicks and drags everywhere except the save icon (it writes the user's themes file).
+#[test]
+fn the_theme_editor_survives_clicks_and_drags() {
+    use satcomp_ui::appearance::ThemeEdit;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.st.app.edit = Some(ThemeEdit::blank());
+    r.frame(vec![]);
+    let mut s = 0x9e37_79b9u32;
+    let mut rnd = |lo: f32, hi: f32| {
+        s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+        lo + (hi - lo) * ((s >> 8) as f32 / (1u32 << 24) as f32)
+    };
+    for k in 0..120 {
+        let (x, y) = (rnd(5.0, 340.0), rnd(10.0, 480.0));
+        // keep off the save icon (third cell of the name row)
+        if (178.0..260.0).contains(&x) && (150.0..195.0).contains(&y) {
+            continue;
+        }
+        match k % 3 {
+            0 => r.click(x, y),
+            1 => r.drag(x, y, rnd(5.0, 340.0), rnd(10.0, 480.0)),
+            _ => r.rclick(x, y),
+        }
+        if r.st.app.edit.is_none() {
+            break; // cancelled
+        }
+    }
+}

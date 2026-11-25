@@ -7,7 +7,7 @@ use crate::presets::{self, Preset};
 use crate::Shared;
 use nih_plug::prelude::*;
 use satcomp_dsp::shapers::{shaper, Curve, CUSTOM, MAX_BEND, MIN_GAP, PT_CAP, SHAPER_NAMES};
-use satcomp_ui::appearance::AppState;
+use satcomp_ui::appearance::{AppState, AppearanceUi, CellGrid, Rect};
 use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
 use satcomp_ui::spectrum::{freq_to_x, x_to_freq, Spectrum};
@@ -42,7 +42,8 @@ const LFY: f32 = SY + 4.0 * ROW_P + ROW_H + 9.0;
 const ROUTE_NAMES: [(&str, &str); 4] = [("SINGLE", "A"), ("SERIES", "A>B"), ("SERIES", "A<B"), ("PARALLEL", "A||B")];
 const ROUTE_MENU: [&str; 4] = ["SINGLE  A ONLY", "SERIES  A > B", "SERIES  A < B", "PARALLEL  A || B"];
 
-const VIEW_ACT: i32 = 1000;
+/// act values below this are slot numbers (a vertical cell drag); at or above it view drags (the shared pages use 140 / 141)
+const VIEW_ACT: i32 = 100;
 const ACT_NODE: i32 = 1100;
 const ACT_SLOPE: i32 = 1101;
 const ACT_GAIN: i32 = 1102;
@@ -84,6 +85,7 @@ enum MenuKind {
     Size,
     Route,
     Preset,
+    Palette,
 }
 
 /// Outcome of a file dialog on its worker thread.
@@ -127,7 +129,7 @@ struct Vu {
 
 pub struct State {
     pub kit: Kit,
-    app: AppState,
+    pub app: AppState,
     pub pal: usize,
     pub light: bool,
     pub face: usize,
@@ -136,6 +138,8 @@ pub struct State {
     spec_s: Spectrum,
     /// the editor shows (and edits) scene B instead of scene A
     pub eb: bool,
+    /// time of a logo click waiting out the double-click window (then it cycles the colour scheme)
+    logo_pend: f64,
     /// presets: factory bank, user folder listing, the loaded preset as the reference of the modified marker, pending dialog
     factory: Vec<Preset>,
     user: Vec<(String, std::path::PathBuf)>,
@@ -216,7 +220,7 @@ impl State {
         sp(S_B_WET, 0, 1.0);
         let mut app = AppState::new();
         let pal = params.palette_v2.load(Ordering::Relaxed).max(0) as usize;
-        let pal = app.restore_custom(pal, "");
+        let pal = app.restore_custom(pal, &params.custom_theme.lock().clone());
         Self {
             kit,
             app,
@@ -227,6 +231,7 @@ impl State {
             spec_dry: Spectrum::new(),
             spec_s: Spectrum::new(),
             eb: false,
+            logo_pend: -1.0,
             factory: presets::factory(),
             user: presets::scan_user(),
             base: None,
@@ -270,7 +275,7 @@ impl State {
     /// every time the window opens.
     pub fn sync_look(&mut self, params: &SatFiltParams) {
         let pal = params.palette_v2.load(Ordering::Relaxed).max(0) as usize;
-        self.pal = self.app.restore_custom(pal, "");
+        self.pal = self.app.restore_custom(pal, &params.custom_theme.lock().clone());
         self.light = params.light.load(Ordering::Relaxed);
         self.face = (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1);
     }
@@ -305,6 +310,83 @@ pub struct Gui<'a> {
     pub s: &'a mut State,
     pub cv: Canvas<'a>,
     pub env: Env<'a>,
+}
+
+const ABOUT_TEXT: &[&[&str]] = &[
+    &["A creative filter with a saturator in the loop: ladder, K35, SVF and warp cores plus dual and triple spreads, phaser, comb, ring mod, frequency shifter, crusher, formant and a tank reverb."],
+    &["Two scenes, A and B, each with its own filter, drawn waveshaper and cutoff LFO. Run them alone, in series either way, or side by side; each scene has its own filter wet."],
+    &["Drag the node for cutoff and resonance, the side brackets for slope (closed = steep, open = broad) and the top bracket for gain. The pencil on the saturator curve opens the draw view for a custom waveshape."],
+    &["[Click] the logo for the next colour scheme, double-click it for light / dark, right-click it for the list. [Click] the title to come back here."],
+];
+
+const CHANGELOG: &[(&str, &[&str])] = &[("v0.0.1", &[
+    "First build: thirteen filter families, a saturator with seven stages, a drawable waveshape, a cutoff LFO with FREE and SYNC rates per scene.",
+    "Two scenes with routing (single, A > B, B > A, A || B), per-scene filter wet, presets, a limiter, and a spectrum viewport with the side channel as an underlay.",
+])];
+
+impl<'a> AppearanceUi<'a> for Gui<'a> {
+    fn app(&mut self) -> &mut AppState {
+        &mut self.s.app
+    }
+    fn app_ref(&self) -> &AppState {
+        &self.s.app
+    }
+    fn pal(&self) -> usize {
+        self.s.pal
+    }
+    fn light(&self) -> bool {
+        self.s.light
+    }
+    fn face(&self) -> usize {
+        self.s.face
+    }
+    fn commit_scheme(&mut self, pal: usize, encoded: String) {
+        self.s.pal = pal;
+        self.env.params.palette_v2.store(pal as i32, Ordering::Relaxed);
+        // a user theme is also stored in the project, so it survives a machine without the themes file
+        *self.env.params.custom_theme.lock() = encoded;
+        self.apply_pal();
+    }
+    fn commit_light(&mut self, light: bool) {
+        self.s.light = light;
+        self.env.params.light.store(light, Ordering::Relaxed);
+        self.apply_pal();
+    }
+    fn fft_solid(&self) -> Option<bool> {
+        Some(self.env.params.fft_solid.load(Ordering::Relaxed))
+    }
+    fn commit_fft_solid(&mut self, solid: bool) {
+        self.env.params.fft_solid.store(solid, Ordering::Relaxed);
+    }
+    fn plugin_key(&self) -> &'static str {
+        "satfilt"
+    }
+    fn presets_dir(&self) -> Option<std::path::PathBuf> {
+        crate::presets::user_dir()
+    }
+    fn scale_now(&self) -> f32 {
+        self.cur_scale()
+    }
+    fn set_scale(&mut self, scale: f32) {
+        self.request_scale(scale);
+    }
+    fn factory_scale(&self) -> f32 {
+        1.25
+    }
+    fn commit_face(&mut self, face: usize) {
+        self.s.face = face;
+        self.env.params.font.store(face as i32, Ordering::Relaxed);
+        self.cv.face = face;
+    }
+    fn about_paras(&self) -> &'static [&'static [&'static str]] {
+        ABOUT_TEXT
+    }
+    fn changelog(&self) -> &'static [(&'static str, &'static [&'static str])] {
+        CHANGELOG
+    }
+    fn draw_flow(&mut self, r: Rect, byp: bool) {
+        self.draw_flow_at(r, byp);
+    }
 }
 
 impl<'a> Deref for Gui<'a> {
@@ -557,6 +639,8 @@ impl<'a> Gui<'a> {
                     MenuKind::Os => self.click_set(S_OS, id as f32),
                     MenuKind::Route => self.click_set(S_ROUTE, id as f32),
                     MenuKind::Preset => self.preset_action(id),
+                    MenuKind::Palette if id >= 1000 => self.set_light(!self.light),
+                    MenuKind::Palette => self.set_pal(id as usize),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
                 }
             }
@@ -1895,9 +1979,33 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ header
+    /// plug-in icon: click = next colour scheme, double click = light / dark, right click = scheme dropdown
     fn logo(&mut self, x: f32, y: f32) {
         let hv = self.hit(x, y, 20.0, 20.0);
+        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            // single click = next scheme (after the double-click window), double click = light / dark
+            if self.logo_pend >= 0.0 && self.kit.now - self.logo_pend < 0.3 {
+                self.logo_pend = -1.0;
+                self.set_light(!self.light);
+            } else {
+                self.logo_pend = self.kit.now;
+            }
+            self.kit.press = false;
+        }
+        if self.logo_pend >= 0.0 && self.kit.now - self.logo_pend >= 0.3 {
+            self.logo_pend = -1.0;
+            let n = self.app.n_schemes();
+            self.set_pal((self.pal + 1) % n);
+        }
+        if hv && self.kit.rpress && self.menu.is_none() {
+            self.logo_pend = -1.0;
+            let mut items = vec![MItem { label: format!("MODE: {}", if self.light { "LIGHT" } else { "DARK" }), id: 1000 }, MItem { label: String::new(), id: -1 }];
+            items.extend((0..self.app.n_schemes()).map(|i| MItem { label: self.app.scheme_name(i), id: i as i32 }));
+            self.menu = Some(Menu { kind: MenuKind::Palette, x, y: y + 22.0, items, checked: self.pal as i32, scroll: 0 });
+            self.kit.rpress = false;
+        }
         self.setc(false);
+        // hovering inverts the icon (a plate in the UI colour, or back to the outline in light mode): it is clickable
         if self.light != hv {
             self.cv.fill(x, y, 20.0, 20.0);
             self.cv.setbg();
@@ -1909,12 +2017,104 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
+    /// Push the active scheme's colours into the canvas (the editor's frames build the canvas before the scheme changes).
+    fn apply_pal(&mut self) {
+        let a = self.app.scheme_cols(self.pal, self.light);
+        self.cv.bk = [a[0], a[1], a[2]];
+        self.cv.fg = [a[3], a[4], a[5]];
+        self.cv.ac = [a[6], a[7], a[8]];
+    }
+
+    /// Signal-flow diagram at the top of the About tab: IN > the scenes as the route runs them > MIX > LIMIT > OUT. Dots move
+    /// along the path; their size follows the live output level.
+    fn draw_flow_at(&mut self, r: Rect, byp: bool) {
+        let (x, y, w, h) = (r.x, r.y, r.w, r.h);
+        let prev = self.kit.dk;
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        self.cv.text(x + 6.0, y + 5.0, "SIGNAL FLOW");
+        let route = self.ival(S_ROUTE).clamp(0, 3);
+        let name = |s: &Self, b: bool| FAMILY_NAMES[s.ival(if b { bslot(S_FAMILY) } else { S_FAMILY }).clamp(0, 12) as usize];
+        let (na, nb) = (name(self, false), name(self, true));
+        // columns: (label lines per box) in flow order; a parallel pair shares one column
+        let boxes: Vec<Vec<(String, String)>> = {
+            let a = ("A".to_string(), na.to_string());
+            let b = ("B".to_string(), nb.to_string());
+            let mut v = vec![vec![("IN".to_string(), String::new())]];
+            match route {
+                0 => v.push(vec![a]),
+                1 => {
+                    v.push(vec![a]);
+                    v.push(vec![b]);
+                }
+                2 => {
+                    v.push(vec![b]);
+                    v.push(vec![a]);
+                }
+                _ => v.push(vec![a, b]),
+            }
+            v.push(vec![("MIX".to_string(), String::new())]);
+            v.push(vec![("LIMIT".to_string(), String::new())]);
+            v.push(vec![("OUT".to_string(), String::new())]);
+            v
+        };
+        let n = boxes.len() as f32;
+        let bw = 44.0;
+        let gap = ((w - 16.0 - bw * n) / (n - 1.0)).floor().max(6.0);
+        let cy = y + h * 0.5 + 6.0;
+        let bh = 24.0;
+        self.set_dk(prev * if byp { 0.5 } else { 1.0 });
+        let lvl = (self.vu.ov[0].max(self.vu.ov[1])).clamp(0.0, 1.0);
+        let dot = 1.0 + 2.0 * lvl.sqrt();
+        for (c, col) in boxes.iter().enumerate() {
+            let bx = x + 8.0 + c as f32 * (bw + gap);
+            let rows = col.len() as f32;
+            for (k, (l1, l2)) in col.iter().enumerate() {
+                let by = cy - (rows * bh + (rows - 1.0) * 6.0) * 0.5 + k as f32 * (bh + 6.0);
+                self.setc(false);
+                self.cv.boxr(bx, by, bw, bh);
+                self.cv.textc(bx, by + if l2.is_empty() { 8.0 } else { 3.0 }, bw, l1);
+                if !l2.is_empty() {
+                    self.cv.textc(bx, by + 13.0, bw, l2);
+                }
+                if c + 1 < boxes.len() {
+                    // an arrow to the next column's first box centre (parallel pairs fan in / out through the middle)
+                    let (x0, x1) = (bx + bw, bx + bw + gap);
+                    let ym = by + bh * 0.5;
+                    self.cv.line(x0, ym, x0 + gap * 0.5, cy);
+                    self.cv.line(x0 + gap * 0.5, cy, x1, cy);
+                    // a dot travelling along it
+                    let t = ((self.kit.now * 0.8 + c as f64 * 0.17) % 1.0) as f32;
+                    self.cv.fill(x0 + gap * t - dot * 0.5, cy - dot * 0.5 + (ym - cy) * (1.0 - t.min(0.5) * 2.0).max(0.0), dot, dot);
+                }
+            }
+        }
+        self.set_dk(prev);
+        self.setc(false);
+        self.cv.set_font(1);
+        let note = match route {
+            0 => "SCENE A ALONE",
+            1 => "SERIES: A INTO B",
+            2 => "SERIES: B INTO A",
+            _ => "PARALLEL: A + B, WET SETS THE LEVELS",
+        };
+        self.cv.text(x + 6.0, y + h - 15.0, note);
+    }
+
     fn header(&mut self, byp: bool) {
         self.set_dk(1.0);
         self.logo(10.0, 6.0);
         self.setc(false);
         let ver = env!("CARGO_PKG_VERSION").to_string();
-        let over = self.hit(31.0, 6.0, 110.0, 20.0);
+        let tw = self.cv.header_title_w("SATFILT", &ver, 110.0);
+        let over = self.hit(31.0, 6.0, tw + 6.0, 20.0);
+        if over && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            let pal = self.pal;
+            self.app.toggle_about(pal); // reopens on the tab it was left on
+            self.kit.press = false;
+        }
+        // hovering highlights the lockup (a UI-coloured plate behind it, the text in the background colour): it opens About
         self.cv.header_title(34.0, 16.0, 20.0, "SATFILT", &ver, 110.0, over);
         self.setc(false);
         // preset bar: save icon | name (dropdown, *name* once edited) | previous next. INIT is the first entry of the menu.
@@ -2286,6 +2486,14 @@ impl<'a> Gui<'a> {
 
     // ------------------------------------------------------------------ frame
     pub fn frame(&mut self) {
+        // Theme editor: every widget draws with the input masked; only the editor cells and the picker get it.
+        let editing = self.app.editing();
+        self.begin_frame_editing();
+        if editing {
+            self.logo_pend = -1.0;
+            self.curve_edit = false;
+            self.menu = None;
+        }
         self.poll_dialog();
         for i in 0..2 {
             let taken = self.env.shared.sat_pk[i].swap(0.0, Ordering::Relaxed);
@@ -2316,25 +2524,55 @@ impl<'a> Gui<'a> {
         let byp = self.sget(S_BYPASS) > 0.5;
         self.header(byp);
 
+        // About / Preferences / Changelog replace the viewport and everything under it (the right column stays), the theme
+        // editor puts its cells in the viewport
+        let about = self.app.about > 0;
         self.set_dk(if byp { 0.5 } else { 1.0 });
-        self.draw_view(X0, VY, LW, VH);
+        if about {
+            let bottom = LFY + ROW_P + ROW_H;
+            self.draw_about(Rect::new(X0, VY + 22.0, LW, bottom - VY - 22.0), byp);
+        } else if editing {
+            self.set_dk(1.0);
+            self.theme_cells(CellGrid { x0: X0, y0: VY + 14.0, cw: 78.0, ch: 38.0, px: 84.0, py: 42.0 });
+        } else {
+            self.draw_view(X0, VY, LW, VH);
+        }
+        self.set_dk(if byp { 0.5 } else { 1.0 });
         self.route_column();
-        self.filter_rows();
-        self.setc(false);
-        let prev = self.kit.dk;
-        self.set_dk(prev * 0.5);
-        self.setc(false);
-        self.cv.fill(X0, SY - 5.0, LW, 1.0);
-        self.cv.fill(X0, LFY - 5.0, LW, 1.0);
-        self.cv.fill(X0 + LW + 4.0, KY, 1.0, LFY + ROW_P + ROW_H - KY);
-        self.set_dk(prev);
-        self.sat_panel();
+        if !about {
+            self.filter_rows();
+            self.setc(false);
+            let prev = self.kit.dk;
+            self.set_dk(prev * 0.5);
+            self.setc(false);
+            self.cv.fill(X0, SY - 5.0, LW, 1.0);
+            self.cv.fill(X0, LFY - 5.0, LW, 1.0);
+            self.cv.fill(X0 + LW + 4.0, KY, 1.0, LFY + ROW_P + ROW_H - KY);
+            self.set_dk(prev);
+            self.sat_panel();
+        }
         self.strip();
-        self.lfo_panel();
+        if !about {
+            self.lfo_panel();
+        }
         self.set_dk(1.0);
         self.resize_grip();
         self.menu_draw();
         self.run_pending();
+        if editing {
+            // the colour picker / on-screen keyboard sit over the viewport, live on top of the masked page
+            let over = Rect::new(X0 + ((LW - 266.0) * 0.5).floor(), VY + ((VH - 128.0) * 0.5).floor(), 266.0, 128.0);
+            self.unmask_in();
+            let osk = self.app.osk_open();
+            if osk {
+                self.mask_in(); // picker stays visible underneath but inert
+            }
+            self.theme_picker(over);
+            if osk {
+                self.unmask_in();
+                self.theme_osk(over);
+            }
+        }
     }
 }
 

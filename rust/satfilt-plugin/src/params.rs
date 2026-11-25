@@ -152,6 +152,9 @@ pub struct SatFiltParams {
     pub spec_diff: Arc<AtomicBool>,
     #[persist = "ui-font"]
     pub font: Arc<AtomicI32>,
+    /// A user colour theme in use (a copy in the project, so it survives a machine without the themes file).
+    #[persist = "custom-theme"]
+    pub custom_theme: Arc<parking_lot::Mutex<String>>,
     /// The drawn waveshapes (shaper 14) of scene A and B: points on [-1, 1]^2, and the handles / LINEAR flag (`Curve::ext`).
     #[persist = "custom-curve"]
     pub custom_curve: Arc<parking_lot::Mutex<Vec<(f32, f32)>>>,
@@ -303,6 +306,7 @@ impl SatFiltParams {
             spec_other: Arc::new(AtomicBool::new(true)),
             spec_diff: Arc::new(AtomicBool::new(true)),
             font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),
+            custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
             custom_curve_ext: Arc::new(parking_lot::Mutex::new(Vec::new())),
             custom_curve_b: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
