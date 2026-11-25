@@ -118,9 +118,6 @@ pub struct State {
     spec: Spectrum,
     spec_dry: Spectrum,
     spec_s: Spectrum,
-    spec_dry_s: Spectrum,
-    /// viewport shows the side signal (L - R) / 2 instead of the sum
-    side: bool,
     /// the editor shows (and edits) scene B instead of scene A
     pub eb: bool,
     /// gain-bracket drag: the gain and the pointer y at the start
@@ -193,8 +190,6 @@ impl State {
             spec: Spectrum::new(),
             spec_dry: Spectrum::new(),
             spec_s: Spectrum::new(),
-            spec_dry_s: Spectrum::new(),
-            side: false,
             eb: false,
             grab: (0.0, 0.0),
             vu: Vu::default(),
@@ -217,6 +212,7 @@ impl State {
             // the egui clock restarts when the editor window is reopened: re-base every stored timestamp
             self.spec.rebase(now);
             self.spec_dry.rebase(now);
+            self.spec_s.rebase(now);
         }
     }
 
@@ -540,10 +536,10 @@ impl<'a> Gui<'a> {
             let head = it.id < 0;
             if head && i > 0 {
                 // a separator above every group heading but the first
-                self.cv.dk = 0.5;
+                self.set_dk(0.5);
                 self.setc(false);
                 self.cv.fill(x + 3.0, iy, mw - 6.0, 1.0);
-                self.cv.dk = 1.0;
+                self.set_dk(1.0);
                 self.setc(false);
             }
             if head {
@@ -559,7 +555,7 @@ impl<'a> Gui<'a> {
             }
             self.cv.text(x + if head || !fam_menu { 14.0 } else { 26.0 }, iy + 1.0, &it.label);
             if head {
-                self.cv.dk = 1.0;
+                self.set_dk(1.0);
             }
         }
         self.setc(false);
@@ -668,26 +664,41 @@ impl<'a> Gui<'a> {
         let now = self.kit.now;
         let sr = sh.sample_rate.load(Ordering::Relaxed);
         let n = (w - 2.0) as usize;
-        let (co, cd) = {
+        // the sum is the line and the gain-difference shade; the side signal (L - R) / 2 is hatched behind it when the toggle is on
+        let other_on = self.env.params.spec_other.load(Ordering::Relaxed);
+        let (co, cd, cx) = {
             let st = &mut *self.s;
-            if st.side {
-                let (ta, td) = (&sh.tap_out_s, &sh.tap_dry_s);
-                st.spec_s.update(now, ta.w.load(Ordering::Acquire), |i| ta.get(i));
-                st.spec_dry_s.update(now, td.w.load(Ordering::Acquire), |i| td.get(i));
-                (st.spec_s.columns(n, sr), st.spec_dry_s.columns(n, sr))
+            let (ta, td, tx) = (&sh.tap_out, &sh.tap_dry, &sh.tap_out_s);
+            st.spec.update(now, ta.w.load(Ordering::Acquire), |i| ta.get(i));
+            st.spec_dry.update(now, td.w.load(Ordering::Acquire), |i| td.get(i));
+            let cx = if other_on {
+                st.spec_s.update(now, tx.w.load(Ordering::Acquire), |i| tx.get(i));
+                Some(st.spec_s.columns(n, sr))
             } else {
-                let (ta, td) = (&sh.tap_out, &sh.tap_dry);
-                st.spec.update(now, ta.w.load(Ordering::Acquire), |i| ta.get(i));
-                st.spec_dry.update(now, td.w.load(Ordering::Acquire), |i| td.get(i));
-                (st.spec.columns(n, sr), st.spec_dry.columns(n, sr))
-            }
+                None
+            };
+            (st.spec.columns(n, sr), st.spec_dry.columns(n, sr), cx)
         };
         let diff_on = self.env.params.spec_diff.load(Ordering::Relaxed);
         let hh = |v: f32| (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 2.0)).floor();
         let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
-        let solid = self.env.params.fft_solid.load(Ordering::Relaxed);
+        // with the side hatched underneath the sum is always a stroke (a solid fill would hide the hatch)
+        let solid = self.env.params.fft_solid.load(Ordering::Relaxed) && cx.is_none();
         self.setc(false);
         self.cv.boxr(x, y, w, h);
+        if let Some(cx) = &cx {
+            // every third column, dim, under everything else
+            let prev_dk = self.kit.dk;
+            self.set_dk(prev_dk * 0.5);
+            self.setc(false);
+            for i in (0..n).step_by(3) {
+                let ho = hh(cx[i]);
+                if ho > 0.0 {
+                    self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
+                }
+            }
+            self.set_dk(prev_dk);
+        }
         let mut prev: Option<f32> = None;
         for i in 0..n {
             let (ho, hd) = (hh(co[i]), hh(cd[i]));
@@ -761,6 +772,39 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
+    /// Two small square toggles in the viewport's top right (like SatEQ's): the side channel hatched behind the spectrum, and the
+    /// gain-difference shading. Called once to take the clicks (before the handles see the press) and once to draw on top.
+    fn view_icons(&mut self, x: f32, y: f32, w: f32, draw: bool) {
+        let ps = [self.env.params.spec_other.clone(), self.env.params.spec_diff.clone()];
+        let prev = self.kit.dk;
+        for (i, p) in ps.iter().enumerate() {
+            let (ix, iy) = (x + w - 4.0 - 12.0 * (2 - i) as f32, y + 4.0);
+            let hv = self.hit(ix, iy, 10.0, 10.0);
+            let on = p.load(Ordering::Relaxed);
+            if !draw {
+                if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+                    p.store(!on, Ordering::Relaxed);
+                    self.kit.press = false;
+                }
+                continue;
+            }
+            self.cv.setbg();
+            self.cv.fill(ix, iy, 10.0, 10.0);
+            self.set_dk(prev * if on || hv { 1.0 } else { 0.4 });
+            self.setc(false);
+            self.cv.boxr(ix, iy, 10.0, 10.0);
+            if i == 0 {
+                for (k, hgt) in [(3.0f32, 5.0f32), (5.0, 3.0), (7.0, 4.0)] {
+                    self.cv.fill(ix + k, iy + 9.0 - hgt, 1.0, hgt - 1.0);
+                }
+            } else {
+                self.cv.tri((ix + 2.0, iy + 8.0), (ix + 8.0, iy + 8.0), (ix + 2.0, iy + 2.0));
+            }
+            self.set_dk(prev);
+        }
+        self.setc(false);
+    }
+
     fn draw_view(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let sr = self.env.shared.sample_rate.load(Ordering::Relaxed);
         let (es, other) = (self.eb as usize, !self.eb as usize);
@@ -770,28 +814,7 @@ impl<'a> Gui<'a> {
             self.refresh_response(other, sr);
         }
         self.draw_spectrum(x, y, w, h);
-        // toggles (top right): SIDE view, diff shading
-        {
-            let on = self.env.params.spec_diff.load(Ordering::Relaxed);
-            let (ix, iy) = (x + w - 16.0, y + 4.0);
-            let hv = self.hit(ix, iy, 10.0, 10.0);
-            if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
-                self.env.params.spec_diff.store(!on, Ordering::Relaxed);
-                self.kit.press = false;
-            }
-            let prev = self.kit.dk;
-            self.cv.setbg();
-            self.cv.fill(ix, iy, 10.0, 10.0);
-            self.set_dk(prev * if on || hv { 1.0 } else { 0.4 });
-            self.setc(false);
-            self.cv.boxr(ix, iy, 10.0, 10.0);
-            self.cv.tri((ix + 2.0, iy + 8.0), (ix + 8.0, iy + 8.0), (ix + 2.0, iy + 2.0));
-            self.set_dk(prev);
-            let side = self.side;
-            if self.btn(ix - 38.0, iy - 1.0, 34.0, 12.0, if side { "SIDE" } else { "SUM" }, side as u8) {
-                self.side = !side;
-            }
-        }
+        self.view_icons(x, y, w, false);
         let (x0, pw) = (x + 1.0, w - 2.0);
         let (cy, span) = (y + (h * 0.5).floor(), h * 0.5 - 8.0);
         let gy = move |db: f32| cy - (db / 24.0).clamp(-1.0, 1.0) * span;
@@ -945,6 +968,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         self.cv.textc(px.floor() - 6.0, py.floor() - 4.0, 12.0, "F");
         self.setc(false);
+        self.view_icons(x, y, w, true);
         // readout: what runs, and the output peak below it
         self.cv.set_font(1);
         let stage = if self.sget(self.sl(S_SAT_ON)) > 0.5 { STAGE_NAMES[self.ival(self.sl(S_STAGE)).clamp(0, 5) as usize] } else { "OFF" };

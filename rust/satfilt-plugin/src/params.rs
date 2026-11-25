@@ -143,6 +143,9 @@ pub struct SatFiltParams {
     pub light: Arc<AtomicBool>,
     #[persist = "fft-solid"]
     pub fft_solid: Arc<AtomicBool>,
+    /// Viewport: the side channel hatched behind the sum spectrum.
+    #[persist = "spec-other"]
+    pub spec_other: Arc<AtomicBool>,
     /// Viewport: gain-difference shading between the output and the aligned input spectrum.
     #[persist = "spec-diff"]
     pub spec_diff: Arc<AtomicBool>,
@@ -284,6 +287,7 @@ impl SatFiltParams {
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),
             light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),
             fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(false))),
+            spec_other: Arc::new(AtomicBool::new(true)),
             spec_diff: Arc::new(AtomicBool::new(true)),
             font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),
             os: IntParam::new("Oversampling", 0, IntRange::Linear { min: 0, max: 3 }),

@@ -83,6 +83,7 @@ w("    #[persist = \"editor-state\"]\n    pub editor_state: Arc<EguiState>,")
 w("    #[persist = \"palette-v2\"]\n    pub palette_v2: Arc<AtomicI32>,")
 w("    #[persist = \"light-mode\"]\n    pub light: Arc<AtomicBool>,")
 w("    #[persist = \"fft-solid\"]\n    pub fft_solid: Arc<AtomicBool>,")
+w("    /// Viewport: the side channel hatched behind the sum spectrum.\n    #[persist = \"spec-other\"]\n    pub spec_other: Arc<AtomicBool>,")
 w("    /// Viewport: gain-difference shading between the output and the aligned input spectrum.\n    #[persist = \"spec-diff\"]\n    pub spec_diff: Arc<AtomicBool>,")
 w("    #[persist = \"ui-font\"]\n    pub font: Arc<AtomicI32>,")
 for (pid, nm, kind, *_r) in P:
@@ -95,6 +96,7 @@ w("            editor_state: {\n                let (w, h) = d.as_ref().map(|d| 
 w("            palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),")
 w("            light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),")
 w("            fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(false))),")
+w("            spec_other: Arc::new(AtomicBool::new(true)),")
 w("            spec_diff: Arc::new(AtomicBool::new(true)),")
 w("            font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),")
 for (pid, nm, kind, mn, mx, df, step, unit, rg) in P:
