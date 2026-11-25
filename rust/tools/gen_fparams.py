@@ -29,7 +29,7 @@ P = [
     ("sat_on", "Saturate", "bool", 0, 1, 1, None, "", "lin"),
     ("stage", "Stage", "int", 0, 5, 2, None, "", "lin"),  # PRE POST LOOP DELTA DELTA-H RESID
     ("shape", "Shaper", "int", 0, 13, 1, None, "", "lin"),
-    ("sat_drive", "Sat Drive", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),  # shaper intensity only (decoupled from gain)
+    ("sat_drive", "Sat Drive", "f", 0.0, 36.0, 12.0, 0.1, " dB", "lin"),  # shaper intensity only (decoupled from gain)
     ("sat_asym", "Sat Asym", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
     ("bias", "Bias", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
     # LFO (one destination: cutoff)
@@ -153,7 +153,7 @@ pub fn stage_of(v: i32) -> Stage {
 }
 
 /// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
-/// values it has just written, so both go through this). Reserved ids (limit_on, p1..p3, sat_drive, sat_asym, lfo_*) are frozen
+/// values it has just written, so both go through this). Reserved ids (limit_on, p1..p3, sat_asym, lfo_*) are frozen
 /// but not wired yet.
 pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     let i = |n: usize| (get(n) + 0.5).floor() as i32;
@@ -161,6 +161,7 @@ pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     let mut f = FilterParams::new(family, resp_of(i(S_MODE_CLS), get(S_MODE)), get(S_CUTOFF) as f64, get(S_RES) as f64 * 0.01);
     f.slope = SLOPES[(i(S_SLOPE)).clamp(0, max_slope(family) as i32) as usize];
     f.drive_db = get(S_GAIN) as f64;
+    f.sat_drive_db = get(S_SAT_DRIVE) as f64;
     f.stage = if get(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
     f.shape = i(S_SHAPE).clamp(0, 13);
     f.bias = get(S_BIAS) as f64 * 0.01;

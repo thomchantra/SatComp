@@ -120,6 +120,7 @@ impl State {
         sp(S_CUTOFF, 1, 1.0);
         sp(S_RES, 0, 1.0);
         sp(S_GAIN, 0, 0.1);
+        sp(S_SAT_DRIVE, 0, 0.1);
         sp(S_BIAS, 0, 1.0);
         sp(S_MIX, 0, 1.0);
         sp(S_OUT_GAIN, 0, 0.1);
@@ -228,7 +229,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
     match n {
         S_CUTOFF => hz(v),
         S_RES | S_MIX => format!("{:.0}%", v),
-        S_GAIN => format!("{:.1}dB", v),
+        S_GAIN | S_SAT_DRIVE => format!("{:.1}dB", v),
         S_OUT_GAIN => format!("{:+.1}dB", v),
         S_BIAS => format!("{:+.0}%", v),
         _ => format!("{:.1}", v),
@@ -699,12 +700,12 @@ impl<'a> Gui<'a> {
 
     fn sat_panel(&mut self) {
         let shape = self.ival(S_SHAPE).clamp(0, 13);
-        let (drv, bias) = (self.sget(S_GAIN), self.sget(S_BIAS));
+        let (drv, bias) = (self.sget(S_SAT_DRIVE), self.sget(S_BIAS));
         self.shaper_view(shape, drv, bias, X0, SY, 150.0, 150.0);
         let rx = X0 + 160.0;
         let rw = CW - 160.0;
         self.cycle_row(S_SHAPE, rx, SY, rw, ROW_H, &SHAPER_NAMES[..14]);
-        self.cell1(S_GAIN, rx, SY + ROW_P, rw, ROW_H, "DRIVE");
+        self.cell1(S_SAT_DRIVE, rx, SY + ROW_P, rw, ROW_H, "DRIVE");
         self.dead_cell(rx, SY + 2.0 * ROW_P, rw, ROW_H, "ASYM", "---");
         self.cell1(S_BIAS, rx, SY + 3.0 * ROW_P, rw, ROW_H, "BIAS");
         self.setc(false);

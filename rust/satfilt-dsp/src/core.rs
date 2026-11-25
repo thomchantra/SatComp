@@ -24,12 +24,14 @@ pub struct Shaper {
     bias: f64,
     f0: f64,
     slope0: f64,
+    /// shaper pre-gain (linear): the saturation intensity, independent of the filter's staging gain
+    g: f64,
     pub on: bool,
 }
 
 impl Shaper {
     pub fn new() -> Self {
-        let mut s = Self { lut: ShaperLut::new(1), sel: 1, bias: 0.0, f0: 0.0, slope0: 1.0, on: false };
+        let mut s = Self { lut: ShaperLut::new(1), sel: 1, bias: 0.0, f0: 0.0, slope0: 1.0, g: 1.0, on: false };
         s.set(1, 0.0);
         s
     }
@@ -47,9 +49,15 @@ impl Shaper {
         self.slope0 = if sl > 0.05 { sl } else { 1.0 };
     }
 
+    /// Saturation drive in dB: pre-gain into the shaper, taken out again at small signal (the small-signal gain stays 1, so the
+    /// drive changes how hard the shaper bites, not the level of what passes below it).
+    pub fn set_drive_db(&mut self, db: f64) {
+        self.g = 10f64.powf(db / 20.0);
+    }
+
     #[inline]
     pub fn apply(&self, x: f64) -> f64 {
-        (self.lut.eval(x + self.bias) - self.f0) / self.slope0
+        (self.lut.eval(x * self.g + self.bias) - self.f0) / (self.slope0 * self.g)
     }
 
     /// Effective conductance `S(x) / x` in 0..1 (1 when the in-loop shaper is off).

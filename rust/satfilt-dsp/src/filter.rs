@@ -104,6 +104,8 @@ pub struct FilterParams {
     pub res: f64,
     /// dB, 0..36: gain ahead of the filter (and into the shaper)
     pub drive_db: f64,
+    /// dB, 0..36: pre-gain into the stage shaper (saturation intensity; `drive_db` is the filter's staging gain)
+    pub sat_drive_db: f64,
     pub stage: Stage,
     pub shape: i32,
     pub bias: f64,
@@ -122,7 +124,7 @@ impl FilterParams {
     pub fn new(family: Family, resp: Resp, cutoff: f64, res: f64) -> Self {
         let (shape, bias, coupling, fbtap, rescomp) = flavor(Flavor::Moog);
         let (fbtap, coupling, rescomp, bias, shape) = if family == Family::K35 { (2, 0.0, 0.0, 0.05, 0) } else { (fbtap, coupling, rescomp, bias, shape) };
-        Self { family, resp, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0 }
+        Self { family, resp, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0 }
     }
 
     pub fn with_flavor(mut self, f: Flavor) -> Self {
@@ -230,6 +232,7 @@ impl Filter {
         self.os = p.eff_os();
         self.gain = 10f64.powf(p.drive_db / 20.0);
         self.sh.set(p.shape, p.bias);
+        self.sh.set_drive_db(p.sat_drive_db);
         let in_loop = p.stage == Stage::Loop;
         self.sh.on = in_loop;
         // the core runs at the oversampled rate in LOOP, at the base rate otherwise
@@ -623,5 +626,25 @@ mod tests {
         let p = FilterParams::new(Family::Ladder, Resp::Lp, 1000.0, 1.0);
         assert!(tail(&p.stage(Stage::Off)) < -60.0, "off must decay");
         assert!(tail(&p.stage(Stage::Loop)) > -60.0, "loop at res 100 % must keep ringing, bounded");
+    }
+
+    #[test]
+    fn sat_drive_is_intensity_only_and_gain_is_staging() {
+        // a quiet tone through a post-filter shaper: the saturation drive leaves its level alone (small-signal gain 1), the
+        // filter gain moves it by exactly the dB set
+        let x: Vec<f64> = (0..8192).map(|i| (i as f64 * 0.05).sin() * 0.001).collect();
+        let rms = |p: FilterParams| {
+            let mut f = Filter::new(48000.0, p);
+            let y: Vec<f64> = x.iter().map(|v| f.tick(*v)).collect();
+            (y[4096..].iter().map(|v| v * v).sum::<f64>() / 4096.0).sqrt()
+        };
+        let base = FilterParams::new(Family::Svf, Resp::Lp, 8000.0, 0.0).stage(Stage::Post);
+        let r0 = rms(base);
+        let mut hard = base;
+        hard.sat_drive_db = 24.0;
+        assert!((20.0 * (rms(hard) / r0).log10()).abs() < 0.3, "sat drive moved the small-signal level");
+        let mut g = base;
+        g.drive_db = 12.0;
+        assert!((20.0 * (rms(g) / r0).log10() - 12.0).abs() < 0.3, "filter gain is not a plain gain");
     }
 }
