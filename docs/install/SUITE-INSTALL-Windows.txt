@@ -1,12 +1,13 @@
 SatComp suite @VER@ - installation (Windows)
 ============================================
 
-This zip holds all four plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
+This zip holds all five plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
 
   SatComp   compressor with a waveshaping saturator and EQ
   SatXComp  4-band compressor with a saturator per band
   SatLim    saturator into a clipper and a true-peak limiter
   SatDiff   A/B waveshaper saturator with morph and phase colouring
+  SatEQ     7-band EQ with saturation and dynamics in every band
 
 1. Unzip the download anywhere.
 2. VST3: copy the folders in  VST3\  (satcomp.vst3, satxcomp.vst3, ...) into

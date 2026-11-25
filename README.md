@@ -1,6 +1,6 @@
 # SatComp
 
-A waveshaping saturator plug-ins suite: a compressor, a 4-band compressor, a clipper-limiter and a phase diffusor. Made with bricking intentions.
+A waveshaping saturator plug-ins suite: a compressor, a 4-band compressor, a clipper-limiter, a phase diffusor and an EQ. Made with bricking intentions.
 
 | Plug-in | Version | Features |
 |---|---|---|
@@ -8,6 +8,7 @@ A waveshaping saturator plug-ins suite: a compressor, a 4-band compressor, a cli
 | [**SatXComp**](#satxcomp) | 0.1.1 | A 4-band multiband compressor with a saturator per band and a 5-band EQ |
 | [**SatLim**](#satlim) | 0.1.1 | A clipper and a true-peak brickwall limiter with a saturator |
 | [**SatDiff**](#satdiff) | 0.1.0 | A dual waveshaping saturator with phase coloration effects |
+| [**SatEQ**](#sateq) | 0.1.0 | A 7-band EQ with a saturator and dynamics in every band, SUM + SIDE |
 
 VST3 and CLAP for macOS (Apple silicon and Intel), Windows and Linux (experimental: see Install). Free, GPL-3.0-or-later.
 
@@ -64,13 +65,23 @@ A dual waveshaping saturator with phase colouring effects. Dedicated to sweet sa
 - **PHASE** rotator and a colour slot, before or after the saturators: diffusor, phaser, flanger, ring mod or frequency shifter, with COLOR MIX.
 - **Output:** a 24 dB per octave HPF with mid / side switches (side only is a mono sub), IN and OUT gain, a true-peak limiter, level-match on the SAT readout, plain BYPASS and eight factory presets.
 
+## SatEQ
+
+A 7-band EQ where every band can saturate and compress on its own, in two sets at once: SUM (or MID) and SIDE.
+
+- **Seven bands per set:** HPF / LPF with 6 to 48 dB/oct slopes, shelves, bells, notch, band-pass and all-pass (with a WET blend). Drag nodes for frequency and gain, brackets for Q.
+- **A saturator per band** with six stages: DELTA-H, DELTA and RESID add only the harmonics the band makes, EXCITE keeps what lies above twice the band, PRE and POST shape the whole signal. Drive, bias, ASYM and a Custom shaper you draw yourself.
+- **Dynamic bands:** downward, upward or both, with threshold, ratio, attack, release and range; keyed from the signal or the host sidechain. GR DELTA lets you hear what the dynamics take away.
+- **TILT** around a pivot, curve-derived **GAIN MATCH** (never pumps), **B.SOLO**, **A | B** scenes and presets.
+- **Spectrum viewport** with the other set hatched underneath, gain-difference shading and RMS / SLOW / MED / FAST speeds (RMS is a slow master view).
+
 ## Shared
 
 - **30 colour schemes, each with a light mode, plus your own:** click the logo for the next scheme, double-click it for light/dark, right-click for the list. The **Preferences** tab (About page) has the mode switch, a scheme list with swatches, 11 fonts, a custom theme editor with a colour picker, and SET AS DEFAULT for new instances. User themes are saved in `~/Library/Application Support/SatComp/themes.json` (`%APPDATA%\SatComp\themes.json` on Windows).
 - Resizable window (100% to 250%). Double-click any slider to reset it. Click the title for an About page with the signal flow, Preferences and the changelog.
 
 ## Install
-Download from the [Releases](../../releases) page: `SatComp-Suite-<version>-<platform>.zip` holds all four plug-ins and a joint manual (macOS also has a `.pkg` installer that puts them in place for all users; the joint manual is also attached on its own). Inside are `VST3/` and `CLAP/` folders that mirror the install locations, an `INSTALL.txt` and the manual (PDF; the per-plug-in manuals are also in `docs/manual/`). Copy the bundle (`satcomp`, `satxcomp`, `satlim` or `satdiff`) to:
+Download from the [Releases](../../releases) page: `SatComp-Suite-<version>-<platform>.zip` holds all five plug-ins and a joint manual (macOS also has a `.pkg` installer that puts them in place for all users; the joint manual is also attached on its own). Inside are `VST3/` and `CLAP/` folders that mirror the install locations, an `INSTALL.txt` and the manual (PDF; the per-plug-in manuals are also in `docs/manual/`). Copy the bundle (`satcomp`, `satxcomp`, `satlim`, `satdiff` or `sateq`) to:
 
 | | macOS | Windows |
 |---|---|---|
@@ -83,7 +94,7 @@ Then rescan plug-ins in your DAW.
 
 **macOS:** the builds are not notarized. If Gatekeeper blocks one, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/satcomp.vst3` (and the same for the other bundles and the CLAP ones).
 
-User presets are saved to `~/Library/Application Support/<SatComp|SatXComp|SatLim>/Presets` (macOS) or `%APPDATA%\<name>\Presets` (Windows).
+User presets are saved to `~/Library/Application Support/<SatComp|SatXComp|SatLim|SatDiff|SatEQ>/Presets` (macOS) or `%APPDATA%\<name>\Presets` (Windows).
 
 ## Build
 Requires [Rust](https://rustup.rs).

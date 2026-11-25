@@ -66,6 +66,6 @@ def build(md_path):
     print("wrote", out.name)
 
 if __name__ == "__main__":
-    names = sys.argv[1:] or ["SatComp", "SatXComp", "SatLim", "SatDiff"]
+    names = sys.argv[1:] or ["SatComp", "SatXComp", "SatLim", "SatDiff", "SatEQ"]
     for n in names:
         build(HERE / (n + ".md"))
