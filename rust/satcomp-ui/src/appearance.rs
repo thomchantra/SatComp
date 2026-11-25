@@ -321,6 +321,13 @@ pub struct ThemeEdit {
     pub osk: Option<Osk>,
 }
 
+impl ThemeEdit {
+    /// A new blank theme (black on white, red accent) for tests that open the editor without going through the pages.
+    pub fn blank() -> Self {
+        Self { name: String::new(), col: [[0.0; 3], [1.0; 3], [1.0, 0.0, 0.0], [1.0; 3], [0.0; 3], [1.0, 0.0, 0.0]], preview_light: false, index: None, picker: None, osk: None }
+    }
+}
+
 /// One line of the scrolling About / Changelog text. Head = version title (+ rule), takes the next Pad row too.
 pub enum Row {
     Text(f32, String),
