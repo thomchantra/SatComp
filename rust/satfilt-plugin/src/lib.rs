@@ -167,9 +167,9 @@ mod tests {
         assert_eq!(p.f.stage, Stage::Loop);
         assert_eq!(p.f.slope, 24);
         assert_eq!(p.f.fbtap, -4);
-        assert_eq!(p.f.rescomp, 0.0);
+        assert_eq!(p.f.rescomp, 1.0); // baked (audit)
         assert_eq!(p.f.osc_pct, 5.0);
-        assert_eq!(p.f.qmax, 20.0);
+        assert_eq!(p.f.qmax, 10.0);
         assert!(!p.bypass && p.mix == 100.0);
     }
 

@@ -11,7 +11,7 @@ use satcomp_ui::appearance::AppState;
 use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
 use satcomp_ui::spectrum::{freq_to_x, x_to_freq, Spectrum};
-use satfilt_dsp::filter::{flavor, Family, Flavor};
+use satfilt_dsp::filter::{Family, Resp};
 use satfilt_dsp::{response, EngineParams};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
@@ -38,9 +38,8 @@ const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 const FAMILY_NAMES: [&str; 4] = ["LADDER", "SVF", "WARP", "K35"];
 const RESP_NAMES: [&str; 4] = ["LP", "HP", "BP", "NOTCH"];
 const SLOPE_NAMES: [&str; 6] = ["6 dB", "12 dB", "18 dB", "24 dB", "36 dB", "48 dB"];
-const STAGE_NAMES: [&str; 7] = ["OFF", "PRE", "POST", "LOOP", "DELTA", "DELTA-H", "RESID"];
-const STAGE_TIPS: [[&str; 2]; 7] = [
-    ["plain filter,", "no saturation"],
+const STAGE_NAMES: [&str; 6] = ["PRE", "POST", "LOOP", "DELTA", "DELTA-H", "RESID"];
+const STAGE_TIPS: [[&str; 2]; 6] = [
     ["shaper before the filter,", "its harmonics are filtered"],
     ["shaper after the filter,", "harmonics unfiltered"],
     ["shaper inside the filter", "loop (ratio form)"],
@@ -48,8 +47,6 @@ const STAGE_TIPS: [[&str; 2]; 7] = [
     ["cut band shaped, set", "response kept"],
     ["cleaned harmonic residue", "of the output added"],
 ];
-const FLAVOR_NAMES: [&str; 6] = ["MOOG", "DIODE", "TRANSISTOR", "SOFT", "HARD", "CUSTOM"];
-const FLAVORS: [Flavor; 6] = [Flavor::Moog, Flavor::Diode, Flavor::Transistor, Flavor::Soft, Flavor::Hard, Flavor::Custom];
 const TAP_NAMES: [&str; 6] = ["-P4 (Moog)", "-P3", "-P2", "+P2 (K35)", "+P3", "+P4"];
 
 #[derive(Clone, Copy)]
@@ -122,12 +119,8 @@ impl State {
         };
         sp(S_CUTOFF, 1, 1.0);
         sp(S_RES, 0, 1.0);
-        sp(S_DRIVE, 0, 0.1);
+        sp(S_GAIN, 0, 0.1);
         sp(S_BIAS, 0, 1.0);
-        sp(S_COUPLING, 0, 1.0);
-        sp(S_RESCOMP, 0, 1.0);
-        sp(S_OSC_MARGIN, 0, 0.5);
-        sp(S_SVF_QMAX, 1, 0.5);
         sp(S_MIX, 0, 1.0);
         sp(S_OUT_GAIN, 0, 0.1);
         let mut app = AppState::new();
@@ -234,12 +227,10 @@ fn hz(v: f32) -> String {
 fn fmt_slot(n: usize, v: f32) -> String {
     match n {
         S_CUTOFF => hz(v),
-        S_RES | S_COUPLING | S_RESCOMP | S_MIX => format!("{:.0}%", v),
-        S_OSC_MARGIN => format!("+{:.1}%", v),
-        S_DRIVE => format!("{:.1}dB", v),
+        S_RES | S_MIX => format!("{:.0}%", v),
+        S_GAIN => format!("{:.1}dB", v),
         S_OUT_GAIN => format!("{:+.1}dB", v),
         S_BIAS => format!("{:+.0}%", v),
-        S_SVF_QMAX => format!("{:.0}", v),
         _ => format!("{:.1}", v),
     }
 }
@@ -258,21 +249,18 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ choices and presets
-    /// A click on a choice slot. A flavour also writes the ladder axes it stands for (a flavour is data: shaper, bias, coupling,
-    /// feedback tap, resonance compensation); CUSTOM leaves them as they are.
+    /// A click on a choice slot.
     fn choose(&mut self, n: usize, v: f32) {
         self.click_set(n, v);
-        if n == S_FLAVOR {
-            let f = FLAVORS[(v.round() as usize).min(5)];
-            if f != Flavor::Custom {
-                let (shape, bias, coupling, tap, rescomp) = flavor(f);
-                self.click_set(S_SHAPE, shape as f32);
-                self.click_set(S_BIAS, (bias * 100.0) as f32);
-                self.click_set(S_COUPLING, (coupling * 100.0) as f32);
-                let ti = FB_TAPS.iter().position(|t| *t == tap).unwrap_or(0);
-                self.click_set(S_FBTAP, ti as f32);
-                self.click_set(S_RESCOMP, (rescomp * 100.0) as f32);
-            }
+    }
+
+    /// The current response tab (LP HP BP NOTCH) from mode class + mode.
+    fn resp_tab(&self) -> usize {
+        match crate::params::resp_of(self.ival(S_MODE_CLS), self.sget(S_MODE)) {
+            Resp::Lp => 0,
+            Resp::Hp => 1,
+            Resp::Bp => 2,
+            Resp::Notch => 3,
         }
     }
 
@@ -474,13 +462,6 @@ impl<'a> Gui<'a> {
         self.set_dk(prev);
     }
 
-    fn lab_cell(&mut self, n: usize, x: f32, y: f32, w: f32, lbl: &str, active: bool) {
-        let prev = self.kit.dk;
-        self.set_dk(prev * if active { 1.0 } else { 0.4 });
-        self.cell1(n, x, y, w, ROW_H, lbl);
-        self.set_dk(prev);
-    }
-
     fn tab_group(&mut self, x: f32, y: f32, w: f32, labels: &[&str], lit: Option<usize>) -> Option<usize> {
         let mut hit = None;
         let n = labels.len() as f32;
@@ -500,16 +481,16 @@ impl<'a> Gui<'a> {
         let f = &ep.f;
         let key = [
             self.sget(S_FAMILY),
-            self.sget(S_RESP),
+            self.sget(S_MODE_CLS),
+            self.sget(S_MODE),
             self.sget(S_SLOPE),
             self.sget(S_CUTOFF),
             self.sget(S_RES),
-            self.sget(S_COUPLING),
             self.sget(S_FBTAP),
-            self.sget(S_RESCOMP),
-            self.sget(S_SVF_QMAX),
+            self.sget(S_STAGE),
             f.osc_pct as f32,
             f.fbtap as f32,
+            0.0,
             0.0,
         ];
         if key != self.resp_key || sr != self.resp_sr || self.resp_db.is_empty() {
@@ -680,8 +661,8 @@ impl<'a> Gui<'a> {
         // readout line
         let ep = self.snapshot();
         self.cv.set_font(1);
-        let stage = STAGE_NAMES[self.ival(S_STAGE).clamp(0, 6) as usize];
-        self.cv.text(x + 3.0, y + 2.0, &format!("{} {}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 3) as usize], RESP_NAMES[self.ival(S_RESP).clamp(0, 3) as usize], stage));
+        let stage = if self.sget(S_SAT_ON) > 0.5 { STAGE_NAMES[self.ival(S_STAGE).clamp(0, 5) as usize] } else { "OFF" };
+        self.cv.text(x + 3.0, y + 2.0, &format!("{} {}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 3) as usize], RESP_NAMES[self.resp_tab()], stage));
         let _ = ep;
         self.setc(false);
     }
@@ -718,23 +699,27 @@ impl<'a> Gui<'a> {
 
     fn sat_panel(&mut self) {
         let shape = self.ival(S_SHAPE).clamp(0, 13);
-        let (drv, bias) = (self.sget(S_DRIVE), self.sget(S_BIAS));
+        let (drv, bias) = (self.sget(S_GAIN), self.sget(S_BIAS));
         self.shaper_view(shape, drv, bias, X0, SY, 150.0, 150.0);
         let rx = X0 + 160.0;
         let rw = CW - 160.0;
         self.cycle_row(S_SHAPE, rx, SY, rw, ROW_H, &SHAPER_NAMES[..14]);
-        self.cell1(S_DRIVE, rx, SY + ROW_P, rw, ROW_H, "DRIVE");
+        self.cell1(S_GAIN, rx, SY + ROW_P, rw, ROW_H, "DRIVE");
         self.dead_cell(rx, SY + 2.0 * ROW_P, rw, ROW_H, "ASYM", "---");
         self.cell1(S_BIAS, rx, SY + 3.0 * ROW_P, rw, ROW_H, "BIAS");
         self.setc(false);
         self.cv.set_font(1);
-        self.cv.text(rx + 1.0, SY + 4.0 * ROW_P + 8.0, "STAGE");
-        let st = self.ival(S_STAGE).clamp(0, 6) as usize;
+        let on = self.sget(S_SAT_ON) > 0.5;
+        if self.btn(rx, SY + 4.0 * ROW_P + 2.0, 46.0, ROW_H, "SAT", on as u8) {
+            self.click_set(S_SAT_ON, if on { 0.0 } else { 1.0 });
+        }
+        let st = self.ival(S_STAGE).clamp(0, 5) as usize;
         self.cycle_row(S_STAGE, rx + 50.0, SY + 4.0 * ROW_P + 2.0, rw - 50.0, ROW_H, &STAGE_NAMES);
         let prev = self.kit.dk;
         self.set_dk(prev * 0.6);
         self.setc(false);
-        for (i, l) in STAGE_TIPS[st].iter().enumerate() {
+        let tips: [&str; 2] = if on { STAGE_TIPS[st] } else { ["plain filter,", "no saturation"] };
+        for (i, l) in tips.iter().enumerate() {
             self.cv.textc(rx, SY + 4.0 * ROW_P + 26.0 + 10.0 * i as f32, rw, l);
         }
         self.set_dk(prev);
@@ -753,30 +738,23 @@ impl<'a> Gui<'a> {
         let fam = self.family();
         let ladder = fam == Family::Ladder;
         let ladderish = matches!(fam, Family::Ladder | Family::K35);
-        let svfish = matches!(fam, Family::Svf | Family::Warp);
         let (lx, rx, cw) = (X0, X0 + 204.0, 196.0);
         let y0 = LY + 20.0;
-        self.lab_choice(S_SLOPE, lx, y0, cw, "SLOPE", &SLOPE_NAMES, fam != Family::K35);
-        self.lab_choice(S_FLAVOR, lx, y0 + ROW_P, cw, "FLAVOUR", &FLAVOR_NAMES, ladder);
-        self.lab_choice(S_FBTAP, lx, y0 + 2.0 * ROW_P, cw, "FB TAP", &TAP_NAMES, ladder);
-        self.lab_cell(S_COUPLING, lx, y0 + 3.0 * ROW_P, cw, "COUPLING", ladder);
-        self.lab_cell(S_RESCOMP, lx, y0 + 4.0 * ROW_P, cw, "RES COMP", ladder);
-        self.lab_cell(S_OSC_MARGIN, rx, y0, cw, "OSC MARGIN", ladderish);
-        self.lab_cell(S_SVF_QMAX, rx, y0 + ROW_P, cw, "SVF Q MAX", svfish);
-        self.cell1(S_MIX, rx, y0 + 2.0 * ROW_P, cw, ROW_H, "MIX");
-        self.cell1(S_OUT_GAIN, rx, y0 + 3.0 * ROW_P, cw, ROW_H, "OUT GAIN");
+        self.lab_choice(S_FBTAP, lx, y0, cw, "FB TAP", &TAP_NAMES, ladder);
+        self.cell1(S_MIX, rx, y0, cw, ROW_H, "MIX");
+        self.cell1(S_OUT_GAIN, rx, y0 + ROW_P, cw, ROW_H, "OUT GAIN");
         // status
         let ep = self.snapshot();
         let eff = ep.f.eff_os();
         let lat = latency(eff);
         self.setc(false);
-        let sy = y0 + 4.0 * ROW_P + 5.0;
+        let sy = y0 + 2.0 * ROW_P + 5.0;
         self.cv.text(rx + 1.0, sy, &format!("EFFECTIVE OS x{}{}   LATENCY {} smp", 1 << eff, if eff > self.ival(S_OS) { "*" } else { "" }, lat));
         let prev = self.kit.dk;
         self.set_dk(prev * 0.5);
         self.setc(false);
         let note = if ladderish && ep.f.stage == satfilt_dsp::filter::Stage::Loop && ep.f.res > 0.95 / (1.0 + ep.f.osc_pct * 0.01) { "viewport: small-signal response, loop oscillates" } else { "viewport: small-signal response" };
-        self.cv.text(X0 + 1.0, y0 + 5.0 * ROW_P + 6.0, note);
+        self.cv.text(X0 + 1.0, y0 + 3.0 * ROW_P + 6.0, note);
         self.set_dk(prev);
     }
 
@@ -873,9 +851,12 @@ impl<'a> Gui<'a> {
         self.cv.textc(ox, R2Y + 6.0, ow, &format!("{}x{}", 1 << eff, if eff > os { "*" } else { "" }));
         self.setc(false);
         self.cycle_row(S_FAMILY, X0 + 62.0, R2Y, 188.0, ROW_H, &FAMILY_NAMES);
-        let resp = self.ival(S_RESP).clamp(0, 3) as usize;
+        let resp = self.resp_tab();
         if let Some(i) = self.tab_group(X0 + 256.0, R2Y, 144.0, &RESP_NAMES, Some(resp)) {
-            self.click_set(S_RESP, i as f32);
+            // LP / BP / HP are positions 0 / 50 / 100 of class 0, NOTCH is class 1
+            let (cls, mode) = [(0.0, 0.0), (0.0, 100.0), (0.0, 50.0), (1.0, 0.0)][i.min(3)];
+            self.click_set(S_MODE_CLS, cls);
+            self.click_set(S_MODE, mode);
         }
     }
 
@@ -912,14 +893,20 @@ impl<'a> Gui<'a> {
         // knob row: CUTOFF, RES, GAIN (the one drive), COLOR (filter-specific: the ladder's coupling)
         self.set_dk(if byp { 0.5 } else { 1.0 });
         let kw = (CW - 3.0 * 4.0) / 4.0;
-        let ladder = self.family() == Family::Ladder;
         self.cell(S_CUTOFF, X0, KY, kw, KH, "CUTOFF");
         self.cell(S_RES, X0 + (kw + 4.0), KY, kw, KH, "RES");
-        self.cell(S_DRIVE, X0 + 2.0 * (kw + 4.0), KY, kw, KH, "GAIN");
-        if ladder {
-            self.cell(S_COUPLING, X0 + 3.0 * (kw + 4.0), KY, kw, KH, "COLOR");
-        } else {
-            self.dead_cell(X0 + 3.0 * (kw + 4.0), KY, kw, KH, "COLOR", "---");
+        self.cell(S_GAIN, X0 + 2.0 * (kw + 4.0), KY, kw, KH, "GAIN");
+        {
+            // SLOPE in the freed COLOR slot (K35 is fixed at 12 dB)
+            let sx = X0 + 3.0 * (kw + 4.0);
+            let on = self.family() != Family::K35;
+            let prev = self.kit.dk;
+            self.set_dk(prev * if on { 1.0 } else { 0.4 });
+            self.setc(false);
+            self.cv.set_font(1);
+            self.cv.text(sx + 1.0, KY, "SLOPE");
+            self.cycle_row(S_SLOPE, sx, KY + KH - ROW_H - 4.0, kw, ROW_H, &SLOPE_NAMES);
+            self.set_dk(prev);
         }
         self.set_dk(1.0);
         self.setc(false);

@@ -1,31 +1,46 @@
 #!/usr/bin/env python3
 """Generates satfilt-plugin/src/params.rs (SatFilt parameters). Run from rust/: python3 tools/gen_fparams.py
 
-Ids are permanent once released (pre-alpha lab build until then). UI slot numbers are the table order below, from 1.
+Ids FROZEN 2026-11-25 (spec draft 3, section 17). Order is the UI slot number: append only, never reorder or rename. Family / stage / lfo_shape enum orders are frozen too. UI slot numbers are the table order below, from 1.
 """
 import os
 
 # (id, name, kind, min, max, default, step, unit, range) range: "lin" | "skew" (cutoff)
 P = [
+    # global
     ("os", "Oversampling", "int", 0, 3, 0, None, "", "lin"),
     ("out_gain", "Out Gain", "f", -24.0, 12.0, 0.0, 0.1, " dB", "lin"),
     ("mix", "Mix", "f", 0.0, 100.0, 100.0, 1.0, " %", "lin"),
     ("bypass", "Bypass", "bool", 0, 1, 0, None, "", "lin"),
-    ("family", "Family", "int", 0, 3, 0, None, "", "lin"),  # 0 LADDER, 1 SVF, 2 WARP, 3 K35
-    ("resp", "Response", "int", 0, 3, 0, None, "", "lin"),  # LP HP BP NOTCH
+    ("limit_on", "Limit", "bool", 0, 1, 0, None, "", "lin"),  # zero-latency safety limiter (forked from SatLim)
+    # filter
+    ("family", "Family", "int", 0, 12, 0, None, "", "lin"),  # 0 LADDER 1 SVF 2 WARP 3 K35 | 4 DUAL 5 TRIPLE 6 ALLPASS 7 COMB 8 RINGMOD 9 FSHIFT 10 CRUSH 11 FORMANT 12 TANK
+    ("mode_cls", "Mode Class", "int", 0, 3, 0, None, "", "lin"),  # per family: classic 0 LP-BP-HP, 1 NOTCH / PEAK
+    ("mode", "Mode", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),  # per family: classic 0 LP .. 50 BP .. 100 HP; stepped families snap
     ("slope", "Slope", "int", 0, 5, 3, None, "", "lin"),  # 6 12 18 24 36 48 dB/oct
     ("cutoff", "Cutoff", "f", 20.0, 20000.0, 1000.0, 1.0, " Hz", "lin"),  # linear: the kit maps plain <-> normalized linearly (the log taper is the widget's)
     ("res", "Resonance", "f", 0.0, 100.0, 30.0, 1.0, " %", "lin"),
-    ("drive", "Drive", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),
-    ("stage", "Stage", "int", 0, 6, 3, None, "", "lin"),  # OFF PRE POST LOOP DELTA DELTA-H RESID
+    ("gain", "Gain", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),  # filter drive: staging gain ahead of the saturator + filter
+    ("p1", "Family 1", "f", 0.0, 100.0, 50.0, 1.0, " %", "lin"),  # relabelled per family (SPREAD, STAGES, DAMP, BITS, ...)
+    ("p2", "Family 2", "f", 0.0, 100.0, 50.0, 1.0, " %", "lin"),
+    ("p3", "Family 3", "f", 0.0, 100.0, 50.0, 1.0, " %", "lin"),
+    ("fbtap", "FB Tap", "int", 0, 5, 0, None, "", "lin"),  # ladder: -4 -3 -2 +2 +3 +4
+    # saturation
+    ("sat_on", "Saturate", "bool", 0, 1, 1, None, "", "lin"),
+    ("stage", "Stage", "int", 0, 5, 2, None, "", "lin"),  # PRE POST LOOP DELTA DELTA-H RESID
     ("shape", "Shaper", "int", 0, 13, 1, None, "", "lin"),
+    ("sat_drive", "Sat Drive", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),  # shaper intensity only (decoupled from gain)
+    ("sat_asym", "Sat Asym", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
     ("bias", "Bias", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
-    ("flavor", "Flavour", "int", 0, 5, 0, None, "", "lin"),  # MOOG DIODE TRANSISTOR SOFT HARD CUSTOM
-    ("coupling", "Coupling", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),
-    ("fbtap", "FB Tap", "int", 0, 5, 0, None, "", "lin"),  # -4 -3 -2 +2 +3 +4
-    ("rescomp", "Res Comp", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),
-    ("osc_margin", "Osc Margin", "f", 0.0, 40.0, 5.0, 0.5, " %", "lin"),
-    ("svf_qmax", "SVF Q Max", "f", 2.0, 500.0, 20.0, 0.5, "", "lin"),
+    # LFO (one destination: cutoff)
+    ("lfo_on", "LFO", "bool", 0, 1, 0, None, "", "lin"),
+    ("lfo_sync", "LFO Sync", "bool", 0, 1, 0, None, "", "lin"),  # FREE | SYNC (division, phase locked to the host beat)
+    ("lfo_shape", "LFO Shape", "int", 0, 5, 0, None, "", "lin"),  # sine tri square saw-up saw-down noise (stepped random)
+    ("lfo_hz", "LFO Rate", "f", 0.05, 20.0, 1.0, 0.01, " Hz", "lin"),
+    ("lfo_div", "LFO Division", "int", 0, 20, 9, None, "", "lin"),  # 1/32 .. 8 bars with triplet + dotted (table in the plug-in)
+    ("lfo_depth", "LFO Depth", "f", 0.0, 100.0, 25.0, 1.0, " %", "lin"),  # 100 % = +-4 octaves of cutoff
+    ("lfo_width", "LFO Width", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),  # L / R phase offset, 100 % = 180 deg
+    ("lfo_phase", "LFO Phase", "f", 0.0, 360.0, 0.0, 1.0, " deg", "lin"),  # start phase
 ]
 SLOTS = len(P) + 1
 
@@ -93,53 +108,57 @@ for i, (pid, nm, kind, *_r) in enumerate(P):
 w("            _ => 0.0,\n        })\n    }\n}\n")
 w("pub const SLOPES: [u32; 6] = [6, 12, 18, 24, 36, 48];")
 w("pub const FB_TAPS: [i32; 6] = [-4, -3, -2, 2, 3, 4];\n")
-w("""pub fn family_of(v: i32) -> Family {
+w("""/// Families not built yet (4..12) run as the linear SVF until their cores land; the ids and the order are frozen.
+pub fn family_of(v: i32) -> Family {
     match v {
         0 => Family::Ladder,
-        1 => Family::Svf,
         2 => Family::Warp,
-        _ => Family::K35,
+        3 => Family::K35,
+        _ => Family::Svf,
     }
 }
 
-pub fn resp_of(v: i32) -> Resp {
-    match v {
-        0 => Resp::Lp,
-        1 => Resp::Hp,
-        2 => Resp::Bp,
-        _ => Resp::Notch,
+/// Mode (class + position) to the discrete response the cores have today; the continuous LP-BP-HP morph replaces this.
+pub fn resp_of(cls: i32, mode: f32) -> Resp {
+    if cls == 1 {
+        Resp::Notch
+    } else if mode < 25.0 {
+        Resp::Lp
+    } else if mode < 75.0 {
+        Resp::Bp
+    } else {
+        Resp::Hp
     }
 }
 
 pub fn stage_of(v: i32) -> Stage {
     match v {
-        0 => Stage::Off,
-        1 => Stage::Pre,
-        2 => Stage::Post,
-        3 => Stage::Loop,
-        4 => Stage::Delta,
-        5 => Stage::DeltaH,
+        0 => Stage::Pre,
+        1 => Stage::Post,
+        2 => Stage::Loop,
+        3 => Stage::Delta,
+        4 => Stage::DeltaH,
         _ => Stage::Resid,
     }
 }
 
 /// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
-/// values it has just written, so both go through this).
+/// values it has just written, so both go through this). Reserved ids (limit_on, p1..p3, sat_drive, sat_asym, lfo_*) are frozen
+/// but not wired yet.
 pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     let i = |n: usize| (get(n) + 0.5).floor() as i32;
     let family = family_of(i(S_FAMILY));
-    let mut f = FilterParams::new(family, resp_of(i(S_RESP)), get(S_CUTOFF) as f64, get(S_RES) as f64 * 0.01);
+    let mut f = FilterParams::new(family, resp_of(i(S_MODE_CLS), get(S_MODE)), get(S_CUTOFF) as f64, get(S_RES) as f64 * 0.01);
     f.slope = SLOPES[(i(S_SLOPE)).clamp(0, 5) as usize];
-    f.drive_db = get(S_DRIVE) as f64;
-    f.stage = stage_of(i(S_STAGE));
+    f.drive_db = get(S_GAIN) as f64;
+    f.stage = if get(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
     f.shape = i(S_SHAPE).clamp(0, 13);
     f.bias = get(S_BIAS) as f64 * 0.01;
     f.os = i(S_OS).clamp(0, 3);
-    f.coupling = get(S_COUPLING) as f64 * 0.01;
+    f.coupling = 0.0; // dropped (audit 2026-11-25)
     f.fbtap = FB_TAPS[(i(S_FBTAP)).clamp(0, 5) as usize];
-    f.rescomp = get(S_RESCOMP) as f64 * 0.01;
-    f.osc_pct = get(S_OSC_MARGIN) as f64;
-    f.qmax = get(S_SVF_QMAX) as f64;
+    f.rescomp = 1.0; // baked at 100 % (audit 2026-11-25)
+    f.qmax = 10.0; // SVF Q range capped (audit 2026-11-25)
     EngineParams { f, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5 }
 }""")
 path = os.path.join("satfilt-plugin", "src", "params.rs")

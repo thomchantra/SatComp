@@ -8,27 +8,38 @@ use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
 /// Highest UI slot number + 1.
-pub const SLOTS: usize = 20;
+pub const SLOTS: usize = 31;
 
 pub const S_OS: usize = 1;
 pub const S_OUT_GAIN: usize = 2;
 pub const S_MIX: usize = 3;
 pub const S_BYPASS: usize = 4;
-pub const S_FAMILY: usize = 5;
-pub const S_RESP: usize = 6;
-pub const S_SLOPE: usize = 7;
-pub const S_CUTOFF: usize = 8;
-pub const S_RES: usize = 9;
-pub const S_DRIVE: usize = 10;
-pub const S_STAGE: usize = 11;
-pub const S_SHAPE: usize = 12;
-pub const S_BIAS: usize = 13;
-pub const S_FLAVOR: usize = 14;
-pub const S_COUPLING: usize = 15;
+pub const S_LIMIT_ON: usize = 5;
+pub const S_FAMILY: usize = 6;
+pub const S_MODE_CLS: usize = 7;
+pub const S_MODE: usize = 8;
+pub const S_SLOPE: usize = 9;
+pub const S_CUTOFF: usize = 10;
+pub const S_RES: usize = 11;
+pub const S_GAIN: usize = 12;
+pub const S_P1: usize = 13;
+pub const S_P2: usize = 14;
+pub const S_P3: usize = 15;
 pub const S_FBTAP: usize = 16;
-pub const S_RESCOMP: usize = 17;
-pub const S_OSC_MARGIN: usize = 18;
-pub const S_SVF_QMAX: usize = 19;
+pub const S_SAT_ON: usize = 17;
+pub const S_STAGE: usize = 18;
+pub const S_SHAPE: usize = 19;
+pub const S_SAT_DRIVE: usize = 20;
+pub const S_SAT_ASYM: usize = 21;
+pub const S_BIAS: usize = 22;
+pub const S_LFO_ON: usize = 23;
+pub const S_LFO_SYNC: usize = 24;
+pub const S_LFO_SHAPE: usize = 25;
+pub const S_LFO_HZ: usize = 26;
+pub const S_LFO_DIV: usize = 27;
+pub const S_LFO_DEPTH: usize = 28;
+pub const S_LFO_WIDTH: usize = 29;
+pub const S_LFO_PHASE: usize = 30;
 
 /// (slot number, id, min, max, default) for every parameter.
 pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
@@ -36,21 +47,32 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (2, "out_gain", -24.0, 12.0, 0.0),
     (3, "mix", 0.0, 100.0, 100.0),
     (4, "bypass", 0.0, 1.0, 0.0),
-    (5, "family", 0.0, 3.0, 0.0),
-    (6, "resp", 0.0, 3.0, 0.0),
-    (7, "slope", 0.0, 5.0, 3.0),
-    (8, "cutoff", 20.0, 20000.0, 1000.0),
-    (9, "res", 0.0, 100.0, 30.0),
-    (10, "drive", 0.0, 36.0, 0.0),
-    (11, "stage", 0.0, 6.0, 3.0),
-    (12, "shape", 0.0, 13.0, 1.0),
-    (13, "bias", -100.0, 100.0, 0.0),
-    (14, "flavor", 0.0, 5.0, 0.0),
-    (15, "coupling", 0.0, 100.0, 0.0),
+    (5, "limit_on", 0.0, 1.0, 0.0),
+    (6, "family", 0.0, 12.0, 0.0),
+    (7, "mode_cls", 0.0, 3.0, 0.0),
+    (8, "mode", 0.0, 100.0, 0.0),
+    (9, "slope", 0.0, 5.0, 3.0),
+    (10, "cutoff", 20.0, 20000.0, 1000.0),
+    (11, "res", 0.0, 100.0, 30.0),
+    (12, "gain", 0.0, 36.0, 0.0),
+    (13, "p1", 0.0, 100.0, 50.0),
+    (14, "p2", 0.0, 100.0, 50.0),
+    (15, "p3", 0.0, 100.0, 50.0),
     (16, "fbtap", 0.0, 5.0, 0.0),
-    (17, "rescomp", 0.0, 100.0, 0.0),
-    (18, "osc_margin", 0.0, 40.0, 5.0),
-    (19, "svf_qmax", 2.0, 500.0, 20.0),
+    (17, "sat_on", 0.0, 1.0, 1.0),
+    (18, "stage", 0.0, 5.0, 2.0),
+    (19, "shape", 0.0, 13.0, 1.0),
+    (20, "sat_drive", 0.0, 36.0, 0.0),
+    (21, "sat_asym", -100.0, 100.0, 0.0),
+    (22, "bias", -100.0, 100.0, 0.0),
+    (23, "lfo_on", 0.0, 1.0, 0.0),
+    (24, "lfo_sync", 0.0, 1.0, 0.0),
+    (25, "lfo_shape", 0.0, 5.0, 0.0),
+    (26, "lfo_hz", 0.05, 20.0, 1.0),
+    (27, "lfo_div", 0.0, 20.0, 9.0),
+    (28, "lfo_depth", 0.0, 100.0, 25.0),
+    (29, "lfo_width", 0.0, 100.0, 0.0),
+    (30, "lfo_phase", 0.0, 360.0, 0.0),
 ];
 
 #[derive(Params)]
@@ -76,36 +98,58 @@ pub struct SatFiltParams {
     pub mix: FloatParam,
     #[id = "bypass"]
     pub bypass: BoolParam,
+    #[id = "limit_on"]
+    pub limit_on: BoolParam,
     #[id = "family"]
     pub family: IntParam,
-    #[id = "resp"]
-    pub resp: IntParam,
+    #[id = "mode_cls"]
+    pub mode_cls: IntParam,
+    #[id = "mode"]
+    pub mode: FloatParam,
     #[id = "slope"]
     pub slope: IntParam,
     #[id = "cutoff"]
     pub cutoff: FloatParam,
     #[id = "res"]
     pub res: FloatParam,
-    #[id = "drive"]
-    pub drive: FloatParam,
+    #[id = "gain"]
+    pub gain: FloatParam,
+    #[id = "p1"]
+    pub p1: FloatParam,
+    #[id = "p2"]
+    pub p2: FloatParam,
+    #[id = "p3"]
+    pub p3: FloatParam,
+    #[id = "fbtap"]
+    pub fbtap: IntParam,
+    #[id = "sat_on"]
+    pub sat_on: BoolParam,
     #[id = "stage"]
     pub stage: IntParam,
     #[id = "shape"]
     pub shape: IntParam,
+    #[id = "sat_drive"]
+    pub sat_drive: FloatParam,
+    #[id = "sat_asym"]
+    pub sat_asym: FloatParam,
     #[id = "bias"]
     pub bias: FloatParam,
-    #[id = "flavor"]
-    pub flavor: IntParam,
-    #[id = "coupling"]
-    pub coupling: FloatParam,
-    #[id = "fbtap"]
-    pub fbtap: IntParam,
-    #[id = "rescomp"]
-    pub rescomp: FloatParam,
-    #[id = "osc_margin"]
-    pub osc_margin: FloatParam,
-    #[id = "svf_qmax"]
-    pub svf_qmax: FloatParam,
+    #[id = "lfo_on"]
+    pub lfo_on: BoolParam,
+    #[id = "lfo_sync"]
+    pub lfo_sync: BoolParam,
+    #[id = "lfo_shape"]
+    pub lfo_shape: IntParam,
+    #[id = "lfo_hz"]
+    pub lfo_hz: FloatParam,
+    #[id = "lfo_div"]
+    pub lfo_div: IntParam,
+    #[id = "lfo_depth"]
+    pub lfo_depth: FloatParam,
+    #[id = "lfo_width"]
+    pub lfo_width: FloatParam,
+    #[id = "lfo_phase"]
+    pub lfo_phase: FloatParam,
 }
 
 impl Default for SatFiltParams {
@@ -130,21 +174,32 @@ impl SatFiltParams {
             out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             mix: FloatParam::new("Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             bypass: BoolParam::new("Bypass", false),
-            family: IntParam::new("Family", 0, IntRange::Linear { min: 0, max: 3 }),
-            resp: IntParam::new("Response", 0, IntRange::Linear { min: 0, max: 3 }),
+            limit_on: BoolParam::new("Limit", false),
+            family: IntParam::new("Family", 0, IntRange::Linear { min: 0, max: 12 }),
+            mode_cls: IntParam::new("Mode Class", 0, IntRange::Linear { min: 0, max: 3 }),
+            mode: FloatParam::new("Mode", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             slope: IntParam::new("Slope", 3, IntRange::Linear { min: 0, max: 5 }),
             cutoff: FloatParam::new("Cutoff", 1000.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             res: FloatParam::new("Resonance", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            drive: FloatParam::new("Drive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
-            stage: IntParam::new("Stage", 3, IntRange::Linear { min: 0, max: 6 }),
-            shape: IntParam::new("Shaper", 1, IntRange::Linear { min: 0, max: 13 }),
-            bias: FloatParam::new("Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            flavor: IntParam::new("Flavour", 0, IntRange::Linear { min: 0, max: 5 }),
-            coupling: FloatParam::new("Coupling", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            gain: FloatParam::new("Gain", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
+            p1: FloatParam::new("Family 1", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            p2: FloatParam::new("Family 2", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            p3: FloatParam::new("Family 3", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             fbtap: IntParam::new("FB Tap", 0, IntRange::Linear { min: 0, max: 5 }),
-            rescomp: FloatParam::new("Res Comp", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            osc_margin: FloatParam::new("Osc Margin", 5.0, FloatRange::Linear { min: 0.0, max: 40.0 }).with_unit(" %").with_step_size(0.5),
-            svf_qmax: FloatParam::new("SVF Q Max", 20.0, FloatRange::Linear { min: 2.0, max: 500.0 }).with_step_size(0.5),
+            sat_on: BoolParam::new("Saturate", true),
+            stage: IntParam::new("Stage", 2, IntRange::Linear { min: 0, max: 5 }),
+            shape: IntParam::new("Shaper", 1, IntRange::Linear { min: 0, max: 13 }),
+            sat_drive: FloatParam::new("Sat Drive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
+            sat_asym: FloatParam::new("Sat Asym", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            bias: FloatParam::new("Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            lfo_on: BoolParam::new("LFO", false),
+            lfo_sync: BoolParam::new("LFO Sync", false),
+            lfo_shape: IntParam::new("LFO Shape", 0, IntRange::Linear { min: 0, max: 5 }),
+            lfo_hz: FloatParam::new("LFO Rate", 1.0, FloatRange::Linear { min: 0.05, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
+            lfo_div: IntParam::new("LFO Division", 9, IntRange::Linear { min: 0, max: 20 }),
+            lfo_depth: FloatParam::new("LFO Depth", 25.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            lfo_width: FloatParam::new("LFO Width", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            lfo_phase: FloatParam::new("LFO Phase", 0.0, FloatRange::Linear { min: 0.0, max: 360.0 }).with_unit(" deg").with_step_size(1.0),
         }
     }
 
@@ -154,21 +209,32 @@ impl SatFiltParams {
             2 => self.out_gain.as_ptr(),
             3 => self.mix.as_ptr(),
             4 => self.bypass.as_ptr(),
-            5 => self.family.as_ptr(),
-            6 => self.resp.as_ptr(),
-            7 => self.slope.as_ptr(),
-            8 => self.cutoff.as_ptr(),
-            9 => self.res.as_ptr(),
-            10 => self.drive.as_ptr(),
-            11 => self.stage.as_ptr(),
-            12 => self.shape.as_ptr(),
-            13 => self.bias.as_ptr(),
-            14 => self.flavor.as_ptr(),
-            15 => self.coupling.as_ptr(),
+            5 => self.limit_on.as_ptr(),
+            6 => self.family.as_ptr(),
+            7 => self.mode_cls.as_ptr(),
+            8 => self.mode.as_ptr(),
+            9 => self.slope.as_ptr(),
+            10 => self.cutoff.as_ptr(),
+            11 => self.res.as_ptr(),
+            12 => self.gain.as_ptr(),
+            13 => self.p1.as_ptr(),
+            14 => self.p2.as_ptr(),
+            15 => self.p3.as_ptr(),
             16 => self.fbtap.as_ptr(),
-            17 => self.rescomp.as_ptr(),
-            18 => self.osc_margin.as_ptr(),
-            19 => self.svf_qmax.as_ptr(),
+            17 => self.sat_on.as_ptr(),
+            18 => self.stage.as_ptr(),
+            19 => self.shape.as_ptr(),
+            20 => self.sat_drive.as_ptr(),
+            21 => self.sat_asym.as_ptr(),
+            22 => self.bias.as_ptr(),
+            23 => self.lfo_on.as_ptr(),
+            24 => self.lfo_sync.as_ptr(),
+            25 => self.lfo_shape.as_ptr(),
+            26 => self.lfo_hz.as_ptr(),
+            27 => self.lfo_div.as_ptr(),
+            28 => self.lfo_depth.as_ptr(),
+            29 => self.lfo_width.as_ptr(),
+            30 => self.lfo_phase.as_ptr(),
             _ => return None,
         })
     }
@@ -180,21 +246,32 @@ impl SatFiltParams {
             2 => self.out_gain.value(),
             3 => self.mix.value(),
             4 => self.bypass.value() as i32 as f32,
-            5 => self.family.value() as f32,
-            6 => self.resp.value() as f32,
-            7 => self.slope.value() as f32,
-            8 => self.cutoff.value(),
-            9 => self.res.value(),
-            10 => self.drive.value(),
-            11 => self.stage.value() as f32,
-            12 => self.shape.value() as f32,
-            13 => self.bias.value(),
-            14 => self.flavor.value() as f32,
-            15 => self.coupling.value(),
+            5 => self.limit_on.value() as i32 as f32,
+            6 => self.family.value() as f32,
+            7 => self.mode_cls.value() as f32,
+            8 => self.mode.value(),
+            9 => self.slope.value() as f32,
+            10 => self.cutoff.value(),
+            11 => self.res.value(),
+            12 => self.gain.value(),
+            13 => self.p1.value(),
+            14 => self.p2.value(),
+            15 => self.p3.value(),
             16 => self.fbtap.value() as f32,
-            17 => self.rescomp.value(),
-            18 => self.osc_margin.value(),
-            19 => self.svf_qmax.value(),
+            17 => self.sat_on.value() as i32 as f32,
+            18 => self.stage.value() as f32,
+            19 => self.shape.value() as f32,
+            20 => self.sat_drive.value(),
+            21 => self.sat_asym.value(),
+            22 => self.bias.value(),
+            23 => self.lfo_on.value() as i32 as f32,
+            24 => self.lfo_sync.value() as i32 as f32,
+            25 => self.lfo_shape.value() as f32,
+            26 => self.lfo_hz.value(),
+            27 => self.lfo_div.value() as f32,
+            28 => self.lfo_depth.value(),
+            29 => self.lfo_width.value(),
+            30 => self.lfo_phase.value(),
             _ => 0.0,
         })
     }
@@ -203,52 +280,56 @@ impl SatFiltParams {
 pub const SLOPES: [u32; 6] = [6, 12, 18, 24, 36, 48];
 pub const FB_TAPS: [i32; 6] = [-4, -3, -2, 2, 3, 4];
 
+/// Families not built yet (4..12) run as the linear SVF until their cores land; the ids and the order are frozen.
 pub fn family_of(v: i32) -> Family {
     match v {
         0 => Family::Ladder,
-        1 => Family::Svf,
         2 => Family::Warp,
-        _ => Family::K35,
+        3 => Family::K35,
+        _ => Family::Svf,
     }
 }
 
-pub fn resp_of(v: i32) -> Resp {
-    match v {
-        0 => Resp::Lp,
-        1 => Resp::Hp,
-        2 => Resp::Bp,
-        _ => Resp::Notch,
+/// Mode (class + position) to the discrete response the cores have today; the continuous LP-BP-HP morph replaces this.
+pub fn resp_of(cls: i32, mode: f32) -> Resp {
+    if cls == 1 {
+        Resp::Notch
+    } else if mode < 25.0 {
+        Resp::Lp
+    } else if mode < 75.0 {
+        Resp::Bp
+    } else {
+        Resp::Hp
     }
 }
 
 pub fn stage_of(v: i32) -> Stage {
     match v {
-        0 => Stage::Off,
-        1 => Stage::Pre,
-        2 => Stage::Post,
-        3 => Stage::Loop,
-        4 => Stage::Delta,
-        5 => Stage::DeltaH,
+        0 => Stage::Pre,
+        1 => Stage::Post,
+        2 => Stage::Loop,
+        3 => Stage::Delta,
+        4 => Stage::DeltaH,
         _ => Stage::Resid,
     }
 }
 
 /// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
-/// values it has just written, so both go through this).
+/// values it has just written, so both go through this). Reserved ids (limit_on, p1..p3, sat_drive, sat_asym, lfo_*) are frozen
+/// but not wired yet.
 pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     let i = |n: usize| (get(n) + 0.5).floor() as i32;
     let family = family_of(i(S_FAMILY));
-    let mut f = FilterParams::new(family, resp_of(i(S_RESP)), get(S_CUTOFF) as f64, get(S_RES) as f64 * 0.01);
+    let mut f = FilterParams::new(family, resp_of(i(S_MODE_CLS), get(S_MODE)), get(S_CUTOFF) as f64, get(S_RES) as f64 * 0.01);
     f.slope = SLOPES[(i(S_SLOPE)).clamp(0, 5) as usize];
-    f.drive_db = get(S_DRIVE) as f64;
-    f.stage = stage_of(i(S_STAGE));
+    f.drive_db = get(S_GAIN) as f64;
+    f.stage = if get(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
     f.shape = i(S_SHAPE).clamp(0, 13);
     f.bias = get(S_BIAS) as f64 * 0.01;
     f.os = i(S_OS).clamp(0, 3);
-    f.coupling = get(S_COUPLING) as f64 * 0.01;
+    f.coupling = 0.0; // dropped (audit 2026-11-25)
     f.fbtap = FB_TAPS[(i(S_FBTAP)).clamp(0, 5) as usize];
-    f.rescomp = get(S_RESCOMP) as f64 * 0.01;
-    f.osc_pct = get(S_OSC_MARGIN) as f64;
-    f.qmax = get(S_SVF_QMAX) as f64;
+    f.rescomp = 1.0; // baked at 100 % (audit 2026-11-25)
+    f.qmax = 10.0; // SVF Q range capped (audit 2026-11-25)
     EngineParams { f, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5 }
 }

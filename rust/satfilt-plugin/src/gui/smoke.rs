@@ -136,7 +136,8 @@ fn script() -> (u64, Vec<String>) {
     r.click(402.0, 394.0); // stage: next
     r.rclick(300.0, 394.0); // stage list
     r.click(300.0, 394.0);
-    r.click(198.0, 509.0); // flavour: next (writes the ladder axes)
+    r.click(190.0, 394.0); // SAT toggle off
+    r.click(190.0, 394.0); // and on
     r.drag(300.0, 551.0, 300.0, 540.0); // OUT GAIN
     r.click(370.0, 16.0); // BYPASS on
     r.click(370.0, 16.0); // and off
@@ -153,20 +154,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h1, _) = script();
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
-    for want in ["Cutoff", "Resonance", "Drive", "Oversampling", "Family", "Response", "Shaper", "Stage", "Flavour", "Coupling", "FB Tap", "Out Gain", "Bypass"] {
-        assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
-    }
-}
-
-#[test]
-fn the_flavour_arrow_writes_the_ladder_axes_it_stands_for() {
-    let mut r = Rig::new();
-    for _ in 0..3 {
-        r.frame(vec![]);
-    }
-    r.click(198.0, 509.0); // MOOG -> DIODE: shaper Soft, coupling 70 %, tap -P4, no compensation
-    let log = r.log();
-    for want in ["Flavour", "Shaper", "Bias", "Coupling 0.700", "FB Tap", "Res Comp"] {
+    for want in ["Cutoff", "Resonance", "Gain", "Oversampling", "Family", "Mode", "Shaper", "Stage", "Saturate", "Out Gain", "Bypass"] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
 }
