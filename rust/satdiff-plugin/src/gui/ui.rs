@@ -1114,12 +1114,11 @@ impl<'a> Gui<'a> {
         let hv = self.hit(x, y, w, h);
         let clicked = hv && self.press && self.act == 0;
         if lit > 0 || hv {
-            self.setc(lit > 1);
+            // an off button fills with the UI colour under the pointer; a lit one is already that colour, so under the pointer it
+            // swaps to the accent (and a red one to the UI colour): the hover always shows
+            self.setc((lit > 1) != (lit > 0 && hv));
             self.cv.fill(x, y, w, h);
             self.cv.setbg();
-            if lit > 0 && hv {
-                self.cv.boxr(x + 1.0, y + 1.0, w - 2.0, h - 2.0);
-            }
         } else {
             self.setc(false);
             self.cv.boxr(x, y, w, h);

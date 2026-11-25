@@ -446,14 +446,12 @@ pub trait Widgets<'c> {
     fn btn(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8) -> bool {
         let hv = self.hit(x, y, w, h);
         let clicked = hv && self.kit().press && self.kit().act == 0;
-        // hovering fills the button (a lit one gets an inner outline instead, so it still reads as on)
-        if lit > 0 || hv {
-            self.setc(lit > 1);
+                if lit > 0 || hv {
+            // an off button fills with the UI colour under the pointer; a lit one is already that colour, so under the pointer it
+            // swaps to the accent (and a red one to the UI colour): the hover always shows
+            self.setc((lit > 1) != (lit > 0 && hv));
             self.cv().fill(x, y, w, h);
             self.cv().setbg();
-            if lit > 0 && hv {
-                self.cv().boxr(x + 1.0, y + 1.0, w - 2.0, h - 2.0);
-            }
         } else {
             self.setc(false);
             self.cv().boxr(x, y, w, h);
