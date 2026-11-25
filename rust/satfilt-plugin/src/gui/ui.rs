@@ -3,6 +3,7 @@
 //! needs. Layout is a placeholder; widgets (cells, buttons, drag logic) come from `satcomp_ui::kit`.
 
 use crate::params::*;
+use crate::presets::{self, Preset};
 use crate::Shared;
 use nih_plug::prelude::*;
 use satcomp_dsp::shapers::{shaper, Curve, CUSTOM, MAX_BEND, MIN_GAP, PT_CAP, SHAPER_NAMES};
@@ -15,6 +16,7 @@ use satfilt_dsp::lfo::DIV_NAMES;
 use satfilt_dsp::{response, EngineParams, ROUTE_A, ROUTE_AB};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 // ---- layout (logical units): the pass-2 frame. Left column LW wide, right strip SW wide.
 const X0: f32 = 10.0;
@@ -78,6 +80,15 @@ enum MenuKind {
     Os,
     Size,
     Route,
+    Preset,
+}
+
+/// Outcome of a file dialog on its worker thread.
+pub enum Dlg {
+    Pending,
+    Cancelled,
+    Loaded(Preset),
+    Saved(String),
 }
 
 #[derive(Clone)]
@@ -122,6 +133,15 @@ pub struct State {
     spec_s: Spectrum,
     /// the editor shows (and edits) scene B instead of scene A
     pub eb: bool,
+    /// presets: factory bank, user folder listing, the loaded preset as the reference of the modified marker, pending dialog
+    factory: Vec<Preset>,
+    user: Vec<(String, std::path::PathBuf)>,
+    base: Option<(String, Preset)>,
+    /// no modified marker until this time (host writes of a loaded preset land a frame or more later)
+    hold_until: f64,
+    /// 1 = load dialog, 2 = save dialog (started after the frame is drawn)
+    pending: u8,
+    dlg: Option<Arc<parking_lot::Mutex<Dlg>>>,
     /// waveshape draw view open (pencil on the shaper view): tool (odd / even mirror or free), handle and point being dragged
     curve_edit: bool,
     sym_mode: bool,
@@ -202,6 +222,12 @@ impl State {
             spec_dry: Spectrum::new(),
             spec_s: Spectrum::new(),
             eb: false,
+            factory: presets::factory(),
+            user: presets::scan_user(),
+            base: None,
+            hold_until: 0.0,
+            pending: 0,
+            dlg: None,
             curve_edit: false,
             sym_mode: true,
             even: false,
@@ -423,12 +449,6 @@ impl<'a> Gui<'a> {
         [(0.0, 0usize), (100.0, 1), (50.0, 2)].iter().find(|(p, _)| (m - p).abs() < 2.0).map(|(_, t)| *t)
     }
 
-    fn init_all(&mut self) {
-        for &(n, _, _, _, df) in TABLE {
-            self.click_set(n, df);
-        }
-    }
-
     // ------------------------------------------------------------------ window scale
     fn request_scale(&mut self, scale: f32) {
         let sc = scale.clamp(SIZES[0], SIZES[SIZES.len() - 1]);
@@ -524,6 +544,7 @@ impl<'a> Gui<'a> {
                     MenuKind::Pick(n) => self.choose(n, id as f32),
                     MenuKind::Os => self.click_set(S_OS, id as f32),
                     MenuKind::Route => self.click_set(S_ROUTE, id as f32),
+                    MenuKind::Preset => self.preset_action(id),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
                 }
             }
@@ -1869,26 +1890,8 @@ impl<'a> Gui<'a> {
         let over = self.hit(31.0, 6.0, 110.0, 20.0);
         self.cv.header_title(34.0, 16.0, 20.0, "SATFILT", &ver, 110.0, over);
         self.setc(false);
-        // INIT (the preset bar will take this place): factory reset, red with white text under the pointer
-        {
-            let (x, w) = (350.0, 60.0);
-            let hv = self.hit(x, HY, w, 16.0);
-            if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
-                self.init_all();
-                self.kit.press = false;
-            }
-            if hv {
-                self.setc(true);
-                self.cv.fill(x, HY, w, 16.0);
-                self.cv.setrgb([1.0, 1.0, 1.0]);
-            } else {
-                self.setc(false);
-                self.cv.boxr(x, HY, w, 16.0);
-            }
-            self.cv.set_font(1);
-            self.cv.textc(x, HY + 4.0, w, "INIT");
-            self.setc(false);
-        }
+        // preset bar: save icon | name (dropdown, *name* once edited) | previous next. INIT is the first entry of the menu.
+        self.preset_bar(150.0, 260.0);
         // row 2: the A | B scenes (A>B copies the edited scene over the other, INIT resets it), the family selector (drawn
         // inverted while scene B is edited), BYPASS at the head of the right column
         let route = self.ival(S_ROUTE);
@@ -1915,6 +1918,249 @@ impl<'a> Gui<'a> {
         if self.btn(SX, R2Y, SW, ROW_H, "BYPASS", byp as u8) {
             self.click_set(S_BYPASS, if byp { 0.0 } else { 1.0 });
         }
+    }
+
+    // ------------------------------------------------------------------ presets
+    fn preset_name(&self) -> String {
+        self.env.params.preset_name.lock().clone()
+    }
+
+    fn set_preset_name(&mut self, n: &str) {
+        *self.env.params.preset_name.lock() = n.to_string();
+    }
+
+    /// Write every stored parameter of `p` (missing ids -> default) and both scenes' drawn waveshapes (missing = linear, so a preset
+    /// never keeps the previous one's curve).
+    fn apply_preset(&mut self, p: &Preset) {
+        for &(n, id, mn, mx, df) in TABLE {
+            let Some(v) = presets::value_for(p, id, df) else { continue };
+            self.click_set(n, v.clamp(mn, mx));
+        }
+        for sc in 0..2 {
+            self.env.params.store_curve(sc, &Curve::from_parts(p.curve(sc), p.curve_ext(sc)));
+        }
+        self.set_preset_name(&p.name);
+        self.base = None;
+        self.hold_until = self.kit.now + 0.6;
+    }
+
+    /// True when the live parameters differ from the loaded preset (drives the *NAME* marker).
+    fn is_modified(&mut self) -> bool {
+        if self.kit.now < self.hold_until {
+            return false;
+        }
+        let cur = self.preset_name();
+        let key = if cur.is_empty() { "INIT".to_string() } else { cur };
+        if self.base.as_ref().map(|b| b.0 != key).unwrap_or(true) {
+            let p = if key == "INIT" && self.factory.iter().all(|f| f.name != "INIT") { Some(Preset::init()) } else { self.preset_index().and_then(|i| self.preset_at(i)) };
+            self.base = p.map(|p| (key, p));
+        }
+        let Some((_, b)) = &self.base else { return false };
+        for &(n, id, mn, mx, df) in TABLE {
+            let Some(want) = presets::value_for(b, id, df) else { continue };
+            let want = want.clamp(mn, mx);
+            let have = self.sget(n);
+            if (want - have).abs() > 2e-4 * want.abs().max(have.abs()) + 1e-4 {
+                return true;
+            }
+        }
+        (0..2).any(|sc| Curve::from_parts(b.curve(sc), b.curve_ext(sc)) != self.env.params.curve_snapshot(sc))
+    }
+
+    fn capture(&self, name: &str) -> Preset {
+        let params = TABLE.iter().filter(|e| !presets::EXCLUDED.contains(&e.1)).map(|e| (e.1.to_string(), self.sget(e.0))).collect();
+        let mut p = Preset::new(name, params);
+        let curves = [self.env.params.curve_snapshot(0), self.env.params.curve_snapshot(1)];
+        if curves.iter().any(|c| *c != Curve::linear()) {
+            p.curves = curves.iter().map(|c| c.pts().to_vec()).collect();
+            p.curve_ext = curves.iter().map(|c| c.ext()).collect();
+        }
+        p
+    }
+
+    fn preset_count(&self) -> usize {
+        self.factory.len() + self.user.len()
+    }
+
+    fn preset_at(&self, i: usize) -> Option<Preset> {
+        if i < self.factory.len() {
+            Some(self.factory[i].clone())
+        } else {
+            let (name, path) = self.user.get(i - self.factory.len())?;
+            presets::load_file(path).map(|mut p| {
+                p.name = name.clone();
+                p
+            })
+        }
+    }
+
+    fn preset_index(&self) -> Option<usize> {
+        let cur = self.preset_name();
+        let cur = if cur.is_empty() { "INIT".to_string() } else { cur };
+        self.factory.iter().position(|p| p.name == cur).or_else(|| self.user.iter().position(|u| u.0 == cur).map(|i| i + self.factory.len()))
+    }
+
+    fn step_preset(&mut self, dir: i32) {
+        self.user = presets::scan_user();
+        let n = self.preset_count() as i32;
+        let next = match self.preset_index() {
+            Some(i) => (i as i32 + dir).rem_euclid(n),
+            None if dir > 0 => 0,
+            None => n - 1,
+        };
+        if let Some(p) = self.preset_at(next as usize) {
+            self.apply_preset(&p);
+        }
+    }
+
+    fn open_preset_menu(&mut self, x: f32, y: f32) {
+        self.user = presets::scan_user();
+        let head = |t: &str| MItem { label: t.into(), id: -1 };
+        let mut items = vec![MItem { label: "Initialize preset".into(), id: 1 }, MItem { label: "Load preset...".into(), id: 0 }, MItem { label: "Save preset...".into(), id: 2 }];
+        // factory[0] is the built-in INIT: the "Initialize preset" entry above, so not listed twice
+        if self.factory.len() > 1 {
+            items.push(head("FACTORY"));
+            for (i, p) in self.factory.iter().enumerate().skip(1) {
+                items.push(MItem { label: p.name.clone(), id: 1000 + i as i32 });
+            }
+        }
+        if !self.user.is_empty() {
+            items.push(head("USER"));
+            for (i, u) in self.user.iter().enumerate() {
+                items.push(MItem { label: u.0.clone(), id: 2000 + i as i32 });
+            }
+        }
+        let checked = match self.preset_index() {
+            Some(0) => 1,
+            Some(i) if i < self.factory.len() => 1000 + i as i32,
+            Some(i) => 2000 + (i - self.factory.len()) as i32,
+            None => -99,
+        };
+        self.menu = Some(Menu { kind: MenuKind::Preset, x, y, items, checked, scroll: 0 });
+    }
+
+    fn preset_action(&mut self, id: i32) {
+        match id {
+            0 => self.pending = 1,
+            2 => self.pending = 2,
+            1 => self.apply_preset(&Preset::init()),
+            1000..=1999 => {
+                if let Some(p) = self.preset_at((id - 1000) as usize) {
+                    self.apply_preset(&p);
+                }
+            }
+            2000.. => {
+                if let Some(p) = self.preset_at(self.factory.len() + (id - 2000) as usize) {
+                    self.apply_preset(&p);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// File dialogs run on a worker thread: a modal panel started inside our frame callback re-enters the host window's event
+    /// handling while the editor state is borrowed. The result is picked up by `poll_dialog`.
+    fn run_pending(&mut self) {
+        let what = std::mem::take(&mut self.pending);
+        if what == 0 || self.dlg.is_some() {
+            return;
+        }
+        let slot = Arc::new(parking_lot::Mutex::new(Dlg::Pending));
+        self.dlg = Some(slot.clone());
+        match what {
+            1 => {
+                std::thread::spawn(move || {
+                    let r = presets::open_dialog().and_then(|path| {
+                        presets::load_file(&path).map(|mut p| {
+                            if let Some(stem) = path.file_stem() {
+                                p.name = stem.to_string_lossy().into_owned();
+                            }
+                            p
+                        })
+                    });
+                    *slot.lock() = r.map_or(Dlg::Cancelled, Dlg::Loaded);
+                });
+            }
+            2 => {
+                let cur = self.preset_name();
+                let def = if cur.is_empty() || cur == "INIT" { "My preset".to_string() } else { cur };
+                let snapshot = self.capture(&def); // parameters as of the click
+                std::thread::spawn(move || {
+                    let r = presets::save_dialog(&def).and_then(|path| {
+                        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(def);
+                        let mut p = snapshot;
+                        p.name = name.clone();
+                        presets::save_file(&path, &p).ok().map(|_| name)
+                    });
+                    *slot.lock() = r.map_or(Dlg::Cancelled, Dlg::Saved);
+                });
+            }
+            _ => self.dlg = None,
+        }
+    }
+
+    /// Apply the outcome of a finished file dialog (called every frame).
+    fn poll_dialog(&mut self) {
+        let Some(slot) = self.dlg.clone() else { return };
+        let r = std::mem::replace(&mut *slot.lock(), Dlg::Pending);
+        match r {
+            Dlg::Pending => return,
+            Dlg::Loaded(p) => self.apply_preset(&p),
+            Dlg::Saved(name) => {
+                self.set_preset_name(&name);
+                self.base = None;
+                self.user = presets::scan_user();
+            }
+            Dlg::Cancelled => {}
+        }
+        self.dlg = None;
+    }
+
+    /// Header preset bar: save icon | name (dropdown) | prev next, from `x` to `x + w`.
+    fn preset_bar(&mut self, x: f32, w: f32) {
+        let (y, h) = (HY, 16.0);
+        if self.btn(x, y, 27.0, h, "", 0) {
+            self.pending = 2;
+        }
+        self.over_btn(x, y, 27.0, h, false);
+        self.cv.boxr(x + 8.0, y + 3.0, 10.0, 10.0);
+        self.cv.fill(x + 11.0, y + 3.0, 4.0, 3.0);
+        self.cv.boxr(x + 10.0, y + 8.0, 6.0, 5.0);
+        let (nx, nw) = (x + 26.0, w - 26.0 - 2.0 * 25.0);
+        let name = self.preset_name();
+        let shown = if name.is_empty() || name == "INIT" { "-- INIT --".to_string() } else { name };
+        let hv = self.hit(nx, y, nw, h);
+        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            self.open_preset_menu(nx, y + h);
+            self.kit.press = false;
+        }
+        self.setc(false);
+        self.cv.boxr(nx, y, nw, h);
+        self.cv.set_font(1);
+        let modified = self.is_modified();
+        let mut t = shown;
+        let room = nw - if modified { 22.0 } else { 14.0 };
+        while self.cv.text_w(&t) > room && t.chars().count() > 3 {
+            t.pop();
+        }
+        if modified {
+            t = format!("*{t}*");
+        }
+        self.cv.textc(nx, y + ((h - 8.0) * 0.5).floor(), nw, &t);
+        for (i, dir) in [(0, -1), (1, 1)] {
+            let bx = nx + nw - 1.0 + i as f32 * 25.0;
+            if self.btn(bx, y, 26.0, h, "", 0) {
+                self.step_preset(dir);
+            }
+            self.over_btn(bx, y, 26.0, h, false);
+            let (cx, cy) = (bx + 13.0, y + h * 0.5);
+            if dir < 0 {
+                self.cv.tri((cx + 2.0, cy - 3.0), (cx + 2.0, cy + 3.0), (cx - 2.0, cy));
+            } else {
+                self.cv.tri((cx - 2.0, cy - 3.0), (cx - 2.0, cy + 3.0), (cx + 2.0, cy));
+            }
+        }
+        self.setc(false);
     }
 
     // ------------------------------------------------------------------ scenes
@@ -2011,6 +2257,7 @@ impl<'a> Gui<'a> {
 
     // ------------------------------------------------------------------ frame
     pub fn frame(&mut self) {
+        self.poll_dialog();
         self.menu_frame();
         // vertical drags of the cells
         if self.kit.act != 0 && self.kit.act < VIEW_ACT {
@@ -2067,6 +2314,7 @@ impl<'a> Gui<'a> {
         self.set_dk(1.0);
         self.resize_grip();
         self.menu_draw();
+        self.run_pending();
     }
 }
 

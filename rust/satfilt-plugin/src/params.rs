@@ -554,6 +554,7 @@ pub fn family_of(v: i32) -> Family {
 }
 
 /// Mode (class + position) to the discrete response the cores have today; the continuous LP-BP-HP morph replaces this.
+#[allow(dead_code)]
 pub fn resp_of(cls: i32, mode: f32) -> Resp {
     if cls == 1 {
         Resp::Notch
@@ -693,6 +694,7 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterPa
 /// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
 /// values it has just written, so both go through this). Reserved ids (sat_asym, b_sat_asym) are frozen
 /// but not wired yet.
+#[allow(dead_code)]
 pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     engine_params_with(get, [Curve::linear(); 2])
 }

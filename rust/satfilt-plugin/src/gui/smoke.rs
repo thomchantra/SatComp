@@ -158,7 +158,8 @@ fn script() -> (u64, Vec<String>) {
     r.click(20.0, 40.0);
     r.rclick(415.0, 481.0); // grip: size menu
     r.rclick(415.0, 481.0);
-    r.click(380.0, 16.0); // INIT
+    r.click(268.0, 16.0); // preset name: the list
+    r.click(250.0, 28.0); // Initialize preset
     r.reopen_editor();
     r.frame(vec![]);
     (r.hash, r.log())
@@ -175,13 +176,14 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
 }
 
 #[test]
-fn init_writes_every_parameter_back_to_its_default() {
+fn initialize_preset_writes_every_stored_parameter_back_to_its_default() {
     let mut r = Rig::new();
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    r.click(380.0, 16.0);
-    assert_eq!(r.log().len(), crate::params::TABLE.len(), "{:?}", r.log());
+    r.click(268.0, 16.0); // the preset name opens the list
+    r.click(250.0, 28.0); // its first entry: Initialize preset
+    assert_eq!(r.log().len(), crate::params::TABLE.len() - crate::presets::EXCLUDED.len(), "{:?}", r.log());
 }
 
 #[test]
