@@ -46,6 +46,9 @@ const VIEW_ACT: i32 = 1000;
 const ACT_NODE: i32 = 1100;
 const ACT_SLOPE: i32 = 1101;
 const ACT_GAIN: i32 = 1102;
+/// draw view: a point / a curve handle is being dragged (view actions are >= VIEW_ACT: below it the frame reads `act` as a slot)
+const ACT_PT: i32 = 1160;
+const ACT_HANDLE: i32 = 1161;
 const VU_RANGES: [(f32, &[i32]); 4] = [(48.0, &[-6, -12, -24, -36]), (24.0, &[-3, -6, -12, -18]), (12.0, &[-2, -4, -6, -9]), (6.0, &[-1, -2, -3, -4, -5])];
 const RESP_N: usize = 16384;
 /// Points the drawn waveshape may have (15 per half in the odd / even views).
@@ -276,6 +279,12 @@ impl State {
         } else {
             n
         }
+    }
+
+    /// Is the waveshape draw view open (test hook).
+    #[cfg(test)]
+    pub fn curve_edit_open(&self) -> bool {
+        self.curve_edit
     }
 
     pub fn colors(&self) -> [f32; 9] {
@@ -1021,27 +1030,23 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// The waveshape draw view: a panel over the spectrum (one scene's curve), closed with the cross or by choosing another shaper.
-    fn curve_overlay(&mut self) {
-        let (ow, oh) = (210.0, VH);
-        let (ox, oy) = (X0 + ((LW - ow) * 0.5).floor(), VY);
+    /// The waveshape draw view, in the saturator's own viewport (one scene's curve; closed with the cross, or by choosing another
+    /// shaper).
+    fn curve_panel(&mut self, x: f32, y: f32, w: f32, h: f32) {
         if (self.sget(self.sl(S_SHAPE)) + 0.5).floor() as i32 == CUSTOM {
             self.edit_seen = true;
         } else if self.edit_seen {
             self.curve_edit = false; // another shaper was chosen
             return;
         }
+        let dk = self.kit.dk;
         self.set_dk(1.0);
         self.cv.setbg();
-        self.cv.fill(ox, oy, ow, oh);
+        self.cv.fill(x, y, w, h);
         self.setc(false);
-        self.cv.boxr(ox, oy, ow, oh);
-        if self.hit(ox + ow - 19.0, oy + 3.0, 16.0, 16.0) && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
-            self.curve_edit = false;
-            self.kit.press = false;
-        }
-        self.tool_btn(ox + ow - 19.0, oy + 3.0, 3, false);
-        self.draw_curve_edit(ox, oy, ow, oh);
+        self.cv.boxr(x, y, w, h);
+        self.draw_curve_edit(x, y, w, h);
+        self.set_dk(dk);
     }
 
     /// Secondary grid: the domain split 10 x 10, dotted like the centre cross but dimmer (the cross is drawn separately).
@@ -1119,10 +1124,12 @@ impl<'a> Gui<'a> {
         let before = c;
         let mut lin = c.linear;
         // LINEAR | CURVE: straight segments, or the smooth monotone cubic
-        if let Some(i) = self.tab_group(x + 3.0, y + 3.0, 104.0, &["LINEAR", "CURVE"], Some(if lin { 0 } else { 1 })) {
-            lin = i == 0;
-            c.linear = lin;
-            self.press = false;
+        for (i, l) in ["LIN", "CRV"].iter().enumerate() {
+            if self.btn(x + 3.0 + 26.0 * i as f32, y + 3.0, 27.0, 16.0, l, ((i == 0) == lin) as u8) {
+                lin = i == 0;
+                c.linear = lin;
+                self.press = false;
+            }
         }
         // tool icons left of the close cross: free draw (pencil), odd (point mirror), even (Y mirror)
         let (pen_x, sym_x, ev_x) = (x + w - 73.0, x + w - 55.0, x + w - 37.0);
@@ -1153,7 +1160,7 @@ impl<'a> Gui<'a> {
         // y of the mirror image: odd = point reflection (-y), even = Y mirror (+y)
         let m: f32 = if self.even { 1.0 } else { -1.0 };
         // domain [-1,1]^2 is inset so end points and the icons never collide (symmetric margins keep the centre cross true)
-        let (ex, ey, ew, eh) = (x + 14.0, y + 28.0, w - 28.0, h - 28.0 - 18.0);
+        let (ex, ey, ew, eh) = (x + 10.0, y + 24.0, w - 20.0, h - 24.0 - 14.0);
         let (px, py) = (|vx: f32| ex + (vx + 1.0) * 0.5 * (ew - 1.0), |vy: f32| ey + (1.0 - (vy + 1.0) * 0.5) * (eh - 1.0));
         let to_v = |mx: f32, my: f32| (((mx - ex) / (ew - 1.0)) * 2.0 - 1.0, 1.0 - ((my - ey) / (eh - 1.0)) * 2.0);
         self.grid10(ex, ey, ew - 1.0, eh - 1.0);
@@ -1229,7 +1236,7 @@ impl<'a> Gui<'a> {
             }
             best.map(|b| b.0)
         };
-        let in_box = self.hit(x, y, w, h) && !self.hit(pen_x - 2.0, y, w - (pen_x - x) + 2.0, 26.0) && !self.hit(x, y, 110.0, 26.0);
+        let in_box = self.hit(x, y, w, h) && !self.hit(pen_x - 2.0, y, w - (pen_x - x) + 2.0, 22.0) && !self.hit(x, y, 60.0, 22.0);
         if in_box && self.press && self.act == 0 {
             let n = hv.len();
             if let Some(i) = pick(self, &hv) {
@@ -1245,7 +1252,7 @@ impl<'a> Gui<'a> {
                     }
                     self.last_clk_n = 0;
                 } else {
-                    self.act = 160;
+                    self.act = ACT_PT;
                     self.cpt = i;
                 }
             } else if let Some((hi, ghost)) = pick_hand(self, &hands) {
@@ -1254,7 +1261,7 @@ impl<'a> Gui<'a> {
                     hb[idx] = 0.0; // double click = straighten the segment
                     self.last_clk_n = 0;
                 } else {
-                    self.act = 161;
+                    self.act = ACT_HANDLE;
                     self.chd = hi;
                     self.chg = ghost;
                 }
@@ -1276,14 +1283,14 @@ impl<'a> Gui<'a> {
                         hb[at - 1] = 0.0;
                         hb.insert(at, 0.0);
                     }
-                    self.act = 160;
+                    self.act = ACT_PT;
                     self.cpt = at;
                     self.last_clk_n = 0; // a creating click never counts towards a double click
                 }
             }
             self.press = false;
         }
-        if self.act == 160 && self.down && self.cpt < hv.len() {
+        if self.act == ACT_PT && self.down && self.cpt < hv.len() {
             let (mut vx, mut vy) = to_v(self.mx, self.my);
             let i = self.cpt;
             if sym {
@@ -1299,7 +1306,7 @@ impl<'a> Gui<'a> {
             }
             hv[i].1 = vy.clamp(-1.0, 1.0);
         }
-        if self.act == 161 && self.down && self.chd < hands.len() {
+        if self.act == ACT_HANDLE && self.down && self.chd < hands.len() {
             // the handle follows the pointer vertically: its bend is the distance from the unbent curve
             let (_, vy) = to_v(self.mx, self.my);
             let hd = &hands[self.chd];
@@ -1345,7 +1352,7 @@ impl<'a> Gui<'a> {
             ly = qy;
         }
         self.setc(false);
-        let hot = if self.act == 160 { Some(self.cpt) } else { pick(self, &hv) };
+        let hot = if self.act == ACT_PT { Some(self.cpt) } else { pick(self, &hv) };
         let nh = hv.len();
         for (i, &(vx, vy)) in hv.iter().enumerate() {
             let (qx, qy) = (px(vx).round(), py(vy).round());
@@ -1366,7 +1373,7 @@ impl<'a> Gui<'a> {
             }
         }
         // curve handles: hollow circles on the curve, in the middle of each segment (the hovered / dragged one in the accent)
-        let hot_h = if self.act == 161 { Some(self.chd) } else if hot.is_none() { pick_hand(self, &hands).map(|p| p.0) } else { None };
+        let hot_h = if self.act == ACT_HANDLE { Some(self.chd) } else if hot.is_none() { pick_hand(self, &hands).map(|p| p.0) } else { None };
         // the handles come from the curve as it was before this frame's edit: redraw from the new one so they never lag the line
         let mut now: Vec<(usize, (f32, f32))> = Vec::new();
         if sym {
@@ -1571,8 +1578,12 @@ impl<'a> Gui<'a> {
         let shape = self.ival(self.sl(S_SHAPE)).clamp(0, 14);
         let (drv, bias) = (self.sget(self.sl(S_SAT_DRIVE)), self.sget(self.sl(S_BIAS)));
         let curve = self.env.params.curve_snapshot(self.eb as usize);
-        self.shaper_view(shape, &curve, drv, bias, X0, SY, SATW, 4.0 * ROW_P + ROW_H);
-        // pencil (top right of the view): opens the draw view over the spectrum; it picks the Custom shaper so edits are heard
+        if self.curve_edit {
+            self.curve_panel(X0, SY, SATW, 4.0 * ROW_P + ROW_H);
+        } else {
+            self.shaper_view(shape, &curve, drv, bias, X0, SY, SATW, 4.0 * ROW_P + ROW_H);
+        }
+        // pencil (top right of the view): opens the draw view in its place; it picks the Custom shaper so edits are heard
         let (pbx, pby) = (X0 + SATW - 19.0, SY + 3.0);
         if self.hit(pbx, pby, 16.0, 16.0) && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             self.curve_edit = !self.curve_edit;
@@ -2284,17 +2295,7 @@ impl<'a> Gui<'a> {
         self.header(byp);
 
         self.set_dk(if byp { 0.5 } else { 1.0 });
-        // while the draw view covers the spectrum the viewport behind it takes no clicks
-        let held = (self.kit.press, self.kit.rpress, self.kit.wheel);
-        if self.curve_edit {
-            self.kit.press = false;
-            self.kit.rpress = false;
-            self.kit.wheel = 0;
-        }
         self.draw_view(X0, VY, LW, VH);
-        if self.curve_edit {
-            (self.kit.press, self.kit.rpress, self.kit.wheel) = held;
-        }
         self.route_column();
         self.filter_rows();
         self.setc(false);
@@ -2308,9 +2309,6 @@ impl<'a> Gui<'a> {
         self.sat_panel();
         self.strip();
         self.lfo_panel();
-        if self.curve_edit {
-            self.curve_overlay();
-        }
         self.set_dk(1.0);
         self.resize_grip();
         self.menu_draw();

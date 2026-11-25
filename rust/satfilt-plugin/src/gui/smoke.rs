@@ -222,11 +222,50 @@ fn the_pencil_opens_the_draw_view_and_a_click_adds_a_point_to_the_scene_curve() 
     r.click(135.0, 323.0); // pencil: opens the draw view and picks the Custom shaper
     assert!(r.log().iter().any(|l| l.starts_with("Shaper")), "{:?}", r.log());
     r.frame(vec![]);
-    r.click(200.0, 130.0); // a point on the curve (symmetry tool: the mirror image comes with it)
+    r.click(100.0, 360.0); // a point on the curve in the saturator's viewport (symmetry tool: the mirror image comes with it)
     let n = r.params.curve_snapshot(0).n;
     assert!(n > 2, "the click adds a point to scene A's curve: {n}");
     assert_eq!(r.params.curve_snapshot(1).n, 2, "scene B's curve is its own");
-    r.click(269.0, 67.0); // the close cross
+    r.click(135.0, 323.0); // the close cross (the pencil's place)
     r.click(175.0, 100.0); // the viewport is live again: a click there is the filter's, not the curve's
     assert_eq!(r.params.curve_snapshot(0).n, n);
+}
+
+/// Hammer the draw view with a long pseudo-random mix of clicks, double clicks and drags in every tool: it must never panic.
+#[test]
+fn the_draw_view_survives_a_storm_of_clicks_and_drags() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(135.0, 323.0); // pencil
+    r.frame(vec![]);
+    let mut s = 0x1234_5678u32;
+    let mut rnd = |lo: f32, hi: f32| {
+        s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+        lo + (hi - lo) * ((s >> 8) as f32 / (1u32 << 24) as f32)
+    };
+    for k in 0..150 {
+        let (x0, y0) = (rnd(10.0, 146.0), rnd(312.0, 424.0));
+        match k % 5 {
+            0 => r.click(x0, y0),
+            1 => {
+                r.click(x0, y0);
+                r.click(x0, y0);
+            }
+            2 => r.drag(x0, y0, rnd(10.0, 146.0), rnd(312.0, 424.0)),
+            3 => r.drag(x0, y0, x0, rnd(312.0, 424.0)),
+            _ => {
+                // the tool icons and the segment toggle
+                let t = [(80.0, 323.0), (98.0, 323.0), (116.0, 323.0), (16.0, 323.0), (42.0, 323.0)][(k / 5) % 5];
+                r.click(t.0, t.1);
+            }
+        }
+        if !r.st.curve_edit_open() {
+            r.click(135.0, 323.0);
+            r.frame(vec![]);
+        }
+    }
+    let c = r.params.curve_snapshot(0);
+    assert!(c.n >= 2);
 }
