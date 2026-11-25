@@ -1122,6 +1122,12 @@ impl<'a> Gui<'a> {
     /// plug-in icon: click = next colour scheme, double click = light / dark, right click = scheme dropdown
     fn logo(&mut self, x: f32, y: f32) {
         let hv = self.hit(x, y, 20.0, 20.0);
+        if hv && self.kit.shift && self.kit.press && self.kit.act == 0 {
+            // shift + click: the dice, a random colour scheme and font
+            self.roll_dice();
+            self.logo_pend = -1.0;
+            self.kit.press = false;
+        }
         if hv && self.kit.press && self.kit.act == 0 {
             // single click = next scheme (after the double-click window), double click = light/dark
             if self.logo_pend >= 0.0 && self.kit.now - self.logo_pend < 0.3 {
@@ -1146,14 +1152,19 @@ impl<'a> Gui<'a> {
         }
         self.setc(false);
         // hovering inverts the icon (a plate in the UI colour, or back to the outline in light mode): it is clickable
-        if self.light != hv {
+        // (the dice plate is always the filled one: a die face in the background colour)
+        if self.light != hv || self.kit.shift {
             self.cv.fill(x, y, 20.0, 20.0);
             self.cv.setbg();
         } else {
             self.cv.boxr(x, y, 20.0, 20.0);
             self.setc(false);
         }
-        self.cv.logo_art(1, x, y);
+        if self.kit.shift {
+            self.cv.dice_art(x, y);
+        } else {
+            self.cv.logo_art(1, x, y);
+        }
         self.setc(false);
     }
 
@@ -2373,7 +2384,7 @@ impl<'a> Gui<'a> {
             let on = self.sget(base + ON) > 0.5;
             self.sq_tog(base + ON, x + 7.0, y + 4.0, 8.0);
             self.set_dk(if self.sget(8) > 0.5 { 0.5 } else { 1.0 });
-            if self.btn(x, y, tw, 16.0, "", (b == sel) as u8) {
+            if self.btn_sel(x, y, tw, 16.0, "", (b == sel) as u8) {
                 self.select_band(b);
             }
             // two-letter label left (after the on / off square), frequency range right, no unit
@@ -3011,7 +3022,7 @@ impl<'a> Gui<'a> {
         let os_i = (self.sget(3) + 0.5).floor() as i32;
         for i in 0..3 {
             let l = ["x1", "x2", "x4"][i as usize];
-            if self.btn(RX + i as f32 * RW / 3.0, os_y, RW / 3.0, 16.0, l, (os_i == i) as u8) {
+            if self.btn_sel(RX + i as f32 * RW / 3.0, os_y, RW / 3.0, 16.0, l, (os_i == i) as u8) {
                 self.click_set(3, i as f32);
             }
         }

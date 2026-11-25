@@ -1213,6 +1213,12 @@ impl<'a> Gui<'a> {
     /// plug-in icon: click = next colour scheme, double click = light / dark, right click = scheme dropdown
     fn logo(&mut self, x: f32, y: f32) {
         let hv = self.hit(x, y, 20.0, 20.0);
+        if hv && self.kit.shift && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            // shift + click: the dice, a random colour scheme and font
+            self.roll_dice();
+            self.logo_pend = -1.0;
+            self.kit.press = false;
+        }
         if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             // single click = next scheme (after the double-click window), double click = light / dark
             if self.logo_pend >= 0.0 && self.kit.now - self.logo_pend < 0.3 {
@@ -1238,14 +1244,19 @@ impl<'a> Gui<'a> {
         }
         self.setc(false);
         // hovering inverts the icon (a plate in the UI colour, or back to the outline in light mode): it is clickable
-        if self.light != hv {
+        // (the dice plate is always the filled one: a die face in the background colour)
+        if self.light != hv || self.kit.shift {
             self.cv.fill(x, y, 20.0, 20.0);
             self.cv.setbg();
         } else {
             self.cv.boxr(x, y, 20.0, 20.0);
             self.setc(false);
         }
-        self.cv.logo_art(4, x, y);
+        if self.kit.shift {
+            self.cv.dice_art(x, y);
+        } else {
+            self.cv.logo_art(4, x, y);
+        }
         self.setc(false);
     }
 
@@ -2478,7 +2489,7 @@ impl<'a> Gui<'a> {
         let n = labels.len() as f32;
         let bw = (w / n).floor();
         for (i, l) in labels.iter().enumerate() {
-            if self.btn(x + bw * i as f32 - i as f32, y, bw + if i > 0 { 1.0 } else { 0.0 }, 16.0, l, (lit == Some(i)) as u8) {
+            if self.btn_sel(x + bw * i as f32 - i as f32, y, bw + if i > 0 { 1.0 } else { 0.0 }, 16.0, l, (lit == Some(i)) as u8) {
                 hit = Some(i);
             }
         }
@@ -2540,7 +2551,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         let sc = self.env.params.scene_active.load(Ordering::Relaxed).clamp(0, 1) as usize;
         for (i, l) in ["A", "B"].iter().enumerate() {
-            if self.btn(LX + 21.0 * i as f32, HY2, 22.0, 16.0, l, (sc == i) as u8) {
+            if self.btn_sel(LX + 21.0 * i as f32, HY2, 22.0, 16.0, l, (sc == i) as u8) {
                 self.scene_switch(i);
             }
         }
@@ -2568,7 +2579,7 @@ impl<'a> Gui<'a> {
         self.set_dk(1.0);
         for i in 0..3 {
             let l = ["x1", "x2", "x4"][i as usize];
-            if self.btn(gx(2) + i as f32 * 29.0, HY2, 30.0, 16.0, l, (os_i == i) as u8) {
+            if self.btn_sel(gx(2) + i as f32 * 29.0, HY2, 30.0, 16.0, l, (os_i == i) as u8) {
                 self.click_set(OS, i as f32);
             }
         }

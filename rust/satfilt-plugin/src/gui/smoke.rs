@@ -40,6 +40,7 @@ struct Rig {
     st: State,
     t: f64,
     hash: u64,
+    mods: Modifiers,
 }
 
 impl Rig {
@@ -47,7 +48,7 @@ impl Rig {
         let ctx = egui::Context::default();
         satcomp_ui::init_ctx(&ctx);
         let params = Arc::new(SatFiltParams::from_defaults(None)); // hermetic: ignore this machine's defaults file
-        Self { ctx, host: Arc::new(FakeHost::default()), shared: Arc::new(Shared::new()), st: State::new(&params), params, t: 1.0, hash: 0xcbf29ce484222325 }
+        Self { ctx, host: Arc::new(FakeHost::default()), shared: Arc::new(Shared::new()), st: State::new(&params), params, t: 1.0, hash: 0xcbf29ce484222325, mods: Modifiers::NONE }
     }
 
     fn frame(&mut self, events: Vec<Event>) {
@@ -64,7 +65,7 @@ impl Rig {
             self.shared.tap_dry.push(v * 1.4);
         }
         self.shared.spec_vis_ms.store(self.shared.now_ms(), ord);
-        let raw = RawInput { time: Some(self.t), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(super::W * 1.5, super::H * 1.5))), events, ..Default::default() };
+        let raw = RawInput { time: Some(self.t), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(super::W * 1.5, super::H * 1.5))), events, modifiers: self.mods, ..Default::default() };
         let setter = ParamSetter::new(&*self.host);
         let (p, sh) = (self.params.clone(), self.shared.clone());
         let st = &mut self.st;
@@ -334,4 +335,23 @@ fn the_theme_editor_survives_clicks_and_drags() {
             break; // cancelled
         }
     }
+}
+
+#[test]
+fn shift_click_on_the_logo_rolls_colour_and_font() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    let (pal0, face0) = (r.params.palette_v2.load(Relaxed), r.params.font.load(Relaxed));
+    r.mods = Modifiers::SHIFT;
+    r.click(20.0, 16.0);
+    r.mods = Modifiers::NONE;
+    for _ in 0..14 {
+        r.frame(vec![]);
+    }
+    assert_ne!(r.params.palette_v2.load(Relaxed), pal0, "a new scheme");
+    assert_ne!(r.params.font.load(Relaxed), face0, "a new font");
+    assert!(!r.params.light.load(Relaxed), "the shift click is not the first half of a double click");
 }

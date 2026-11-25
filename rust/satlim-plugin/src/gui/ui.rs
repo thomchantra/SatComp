@@ -573,6 +573,12 @@ impl<'a> Gui<'a> {
     /// header logo: left click = next colour scheme, right click = scheme dropdown
     fn logo(&mut self, x: f32, y: f32) {
         let hv = self.hit(x, y, 20.0, 20.0);
+        if hv && self.shift && self.press && self.act == 0 {
+            // shift + click: the dice, a random colour scheme and font
+            self.roll_dice();
+            self.logo_pend = -1.0;
+            self.press = false;
+        }
         if hv && self.press && self.act == 0 {
             // single click = next scheme (after the double-click window), double click = light/dark
             if self.logo_pend >= 0.0 && self.now - self.logo_pend < 0.3 {
@@ -598,14 +604,19 @@ impl<'a> Gui<'a> {
         // plug-in icon in a square box: fill = BG, stroke = UI (so light mode inverts it with the scheme)
         self.setc(false);
         // hovering inverts the icon (a plate in the UI colour, or back to the outline in light mode): it is clickable
-        if self.light != hv {
+        // (the dice plate is always the filled one: a die face in the background colour)
+        if self.light != hv || self.shift {
             self.cv.fill(x, y, 20.0, 20.0);
             self.cv.setbg();
         } else {
             self.cv.boxr(x, y, 20.0, 20.0);
             self.setc(false);
         }
-        self.cv.logo_art(2, x, y);
+        if self.shift {
+            self.cv.dice_art(x, y);
+        } else {
+            self.cv.logo_art(2, x, y);
+        }
         self.setc(false);
     }
 
@@ -1785,7 +1796,7 @@ impl<'a> Gui<'a> {
             for i in 0..4 {
                 let l = ["x1", "x2", "x4", "x8"][i as usize];
                 let (bx, bx2) = (cx + (cw * i as f32 / 4.0).floor(), cx + (cw * (i + 1) as f32 / 4.0).floor());
-                if self.btn(bx, 188.0, bx2 - bx + 1.0, 16.0, l, (os_i == i) as u8) {
+                if self.btn_sel(bx, 188.0, bx2 - bx + 1.0, 16.0, l, (os_i == i) as u8) {
                     self.click_set(7, i as f32);
                 }
             }

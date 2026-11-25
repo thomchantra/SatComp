@@ -23,6 +23,8 @@ const X0: f32 = 10.0;
 const LW: f32 = 330.0;
 const SX: f32 = 348.0;
 const SW: f32 = 62.0;
+/// Left edge of the family selector (row 2); the preset name field above it starts at the same x.
+const FAM_X: f32 = X0 + 158.0;
 const ROW_H: f32 = 20.0;
 const ROW_P: f32 = 23.0;
 const HY: f32 = 8.0;
@@ -759,7 +761,7 @@ impl<'a> Gui<'a> {
         let n = labels.len() as f32;
         let bw = (w / n).floor();
         for (i, l) in labels.iter().enumerate() {
-            if self.btn(x + bw * i as f32 - i as f32, y, bw + if i > 0 { 1.0 } else { 0.0 }, ROW_H, l, (lit == Some(i)) as u8) {
+            if self.btn_sel(x + bw * i as f32 - i as f32, y, bw + if i > 0 { 1.0 } else { 0.0 }, ROW_H, l, (lit == Some(i)) as u8) {
                 hit = Some(i);
             }
         }
@@ -1212,7 +1214,7 @@ impl<'a> Gui<'a> {
         let mut lin = c.linear;
         // LINEAR | CURVE: straight segments, or the smooth monotone cubic
         for (i, l) in ["LIN", "CRV"].iter().enumerate() {
-            if self.btn(x + 3.0 + 26.0 * i as f32, y + 3.0, 27.0, 16.0, l, ((i == 0) == lin) as u8) {
+            if self.btn_sel(x + 3.0 + 26.0 * i as f32, y + 3.0, 27.0, 16.0, l, ((i == 0) == lin) as u8) {
                 lin = i == 0;
                 c.linear = lin;
                 self.press = false;
@@ -1650,7 +1652,7 @@ impl<'a> Gui<'a> {
                 self.kit.press = false;
             }
             let on = lit == Some(i);
-            self.setc(on && hv);
+            self.setc(false);
             if on || hv {
                 self.cv.fill(tx + 1.0, ty + 1.0, cw - 2.0, ch - 2.0);
                 self.cv.setbg();
@@ -1773,7 +1775,7 @@ impl<'a> Gui<'a> {
                     for (i, (l, v, _)) in btns.iter().enumerate() {
                         let bx = X0 + i as f32 * (bw - 1.0);
                         let w = if i + 1 == n { shw - i as f32 * (bw - 1.0) } else { bw };
-                        if self.btn(bx, R3Y + ROW_P, w, ROW_H, l, (lit == Some(i)) as u8) {
+                        if self.btn_sel(bx, R3Y + ROW_P, w, ROW_H, l, (lit == Some(i)) as u8) {
                             self.click_set(self.sl(S_MODE), *v);
                         }
                     }
@@ -1982,6 +1984,12 @@ impl<'a> Gui<'a> {
     /// plug-in icon: click = next colour scheme, double click = light / dark, right click = scheme dropdown
     fn logo(&mut self, x: f32, y: f32) {
         let hv = self.hit(x, y, 20.0, 20.0);
+        if hv && self.kit.shift && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            // shift + click: the dice, a random colour scheme and font
+            self.roll_dice();
+            self.logo_pend = -1.0;
+            self.kit.press = false;
+        }
         if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             // single click = next scheme (after the double-click window), double click = light / dark
             if self.logo_pend >= 0.0 && self.kit.now - self.logo_pend < 0.3 {
@@ -2006,14 +2014,19 @@ impl<'a> Gui<'a> {
         }
         self.setc(false);
         // hovering inverts the icon (a plate in the UI colour, or back to the outline in light mode): it is clickable
-        if self.light != hv {
+        // (the dice plate is always the filled one: a die face in the background colour)
+        if self.light != hv || self.kit.shift {
             self.cv.fill(x, y, 20.0, 20.0);
             self.cv.setbg();
         } else {
             self.cv.boxr(x, y, 20.0, 20.0);
             self.setc(false);
         }
-        self.cv.logo_art(3, x, y);
+        if self.kit.shift {
+            self.cv.dice_art(x, y);
+        } else {
+            self.cv.logo_art(5, x, y);
+        }
         self.setc(false);
     }
 
@@ -2119,8 +2132,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         // preset bar: save icon | name (dropdown, *name* once edited) | previous next. INIT is the first entry of the menu.
         // its name field starts where the family selector below does
-        let fx = X0 + 158.0;
-        self.preset_bar(fx - 26.0, SX + SW - (fx - 26.0));
+        self.preset_bar(FAM_X - 26.0, SX + SW - (FAM_X - 26.0));
         // row 2: the A | B scenes (A>B copies the edited scene over the other, INIT resets it), the family selector (drawn
         // inverted while scene B is edited), BYPASS at the head of the right column
         let route = self.ival(S_ROUTE);
@@ -2130,7 +2142,7 @@ impl<'a> Gui<'a> {
             if i == 1 && route == ROUTE_A as i32 && !eb {
                 self.set_dk(prev * 0.5); // B is parked until it is picked
             }
-            if self.btn(X0 + 21.0 * i as f32, R2Y, 22.0, ROW_H, l, (eb as usize == i) as u8) {
+            if self.btn_sel(X0 + 21.0 * i as f32, R2Y, 22.0, ROW_H, l, (eb as usize == i) as u8) {
                 self.scene_switch(i == 1);
             }
             self.set_dk(prev);
@@ -2142,8 +2154,7 @@ impl<'a> Gui<'a> {
         if self.btn(X0 + 93.0, R2Y, 56.0, ROW_H, rs, 0) {
             self.scene_init();
         }
-        let fx = X0 + 158.0;
-        self.cycle_row(self.sl(S_FAMILY), fx, R2Y, X0 + LW - fx, ROW_H, &FAMILY_NAMES, eb);
+        self.cycle_row(self.sl(S_FAMILY), FAM_X, R2Y, X0 + LW - FAM_X, ROW_H, &FAMILY_NAMES, eb);
         if self.btn(SX, R2Y, SW, ROW_H, "BYPASS", byp as u8) {
             self.click_set(S_BYPASS, if byp { 0.0 } else { 1.0 });
         }

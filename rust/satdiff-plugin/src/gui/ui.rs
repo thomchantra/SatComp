@@ -731,6 +731,12 @@ impl<'a> Gui<'a> {
     /// header logo: left click = next colour scheme, right click = scheme dropdown
     fn logo(&mut self, x: f32, y: f32) {
         let hv = self.hit(x, y, 20.0, 20.0);
+        if hv && self.shift && self.press && self.act == 0 {
+            // shift + click: the dice, a random colour scheme and font
+            self.roll_dice();
+            self.logo_pend = -1.0;
+            self.press = false;
+        }
         if hv && self.press && self.act == 0 {
             // single click = next scheme (after the double-click window), double click = light/dark
             if self.logo_pend >= 0.0 && self.now - self.logo_pend < 0.3 {
@@ -756,14 +762,19 @@ impl<'a> Gui<'a> {
         // plug-in icon in a square box: fill = BG, stroke = UI (so light mode inverts it with the scheme)
         self.setc(false);
         // hovering inverts the icon (a plate in the UI colour, or back to the outline in light mode): it is clickable
-        if self.light != hv {
+        // (the dice plate is always the filled one: a die face in the background colour)
+        if self.light != hv || self.shift {
             self.cv.fill(x, y, 20.0, 20.0);
             self.cv.setbg();
         } else {
             self.cv.boxr(x, y, 20.0, 20.0);
             self.setc(false);
         }
-        self.cv.logo_art(3, x, y);
+        if self.shift {
+            self.cv.dice_art(x, y);
+        } else {
+            self.cv.logo_art(3, x, y);
+        }
         self.setc(false);
     }
 
@@ -1111,12 +1122,17 @@ impl<'a> Gui<'a> {
 
     /// Button with a hover effect (filled while the pointer is over it); lit: 0 off, 1 UI colour, 2 accent.
     fn hbtn(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8) -> bool {
+        self.hbtn_x(x, y, w, h, s, lit, true)
+    }
+
+    /// `toggle`: false for a choice group's buttons (a lit one is the current choice: no hover recolour).
+    fn hbtn_x(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8, toggle: bool) -> bool {
         let hv = self.hit(x, y, w, h);
         let clicked = hv && self.press && self.act == 0;
         if lit > 0 || hv {
             // an off button fills with the UI colour under the pointer; a lit one is already that colour, so under the pointer it
             // swaps to the accent (and a red one to the UI colour): the hover always shows
-            self.setc((lit > 1) != (lit > 0 && hv));
+            self.setc((lit > 1) != (toggle && lit > 0 && hv));
             self.cv.fill(x, y, w, h);
             self.cv.setbg();
         } else {
@@ -1137,7 +1153,7 @@ impl<'a> Gui<'a> {
             let bx = x + (w * i as f32 / n as f32).floor();
             let bx2 = x + (w * (i + 1) as f32 / n as f32).floor();
             let wi = bx2 - bx + if i + 1 < n { 1.0 } else { 0.0 };
-            if self.hbtn(bx, y, wi, h, l, (sel == i) as u8) {
+            if self.hbtn_x(bx, y, wi, h, l, (sel == i) as u8, false) {
                 res = Some(i);
             }
         }
@@ -1256,7 +1272,7 @@ impl<'a> Gui<'a> {
         let pos = (self.sget(33) + 0.5).floor() as usize;
         let bh = ((h - 2.0) * 0.5).floor();
         for (i, lab) in ["PRE-SAT", "POST-SAT"].iter().enumerate() {
-            if self.hbtn(x, y + i as f32 * (bh + 2.0), w, bh, lab, (pos == i) as u8) {
+            if self.hbtn_x(x, y + i as f32 * (bh + 2.0), w, bh, lab, (pos == i) as u8, false) {
                 self.click_set(33, i as f32);
             }
         }
