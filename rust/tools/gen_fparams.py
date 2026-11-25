@@ -131,6 +131,16 @@ pub fn resp_of(cls: i32, mode: f32) -> Resp {
     }
 }
 
+/// Highest slope index a family has: the ladder is four poles (24 dB), K35 is fixed (12 dB), the SVF cascades reach 48 dB.
+/// The slope id keeps its full 0..5 range (frozen); a value above the family's maximum plays as the maximum.
+pub fn max_slope(f: Family) -> usize {
+    match f {
+        Family::Ladder => 3,
+        Family::K35 => 1,
+        _ => 5,
+    }
+}
+
 pub fn stage_of(v: i32) -> Stage {
     match v {
         0 => Stage::Pre,
@@ -149,7 +159,7 @@ pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     let i = |n: usize| (get(n) + 0.5).floor() as i32;
     let family = family_of(i(S_FAMILY));
     let mut f = FilterParams::new(family, resp_of(i(S_MODE_CLS), get(S_MODE)), get(S_CUTOFF) as f64, get(S_RES) as f64 * 0.01);
-    f.slope = SLOPES[(i(S_SLOPE)).clamp(0, 5) as usize];
+    f.slope = SLOPES[(i(S_SLOPE)).clamp(0, max_slope(family) as i32) as usize];
     f.drive_db = get(S_GAIN) as f64;
     f.stage = if get(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
     f.shape = i(S_SHAPE).clamp(0, 13);

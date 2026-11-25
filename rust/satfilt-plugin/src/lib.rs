@@ -174,6 +174,24 @@ mod tests {
     }
 
     #[test]
+    fn slope_above_the_family_maximum_plays_as_the_maximum() {
+        // the ladder is four poles: 36 / 48 dB (indices 4, 5) used to be offered and silently ran as 24 dB
+        let at = |fam: f32, sl: f32| {
+            params::engine_params(|n| match n {
+                params::S_FAMILY => fam,
+                params::S_SLOPE => sl,
+                _ => params::TABLE.iter().find(|t| t.0 == n).map(|t| t.4).unwrap_or(0.0),
+            })
+            .f
+            .slope
+        };
+        assert_eq!(at(0.0, 5.0), 24);
+        assert_eq!(at(0.0, 3.0), 24);
+        assert_eq!(at(1.0, 5.0), 48);
+        assert_eq!(at(1.0, 4.0), 36);
+    }
+
+    #[test]
     fn every_table_slot_resolves_and_is_unique() {
         let p = SatFiltParams::from_defaults(None);
         let mut seen = std::collections::HashSet::new();

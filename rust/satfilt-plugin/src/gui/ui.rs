@@ -905,7 +905,8 @@ impl<'a> Gui<'a> {
             self.setc(false);
             self.cv.set_font(1);
             self.cv.text(sx + 1.0, KY, "SLOPE");
-            self.cycle_row(S_SLOPE, sx, KY + KH - ROW_H - 4.0, kw, ROW_H, &SLOPE_NAMES);
+            let n = max_slope(self.family()) + 1;
+            self.cycle_row(S_SLOPE, sx, KY + KH - ROW_H - 4.0, kw, ROW_H, &SLOPE_NAMES[..n]);
             self.set_dk(prev);
         }
         self.set_dk(1.0);
