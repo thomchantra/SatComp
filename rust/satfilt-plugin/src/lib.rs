@@ -18,6 +18,12 @@ pub struct Shared {
     pub tap_out: Arc<TapRing>,
     /// the input lined up with the output (gain-difference shading)
     pub tap_dry: Arc<TapRing>,
+    pub tap_out_s: Arc<TapRing>,
+    pub tap_dry_s: Arc<TapRing>,
+    /// input peaks (L, R), like `opk`
+    pub ipk: [AtomicF32; 2],
+    /// the LFO's last value per channel (-1..1)
+    pub lfo: [AtomicF32; 2],
     pub epoch: Instant,
     pub sample_rate: AtomicF32,
     /// output peaks (L, R), accumulated with fetch_max and consumed with swap(0)
@@ -34,6 +40,10 @@ impl Shared {
         Self {
             tap_out: Arc::new(TapRing::new()),
             tap_dry: Arc::new(TapRing::new()),
+            tap_out_s: Arc::new(TapRing::new()),
+            tap_dry_s: Arc::new(TapRing::new()),
+            ipk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
+            lfo: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             epoch: Instant::now(),
             sample_rate: AtomicF32::new(48000.0),
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
@@ -65,6 +75,8 @@ impl SatFilt {
         let mut e = Engine::new(sr, self.params.to_dsp());
         e.tap_out = self.shared.tap_out.clone();
         e.tap_dry = self.shared.tap_dry.clone();
+        e.tap_out_s = self.shared.tap_out_s.clone();
+        e.tap_dry_s = self.shared.tap_dry_s.clone();
         e
     }
 }
@@ -76,6 +88,8 @@ impl Default for SatFilt {
         let mut engine = Engine::new(48000.0, params.to_dsp());
         engine.tap_out = shared.tap_out.clone();
         engine.tap_dry = shared.tap_dry.clone();
+        engine.tap_out_s = shared.tap_out_s.clone();
+        engine.tap_dry_s = shared.tap_dry_s.clone();
         Self { params, shared, engine, last_latency: u32::MAX }
     }
 }
@@ -139,6 +153,11 @@ impl Plugin for SatFilt {
             sh.clip.store(true, Ordering::Relaxed);
         }
         e.opk = [0.0; 2];
+        sh.ipk[0].fetch_max(e.ipk[0] as f32, Ordering::Relaxed);
+        sh.ipk[1].fetch_max(e.ipk[1] as f32, Ordering::Relaxed);
+        e.ipk = [0.0; 2];
+        sh.lfo[0].store(e.lfo_now[0] as f32, Ordering::Relaxed);
+        sh.lfo[1].store(e.lfo_now[1] as f32, Ordering::Relaxed);
         sh.gr.fetch_max(e.gr_max as f32, Ordering::Relaxed);
         e.gr_max = 0.0;
         ProcessStatus::Normal

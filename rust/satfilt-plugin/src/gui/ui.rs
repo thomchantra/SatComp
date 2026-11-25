@@ -5,35 +5,40 @@
 use crate::params::*;
 use crate::Shared;
 use nih_plug::prelude::*;
-use satcomp_dsp::halfband::latency;
 use satcomp_dsp::shapers::{shaper, SHAPER_NAMES};
 use satcomp_ui::appearance::AppState;
 use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
 use satcomp_ui::spectrum::{freq_to_x, x_to_freq, Spectrum};
-use satfilt_dsp::filter::{Family, Resp};
+use satfilt_dsp::filter::Family;
 use satfilt_dsp::lfo::DIV_NAMES;
 use satfilt_dsp::{response, EngineParams};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 
-// ---- layout (logical units)
+// ---- layout (logical units): the pass-2 frame. Left column LW wide, right strip SW wide.
 const X0: f32 = 10.0;
-const CW: f32 = 400.0;
+const LW: f32 = 330.0;
+const SX: f32 = 348.0;
+const SW: f32 = 62.0;
 const ROW_H: f32 = 20.0;
 const ROW_P: f32 = 21.0;
 const HY: f32 = 8.0;
-const R2Y: f32 = 32.0;
-const VY: f32 = 58.0;
-const VH: f32 = 176.0;
-const KY: f32 = 242.0;
-const KH: f32 = 40.0;
-const SY: f32 = 298.0;
-const LY: f32 = 458.0;
-const LFY: f32 = 606.0;
+const R2Y: f32 = 30.0;
+const VY: f32 = 56.0;
+const VH: f32 = 150.0;
+const KY: f32 = 214.0;
+const KH: f32 = 38.0;
+const R3Y: f32 = 258.0;
+const R3H: f32 = 41.0;
+const SY: f32 = 308.0;
+const LFY: f32 = 444.0;
 
 const VIEW_ACT: i32 = 1000;
 const ACT_NODE: i32 = 1100;
+const ACT_SLOPE: i32 = 1101;
+const ACT_GAIN: i32 = 1102;
+const VU_RANGES: [(f32, &[i32]); 4] = [(48.0, &[-6, -12, -24, -36]), (24.0, &[-3, -6, -12, -18]), (12.0, &[-2, -4, -6, -9]), (6.0, &[-1, -2, -3, -4, -5])];
 const RESP_N: usize = 16384;
 const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
@@ -49,7 +54,7 @@ const FAMILY_CELLS: [(&str, [&str; 3]); 13] = [
     ("STAGES", ["SPREAD", "", ""]),
     ("POLARITY", ["DAMP", "", ""]),
     ("RING-AM", ["HPF", "LPF", ""]),
-    ("DOWN-UP", ["HPF", "LPF", ""]),
+    ("UP-DOWN", ["HPF", "LPF", ""]),
     ("HOLD-DIFF-GLIDE", ["BITS", "JITTER", ""]),
     ("VOWEL", ["VOICE", "", ""]),
     ("LOW CUT", ["SIZE", "DIFFUSION", "WIDTH"]),
@@ -57,14 +62,6 @@ const FAMILY_CELLS: [(&str, [&str; 3]); 13] = [
 const RESP_NAMES: [&str; 4] = ["LP", "HP", "BP", "NOTCH"];
 const SLOPE_NAMES: [&str; 6] = ["6 dB", "12 dB", "18 dB", "24 dB", "36 dB", "48 dB"];
 const STAGE_NAMES: [&str; 6] = ["PRE", "POST", "LOOP", "DELTA", "DELTA-H", "RESID"];
-const STAGE_TIPS: [[&str; 2]; 6] = [
-    ["shaper before the filter,", "its harmonics are filtered"],
-    ["shaper after the filter,", "harmonics unfiltered"],
-    ["shaper inside the filter", "loop (ratio form)"],
-    ["cut band shaped: a loud", "signal opens the filter"],
-    ["cut band shaped, set", "response kept"],
-    ["cleaned harmonic residue", "of the output added"],
-];
 const TAP_NAMES: [&str; 6] = ["-P4 (Moog)", "-P3", "-P2", "+P2 (K35)", "+P3", "+P4"];
 
 #[derive(Clone, Copy)]
@@ -90,7 +87,20 @@ struct Menu {
 }
 
 const MENU_ROW_H: f32 = 12.0;
-const MENU_ROWS: usize = 14;
+const MENU_ROWS: usize = 20;
+
+/// Level meters (forked from SatDiff): decaying levels, peak holds, clip times, the shared range index.
+#[derive(Default)]
+struct Vu {
+    ri: usize,
+    iv: [f32; 2],
+    ih: [f32; 2],
+    ih_t: [f64; 2],
+    iclip_t: f64,
+    ov: [f32; 2],
+    oh: [f32; 2],
+    oh_t: [f64; 2],
+}
 
 pub struct State {
     pub kit: Kit,
@@ -100,6 +110,13 @@ pub struct State {
     pub face: usize,
     spec: Spectrum,
     spec_dry: Spectrum,
+    spec_s: Spectrum,
+    spec_dry_s: Spectrum,
+    /// viewport shows the side signal (L - R) / 2 instead of the sum
+    side: bool,
+    /// gain-bracket drag: the gain and the pointer y at the start
+    grab: (f32, f32),
+    vu: Vu,
     clip_lat: bool,
     pk_hold: f32,
     /// limiter gain reduction readout (dB, decays)
@@ -162,6 +179,11 @@ impl State {
             face: (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1),
             spec: Spectrum::new(),
             spec_dry: Spectrum::new(),
+            spec_s: Spectrum::new(),
+            spec_dry_s: Spectrum::new(),
+            side: false,
+            grab: (0.0, 0.0),
+            vu: Vu::default(),
             clip_lat: false,
             pk_hold: 0.0,
             gr_hold: 0.0,
@@ -410,7 +432,9 @@ impl<'a> Gui<'a> {
             if press {
                 if inside && row >= 0 && (row as usize) < rows {
                     if let Some(it) = m.items.get(m.scroll + row as usize) {
-                        chosen = Some((m.kind, it.id));
+                        if it.id >= 0 || !matches!(m.kind, MenuKind::Pick(S_FAMILY)) {
+                            chosen = Some((m.kind, it.id));
+                        }
                     }
                 }
                 close = true;
@@ -451,7 +475,12 @@ impl<'a> Gui<'a> {
         for (i, it) in items.iter().enumerate() {
             let iy = y + 1.0 + i as f32 * MENU_ROW_H;
             self.setc(false);
-            if inside && hov == i as i32 {
+            let head = it.id < 0 && it.label.starts_with("--");
+            if head {
+                self.set_dk(0.5);
+                self.setc(false);
+            }
+            if inside && hov == i as i32 && !head {
                 self.cv.fill(x + 1.0, iy, mw - 2.0, MENU_ROW_H);
                 self.cv.setbg();
             }
@@ -459,6 +488,9 @@ impl<'a> Gui<'a> {
                 self.cv.fill(x + 5.0, iy + 5.0, 4.0, 4.0);
             }
             self.cv.text(x + 14.0, iy + 1.0, &it.label);
+            if head {
+                self.cv.dk = 1.0;
+            }
         }
         self.setc(false);
     }
@@ -488,7 +520,7 @@ impl<'a> Gui<'a> {
             self.choose(n, (sel + d).clamp(0, max) as f32);
         }
         let open = |s: &mut Self| {
-            let items = names.iter().enumerate().map(|(i, n)| MItem { label: n.to_string(), id: i as i32 }).collect();
+            let items: Vec<MItem> = if n == S_FAMILY { family_menu_items() } else { names.iter().enumerate().map(|(i, n)| MItem { label: n.to_string(), id: i as i32 }).collect() };
             s.menu = Some(Menu { kind: MenuKind::Pick(n), x, y: y + h, items, checked: sel, scroll: 0 });
         };
         if hv && self.kit.rpress && self.menu.is_none() {
@@ -513,17 +545,6 @@ impl<'a> Gui<'a> {
         self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
         self.cv.set_font(1);
         self.cv.textc(x + aw, y + ((h - 8.0) * 0.5).floor(), w - 2.0 * aw, names[sel as usize]);
-    }
-
-    /// A labelled selector for the LAB block: the label on the left, the selector on the right; dimmed when `active` is false.
-    fn lab_choice(&mut self, n: usize, x: f32, y: f32, w: f32, lbl: &str, names: &[&str], active: bool) {
-        let prev = self.kit.dk;
-        self.set_dk(prev * if active { 1.0 } else { 0.4 });
-        self.setc(false);
-        self.cv.set_font(1);
-        self.cv.text(x + 1.0, y + 6.0, lbl);
-        self.cycle_row(n, x + 70.0, y, w - 70.0, ROW_H, names);
-        self.set_dk(prev);
     }
 
     fn tab_group(&mut self, x: f32, y: f32, w: f32, labels: &[&str], lit: Option<usize>) -> Option<usize> {
@@ -584,10 +605,17 @@ impl<'a> Gui<'a> {
         let n = (w - 2.0) as usize;
         let (co, cd) = {
             let st = &mut *self.s;
-            let (ta, td) = (&sh.tap_out, &sh.tap_dry);
-            st.spec.update(now, ta.w.load(Ordering::Acquire), |i| ta.get(i));
-            st.spec_dry.update(now, td.w.load(Ordering::Acquire), |i| td.get(i));
-            (st.spec.columns(n, sr), st.spec_dry.columns(n, sr))
+            if st.side {
+                let (ta, td) = (&sh.tap_out_s, &sh.tap_dry_s);
+                st.spec_s.update(now, ta.w.load(Ordering::Acquire), |i| ta.get(i));
+                st.spec_dry_s.update(now, td.w.load(Ordering::Acquire), |i| td.get(i));
+                (st.spec_s.columns(n, sr), st.spec_dry_s.columns(n, sr))
+            } else {
+                let (ta, td) = (&sh.tap_out, &sh.tap_dry);
+                st.spec.update(now, ta.w.load(Ordering::Acquire), |i| ta.get(i));
+                st.spec_dry.update(now, td.w.load(Ordering::Acquire), |i| td.get(i));
+                (st.spec.columns(n, sr), st.spec_dry.columns(n, sr))
+            }
         };
         let diff_on = self.env.params.spec_diff.load(Ordering::Relaxed);
         let hh = |v: f32| (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 2.0)).floor();
@@ -625,11 +653,54 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
+    /// The response curve, shifted along the log-frequency axis by `dx` pixels (the modulation underlay reuses it: the
+    /// families' shapes scale with the cutoff, so a shifted copy is the curve at the modulated cutoff).
+    fn curve(&mut self, x0: f32, pw: f32, cy: f32, span: f32, sr: f32, dx: f32, thick: bool) {
+        let gy = |db: f32| cy - (db / 24.0).clamp(-1.0, 1.0) * span;
+        let n = pw as i32;
+        let mut last: Option<(f32, f32)> = None;
+        for i in 0..=n {
+            let px = x0 + i as f32 * pw / n as f32;
+            let f = x_to_freq(px - dx, x0, pw);
+            let p = (px, gy(self.resp_at(f, sr)));
+            if let Some(l) = last {
+                self.cv.line(l.0, l.1, p.0, p.1);
+                if thick {
+                    self.cv.line(l.0, l.1 + 1.0, p.0, p.1 + 1.0);
+                }
+            }
+            last = Some(p);
+        }
+    }
+
+    /// One bracket handle: `[` / `]` (vertical bar with stubs pointing inward) or a top bracket (horizontal bar, stubs down).
+    fn bracket(&mut self, kind: u8, x: f32, y: f32, len: f32, lit: bool) {
+        self.setc(lit);
+        match kind {
+            0 => {
+                self.cv.fill(x.floor(), (y - len).floor(), 1.0, len * 2.0);
+                self.cv.fill(x.floor() + 1.0, (y - len).floor(), 3.0, 1.0);
+                self.cv.fill(x.floor() + 1.0, (y + len).floor() - 1.0, 3.0, 1.0);
+            }
+            1 => {
+                self.cv.fill((x - len).floor(), y.floor(), len * 2.0, 1.0);
+                self.cv.fill((x - len).floor(), y.floor() + 1.0, 1.0, 3.0);
+                self.cv.fill((x + len).floor() - 1.0, y.floor() + 1.0, 1.0, 3.0);
+            }
+            _ => {
+                self.cv.fill(x.floor(), (y - len).floor(), 1.0, len * 2.0);
+                self.cv.fill(x.floor() - 3.0, (y - len).floor(), 3.0, 1.0);
+                self.cv.fill(x.floor() - 3.0, (y + len).floor() - 1.0, 3.0, 1.0);
+            }
+        }
+        self.setc(false);
+    }
+
     fn draw_view(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let sr = self.env.shared.sample_rate.load(Ordering::Relaxed);
         self.refresh_response(sr);
         self.draw_spectrum(x, y, w, h);
-        // diff-shading toggle (top right)
+        // toggles (top right): SIDE view, diff shading
         {
             let on = self.env.params.spec_diff.load(Ordering::Relaxed);
             let (ix, iy) = (x + w - 16.0, y + 4.0);
@@ -646,6 +717,10 @@ impl<'a> Gui<'a> {
             self.cv.boxr(ix, iy, 10.0, 10.0);
             self.cv.tri((ix + 2.0, iy + 8.0), (ix + 8.0, iy + 8.0), (ix + 2.0, iy + 2.0));
             self.set_dk(prev);
+            let side = self.side;
+            if self.btn(ix - 38.0, iy - 1.0, 34.0, 12.0, if side { "SIDE" } else { "SUM" }, side as u8) {
+                self.side = !side;
+            }
         }
         let (x0, pw) = (x + 1.0, w - 2.0);
         let (cy, span) = (y + (h * 0.5).floor(), h * 0.5 - 8.0);
@@ -682,43 +757,96 @@ impl<'a> Gui<'a> {
             self.cv.fill(vx, yy, 1.0, 2.0);
             yy += 4.0;
         }
+        // modulation underlay: the sweep range as two dotted lines, the live curve(s) as dim copies shifted to the modulated cutoff
+        if self.sget(S_LFO_ON) > 0.5 {
+            let depth = self.sget(S_LFO_DEPTH) as f64 * 0.04;
+            let sh = self.env.shared;
+            let lv = [sh.lfo[0].load(Ordering::Relaxed) as f64, sh.lfo[1].load(Ordering::Relaxed) as f64];
+            let dk = self.kit.dk;
+            self.set_dk(dk * 0.3);
+            self.setc(false);
+            for s in [-1.0f64, 1.0] {
+                let f = (cut as f64 * (s * depth).exp2()).clamp(20.0, 20000.0) as f32;
+                let xx = freq_to_x(f, x0, pw).floor();
+                let mut yy = y + 2.0;
+                while yy < y + h - 2.0 {
+                    self.cv.fill(xx, yy, 1.0, 1.0);
+                    yy += 3.0;
+                }
+            }
+            self.set_dk(dk * 0.5);
+            self.setc(true);
+            let two = self.sget(S_LFO_WIDTH) > 0.5;
+            for c in 0..if two { 2 } else { 1 } {
+                let f = (cut as f64 * (lv[c] * depth).exp2()).clamp(20.0, 20000.0) as f32;
+                let dx = freq_to_x(f, x0, pw) - freq_to_x(cut, x0, pw);
+                self.curve(x0, pw, cy, span, sr, dx, false);
+            }
+            self.set_dk(dk);
+        }
         // the small-signal response curve (accent, thick)
         self.setc(true);
-        let n = pw as i32;
-        let mut last: Option<(f32, f32)> = None;
-        for i in 0..=n {
-            let px = x0 + i as f32 * pw / n as f32;
-            let f = x_to_freq(px, x0, pw);
-            let p = (px, gy(self.resp_at(f, sr)));
-            if let Some(l) = last {
-                self.cv.line(l.0, l.1, p.0, p.1);
-                self.cv.line(l.0, l.1 + 1.0, p.0, p.1 + 1.0);
-            }
-            last = Some(p);
-        }
+        self.curve(x0, pw, cy, span, sr, 0.0, true);
         // the point: cutoff along x, resonance up y
         let (ry0, ry1) = (y + h - 10.0, y + 10.0);
         let res = self.sget(S_RES);
         let (px, py) = (vx, ry0 + (ry1 - ry0) * (res / 100.0).clamp(0.0, 1.0));
         let hv = self.hit(x, y, w, h);
+        let fam = self.family();
+        let has_slope = matches!(fam, Family::Ladder | Family::Svf | Family::Warp | Family::Dual | Family::Triple);
+        let smax = max_slope(fam) as i32;
+        let sidx = self.ival(S_SLOPE).clamp(0, smax);
+        let dside = 14.0 + 5.0 * sidx as f32;
+        let gain = self.sget(S_GAIN);
+        let gby = (py - 18.0 - gain).clamp(y + 6.0, y + h - 14.0);
+        let near_l = has_slope && (self.kit.mx - (px - dside)).abs() < 5.0 && (self.kit.my - py).abs() < 10.0;
+        let near_r = has_slope && (self.kit.mx - (px + dside)).abs() < 5.0 && (self.kit.my - py).abs() < 10.0;
+        let near_g = (self.kit.mx - px).abs() < 12.0 && (self.kit.my - gby).abs() < 6.0;
         let near = (self.kit.mx - px).powi(2) + (self.kit.my - py).powi(2) < 14.0 * 14.0;
         if hv && self.kit.wheel != 0 && self.menu.is_none() {
             self.wheel_adj(S_RES);
         }
-        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() && near {
-            if self.dbl(140) {
-                let (dc, dr) = (self.kit.meta[S_CUTOFF].def, self.kit.meta[S_RES].def);
-                self.click_set(S_CUTOFF, dc);
-                self.click_set(S_RES, dr);
-            } else {
-                self.kit.act = ACT_NODE;
+        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            if near_g {
+                if self.dbl(141) {
+                    self.click_set(S_GAIN, 0.0);
+                } else {
+                    self.kit.act = ACT_GAIN;
+                    self.grab = (gain, self.kit.my);
+                }
+                self.kit.press = false;
+            } else if near_l || near_r {
+                self.kit.act = ACT_SLOPE;
+                self.kit.press = false;
+            } else if near {
+                if self.dbl(140) {
+                    let (dc, dr) = (self.kit.meta[S_CUTOFF].def, self.kit.meta[S_RES].def);
+                    self.click_set(S_CUTOFF, dc);
+                    self.click_set(S_RES, dr);
+                } else {
+                    self.kit.act = ACT_NODE;
+                }
+                self.kit.press = false;
             }
-            self.kit.press = false;
         }
         if self.kit.act == ACT_NODE && self.kit.down {
             self.setv(S_CUTOFF, x_to_freq(self.kit.mx, x0, pw));
             self.setv(S_RES, ((ry0 - self.kit.my) / (ry0 - ry1) * 100.0).clamp(0.0, 100.0));
         }
+        if self.kit.act == ACT_SLOPE && self.kit.down {
+            let d = (self.kit.mx - px).abs();
+            self.setv(S_SLOPE, (((d - 14.0) / 5.0).round() as i32).clamp(0, smax) as f32);
+        }
+        if self.kit.act == ACT_GAIN && self.kit.down {
+            let k = if self.kit.shift { 0.1 } else { 1.0 };
+            self.setv(S_GAIN, (self.grab.0 + (self.grab.1 - self.kit.my) * k).clamp(-24.0, 36.0));
+        }
+        // handles: side brackets (slope, where the family has one) and the top bracket (filter gain), around the node
+        if has_slope {
+            self.bracket(0, px - dside, py, 8.0, self.kit.act == ACT_SLOPE || near_l);
+            self.bracket(2, px + dside, py, 8.0, self.kit.act == ACT_SLOPE || near_r);
+        }
+        self.bracket(1, px, gby, 8.0, self.kit.act == ACT_GAIN || near_g);
         self.cv.setbg();
         self.cv.fill(px.floor() - 6.0, py.floor() - 6.0, 12.0, 12.0);
         self.setc(self.kit.act == ACT_NODE);
@@ -727,12 +855,14 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         self.cv.textc(px.floor() - 6.0, py.floor() - 4.0, 12.0, "F");
         self.setc(false);
-        // readout line
-        let ep = self.snapshot();
+        // readout: what runs, and the output peak below it
         self.cv.set_font(1);
         let stage = if self.sget(S_SAT_ON) > 0.5 { STAGE_NAMES[self.ival(S_STAGE).clamp(0, 5) as usize] } else { "OFF" };
-        self.cv.text(x + 3.0, y + 2.0, &format!("{} {}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 12) as usize], self.resp_name(), stage));
-        let _ = ep;
+        let line = if self.ival(S_FAMILY) <= 3 { format!("{} {}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 12) as usize], self.resp_name(), stage) } else { format!("{}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 12) as usize], stage) };
+        self.cv.text(x + 3.0, y + 2.0, &line);
+        let pk = if self.pk_hold > 0.00001 { format!("PK {:+05.1}dB", 8.6858896 * self.pk_hold.ln()) } else { "PK -----dB".into() };
+        self.setc(self.clip_lat);
+        self.cv.text(x + 3.0, y + 12.0, &pk);
         self.setc(false);
     }
 
@@ -767,130 +897,310 @@ impl<'a> Gui<'a> {
     }
 
     fn sat_panel(&mut self) {
-        let shape = self.ival(S_SHAPE).clamp(0, 13);
-        let (drv, bias) = (self.sget(S_SAT_DRIVE), self.sget(S_BIAS));
-        self.shaper_view(shape, drv, bias, X0, SY, 150.0, 150.0);
-        let rx = X0 + 160.0;
-        let rw = CW - 160.0;
-        self.cycle_row(S_SHAPE, rx, SY, rw, ROW_H, &SHAPER_NAMES[..14]);
-        self.cell1(S_SAT_DRIVE, rx, SY + ROW_P, rw, ROW_H, "DRIVE");
-        self.dead_cell(rx, SY + 2.0 * ROW_P, rw, ROW_H, "ASYM", "---");
-        self.cell1(S_BIAS, rx, SY + 3.0 * ROW_P, rw, ROW_H, "BIAS");
-        self.setc(false);
-        self.cv.set_font(1);
+        let (rx, rw) = (X0 + 136.0, LW - 136.0);
         let on = self.sget(S_SAT_ON) > 0.5;
-        if self.btn(rx, SY + 4.0 * ROW_P + 2.0, 46.0, ROW_H, "SAT", on as u8) {
+        if self.btn(rx, SY, rw, ROW_H, "SATURATE STAGE", on as u8) {
             self.click_set(S_SAT_ON, if on { 0.0 } else { 1.0 });
         }
-        let st = self.ival(S_STAGE).clamp(0, 5) as usize;
-        self.cycle_row(S_STAGE, rx + 50.0, SY + 4.0 * ROW_P + 2.0, rw - 50.0, ROW_H, &STAGE_NAMES);
         let prev = self.kit.dk;
-        self.set_dk(prev * 0.6);
-        self.setc(false);
-        let tips: [&str; 2] = if on { STAGE_TIPS[st] } else { ["plain filter,", "no saturation"] };
-        for (i, l) in tips.iter().enumerate() {
-            self.cv.textc(rx, SY + 4.0 * ROW_P + 26.0 + 10.0 * i as f32, rw, l);
-        }
+        self.set_dk(prev * if on { 1.0 } else { 0.4 });
+        let shape = self.ival(S_SHAPE).clamp(0, 13);
+        let (drv, bias) = (self.sget(S_SAT_DRIVE), self.sget(S_BIAS));
+        self.shaper_view(shape, drv, bias, X0, SY, 128.0, 6.0 * ROW_P - 1.0);
+        self.cycle_row(S_STAGE, rx, SY + ROW_P, rw, ROW_H, &STAGE_NAMES);
+        self.cycle_row(S_SHAPE, rx, SY + 2.0 * ROW_P, rw, ROW_H, &SHAPER_NAMES[..14]);
+        self.cell1(S_SAT_DRIVE, rx, SY + 3.0 * ROW_P, rw, ROW_H, "DRIVE");
+        self.dead_cell(rx, SY + 4.0 * ROW_P, rw, ROW_H, "ASYM", "---");
+        self.cell1(S_BIAS, rx, SY + 5.0 * ROW_P, rw, ROW_H, "BIAS");
         self.set_dk(prev);
     }
 
-    // ------------------------------------------------------------------ lab block
-    fn lab(&mut self) {
-        self.setc(false);
-        self.cv.set_font(1);
-        let prev = self.kit.dk;
-        self.set_dk(prev * 0.5);
-        self.setc(false);
-        self.cv.fill(X0, LY, CW, 1.0);
-        self.set_dk(prev);
-        self.cv.text(X0, LY + 5.0, "LAB: audit controls");
-        let fam = self.family();
-        let ladder = fam == Family::Ladder;
-        let ladderish = matches!(fam, Family::Ladder | Family::K35);
-        let (lx, rx, cw) = (X0, X0 + 204.0, 196.0);
-        let y0 = LY + 20.0;
-        self.lab_choice(S_FBTAP, lx, y0, cw, "FB TAP", &TAP_NAMES, ladder);
-        {
-            // MODE and p1..p3 are relabelled per family (frozen generic ids); an unused one is dimmed and dead
-            let (mlabel, plabels) = FAMILY_CELLS[self.ival(S_FAMILY).clamp(0, 12) as usize];
+    // ------------------------------------------------------------------ filter rows (knobs, MODE, family cells)
+    fn filter_rows(&mut self) {
+        let fam = self.ival(S_FAMILY).clamp(0, 12);
+        let famf = self.family();
+        let (mlabel, plabels) = FAMILY_CELLS[fam as usize];
+        let cls = self.ival(S_MODE_CLS);
+        let classic = fam <= 3;
+        let kw = (LW - 3.0 * 4.0) / 4.0;
+        self.cell(S_CUTOFF, X0, KY, kw, KH, "CUTOFF");
+        self.cell(S_RES, X0 + (kw + 4.0), KY, kw, KH, "RES");
+        self.cell(S_GAIN, X0 + 2.0 * (kw + 4.0), KY, kw, KH, "GAIN");
+        // fourth slot: SLOPE where the family has one, else the first family cell
+        let sx = X0 + 3.0 * (kw + 4.0);
+        let mut slot4_p: Option<usize> = None;
+        if fam <= 5 {
+            let on = famf != Family::K35;
             let prev = self.kit.dk;
-            if mlabel.is_empty() || (self.ival(S_MODE_CLS) == 1 && self.ival(S_FAMILY) <= 3) {
-                self.dead_cell(lx, y0 + ROW_P, cw, ROW_H, if mlabel.is_empty() { "MODE" } else { mlabel }, "---");
-            } else {
-                self.cell1(S_MODE, lx, y0 + ROW_P, cw, ROW_H, mlabel);
-            }
-            for (i, slot) in [S_P1, S_P2, S_P3].into_iter().enumerate() {
-                let y = y0 + (2 + i) as f32 * ROW_P;
-                if plabels[i].is_empty() {
-                    self.dead_cell(lx, y, cw, ROW_H, &format!("P{}", i + 1), "---");
-                } else {
-                    self.cell1(slot, lx, y, cw, ROW_H, plabels[i]);
-                }
-            }
-            self.set_dk(prev);
-        }
-        self.cell1(S_MIX, rx, y0, cw, ROW_H, "MIX");
-        self.cell1(S_OUT_GAIN, rx, y0 + ROW_P, cw, ROW_H, "OUT GAIN");
-        {
-            let sh = self.env.shared;
-            let taken = sh.gr.swap(0.0, Ordering::Relaxed);
-            self.gr_hold = taken.max(self.gr_hold * 0.96);
-            let on = self.sget(S_LIMIT_ON) > 0.5;
-            if self.btn(rx, y0 + 2.0 * ROW_P, 70.0, ROW_H, "LIMIT", on as u8) {
-                self.click_set(S_LIMIT_ON, if on { 0.0 } else { 1.0 });
-            }
+            self.set_dk(prev * if on { 1.0 } else { 0.4 });
             self.setc(false);
             self.cv.set_font(1);
-            let t = if on { format!("GR -{:.1}dB", self.gr_hold) } else { "GR ---".into() };
-            self.cv.text(rx + 78.0, y0 + 2.0 * ROW_P + 6.0, &t);
+            self.cv.text(sx + 1.0, KY + 1.0, "SLOPE");
+            let n = max_slope(famf) + 1;
+            self.cycle_row(S_SLOPE, sx, KY + KH - ROW_H, kw, ROW_H, &SLOPE_NAMES[..n]);
+            self.set_dk(prev);
+        } else if let Some(i) = plabels.iter().position(|l| !l.is_empty()) {
+            self.cell([S_P1, S_P2, S_P3][i], sx, KY, kw, KH, plabels[i]);
+            slot4_p = Some(i);
+        } else {
+            self.dead_cell(sx, KY, kw, KH, "-", "---");
         }
-        // status
-        let ep = self.snapshot();
-        let eff = ep.f.eff_os();
-        let lat = latency(eff);
+        // row 3: MODE class dropdown, the mode slider with its shortcuts, then the remaining family cells
+        let mw = 62.0;
+        {
+            let hv = self.hit(X0, R3Y, mw, R3H);
+            if classic && hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+                let items = vec![MItem { label: "LP-BP-HP".into(), id: 0 }, MItem { label: "NOTCH".into(), id: 1 }];
+                self.menu = Some(Menu { kind: MenuKind::Pick(S_MODE_CLS), x: X0, y: R3Y + R3H, items, checked: cls, scroll: 0 });
+                self.kit.press = false;
+            }
+            let prev = self.kit.dk;
+            self.set_dk(prev * if classic { 1.0 } else { 0.4 });
+            self.setc(false);
+            if hv && classic {
+                self.cv.fill(X0, R3Y, mw, R3H);
+                self.cv.setbg();
+            } else {
+                self.cv.boxr(X0, R3Y, mw, R3H);
+            }
+            self.cv.set_font(1);
+            self.cv.text(X0 + 3.0, R3Y + 4.0, "MODE");
+            self.cv.tri((X0 + mw - 12.0, R3Y + 5.0), (X0 + mw - 4.0, R3Y + 5.0), (X0 + mw - 8.0, R3Y + 10.0));
+            let lbl = if classic {
+                if cls == 1 {
+                    "NOTCH"
+                } else {
+                    "LP-BP-HP"
+                }
+            } else {
+                "---"
+            };
+            self.cv.textc(X0, R3Y + 24.0, mw, lbl);
+            self.setc(false);
+            self.set_dk(prev);
+        }
+        let mut extras: Vec<Option<usize>> = Vec::new(); // None = FB TAP, Some(i) = p(i + 1)
+        if fam == 0 {
+            extras.push(None);
+        }
+        for i in 0..3 {
+            if !plabels[i].is_empty() && slot4_p != Some(i) {
+                extras.push(Some(i));
+            }
+        }
+        let ew = 82.0;
+        let shx = X0 + mw + 4.0;
+        let shw = LW - mw - 4.0 - extras.len() as f32 * (ew + 4.0);
+        if classic && cls == 1 {
+            self.dead_cell(shx, R3Y, shw, R3H, "SHAPE", "---");
+        } else {
+            self.cell1(S_MODE, shx, R3Y, shw, ROW_H, mlabel);
+            let btns = mode_buttons(fam, cls);
+            if !btns.is_empty() {
+                let n = btns.len();
+                let bw = ((shw + (n as f32 - 1.0)) / n as f32).floor();
+                let m = self.sget(S_MODE);
+                let lit = if classic { btns.iter().position(|(_, v)| (m - v).abs() < 2.0) } else { Some(((m / 100.0 * n as f32) as usize).min(n - 1)) };
+                for (i, (l, v)) in btns.iter().enumerate() {
+                    if self.btn(shx + i as f32 * (bw - 1.0), R3Y + ROW_P, if i + 1 == n { shw - i as f32 * (bw - 1.0) } else { bw }, ROW_H, l, (lit == Some(i)) as u8) {
+                        self.click_set(S_MODE, *v);
+                    }
+                }
+            }
+        }
+        let mut ex = shx + shw + 4.0;
+        for e in extras {
+            match e {
+                Some(i) => self.cell([S_P1, S_P2, S_P3][i], ex, R3Y, ew, R3H, plabels[i]),
+                None => {
+                    self.setc(false);
+                    self.cv.set_font(1);
+                    self.cv.text(ex + 1.0, R3Y + 1.0, "FB TAP");
+                    self.cycle_row(S_FBTAP, ex, R3Y + R3H - ROW_H, ew, ROW_H, &TAP_NAMES);
+                }
+            }
+            ex += ew + 4.0;
+        }
+    }
+
+    // ------------------------------------------------------------------ right strip: limiter, meters, MIX, OUT GAIN
+    fn strip(&mut self) {
+        let sh = self.env.shared;
+        let taken = sh.gr.swap(0.0, Ordering::Relaxed);
+        self.gr_hold = taken.max(self.gr_hold * 0.96);
+        let on = self.sget(S_LIMIT_ON) > 0.5;
+        if self.btn(SX, KY, SW, ROW_H, "LIMIT", on as u8) {
+            self.click_set(S_LIMIT_ON, if on { 0.0 } else { 1.0 });
+        }
         self.setc(false);
-        let sy = y0 + 3.0 * ROW_P + 5.0;
-        self.cv.text(rx + 1.0, sy, &format!("EFFECTIVE OS x{}{}   LATENCY {} smp", 1 << eff, if eff > self.ival(S_OS) { "*" } else { "" }, lat));
-        let prev = self.kit.dk;
-        self.set_dk(prev * 0.5);
+        self.cv.boxr(SX, KY + ROW_P, SW, ROW_H);
+        self.cv.set_font(1);
+        let t = if on { format!("-{:.1}", self.gr_hold) } else { "---".into() };
+        self.cv.textc(SX, KY + ROW_P + 6.0, SW, &t);
+        let (mix_y, out_y) = (405.0, 447.0);
+        let my = KY + 2.0 * ROW_P + 2.0;
+        let mh = mix_y - 4.0 - my;
+        self.in_vu(SX, my, 29.0, mh);
+        self.out_vu(SX + 33.0, my, 29.0, mh);
+        self.cell(S_MIX, SX, mix_y, SW, 38.0, "MIX");
+        self.cell(S_OUT_GAIN, SX, out_y, SW, 38.0, "OUT GAIN");
+    }
+
+    /// Dry input level, vertical, hatched (every other row); click the bars to cycle the range, the IN lamp lights for 1 s after
+    /// any sample over 0 dBFS.
+    fn in_vu(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let sh = self.env.shared;
+        let (pa, pb) = (sh.ipk[0].swap(0.0, Ordering::Relaxed), sh.ipk[1].swap(0.0, Ordering::Relaxed));
+        let now = self.kit.now;
+        if pa.max(pb) >= 1.0 {
+            self.vu.iclip_t = now;
+        }
+        let lamp = 18.0;
+        let (by, bh) = (y + lamp + 1.0, h - lamp - 1.0);
+        if self.hit(x, by, w, bh) && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            self.vu.ri = (self.vu.ri + 1) % VU_RANGES.len();
+            self.kit.press = false;
+        }
+        for (i, p) in [pa, pb].into_iter().enumerate() {
+            self.vu.iv[i] = p.max(self.vu.iv[i] * 0.85);
+            if p >= self.vu.ih[i] {
+                self.vu.ih[i] = p;
+                self.vu.ih_t[i] = now;
+            } else if now - self.vu.ih_t[i] > 1.0 {
+                self.vu.ih[i] *= 0.9;
+            }
+        }
+        let (rng, labels) = VU_RANGES[self.vu.ri];
+        let bw = ((w - 3.0) * 0.5).floor();
+        let lvf = |v: f32| ((8.6858896 * v.max(0.0000001).ln() + rng) / rng).clamp(0.0, 1.0);
         self.setc(false);
-        let note = if ladderish && ep.f.stage == satfilt_dsp::filter::Stage::Loop && ep.f.res > 0.95 / (1.0 + ep.f.osc_pct * 0.01) { "viewport: small-signal response, loop oscillates" } else { "viewport: small-signal response" };
-        self.cv.text(X0 + 1.0, y0 + 4.0 * ROW_P + 6.0, note);
-        self.set_dk(prev);
+        self.cv.boxr(x, by, w, bh);
+        for i in 0..2 {
+            let bx = x + 1.0 + i as f32 * (bw + 1.0);
+            let fh = ((bh - 2.0) * lvf(self.vu.iv[i])).floor();
+            let mut ry = by + bh - 2.0;
+            let top = by + bh - 1.0 - fh;
+            while ry >= top {
+                self.cv.fill(bx, ry, bw, 1.0);
+                ry -= 2.0;
+            }
+            if self.vu.ih[i] > 0.0001 {
+                self.cv.fill(bx, by + bh - 2.0 - ((bh - 3.0) * lvf(self.vu.ih[i])).floor(), bw, 1.0);
+            }
+        }
+        for &db in labels {
+            let ty = by + bh - 1.0 - ((bh - 2.0) * ((db as f32 + rng) / rng)).floor();
+            self.setc(false);
+            self.cv.fill(x + w, ty, 3.0, 1.0);
+        }
+        let clip = now - self.vu.iclip_t < 1.0;
+        self.setc(clip);
+        if clip {
+            self.cv.fill(x, y, w, lamp);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, lamp);
+        }
+        self.cv.set_font(1);
+        self.cv.textc(x, y + ((lamp - 8.0) * 0.5).floor(), w, "IN");
+        self.setc(false);
+    }
+
+    /// Stereo output level, vertical, with peak holds and a clip lamp on top (click it to reset the lamp and the PK readout).
+    fn out_vu(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let sh = self.env.shared;
+        let (pa, pb) = (sh.opk[0].swap(0.0, Ordering::Relaxed), sh.opk[1].swap(0.0, Ordering::Relaxed));
+        let now = self.kit.now;
+        if sh.clip.swap(false, Ordering::Relaxed) {
+            self.clip_lat = true;
+        }
+        self.pk_hold = self.pk_hold.max(pa.max(pb));
+        let lamp = 18.0;
+        let (by, bh) = (y + lamp + 1.0, h - lamp - 1.0);
+        if self.hit(x, y, w, lamp) && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            self.pk_hold = 0.0;
+            self.clip_lat = false;
+            self.vu.oh = [0.0; 2];
+            self.kit.press = false;
+        }
+        if self.hit(x, by, w, bh) && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            self.vu.ri = (self.vu.ri + 1) % VU_RANGES.len();
+            self.kit.press = false;
+        }
+        for (i, p) in [pa, pb].into_iter().enumerate() {
+            self.vu.ov[i] = p.max(self.vu.ov[i] * 0.85);
+            if p >= self.vu.oh[i] {
+                self.vu.oh[i] = p;
+                self.vu.oh_t[i] = now;
+            } else if now - self.vu.oh_t[i] > 1.0 {
+                self.vu.oh[i] *= 0.9;
+            }
+        }
+        let (rng, labels) = VU_RANGES[self.vu.ri];
+        let bw = ((w - 3.0) * 0.5).floor();
+        let lvf = |v: f32| ((8.6858896 * v.max(0.0000001).ln() + rng) / rng).clamp(0.0, 1.0);
+        self.setc(false);
+        self.cv.boxr(x, by, w, bh);
+        for i in 0..2 {
+            let bx = x + 1.0 + i as f32 * (bw + 1.0);
+            let fh = ((bh - 2.0) * lvf(self.vu.ov[i])).floor();
+            if fh > 0.0 {
+                self.cv.fill(bx, by + bh - 1.0 - fh, bw, fh);
+            }
+            if self.vu.oh[i] > 0.0001 {
+                self.cv.fill(bx, by + bh - 2.0 - ((bh - 3.0) * lvf(self.vu.oh[i])).floor(), bw, 1.0);
+            }
+        }
+        self.cv.set_font(1);
+        for &db in labels {
+            let ty = by + bh - 1.0 - ((bh - 2.0) * ((db as f32 + rng) / rng)).floor();
+            self.setc(false);
+            self.cv.fill(x + w, ty, 3.0, 1.0);
+            self.cv.setbg();
+            self.cv.text(x + 2.0, (ty - 4.0).min(by + bh - 11.0), &format!("{}", -db));
+        }
+        let clip = self.clip_lat;
+        self.setc(clip);
+        if clip {
+            self.cv.fill(x, y, w, lamp);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, lamp);
+        }
+        self.cv.set_font(1);
+        self.cv.textc(x, y + ((lamp - 8.0) * 0.5).floor(), w, "OUT");
+        self.setc(false);
     }
 
     // ------------------------------------------------------------------ LFO module
-    /// The cutoff LFO: power toggle (dims the section), FREE | SYNC, shape, RATE (Hz or a note division), DEPTH, WIDTH, PHASE.
+    /// The cutoff LFO: power toggle (dims the section) over FREE | SYNC, the six shapes, DEPTH / RATE and WIDTH / PHASE.
     fn lfo_panel(&mut self) {
         let prev = self.kit.dk;
-        self.setc(false);
-        self.set_dk(prev * 0.5);
-        self.setc(false);
-        self.cv.fill(X0, LFY - 6.0, CW, 1.0);
-        self.set_dk(prev);
         let on = self.sget(S_LFO_ON) > 0.5;
         let sync = self.sget(S_LFO_SYNC) > 0.5;
-        if self.btn(X0, LFY, 70.0, ROW_H, "LFO MOD", on as u8) {
+        if self.btn(X0, LFY, 66.0, ROW_H, "LFO MOD", on as u8) {
             self.click_set(S_LFO_ON, if on { 0.0 } else { 1.0 });
         }
         self.set_dk(prev * if on { 1.0 } else { 0.4 });
-        if let Some(i) = self.tab_group(X0 + 78.0, LFY, 100.0, &["FREE", "SYNC"], Some(sync as usize)) {
+        if let Some(i) = self.tab_group(X0, LFY + ROW_P, 66.0, &["FREE", "SYNC"], Some(sync as usize)) {
             self.click_set(S_LFO_SYNC, i as f32);
         }
-        let shape = self.ival(S_LFO_SHAPE).clamp(0, 5) as usize;
-        if let Some(i) = self.tab_group(X0 + 190.0, LFY, 210.0, &["SIN", "TRI", "SQR", "UP", "DOWN", "RND"], Some(shape)) {
-            self.click_set(S_LFO_SHAPE, i as f32);
+        let shape = self.ival(S_LFO_SHAPE).clamp(0, 5);
+        for (i, l) in ["SIN", "TRI", "SQR", "UP", "DN", "RND"].iter().enumerate() {
+            let (cx, cy) = (X0 + 70.0 + (i % 3) as f32 * 21.0, LFY + (i / 3) as f32 * ROW_P);
+            if self.btn(cx, cy, 22.0, ROW_H, l, (shape == i as i32) as u8) {
+                self.click_set(S_LFO_SHAPE, i as f32);
+            }
         }
-        let (rx, cw) = (X0 + 204.0, 196.0);
-        let y1 = LFY + ROW_P;
+        let (c1, cw) = (X0 + 140.0, 93.0);
+        self.cell1(S_LFO_DEPTH, c1, LFY, cw, ROW_H, "DEPTH");
         if sync {
-            self.lab_choice(S_LFO_DIV, X0, y1, cw, "RATE", &DIV_NAMES, true);
+            self.cycle_row(S_LFO_DIV, c1, LFY + ROW_P, cw, ROW_H, &DIV_NAMES);
         } else {
-            self.cell1(S_LFO_HZ, X0, y1, cw, ROW_H, "RATE");
+            self.cell1(S_LFO_HZ, c1, LFY + ROW_P, cw, ROW_H, "RATE");
         }
-        self.cell1(S_LFO_DEPTH, rx, y1, cw, ROW_H, "DEPTH");
-        self.cell1(S_LFO_WIDTH, X0, y1 + ROW_P, cw, ROW_H, "WIDTH");
-        self.cell1(S_LFO_PHASE, rx, y1 + ROW_P, cw, ROW_H, "PHASE");
+        self.cell1(S_LFO_WIDTH, c1 + cw + 4.0, LFY, cw, ROW_H, "WIDTH");
+        self.cell1(S_LFO_PHASE, c1 + cw + 4.0, LFY + ROW_P, cw, ROW_H, "PHASE");
         self.set_dk(prev);
     }
 
@@ -917,28 +1227,9 @@ impl<'a> Gui<'a> {
         let over = self.hit(31.0, 6.0, 110.0, 20.0);
         self.cv.header_title(34.0, 16.0, 20.0, "SATFILT", &ver, 110.0, over);
         self.setc(false);
-        // output peak readout
-        let sh = self.env.shared;
-        let pa = sh.opk[0].swap(0.0, Ordering::Relaxed);
-        let pb = sh.opk[1].swap(0.0, Ordering::Relaxed);
-        if sh.clip.swap(false, Ordering::Relaxed) {
-            self.clip_lat = true;
-        }
-        self.pk_hold = self.pk_hold.max(pa.max(pb));
-        let hv = self.hit(150.0, HY, 90.0, 16.0);
-        if hv && self.kit.press && self.kit.act == 0 {
-            self.pk_hold = 0.0;
-            self.clip_lat = false;
-            self.kit.press = false;
-        }
-        self.cv.set_font(1);
-        let pk = if self.pk_hold > 0.00001 { format!("PK {:+05.1}dB", 8.6858896 * self.pk_hold.ln()) } else { "PK -----dB".into() };
-        self.setc(self.clip_lat);
-        self.cv.text(150.0, HY + 4.0, &pk);
-        self.setc(false);
-        // INIT: factory reset; red with white text under the pointer
+        // INIT (the preset bar will take this place): factory reset, red with white text under the pointer
         {
-            let (x, w) = (240.0, 40.0);
+            let (x, w) = (350.0, 60.0);
             let hv = self.hit(x, HY, w, 16.0);
             if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
                 self.init_all();
@@ -956,14 +1247,7 @@ impl<'a> Gui<'a> {
             self.cv.textc(x, HY + 4.0, w, "INIT");
             self.setc(false);
         }
-        let label = format!("{:.0}%", self.cur_scale() * 100.0);
-        if self.btn(286.0, HY, 46.0, 16.0, &label, 0) {
-            self.open_size_menu(286.0, HY + 16.0);
-        }
-        if self.btn(338.0, HY, 72.0, 16.0, "BYPASS", byp as u8) {
-            self.click_set(S_BYPASS, if byp { 0.0 } else { 1.0 });
-        }
-        // row 2: oversampling dropdown, family selector, response tabs
+        // row 2: oversampling dropdown, family selector (grouped list), window scale, BYPASS
         let os = self.ival(S_OS).clamp(0, 3);
         let eff = self.snapshot().f.eff_os();
         let (ox, ow) = (X0, 56.0);
@@ -987,12 +1271,12 @@ impl<'a> Gui<'a> {
         self.cv.textc(ox, R2Y + 6.0, ow, &format!("{}x{}", 1 << eff, if eff > os { "*" } else { "" }));
         self.setc(false);
         self.cycle_row(S_FAMILY, X0 + 62.0, R2Y, 188.0, ROW_H, &FAMILY_NAMES);
-        let resp = self.resp_tab();
-        if let Some(i) = self.tab_group(X0 + 256.0, R2Y, 144.0, &RESP_NAMES, resp) {
-            // LP / BP / HP are positions 0 / 50 / 100 of class 0, NOTCH is class 1
-            let (cls, mode) = [(0.0, 0.0), (0.0, 100.0), (0.0, 50.0), (1.0, 0.0)][i.min(3)];
-            self.click_set(S_MODE_CLS, cls);
-            self.click_set(S_MODE, mode);
+        let label = format!("{:.0}%", self.cur_scale() * 100.0);
+        if self.btn(262.0, R2Y, 50.0, ROW_H, &label, 0) {
+            self.open_size_menu(262.0, R2Y + ROW_H);
+        }
+        if self.btn(318.0, R2Y, 92.0, ROW_H, "BYPASS", byp as u8) {
+            self.click_set(S_BYPASS, if byp { 0.0 } else { 1.0 });
         }
     }
 
@@ -1013,8 +1297,9 @@ impl<'a> Gui<'a> {
             }
         }
         if self.kit.act >= VIEW_ACT && !self.kit.down {
-            self.end_touch(S_CUTOFF);
-            self.end_touch(S_RES);
+            for n in [S_CUTOFF, S_RES, S_SLOPE, S_GAIN] {
+                self.end_touch(n);
+            }
             self.kit.act = 0;
         }
         self.kit.last_my = self.kit.my;
@@ -1023,42 +1308,52 @@ impl<'a> Gui<'a> {
         self.header(byp);
 
         self.set_dk(if byp { 0.5 } else { 1.0 });
-        self.draw_view(X0, VY, CW, VH);
-        self.set_dk(1.0);
-
-        // knob row: CUTOFF, RES, GAIN (the one drive), COLOR (filter-specific: the ladder's coupling)
-        self.set_dk(if byp { 0.5 } else { 1.0 });
-        let kw = (CW - 3.0 * 4.0) / 4.0;
-        self.cell(S_CUTOFF, X0, KY, kw, KH, "CUTOFF");
-        self.cell(S_RES, X0 + (kw + 4.0), KY, kw, KH, "RES");
-        self.cell(S_GAIN, X0 + 2.0 * (kw + 4.0), KY, kw, KH, "GAIN");
-        {
-            // SLOPE in the freed COLOR slot (K35 is fixed at 12 dB)
-            let sx = X0 + 3.0 * (kw + 4.0);
-            let on = self.family() != Family::K35;
-            let prev = self.kit.dk;
-            self.set_dk(prev * if on { 1.0 } else { 0.4 });
-            self.setc(false);
-            self.cv.set_font(1);
-            self.cv.text(sx + 1.0, KY, "SLOPE");
-            let n = max_slope(self.family()) + 1;
-            self.cycle_row(S_SLOPE, sx, KY + KH - ROW_H - 4.0, kw, ROW_H, &SLOPE_NAMES[..n]);
-            self.set_dk(prev);
-        }
-        self.set_dk(1.0);
+        self.draw_view(X0, VY, LW + 8.0 + SW, VH);
+        self.filter_rows();
         self.setc(false);
         let prev = self.kit.dk;
         self.set_dk(prev * 0.5);
         self.setc(false);
-        self.cv.fill(X0, KY + KH + 8.0, CW, 1.0);
+        self.cv.fill(X0, SY - 5.0, LW, 1.0);
+        self.cv.fill(X0, LFY - 5.0, LW, 1.0);
+        self.cv.fill(X0 + LW + 4.0, KY, 1.0, LFY + 2.0 * ROW_P - KY - 1.0);
         self.set_dk(prev);
-
-        self.set_dk(if byp { 0.5 } else { 1.0 });
         self.sat_panel();
-        self.lab();
+        self.strip();
         self.lfo_panel();
         self.set_dk(1.0);
         self.resize_grip();
         self.menu_draw();
     }
+}
+
+/// Stepped shortcuts under the MODE slider: (label, mode %). Classic families get LP / BP / HP at 0 / 50 / 100.
+fn mode_buttons(fam: i32, cls: i32) -> Vec<(&'static str, f32)> {
+    let steps = |l: &[&'static str]| -> Vec<(&'static str, f32)> { l.iter().enumerate().map(|(i, s)| (*s, (i as f32 + 0.5) / l.len() as f32 * 100.0)).collect() };
+    match fam {
+        0..=3 if cls == 0 => vec![("LP", 0.0), ("BP", 50.0), ("HP", 100.0)],
+        0..=3 => vec![],
+        4 => steps(&["LL", "LB", "LH", "BB", "BH", "HH"]),
+        5 => steps(&["LBH", "HBL", "BBB"]),
+        7 => steps(&["+", "-", "+-"]),
+        8 => vec![("RING", 0.0), ("AM", 100.0)],
+        9 => vec![("UP", 0.0), ("BOTH", 50.0), ("DOWN", 100.0)],
+        10 => steps(&["HOLD", "HOLD-", "GLIDE"]),
+        11 => vec![("A", 0.0), ("E", 25.0), ("I", 50.0), ("O", 75.0), ("U", 100.0)],
+        _ => vec![],
+    }
+}
+
+/// The family list, grouped like a preset menu (display only: the ids keep their frozen order).
+const FAMILY_GROUPS: [(&str, &[i32]); 5] = [("CLASSIC", &[0, 3, 1, 2]), ("SPREAD", &[4, 5]), ("PHASE / DELAY", &[6, 7, 12]), ("MODULATION", &[8, 9]), ("TEXTURE", &[10, 11])];
+
+fn family_menu_items() -> Vec<MItem> {
+    let mut v = Vec::new();
+    for (g, ids) in FAMILY_GROUPS {
+        v.push(MItem { label: format!("-- {g} --"), id: -1 });
+        for &i in ids {
+            v.push(MItem { label: FAMILY_NAMES[i as usize].to_string(), id: i });
+        }
+    }
+    v
 }

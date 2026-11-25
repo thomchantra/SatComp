@@ -38,7 +38,14 @@ pub struct Engine {
     first: bool,
     pub tap_out: Arc<TapRing>,
     pub tap_dry: Arc<TapRing>,
+    /// the side signal (L - R) / 2 of the output and of the aligned input, for the viewport's SIDE view
+    pub tap_out_s: Arc<TapRing>,
+    pub tap_dry_s: Arc<TapRing>,
     pub tap_on: bool,
+    /// input peaks per channel since the owner last reset them
+    pub ipk: [f64; 2],
+    /// the LFO's last value (-1..1) per channel, for the viewport's modulation underlay
+    pub lfo_now: [f64; 2],
     /// output peaks per channel since the last time the owner reset them
     pub opk: [f64; 2],
     /// deepest gain reduction (dB, positive) of the limiter since the owner last reset it
@@ -62,7 +69,11 @@ impl Engine {
             first: true,
             tap_out: Arc::new(TapRing::new()),
             tap_dry: Arc::new(TapRing::new()),
+            tap_out_s: Arc::new(TapRing::new()),
+            tap_dry_s: Arc::new(TapRing::new()),
             tap_on: false,
+            ipk: [0.0; 2],
+            lfo_now: [0.0; 2],
             opk: [0.0; 2],
             gr_max: 0.0,
             lim_g: 1.0,
@@ -116,6 +127,7 @@ impl Engine {
             self.cut *= (target / self.cut).powf((m as f64 / (self.sr * 0.004)).min(1.0));
             // the LFO moves the cutoff in octaves, per channel (WIDTH offsets R); the filters take it every chunk
             let lv = if self.p.lfo.on { self.lfo.step(&self.p.lfo, m) } else { [0.0; 2] };
+            self.lfo_now = lv;
             let top = (self.sr * 0.45).min(20000.0);
             for c in 0..2 {
                 let mut fp = self.p.f;
@@ -128,6 +140,8 @@ impl Engine {
             self.mixv += (mt - self.mixv) * k;
             for j in i..i + m {
                 let x = [l[j] as f64, r[j] as f64];
+                self.ipk[0] = self.ipk[0].max(x[0].abs());
+                self.ipk[1] = self.ipk[1].max(x[1].abs());
                 self.dly.advance();
                 self.dly.put(x);
                 let d = self.dly.tap(lat);
@@ -158,6 +172,8 @@ impl Engine {
                 if self.tap_on {
                     self.tap_out.push(((o[0] + o[1]) * 0.5) as f32);
                     self.tap_dry.push(((d[0] + d[1]) * 0.5) as f32);
+                    self.tap_out_s.push(((o[0] - o[1]) * 0.5) as f32);
+                    self.tap_dry_s.push(((d[0] - d[1]) * 0.5) as f32);
                 }
                 l[j] = o[0] as f32;
                 r[j] = o[1] as f32;

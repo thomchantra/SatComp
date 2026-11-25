@@ -125,30 +125,31 @@ fn script() -> (u64, Vec<String>) {
     for _ in 0..4 {
         r.frame(vec![]);
     }
-    r.drag(236.0, 177.0, 300.0, 120.0); // the viewport point: cutoff and resonance
-    r.drag(50.0, 262.0, 50.0, 240.0); // CUTOFF cell
-    r.drag(250.0, 329.0, 250.0, 300.0); // DRIVE row of the saturation panel
-    r.click(30.0, 42.0); // oversampling dropdown
-    r.click(30.0, 95.0); // 8x
-    r.click(252.0, 42.0); // family: next
-    r.click(320.0, 42.0); // response HP
-    r.click(402.0, 308.0); // shaper: next
-    r.click(402.0, 394.0); // stage: next
-    r.rclick(300.0, 394.0); // stage list
-    r.click(300.0, 394.0);
-    r.click(190.0, 394.0); // SAT toggle off
-    r.click(190.0, 394.0); // and on
-    r.drag(300.0, 551.0, 300.0, 540.0); // OUT GAIN
-    r.click(250.0, 540.0); // LIMIT on
-    r.click(40.0, 616.0); // LFO MOD on
-    r.click(150.0, 616.0); // SYNC
-    r.click(360.0, 616.0); // shape: noise
-    r.drag(100.0, 648.0, 100.0, 634.0); // RATE division
-    r.click(370.0, 16.0); // BYPASS on
-    r.click(370.0, 16.0); // and off
-    r.rclick(408.0, 674.0); // grip: size menu
-    r.rclick(408.0, 674.0);
-    r.click(260.0, 16.0); // INIT
+    r.drag(236.0, 157.0, 300.0, 100.0); // the viewport point: cutoff and resonance
+    r.drag(50.0, 234.0, 50.0, 214.0); // CUTOFF cell
+    r.drag(210.0, 235.0, 210.0, 215.0); // GAIN cell
+    r.drag(250.0, 381.0, 250.0, 355.0); // DRIVE row of the saturation panel
+    r.click(30.0, 40.0); // oversampling dropdown
+    r.click(30.0, 93.0); // 8x
+    r.click(252.0, 40.0); // family: next
+    r.click(300.0, 289.0); // mode shortcut HP
+    r.click(333.0, 360.0); // shaper: next
+    r.click(333.0, 339.0); // stage: next
+    r.rclick(240.0, 339.0); // stage list
+    r.click(240.0, 357.0);
+    r.click(240.0, 318.0); // SATURATE toggle off
+    r.click(240.0, 318.0); // and on
+    r.drag(370.0, 475.0, 370.0, 455.0); // OUT GAIN
+    r.click(370.0, 224.0); // LIMIT on
+    r.click(40.0, 454.0); // LFO MOD on
+    r.click(60.0, 475.0); // SYNC
+    r.click(130.0, 475.0); // shape: noise
+    r.click(236.0, 475.0); // RATE division: next
+    r.click(364.0, 40.0); // BYPASS on
+    r.click(364.0, 40.0); // and off
+    r.rclick(408.0, 484.0); // grip: size menu
+    r.rclick(408.0, 484.0);
+    r.click(380.0, 16.0); // INIT
     r.reopen_editor();
     r.frame(vec![]);
     (r.hash, r.log())
@@ -159,7 +160,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h1, _) = script();
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
-    for want in ["Cutoff", "Resonance", "Gain", "Oversampling", "Family", "Mode", "Shaper", "Stage", "Saturate", "Out Gain", "Limit", "LFO", "LFO Sync", "LFO Shape", "Bypass"] {
+    for want in ["Cutoff", "Resonance", "Gain", "Sat Drive", "Oversampling", "Family", "Mode", "Shaper", "Stage", "Saturate", "Out Gain", "Limit", "LFO", "LFO Sync", "LFO Shape", "Bypass"] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
 }
@@ -170,6 +171,6 @@ fn init_writes_every_parameter_back_to_its_default() {
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    r.click(260.0, 16.0);
+    r.click(380.0, 16.0);
     assert_eq!(r.log().len(), crate::params::TABLE.len(), "{:?}", r.log());
 }
