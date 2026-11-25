@@ -41,6 +41,7 @@ P = [
     ("lfo_depth", "LFO Depth", "f", 0.0, 100.0, 25.0, 1.0, " %", "lin"),  # 100 % = +-4 octaves of cutoff
     ("lfo_width", "LFO Width", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),  # L / R phase offset, 100 % = 180 deg
     ("lfo_phase", "LFO Phase", "f", 0.0, 360.0, 0.0, 1.0, " deg", "lin"),  # start phase
+    ("p4", "Family 4", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),  # appended 2026-11-25: TANK output low-pass
 ]
 SLOTS = len(P) + 1
 
@@ -182,6 +183,7 @@ pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     f.p1 = get(S_P1) as f64 * 0.01;
     f.p2 = get(S_P2) as f64 * 0.01;
     f.p3 = get(S_P3) as f64 * 0.01;
+    f.p4 = get(S_P4) as f64 * 0.01;
     f.qmax = 10.0; // SVF Q range capped (audit 2026-11-25)
     let lfo = LfoParams {
         on: get(S_LFO_ON) > 0.5,

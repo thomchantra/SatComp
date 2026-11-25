@@ -128,27 +128,27 @@ fn script() -> (u64, Vec<String>) {
     r.drag(236.0, 157.0, 300.0, 100.0); // the viewport point: cutoff and resonance
     r.drag(50.0, 234.0, 50.0, 214.0); // CUTOFF cell
     r.drag(210.0, 235.0, 210.0, 215.0); // GAIN cell
-    r.drag(250.0, 381.0, 250.0, 355.0); // DRIVE row of the saturation panel
+    r.drag(190.0, 400.0, 190.0, 380.0); // DRIVE cell of the saturation section
     r.click(30.0, 40.0); // oversampling dropdown
     r.click(30.0, 93.0); // 8x
     r.click(252.0, 40.0); // family: next
     r.click(300.0, 289.0); // mode shortcut HP
-    r.click(333.0, 360.0); // shaper: next
-    r.click(333.0, 339.0); // stage: next
-    r.rclick(240.0, 339.0); // stage list
-    r.click(240.0, 357.0);
+    r.click(190.0, 339.0); // STAGE combo: open the list
+    r.click(190.0, 356.0); // and pick the first entry
+    r.click(290.0, 339.0); // SHAPE combo: open
+    r.click(290.0, 356.0); // first shaper
     r.click(240.0, 318.0); // SATURATE toggle off
     r.click(240.0, 318.0); // and on
-    r.drag(370.0, 475.0, 370.0, 455.0); // OUT GAIN
+    r.drag(370.0, 455.0, 370.0, 435.0); // OUT GAIN
     r.click(370.0, 224.0); // LIMIT on
-    r.click(40.0, 454.0); // LFO MOD on
-    r.click(60.0, 475.0); // SYNC
-    r.click(130.0, 475.0); // shape: noise
-    r.click(236.0, 475.0); // RATE division: next
+    r.click(40.0, 432.0); // LFO MOD on
+    r.click(60.0, 453.0); // SYNC
+    r.click(133.0, 453.0); // shape: noise
+    r.click(236.0, 453.0); // RATE division: next
     r.click(364.0, 40.0); // BYPASS on
     r.click(364.0, 40.0); // and off
-    r.rclick(408.0, 484.0); // grip: size menu
-    r.rclick(408.0, 484.0);
+    r.rclick(408.0, 463.0); // grip: size menu
+    r.rclick(408.0, 463.0);
     r.click(380.0, 16.0); // INIT
     r.reopen_editor();
     r.frame(vec![]);

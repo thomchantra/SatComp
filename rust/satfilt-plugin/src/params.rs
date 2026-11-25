@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
 /// Highest UI slot number + 1.
-pub const SLOTS: usize = 31;
+pub const SLOTS: usize = 32;
 
 pub const S_OS: usize = 1;
 pub const S_OUT_GAIN: usize = 2;
@@ -40,6 +40,7 @@ pub const S_LFO_DIV: usize = 27;
 pub const S_LFO_DEPTH: usize = 28;
 pub const S_LFO_WIDTH: usize = 29;
 pub const S_LFO_PHASE: usize = 30;
+pub const S_P4: usize = 31;
 
 /// (slot number, id, min, max, default) for every parameter.
 pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
@@ -73,6 +74,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (28, "lfo_depth", 0.0, 100.0, 25.0),
     (29, "lfo_width", 0.0, 100.0, 0.0),
     (30, "lfo_phase", 0.0, 360.0, 0.0),
+    (31, "p4", 0.0, 100.0, 0.0),
 ];
 
 #[derive(Params)]
@@ -150,6 +152,8 @@ pub struct SatFiltParams {
     pub lfo_width: FloatParam,
     #[id = "lfo_phase"]
     pub lfo_phase: FloatParam,
+    #[id = "p4"]
+    pub p4: FloatParam,
 }
 
 impl Default for SatFiltParams {
@@ -200,6 +204,7 @@ impl SatFiltParams {
             lfo_depth: FloatParam::new("LFO Depth", 25.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             lfo_width: FloatParam::new("LFO Width", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             lfo_phase: FloatParam::new("LFO Phase", 0.0, FloatRange::Linear { min: 0.0, max: 360.0 }).with_unit(" deg").with_step_size(1.0),
+            p4: FloatParam::new("Family 4", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
         }
     }
 
@@ -235,6 +240,7 @@ impl SatFiltParams {
             28 => self.lfo_depth.as_ptr(),
             29 => self.lfo_width.as_ptr(),
             30 => self.lfo_phase.as_ptr(),
+            31 => self.p4.as_ptr(),
             _ => return None,
         })
     }
@@ -272,6 +278,7 @@ impl SatFiltParams {
             28 => self.lfo_depth.value(),
             29 => self.lfo_width.value(),
             30 => self.lfo_phase.value(),
+            31 => self.p4.value(),
             _ => 0.0,
         })
     }
@@ -354,6 +361,7 @@ pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     f.p1 = get(S_P1) as f64 * 0.01;
     f.p2 = get(S_P2) as f64 * 0.01;
     f.p3 = get(S_P3) as f64 * 0.01;
+    f.p4 = get(S_P4) as f64 * 0.01;
     f.qmax = 10.0; // SVF Q range capped (audit 2026-11-25)
     let lfo = LfoParams {
         on: get(S_LFO_ON) > 0.5,

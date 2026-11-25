@@ -142,6 +142,8 @@ pub struct FilterParams {
     pub p1: f64,
     pub p2: f64,
     pub p3: f64,
+    /// fourth family control (the TANK's output low-pass)
+    pub p4: f64,
     /// channel (0 L, 1 R): the TANK offsets its delays between the two
     pub ch: u8,
 }
@@ -150,7 +152,7 @@ impl FilterParams {
     pub fn new(family: Family, resp: Resp, cutoff: f64, res: f64) -> Self {
         let (shape, bias, coupling, fbtap, rescomp) = flavor(Flavor::Moog);
         let (fbtap, coupling, rescomp, bias, shape) = if family == Family::K35 { (2, 0.0, 0.0, 0.05, 0) } else { (fbtap, coupling, rescomp, bias, shape) };
-        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0, p1: 0.5, p2: 0.5, p3: 0.5, ch: 0 }
+        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0, p1: 0.5, p2: 0.5, p3: 0.5, p4: 0.0, ch: 0 }
     }
 
     pub fn with_flavor(mut self, f: Flavor) -> Self {

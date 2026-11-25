@@ -4,7 +4,7 @@
 //! shift, damping) and `p1..p3` (0..1) are relabelled per family:
 //!
 //! ```text
-//! DUAL     mode: pair (LL LB LH BB BH HH)          p1 SPREAD (0..2 oct each side)
+//! DUAL     mode: pair, interpolated LL .. HH       p1 SPREAD (0..2 oct each side)
 //! TRIPLE   mode: L/B/H, H/B/L, B/B/B               p1 SPREAD
 //! ALLPASS  mode: stages 1..12                      p1 SPREAD (0..4 oct)            res = feedback
 //! COMB     mode: + / - / both                      p1 DAMP                         res = feedback
@@ -12,7 +12,7 @@
 //! FSHIFT   mode: down .. both .. up                p1 HPF  p2 LPF  (cutoff = shift in Hz)
 //! CRUSH    mode: hold / hold- / glide              p1 BITS p2 JITTER               cutoff = bandwidth (hold rate 2x)
 //! FORMANT  mode: vowel A E I O U                   p1 VOICE (bass .. soprano)      cutoff = shift  res = sharpness
-//! TANK     mode: low cut                           p1 SIZE p2 DIFFUSION p3 WIDTH   cutoff = damping  res = decay
+//! TANK     mode: low cut                           p1 SIZE p2 DIFFUSION p3 WIDTH p4 LPF   cutoff = damping  res = decay
 //! ```
 //! The shaper is in the feedback of ALLPASS / COMB / TANK, on each tap of DUAL / TRIPLE and on each band of FORMANT when
 //! `Shaper::on` (the LOOP stage); RINGMOD / FSHIFT / CRUSH have no loop (the filter runs LOOP as POST for them).
@@ -107,6 +107,7 @@ pub struct Fx {
     res: f64,
     mode: f64,
     p: [f64; 3],
+    p4: f64,
     ch: u8,
     slope: u32,
     qmax: f64,
@@ -157,6 +158,8 @@ pub struct Fx {
     t_lp: [OnePole; 4],
     t_hp: [OnePole; 4],
     t_hpa: f64,
+    t_olp: OnePole,
+    t_olpa: f64,
     t_a: f64,
     t_fb: f64,
     t_dif: f64,
@@ -172,6 +175,7 @@ impl Fx {
             res: 0.0,
             mode: 0.0,
             p: [0.5; 3],
+            p4: 0.0,
             ch: 0,
             slope: 12,
             qmax: 10.0,
@@ -215,6 +219,8 @@ impl Fx {
             t_lp: [OnePole::default(); 4],
             t_hp: [OnePole::default(); 4],
             t_hpa: 0.0,
+            t_olp: OnePole::default(),
+            t_olpa: 1.0,
             t_a: 1.0,
             t_fb: 0.5,
             t_dif: 0.0,
@@ -244,6 +250,7 @@ impl Fx {
         self.tb.iter_mut().for_each(|v| *v = 0.0);
         self.t_lp = [OnePole::default(); 4];
         self.t_hp = [OnePole::default(); 4];
+        self.t_olp = OnePole::default();
         for a in self.t_ap.iter_mut() {
             a.0.iter_mut().for_each(|v| *v = 0.0);
         }
@@ -264,6 +271,7 @@ impl Fx {
         self.mode = if p.mode < 0.0 { 0.0 } else { p.mode.clamp(0.0, 1.0) };
         self.p = [p.p1.clamp(0.0, 1.0), p.p2.clamp(0.0, 1.0), p.p3.clamp(0.0, 1.0)];
         self.ch = p.ch;
+        self.p4 = p.p4.clamp(0.0, 1.0);
         self.slope = p.slope;
         self.qmax = p.qmax;
         match p.family {
@@ -281,35 +289,37 @@ impl Fx {
     fn set_spread(&mut self) {
         let sp = (self.p[0] * 2.0).exp2();
         let (fa, fb) = (self.fc / sp, (self.fc * sp).min(self.sr * 0.45));
-        let (resp, w): ([Resp; 3], f64);
+        // each tap's shape is a position 0 LP .. 0.5 BP .. 1 HP; MODE walks a polyline through the anchor combinations, so the
+        // pair (or set) interpolates continuously instead of jumping
+        let (shapes, w, n, fcs): ([f64; 3], f64, usize, [f64; 3]);
         if self.fam == Family::Dual {
-            // LL LB LH BB BH HH (the lower tap first)
-            const PAIRS: [([Resp; 2], f64); 6] = [
-                ([Resp::Lp, Resp::Lp], 0.5),
-                ([Resp::Lp, Resp::Bp], 1.0),
-                ([Resp::Lp, Resp::Hp], 1.0),
-                ([Resp::Bp, Resp::Bp], 0.5),
-                ([Resp::Bp, Resp::Hp], 1.0),
-                ([Resp::Hp, Resp::Hp], 0.5),
-            ];
-            let (r, s) = PAIRS[((self.mode * 6.0) as usize).min(5)];
-            resp = [r[0], r[1], Resp::Lp];
-            w = s;
-            self.n_taps = 2;
-            let fcs = [fa, fb, fb];
-            for i in 0..2 {
-                self.taps[i].set(fcs[i], self.res, self.sr, self.slope, resp[i], self.qmax);
-            }
+            // LL LB LH BB BH HH (the lower tap first), anchor level scale
+            const A: [([f64; 2], f64); 6] = [([0.0, 0.0], 0.5), ([0.0, 0.5], 1.0), ([0.0, 1.0], 1.0), ([0.5, 0.5], 0.5), ([0.5, 1.0], 1.0), ([1.0, 1.0], 0.5)];
+            let t = self.mode * 5.0;
+            let (i, f) = ((t as usize).min(4), t - (t as usize).min(4) as f64);
+            let (p, q) = (&A[i], &A[i + 1]);
+            shapes = [p.0[0] + (q.0[0] - p.0[0]) * f, p.0[1] + (q.0[1] - p.0[1]) * f, 0.0];
+            w = p.1 + (q.1 - p.1) * f;
+            n = 2;
+            fcs = [fa, fb, fb];
         } else {
-            const SETS: [([Resp; 3], f64); 3] = [([Resp::Lp, Resp::Bp, Resp::Hp], 1.0), ([Resp::Hp, Resp::Bp, Resp::Lp], 0.5), ([Resp::Bp, Resp::Bp, Resp::Bp], 0.5)];
-            let (r, s) = SETS[((self.mode * 3.0) as usize).min(2)];
-            resp = r;
-            w = s;
-            self.n_taps = 3;
-            let fcs = [fa, self.fc, fb];
-            for i in 0..3 {
-                self.taps[i].set(fcs[i], self.res, self.sr, self.slope, resp[i], self.qmax);
-            }
+            // L/B/H, H/B/L, B/B/B
+            const A: [([f64; 3], f64); 3] = [([0.0, 0.5, 1.0], 1.0), ([1.0, 0.5, 0.0], 0.5), ([0.5, 0.5, 0.5], 0.5)];
+            let t = self.mode * 2.0;
+            let (i, f) = ((t as usize).min(1), t - (t as usize).min(1) as f64);
+            let (p, q) = (&A[i], &A[i + 1]);
+            shapes = [p.0[0] + (q.0[0] - p.0[0]) * f, p.0[1] + (q.0[1] - p.0[1]) * f, p.0[2] + (q.0[2] - p.0[2]) * f];
+            w = p.1 + (q.1 - p.1) * f;
+            n = 3;
+            fcs = [fa, self.fc, fb];
+        }
+        self.n_taps = n;
+        for i in 0..n {
+            let s = shapes[i];
+            // the cascade structure follows the position (pure LP / HP keep odd pole counts, in between an even count)
+            let structure = if s < 0.001 { Resp::Lp } else if s > 0.999 { Resp::Hp } else { Resp::Bp };
+            self.taps[i].set(fcs[i], self.res, self.sr, self.slope, structure, self.qmax);
+            self.taps[i].set_morph(Some(s));
         }
         self.tap_scale = w;
     }
@@ -378,6 +388,8 @@ impl Fx {
         self.t_hpa = if self.mode < 0.005 { 0.0 } else { coef(20.0 * 50f64.powf(self.mode), self.sr) };
         self.t_fb = 0.3 + self.res * 0.69;
         self.t_dif = self.p[1] * 0.7;
+        // p4 = output low-pass, 20 kHz .. 200 Hz (0 = open)
+        self.t_olpa = if self.p4 < 0.005 { 1.0 } else { coef(20000.0 * 0.01f64.powf(self.p4), self.sr) };
     }
 
     #[inline]
@@ -511,7 +523,12 @@ impl Fx {
                     self.tb[k * n + self.tw] = w;
                 }
                 self.tw = (self.tw + 1) % n;
-                0.5 * (out[0] + out[1] + out[2] + out[3])
+                let o = 0.5 * (out[0] + out[1] + out[2] + out[3]);
+                if self.t_olpa < 1.0 {
+                    self.t_olp.lp(o, self.t_olpa)
+                } else {
+                    o
+                }
             }
             _ => x,
         }
@@ -563,7 +580,7 @@ mod tests {
     #[test]
     fn dual_lh_rejects_between_the_two_cutoffs_and_triple_covers_the_spectrum() {
         let mut d = p(Family::Dual, 1000.0);
-        d.mode = 2.5 / 6.0; // LH
+        d.mode = 0.4; // the LH anchor
         d.p1 = 0.5; // one octave each side
         d.slope = 24;
         let (lo, mid, hi) = (level(&d, 100.0), level(&d, 1000.0), level(&d, 10000.0));
@@ -575,6 +592,33 @@ mod tests {
         for f in [100.0, 1000.0, 10000.0] {
             let l = level(&t, f);
             assert!(l > -6.0 && l < 6.0, "triple {f}: {l}");
+        }
+    }
+
+    #[test]
+    fn dual_and_triple_interpolate_their_shapes_along_the_anchor_path() {
+        // anchors: LL passes the lows and cuts the highs, HH the opposite; in between the level at a fixed frequency moves in
+        // small steps (a deep interpolated reject moves, it does not jump)
+        let mut d = p(Family::Dual, 1000.0);
+        d.p1 = 0.5;
+        d.slope = 12;
+        d.mode = 0.0;
+        assert!(level(&d, 100.0) > -6.0 && level(&d, 10000.0) < -12.0);
+        d.mode = 1.0;
+        assert!(level(&d, 10000.0) > -6.0 && level(&d, 100.0) < -12.0);
+        for fam in [Family::Dual, Family::Triple] {
+            let mut last: Option<f64> = None;
+            for i in 0..=50 {
+                let mut q = p(fam, 1000.0);
+                q.mode = i as f64 / 50.0;
+                q.p1 = 0.5;
+                q.slope = 12;
+                let l = level(&q, 100.0).max(-30.0);
+                if let Some(a) = last {
+                    assert!((l - a).abs() < 6.0, "{fam:?} mode {}: {a} -> {l} dB at 100 Hz", q.mode);
+                }
+                last = Some(l);
+            }
         }
     }
 

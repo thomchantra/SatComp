@@ -32,7 +32,10 @@ const KH: f32 = 38.0;
 const R3Y: f32 = 258.0;
 const R3H: f32 = 41.0;
 const SY: f32 = 308.0;
-const LFY: f32 = 444.0;
+/// saturation transfer view width, and the width of its two control columns (= the LFO columns below)
+const SATW: f32 = 136.0;
+const SATCW: f32 = 93.0;
+const LFY: f32 = SY + 5.0 * ROW_P + 9.0;
 
 const VIEW_ACT: i32 = 1000;
 const ACT_NODE: i32 = 1100;
@@ -44,20 +47,20 @@ const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 const FAMILY_NAMES: [&str; 13] = ["LADDER", "SVF", "WARP", "K35", "DUAL", "TRIPLE", "ALLPASS", "COMB", "RINGMOD", "FSHIFT", "CRUSH", "FORMANT", "TANK"];
 /// Per family: the label of the MODE slider (empty = unused) and of p1..p3 (empty = unused).
-const FAMILY_CELLS: [(&str, [&str; 3]); 13] = [
-    ("MODE LP-BP-HP", ["", "", ""]),
-    ("MODE LP-BP-HP", ["", "", ""]),
-    ("MODE LP-BP-HP", ["", "", ""]),
-    ("MODE LP-BP-HP", ["", "", ""]),
-    ("PAIR", ["SPREAD", "", ""]),
-    ("SET", ["SPREAD", "", ""]),
-    ("STAGES", ["SPREAD", "", ""]),
-    ("POLARITY", ["DAMP", "", ""]),
-    ("RING-AM", ["HPF", "LPF", ""]),
-    ("UP-DOWN", ["HPF", "LPF", ""]),
-    ("HOLD-DIFF-GLIDE", ["BITS", "JITTER", ""]),
-    ("VOWEL", ["VOICE", "", ""]),
-    ("LOW CUT", ["SIZE", "DIFFUSION", "WIDTH"]),
+const FAMILY_CELLS: [(&str, [&str; 4]); 13] = [
+    ("MODE LP-BP-HP", ["", "", "", ""]),
+    ("MODE LP-BP-HP", ["", "", "", ""]),
+    ("MODE LP-BP-HP", ["", "", "", ""]),
+    ("MODE LP-BP-HP", ["", "", "", ""]),
+    ("PAIR", ["SPREAD", "", "", ""]),
+    ("SET", ["SPREAD", "", "", ""]),
+    ("STAGES", ["SPREAD", "", "", ""]),
+    ("POLARITY", ["DAMP", "", "", ""]),
+    ("RING-AM", ["HPF", "LPF", "", ""]),
+    ("UP-DOWN", ["HPF", "LPF", "", ""]),
+    ("HOLD-DIFF-GLIDE", ["BITS", "JITTER", "", ""]),
+    ("VOWEL", ["VOICE", "", "", ""]),
+    ("HPF", ["SIZE", "DIFFUSION", "WIDTH", "LPF"]),
 ];
 const RESP_NAMES: [&str; 4] = ["LP", "HP", "BP", "NOTCH"];
 const SLOPE_NAMES: [&str; 6] = ["6 dB", "12 dB", "18 dB", "24 dB", "36 dB", "48 dB"];
@@ -158,7 +161,7 @@ impl State {
         sp(S_RES, 0, 1.0);
         sp(S_GAIN, 0, 0.1);
         sp(S_SAT_DRIVE, 0, 0.1);
-        for s in [S_P1, S_P2, S_P3, S_MODE] {
+        for s in [S_P1, S_P2, S_P3, S_P4, S_MODE] {
             sp(s, 0, 1.0);
         }
         sp(S_LFO_HZ, 1, 0.01);
@@ -261,7 +264,25 @@ impl<'a> Widgets<'a> for Gui<'a> {
         self.env.setter.raw_context
     }
     fn fmt(&self, n: usize, v: f32) -> String {
-        fmt_slot(n, v)
+        let i = (v + 0.5).floor().max(0.0) as usize;
+        match n {
+            S_SLOPE => SLOPE_NAMES[i.min(max_slope(self.family()))].to_string(),
+            S_FBTAP => TAP_NAMES[i.min(5)].to_string(),
+            S_STAGE => STAGE_NAMES[i.min(5)].to_string(),
+            S_SHAPE => SHAPER_NAMES[i.min(13)].to_string(),
+            S_MODE => match self.ival(S_FAMILY) {
+                6 => format!("{} stg", 1 + (v * 0.11).round() as i32),
+                12 => {
+                    if v < 0.5 {
+                        "off".to_string()
+                    } else {
+                        hz(20.0 * 50f32.powf(v * 0.01))
+                    }
+                }
+                _ => format!("{:.0}%", v),
+            },
+            _ => fmt_slot(n, v),
+        }
     }
 }
 
@@ -293,7 +314,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
     match n {
         S_CUTOFF => hz(v),
         S_RES | S_MIX => format!("{:.0}%", v),
-        S_MODE | S_P1 | S_P2 | S_P3 => format!("{:.0}%", v),
+        S_MODE | S_P1 | S_P2 | S_P3 | S_P4 => format!("{:.0}%", v),
         S_GAIN | S_SAT_DRIVE => format!("{:.1}dB", v),
         S_LFO_HZ => format!("{:.2}Hz", v),
         S_LFO_DEPTH => format!("{:.1}oct", v * 0.04),
@@ -330,6 +351,7 @@ impl<'a> Gui<'a> {
             for (s, d) in [S_P1, S_P2, S_P3].into_iter().zip(p) {
                 self.click_set(s, d);
             }
+            self.click_set(S_P4, 0.0);
         }
     }
 
@@ -413,7 +435,8 @@ impl<'a> Gui<'a> {
         let m = self.menu.as_ref()?;
         let tw = m.items.iter().map(|i| self.cv.text_w(&i.label)).fold(0.0, f32::max);
         let rows = m.items.len().min(MENU_ROWS);
-        let (mw, mh) = (tw + 26.0, MENU_ROW_H * rows as f32 + 2.0);
+        let fam = matches!(m.kind, MenuKind::Pick(S_FAMILY));
+        let (mw, mh) = ((tw + 26.0 + if fam { 12.0 } else { 0.0 }).max(if fam { 188.0 } else { 0.0 }), MENU_ROW_H * rows as f32 + 2.0);
         Some((m.x.min(super::W - mw).max(0.0), m.y.min(super::H - mh).max(0.0), mw, mh, rows))
     }
 
@@ -432,7 +455,7 @@ impl<'a> Gui<'a> {
             if press {
                 if inside && row >= 0 && (row as usize) < rows {
                     if let Some(it) = m.items.get(m.scroll + row as usize) {
-                        if it.id >= 0 || !matches!(m.kind, MenuKind::Pick(S_FAMILY)) {
+                        if it.id >= 0 {
                             chosen = Some((m.kind, it.id));
                         }
                     }
@@ -464,6 +487,7 @@ impl<'a> Gui<'a> {
         let Some(m) = self.menu.as_ref() else { return };
         let items: Vec<MItem> = m.items.iter().skip(m.scroll).take(rows).cloned().collect();
         let checked = m.checked;
+        let fam_menu = matches!(m.kind, MenuKind::Pick(S_FAMILY));
         self.cv.dk = 1.0;
         self.cv.setbg();
         self.cv.fill(x, y, mw, mh);
@@ -475,7 +499,15 @@ impl<'a> Gui<'a> {
         for (i, it) in items.iter().enumerate() {
             let iy = y + 1.0 + i as f32 * MENU_ROW_H;
             self.setc(false);
-            let head = it.id < 0 && it.label.starts_with("--");
+            let head = it.id < 0;
+            if head && i > 0 {
+                // a separator above every group heading but the first
+                self.cv.dk = 0.5;
+                self.setc(false);
+                self.cv.fill(x + 3.0, iy, mw - 6.0, 1.0);
+                self.cv.dk = 1.0;
+                self.setc(false);
+            }
             if head {
                 self.set_dk(0.5);
                 self.setc(false);
@@ -487,7 +519,7 @@ impl<'a> Gui<'a> {
             if it.id == checked {
                 self.cv.fill(x + 5.0, iy + 5.0, 4.0, 4.0);
             }
-            self.cv.text(x + 14.0, iy + 1.0, &it.label);
+            self.cv.text(x + if head || !fam_menu { 14.0 } else { 26.0 }, iy + 1.0, &it.label);
             if head {
                 self.cv.dk = 1.0;
             }
@@ -896,89 +928,146 @@ impl<'a> Gui<'a> {
         self.cv.textr(x, y + h - 11.0, w - 3.0, &format!("DRIVE +{:.1}dB", drive_db));
     }
 
+    // ------------------------------------------------------------------ small components (pass 3)
+    /// A dimmed blank cell with a cross: the control does not apply here.
+    fn x_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let prev = self.kit.dk;
+        self.set_dk(prev * 0.4);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.line(x, y, x + w - 1.0, y + h - 1.0);
+        self.cv.line(x, y + h - 1.0, x + w - 1.0, y);
+        self.set_dk(prev);
+    }
+
+    /// Dropdown / stepped-slider combo for a choice slot: the top button shows the label and opens the list, the bottom is a
+    /// stepped slider (drag or wheel steps, a line below shows the position like any slider) that reads the current value.
+    fn combo(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, label: &str, names: &[&str]) {
+        let hh = (h * 0.5).floor();
+        let sel = self.ival(n).clamp(0, names.len() as i32 - 1);
+        let hv = self.hit(x, y, w, hh);
+        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            let items = names.iter().enumerate().map(|(i, s)| MItem { label: s.to_string(), id: i as i32 }).collect();
+            self.menu = Some(Menu { kind: MenuKind::Pick(n), x, y: y + hh, items, checked: sel, scroll: 0 });
+            self.kit.press = false;
+        }
+        self.setc(false);
+        if hv {
+            self.cv.fill(x, y, w, hh);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, hh);
+        }
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor(), label);
+        self.cv.tri((x + w - 12.0, y + 5.0), (x + w - 4.0, y + 5.0), (x + w - 8.0, y + 10.0));
+        self.setc(false);
+        let (by, bh) = (y + hh - 1.0, h - hh + 1.0);
+        let hv2 = self.hit(x, by + 1.0, w, bh - 1.0);
+        if hv2 && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            self.begin_drag(n);
+        }
+        if hv2 && self.kit.wheel != 0 && self.menu.is_none() {
+            self.wheel_adj(n);
+        }
+        let v = self.sget(n);
+        let t = self.n2t(n, v);
+        let isact = self.kit.act == n as i32;
+        self.setc(isact);
+        let s = self.fmt(n, v);
+        self.cv.boxr(x, by, w, bh);
+        self.cv.set_font(1);
+        self.cv.textc(x, by + ((bh - 8.0) * 0.5).floor() - 1.0, w, &s);
+        self.cv.fill(x + 2.0, by + bh - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
+        self.setc(false);
+    }
+
+    /// A small filter / wave glyph in a unit box. Kinds: 0 LP, 1 BP, 2 HP; 10 sine, 11 triangle, 12 square, 13 saw up, 14 saw
+    /// down, 15 noise. The colour follows `over_btn` (call it first).
+    fn glyph(&mut self, kind: u8, x: f32, y: f32, w: f32, h: f32) {
+        let pts: Vec<(f32, f32)> = match kind {
+            0 => vec![(0.0, 0.3), (0.45, 0.3), (0.8, 0.8), (1.0, 0.8)],
+            1 => vec![(0.0, 0.8), (0.3, 0.8), (0.5, 0.25), (0.7, 0.8), (1.0, 0.8)],
+            2 => vec![(0.0, 0.8), (0.2, 0.8), (0.55, 0.3), (1.0, 0.3)],
+            10 => (0..=12).map(|i| (i as f32 / 12.0, 0.5 - 0.35 * (i as f32 / 12.0 * std::f32::consts::TAU).sin())).collect(),
+            11 => vec![(0.0, 0.5), (0.25, 0.15), (0.75, 0.85), (1.0, 0.5)],
+            12 => vec![(0.0, 0.8), (0.0, 0.2), (0.5, 0.2), (0.5, 0.8), (1.0, 0.8), (1.0, 0.2)],
+            13 => vec![(0.0, 0.8), (0.5, 0.2), (0.5, 0.8), (1.0, 0.2)],
+            14 => vec![(0.0, 0.2), (0.5, 0.8), (0.5, 0.2), (1.0, 0.8)],
+            _ => vec![(0.0, 0.5), (0.14, 0.2), (0.28, 0.7), (0.42, 0.35), (0.57, 0.8), (0.71, 0.25), (0.85, 0.6), (1.0, 0.4)],
+        };
+        for p in pts.windows(2) {
+            self.cv.line((x + p[0].0 * w).floor(), (y + p[0].1 * h).floor(), (x + p[1].0 * w).floor(), (y + p[1].1 * h).floor());
+        }
+    }
+
+    /// A button holding one or more filter glyphs (`L` `B` `H` letters of a shape group, e.g. "LB" for a dual pair).
+    fn glyph_btn(&mut self, x: f32, y: f32, w: f32, h: f32, letters: &str, lit: bool) -> bool {
+        let clicked = self.btn(x, y, w, h, "", lit as u8);
+        self.over_btn(x, y, w, h, lit);
+        let n = letters.chars().count() as f32;
+        let gw = ((w - 6.0) / n).min(22.0);
+        let x0 = x + (w - gw * n) * 0.5;
+        for (i, c) in letters.chars().enumerate() {
+            let kind = match c {
+                'L' => 0,
+                'B' => 1,
+                _ => 2,
+            };
+            self.glyph(kind, x0 + i as f32 * gw + 1.0, y + 4.0, gw - 2.0, h - 8.0);
+        }
+        self.setc(false);
+        clicked
+    }
+
     fn sat_panel(&mut self) {
-        let (rx, rw) = (X0 + 136.0, LW - 136.0);
+        let (rx, cw) = (X0 + SATW + 4.0, SATCW);
         let on = self.sget(S_SAT_ON) > 0.5;
-        if self.btn(rx, SY, rw, ROW_H, "SATURATE STAGE", on as u8) {
+        if self.btn(rx, SY, 2.0 * cw + 4.0, ROW_H, "SATURATE", on as u8) {
             self.click_set(S_SAT_ON, if on { 0.0 } else { 1.0 });
         }
         let prev = self.kit.dk;
         self.set_dk(prev * if on { 1.0 } else { 0.4 });
         let shape = self.ival(S_SHAPE).clamp(0, 13);
         let (drv, bias) = (self.sget(S_SAT_DRIVE), self.sget(S_BIAS));
-        self.shaper_view(shape, drv, bias, X0, SY, 128.0, 6.0 * ROW_P - 1.0);
-        self.cycle_row(S_STAGE, rx, SY + ROW_P, rw, ROW_H, &STAGE_NAMES);
-        self.cycle_row(S_SHAPE, rx, SY + 2.0 * ROW_P, rw, ROW_H, &SHAPER_NAMES[..14]);
-        self.cell1(S_SAT_DRIVE, rx, SY + 3.0 * ROW_P, rw, ROW_H, "DRIVE");
-        self.dead_cell(rx, SY + 4.0 * ROW_P, rw, ROW_H, "ASYM", "---");
-        self.cell1(S_BIAS, rx, SY + 5.0 * ROW_P, rw, ROW_H, "BIAS");
+        self.shaper_view(shape, drv, bias, X0, SY, SATW, 5.0 * ROW_P - 1.0);
+        let y1 = SY + ROW_P;
+        self.combo(S_STAGE, rx, y1, cw, 2.0 * ROW_H + 1.0, "STAGE", &STAGE_NAMES);
+        self.combo(S_SHAPE, rx + cw + 4.0, y1, cw, 2.0 * ROW_H + 1.0, "SHAPE", &SHAPER_NAMES[..14]);
+        let y2 = SY + 3.0 * ROW_P;
+        self.cell(S_SAT_DRIVE, rx, y2, cw, 2.0 * ROW_H + 1.0, "DRIVE");
+        self.dead_cell(rx + cw + 4.0, y2, cw, ROW_H, "ASYM", "---");
+        self.cell1(S_BIAS, rx + cw + 4.0, y2 + ROW_P, cw, ROW_H, "BIAS");
         self.set_dk(prev);
     }
 
-    // ------------------------------------------------------------------ filter rows (knobs, MODE, family cells)
+    // ------------------------------------------------------------------ filter rows (knobs, shape group, family cells)
     fn filter_rows(&mut self) {
         let fam = self.ival(S_FAMILY).clamp(0, 12);
         let famf = self.family();
         let (mlabel, plabels) = FAMILY_CELLS[fam as usize];
-        let cls = self.ival(S_MODE_CLS);
-        let classic = fam <= 3;
         let kw = (LW - 3.0 * 4.0) / 4.0;
-        self.cell(S_CUTOFF, X0, KY, kw, KH, "CUTOFF");
-        self.cell(S_RES, X0 + (kw + 4.0), KY, kw, KH, "RES");
-        self.cell(S_GAIN, X0 + 2.0 * (kw + 4.0), KY, kw, KH, "GAIN");
-        // fourth slot: SLOPE where the family has one, else the first family cell
-        let sx = X0 + 3.0 * (kw + 4.0);
+        let colx = |i: usize| X0 + i as f32 * (kw + 4.0);
+        self.cell(S_CUTOFF, colx(0), KY, kw, KH, "CUTOFF");
+        self.cell(S_RES, colx(1), KY, kw, KH, "RES");
+        self.cell(S_GAIN, colx(2), KY, kw, KH, "GAIN");
+        // fourth slot: SLOPE where the family has one (a crossed cell for K35, which is fixed), else the first family cell
         let mut slot4_p: Option<usize> = None;
         if fam <= 5 {
-            let on = famf != Family::K35;
-            let prev = self.kit.dk;
-            self.set_dk(prev * if on { 1.0 } else { 0.4 });
-            self.setc(false);
-            self.cv.set_font(1);
-            self.cv.text(sx + 1.0, KY + 1.0, "SLOPE");
-            let n = max_slope(famf) + 1;
-            self.cycle_row(S_SLOPE, sx, KY + KH - ROW_H, kw, ROW_H, &SLOPE_NAMES[..n]);
-            self.set_dk(prev);
+            if famf == Family::K35 {
+                self.x_cell(colx(3), KY, kw, KH);
+            } else {
+                let n = max_slope(famf) + 1;
+                self.combo(S_SLOPE, colx(3), KY, kw, KH, "SLOPE", &SLOPE_NAMES[..n]);
+            }
         } else if let Some(i) = plabels.iter().position(|l| !l.is_empty()) {
-            self.cell([S_P1, S_P2, S_P3][i], sx, KY, kw, KH, plabels[i]);
+            self.cell([S_P1, S_P2, S_P3][i], colx(3), KY, kw, KH, plabels[i]);
             slot4_p = Some(i);
         } else {
-            self.dead_cell(sx, KY, kw, KH, "-", "---");
+            self.x_cell(colx(3), KY, kw, KH);
         }
-        // row 3: MODE class dropdown, the mode slider with its shortcuts, then the remaining family cells
-        let mw = 62.0;
-        {
-            let hv = self.hit(X0, R3Y, mw, R3H);
-            if classic && hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
-                let items = vec![MItem { label: "LP-BP-HP".into(), id: 0 }, MItem { label: "NOTCH".into(), id: 1 }];
-                self.menu = Some(Menu { kind: MenuKind::Pick(S_MODE_CLS), x: X0, y: R3Y + R3H, items, checked: cls, scroll: 0 });
-                self.kit.press = false;
-            }
-            let prev = self.kit.dk;
-            self.set_dk(prev * if classic { 1.0 } else { 0.4 });
-            self.setc(false);
-            if hv && classic {
-                self.cv.fill(X0, R3Y, mw, R3H);
-                self.cv.setbg();
-            } else {
-                self.cv.boxr(X0, R3Y, mw, R3H);
-            }
-            self.cv.set_font(1);
-            self.cv.text(X0 + 3.0, R3Y + 4.0, "MODE");
-            self.cv.tri((X0 + mw - 12.0, R3Y + 5.0), (X0 + mw - 4.0, R3Y + 5.0), (X0 + mw - 8.0, R3Y + 10.0));
-            let lbl = if classic {
-                if cls == 1 {
-                    "NOTCH"
-                } else {
-                    "LP-BP-HP"
-                }
-            } else {
-                "---"
-            };
-            self.cv.textc(X0, R3Y + 24.0, mw, lbl);
-            self.setc(false);
-            self.set_dk(prev);
-        }
+        // row 3: the shape group (the mode slider with its shortcuts) fills the width the family cells leave; the mode class
+        // dropdown is gone (NOTCH is not reachable from the editor)
         let mut extras: Vec<Option<usize>> = Vec::new(); // None = FB TAP, Some(i) = p(i + 1)
         if fam == 0 {
             extras.push(None);
@@ -988,38 +1077,50 @@ impl<'a> Gui<'a> {
                 extras.push(Some(i));
             }
         }
-        let ew = 82.0;
-        let shx = X0 + mw + 4.0;
-        let shw = LW - mw - 4.0 - extras.len() as f32 * (ew + 4.0);
-        if classic && cls == 1 {
-            self.dead_cell(shx, R3Y, shw, R3H, "SHAPE", "---");
-        } else {
-            self.cell1(S_MODE, shx, R3Y, shw, ROW_H, mlabel);
-            let btns = mode_buttons(fam, cls);
-            if !btns.is_empty() {
+        if fam == 12 {
+            // TANK: HPF (the mode slider) | LPF | DIFFUSION | WIDTH
+            extras = vec![Some(3), Some(1), Some(2)];
+        }
+        let btns = mode_buttons(fam);
+        let has_mode = !mlabel.is_empty();
+        let ncols = if has_mode && btns.is_empty() { 1 } else { 4 - extras.len() };
+        let shw = ncols as f32 * kw + (ncols as f32 - 1.0) * 4.0;
+        if has_mode {
+            if btns.is_empty() {
+                // a plain mode slider (ALLPASS stages, TANK low cut): one cell on the left
+                self.cell(S_MODE, X0, R3Y, kw, R3H, mlabel);
+            } else {
+                self.cell1(S_MODE, X0, R3Y, shw, ROW_H, mlabel);
                 let n = btns.len();
                 let bw = ((shw + (n as f32 - 1.0)) / n as f32).floor();
                 let m = self.sget(S_MODE);
-                let lit = if classic { btns.iter().position(|(_, v)| (m - v).abs() < 2.0) } else { Some(((m / 100.0 * n as f32) as usize).min(n - 1)) };
-                for (i, (l, v)) in btns.iter().enumerate() {
-                    if self.btn(shx + i as f32 * (bw - 1.0), R3Y + ROW_P, if i + 1 == n { shw - i as f32 * (bw - 1.0) } else { bw }, ROW_H, l, (lit == Some(i)) as u8) {
+                let lit = if fam <= 3 { btns.iter().position(|(_, v, _)| (m - v).abs() < 2.0) } else { btns.iter().enumerate().min_by(|a, b| (m - a.1 .1).abs().total_cmp(&(m - b.1 .1).abs())).map(|(i, _)| i) };
+                for (i, (l, v, g)) in btns.iter().enumerate() {
+                    let bx = X0 + i as f32 * (bw - 1.0);
+                    let w = if i + 1 == n { shw - i as f32 * (bw - 1.0) } else { bw };
+                    let on = lit == Some(i);
+                    let clicked = if g.is_empty() { self.btn(bx, R3Y + ROW_P, w, ROW_H, l, on as u8) } else { self.glyph_btn(bx, R3Y + ROW_P, w, ROW_H, g, on) };
+                    if clicked {
                         self.click_set(S_MODE, *v);
                     }
                 }
             }
+        } else {
+            self.x_cell(X0, R3Y, kw, R3H);
         }
-        let mut ex = shx + shw + 4.0;
-        for e in extras {
+        // the cells right of the shape group; whatever is left is padded with a crossed cell
+        let mut col = if has_mode && btns.is_empty() { 1 } else { 4 - extras.len() };
+        for e in &extras {
+            let ex = colx(col);
             match e {
-                Some(i) => self.cell([S_P1, S_P2, S_P3][i], ex, R3Y, ew, R3H, plabels[i]),
-                None => {
-                    self.setc(false);
-                    self.cv.set_font(1);
-                    self.cv.text(ex + 1.0, R3Y + 1.0, "FB TAP");
-                    self.cycle_row(S_FBTAP, ex, R3Y + R3H - ROW_H, ew, ROW_H, &TAP_NAMES);
-                }
+                Some(i) => self.cell([S_P1, S_P2, S_P3, S_P4][*i], ex, R3Y, kw, R3H, plabels[*i]),
+                None => self.combo(S_FBTAP, ex, R3Y, kw, R3H, "FB TAP", &TAP_NAMES),
             }
-            ex += ew + 4.0;
+            col += 1;
+        }
+        if col < 4 {
+            let ex = colx(col);
+            self.x_cell(ex, R3Y, X0 + LW - ex, R3H);
         }
     }
 
@@ -1037,7 +1138,8 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let t = if on { format!("-{:.1}", self.gr_hold) } else { "---".into() };
         self.cv.textc(SX, KY + ROW_P + 6.0, SW, &t);
-        let (mix_y, out_y) = (405.0, 447.0);
+        let out_y = LFY + 2.0 * ROW_P - 38.0;
+        let mix_y = out_y - 42.0;
         let my = KY + 2.0 * ROW_P + 2.0;
         let mh = mix_y - 4.0 - my;
         self.in_vu(SX, my, 29.0, mh);
@@ -1186,11 +1288,15 @@ impl<'a> Gui<'a> {
             self.click_set(S_LFO_SYNC, i as f32);
         }
         let shape = self.ival(S_LFO_SHAPE).clamp(0, 5);
-        for (i, l) in ["SIN", "TRI", "SQR", "UP", "DN", "RND"].iter().enumerate() {
+        for i in 0..6usize {
             let (cx, cy) = (X0 + 70.0 + (i % 3) as f32 * 21.0, LFY + (i / 3) as f32 * ROW_P);
-            if self.btn(cx, cy, 22.0, ROW_H, l, (shape == i as i32) as u8) {
+            let on = shape == i as i32;
+            if self.btn(cx, cy, 23.0, ROW_H, "", on as u8) {
                 self.click_set(S_LFO_SHAPE, i as f32);
             }
+            self.over_btn(cx, cy, 23.0, ROW_H, on);
+            self.glyph(10 + i as u8, cx + 4.0, cy + 4.0, 15.0, ROW_H - 8.0);
+            self.setc(false);
         }
         let (c1, cw) = (X0 + 140.0, 93.0);
         self.cell1(S_LFO_DEPTH, c1, LFY, cw, ROW_H, "DEPTH");
@@ -1327,19 +1433,19 @@ impl<'a> Gui<'a> {
     }
 }
 
-/// Stepped shortcuts under the MODE slider: (label, mode %). Classic families get LP / BP / HP at 0 / 50 / 100.
-fn mode_buttons(fam: i32, cls: i32) -> Vec<(&'static str, f32)> {
-    let steps = |l: &[&'static str]| -> Vec<(&'static str, f32)> { l.iter().enumerate().map(|(i, s)| (*s, (i as f32 + 0.5) / l.len() as f32 * 100.0)).collect() };
+/// Shortcuts under the mode slider: (label, mode %, glyph letters or empty). The classic families get LP / BP / HP, DUAL and TRIPLE
+/// their anchor combinations (the slider interpolates between them).
+fn mode_buttons(fam: i32) -> Vec<(&'static str, f32, &'static str)> {
+    let steps = |l: &[&'static str]| -> Vec<(&'static str, f32, &'static str)> { l.iter().enumerate().map(|(i, s)| (*s, (i as f32 + 0.5) / l.len() as f32 * 100.0, "")).collect() };
     match fam {
-        0..=3 if cls == 0 => vec![("LP", 0.0), ("BP", 50.0), ("HP", 100.0)],
-        0..=3 => vec![],
-        4 => steps(&["LL", "LB", "LH", "BB", "BH", "HH"]),
-        5 => steps(&["LBH", "HBL", "BBB"]),
+        0..=3 => vec![("LP", 0.0, "L"), ("BP", 50.0, "B"), ("HP", 100.0, "H")],
+        4 => ["LL", "LB", "LH", "BB", "BH", "HH"].iter().enumerate().map(|(i, s)| (*s, i as f32 / 5.0 * 100.0, *s)).collect(),
+        5 => ["LBH", "HBL", "BBB"].iter().enumerate().map(|(i, s)| (*s, i as f32 / 2.0 * 100.0, *s)).collect(),
         7 => steps(&["+", "-", "+-"]),
-        8 => vec![("RING", 0.0), ("AM", 100.0)],
-        9 => vec![("UP", 0.0), ("BOTH", 50.0), ("DOWN", 100.0)],
+        8 => vec![("RING", 0.0, ""), ("AM", 100.0, "")],
+        9 => vec![("UP", 0.0, ""), ("BOTH", 50.0, ""), ("DOWN", 100.0, "")],
         10 => steps(&["HOLD", "HOLD-", "GLIDE"]),
-        11 => vec![("A", 0.0), ("E", 25.0), ("I", 50.0), ("O", 75.0), ("U", 100.0)],
+        11 => vec![("A", 0.0, ""), ("E", 25.0, ""), ("I", 50.0, ""), ("O", 75.0, ""), ("U", 100.0, "")],
         _ => vec![],
     }
 }
@@ -1350,7 +1456,7 @@ const FAMILY_GROUPS: [(&str, &[i32]); 5] = [("CLASSIC", &[0, 3, 1, 2]), ("SPREAD
 fn family_menu_items() -> Vec<MItem> {
     let mut v = Vec::new();
     for (g, ids) in FAMILY_GROUPS {
-        v.push(MItem { label: format!("-- {g} --"), id: -1 });
+        v.push(MItem { label: g.to_string(), id: -1 });
         for &i in ids {
             v.push(MItem { label: FAMILY_NAMES[i as usize].to_string(), id: i });
         }
