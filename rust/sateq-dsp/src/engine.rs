@@ -156,8 +156,12 @@ pub struct Engine {
     pub tap_on: bool,
     /// output level against input level, dB (slow), for the IN>OUT readout
     pub io_db: f32,
+    /// output level (mean square of the two channels, 0.4 s), dB
+    pub rms_db: f32,
     /// the dynamics' gain move per band at the end of the last block, dB
     pub dyn_db: [[f32; NB]; 2],
+    /// peak into each band's shaper since the host last took it (set, band), linear
+    pub sat_pk: [[f32; NB]; 2],
 }
 
 fn band_set(sr: f64, cfgs: &[BandCfg; NB]) -> [Band; NB] {
@@ -196,6 +200,7 @@ impl Engine {
             tap_s_dry: Arc::new(TapRing::new()),
             tap_on: false,
             io_db: 0.0,
+            rms_db: -120.0,
             gm: Gm::default(),
             tilt: [[Ramped::new(); 2]; 2],
             tilt_on: [false; 2],
@@ -206,6 +211,7 @@ impl Engine {
             ag_c: 0.0,
             lw: Vec::new(),
             dyn_db: [[0.0; NB]; 2],
+            sat_pk: [[0.0; NB]; 2],
         };
         e.set_params(&p);
         e
@@ -538,9 +544,11 @@ impl Engine {
             }
         }
         self.io_db = if self.gm.pin > 1e-10 && self.gm.fin > 1e-14 { (10.0 * (self.gm.fin / self.gm.pin).log10()).clamp(-24.0, 24.0) as f32 } else { 0.0 };
+        self.rms_db = if self.gm.fin > 1e-12 { (10.0 * self.gm.fin.log10()) as f32 } else { -120.0 };
         for s in 0..2 {
             for b in 0..NB {
                 self.dyn_db[s][b] = self.bands[s][b].dyn_db() as f32;
+                self.sat_pk[s][b] = self.sat_pk[s][b].max(self.bands[s][b].take_sat_pk() as f32);
             }
         }
     }
@@ -566,6 +574,22 @@ mod tests {
 
     fn tone(n: usize) -> Vec<f64> {
         add(&sine(997.0, -12.0, n, SR), &sine(123.0, -15.0, n, SR))
+    }
+
+    #[test]
+    fn the_editor_readouts_follow_the_shaper_input_and_the_output_level() {
+        let x = tone(16384);
+        let mut p = EqParams::default();
+        p.sets[0][3] = BandCfg { on: true, kind: 4, freq: 1000.0, gain: 6.0, q: 1.0, sat_on: true, drive: 40.0, stage: crate::band::Stage::Resid, ..default_band(3) };
+        let mut e = Engine::new(SR);
+        e.set_params(&p);
+        let (mut a, mut b): (Vec<f32>, Vec<f32>) = (x.iter().map(|v| *v as f32).collect(), x.iter().map(|v| *v as f32).collect());
+        for (l, r) in a.chunks_mut(256).zip(b.chunks_mut(256)) {
+            e.process(l, r);
+        }
+        assert!(e.sat_pk[0][3] > 0.05, "the saturated band saw the signal: {}", e.sat_pk[0][3]);
+        assert_eq!(e.sat_pk[0][0], 0.0, "a band without a saturator reports nothing");
+        assert!(e.rms_db > -30.0 && e.rms_db < 0.0, "output rms {}", e.rms_db);
     }
 
     #[test]

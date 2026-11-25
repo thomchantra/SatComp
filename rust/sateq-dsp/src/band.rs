@@ -264,6 +264,8 @@ pub struct Band {
     env_r: f64,
     dyn_on: bool,
     dyn_db: f64,
+    /// peak of the signal that reached the shaper since the last `take_sat_pk` (drives the editor's shaper animation)
+    sat_pk: f64,
     /// band frequency and Q as set (the dynamics re-derive the filter from them every block)
     f0: f64,
     q0: f64,
@@ -316,6 +318,7 @@ impl Band {
             env_r: 0.0,
             dyn_on: false,
             dyn_db: 0.0,
+            sat_pk: 0.0,
             f0: 1000.0,
             q0: 1.0,
             amt: 1.0,
@@ -493,7 +496,13 @@ impl Band {
 
     #[inline]
     fn shape(&mut self, key: [f64; 2]) -> [f64; 2] {
+        self.sat_pk = self.sat_pk.max(key[0].abs()).max(key[1].abs());
         self.sat.tick(key, true)
+    }
+
+    /// Peak that reached the shaper since the last call (linear), then cleared.
+    pub fn take_sat_pk(&mut self) -> f64 {
+        std::mem::take(&mut self.sat_pk)
     }
 
     /// Harmonic part of the shaper output `s` against its linear reference `r` (the shaper input, delayed to line up): the
@@ -582,13 +591,13 @@ impl Band {
             }
             (Stage::Pre, _) => {
                 self.dly.put(x);
-                let s = self.sat.tick(x, true);
+                let s = self.shape(x);
                 self.filt(s)
             }
             (Stage::Post, _) => {
                 self.dly.put(x);
                 let f = self.filt(x);
-                self.sat.tick(f, true)
+                self.shape(f)
             }
             (Stage::Delta, _) | (Stage::DeltaH, _) => {
                 // the EQ stays exactly linear; the shaper only adds a cleaned harmonic residue (and, for DELTA, the tracked
