@@ -442,14 +442,25 @@ pub trait Widgets<'c> {
         self.setc(false);
     }
 
-    /// lit: 0 off, 1 white, 2 red
+    /// lit: 0 off, 1 white, 2 red. A lit button is a toggle: under the pointer it swaps colour (the click turns it off).
     fn btn(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8) -> bool {
+        self.btn_x(x, y, w, h, s, lit, true)
+    }
+
+    /// A button of a choice group (tabs, mode buttons): lit = the current choice, so clicking it again changes nothing and the
+    /// hover does not recolour it. The others fill under the pointer like any button.
+    fn btn_sel(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8) -> bool {
+        self.btn_x(x, y, w, h, s, lit, false)
+    }
+
+    /// `toggle`: whether a click on a lit button does something (then the hover shows it).
+    fn btn_x(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8, toggle: bool) -> bool {
         let hv = self.hit(x, y, w, h);
         let clicked = hv && self.kit().press && self.kit().act == 0;
-                if lit > 0 || hv {
-            // an off button fills with the UI colour under the pointer; a lit one is already that colour, so under the pointer it
-            // swaps to the accent (and a red one to the UI colour): the hover always shows
-            self.setc((lit > 1) != (lit > 0 && hv));
+        if lit > 0 || hv {
+            // an off button fills with the UI colour under the pointer; a lit toggle is already that colour, so under the pointer
+            // it swaps to the accent (and a red one to the UI colour): the hover only shows where a click would do something
+            self.setc((lit > 1) != (toggle && lit > 0 && hv));
             self.cv().fill(x, y, w, h);
             self.cv().setbg();
         } else {

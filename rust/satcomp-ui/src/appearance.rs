@@ -555,6 +555,28 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.commit_light(l);
     }
 
+    /// Shift + click on the logo: a random colour scheme and a random font, never the current ones.
+    fn roll_dice(&mut self) {
+        let now = self.kit_ref().now;
+        let (n, pal) = (self.app_ref().n_schemes(), self.pal());
+        if n > 1 {
+            let mut idx = (rand_u32(now) as usize) % (n - 1);
+            if idx >= pal {
+                idx += 1;
+            }
+            self.set_pal(idx);
+            self.app().ap_scroll = idx.saturating_sub(2);
+        }
+        let (nf, face) = (FONT_NAMES.len(), self.face());
+        if nf > 1 {
+            let mut k = (rand_u32(now + 1.7) as usize) % (nf - 1);
+            if k >= face {
+                k += 1;
+            }
+            self.commit_face(k);
+        }
+    }
+
     /// Save this instance's look (scheme, mode, font, fill, window scale) as the default for new instances: of THIS plug-in
     /// (`global` = false), or of every plug-in that has none of its own (`global` = true).
     fn save_as_default(&mut self, global: bool) {
@@ -695,7 +717,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let tw = ((r.w - 16.0) / 3.0).floor();
         for (i, (l, id)) in [("ABOUT", 1u8), ("PREFERENCES", 3u8), ("CHANGELOG", 2u8)].into_iter().enumerate() {
             let (dx, w) = if narrow { (i as f32 * tw, tw + 1.0) } else { (i as f32 * 115.0, 114.0) };
-            if self.btn(r.x + dx, ty, w, 16.0, l, (self.app_ref().about == id) as u8) {
+            if self.btn_sel(r.x + dx, ty, w, 16.0, l, (self.app_ref().about == id) as u8) {
                 let pal = self.pal();
                 let a = self.app();
                 a.about = id;
@@ -826,7 +848,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.cv().text(lx, r.y + 8.0, "COLOR MODE");
         let light = self.light();
         for (dx, l, lt) in [(100.0, "DARK", false), (166.0, "LIGHT", true)] {
-            if self.btn(r.x + dx, r.y + 4.0, 64.0, 16.0, l, (light == lt) as u8) {
+            if self.btn_sel(r.x + dx, r.y + 4.0, 64.0, 16.0, l, (light == lt) as u8) {
                 self.set_light(lt);
             }
         }
@@ -837,7 +859,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             self.cv().text(lx0, ly0 + 4.0, label);
             let ch = self.fill_choices();
             for (dx, l, sd) in [(0.0, ch[0], false), (74.0, ch[1], true)] {
-                if self.btn(bx0 + dx, ly0, if sd { 56.0 } else { 72.0 }, 16.0, l, (solid == sd) as u8) {
+                if self.btn_sel(bx0 + dx, ly0, if sd { 56.0 } else { 72.0 }, 16.0, l, (solid == sd) as u8) {
                     self.commit_fft_solid(sd);
                 }
             }
