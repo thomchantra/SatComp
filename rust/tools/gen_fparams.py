@@ -183,6 +183,17 @@ pub fn bslot(n: usize) -> usize {
     }
 }
 
+/// Scene A's per-scene slots (scene B's twins are `bslot` of these).
+pub const SCENE_SLOTS: &[usize] = &[%SCENE%];
+
+/// The A slot a scene B slot twins (any other slot maps to itself).
+pub fn aslot(n: usize) -> usize {
+    match n {
+%AMAP%
+        _ => n,
+    }
+}
+
 /// One scene's filter and LFO from the slot values (`b`: read scene B's slots).
 fn scene_params(get: &impl Fn(usize) -> f32, b: bool) -> (FilterParams, LfoParams) {
     let g = |n: usize| get(if b { bslot(n) } else { n });
@@ -225,7 +236,7 @@ pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     let (f, lfo) = scene_params(&get, false);
     let (fb, lfo_b) = scene_params(&get, true);
     EngineParams { f, lfo, fb, lfo_b, route: ((get(S_ROUTE) + 0.5).floor() as i32).clamp(0, 3) as u8, wet_a: get(S_A_WET) as f64, wet_b: get(S_B_WET) as f64, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
-}""".replace("%BMAP%", "\n".join(f"        {a} => {b}," for a, b in BMAP.items())))
+}""".replace("%BMAP%", "\n".join(f"        {a} => {b}," for a, b in BMAP.items())).replace("%AMAP%", "\n".join(f"        {b} => {a}," for a, b in BMAP.items())).replace("%SCENE%", ", ".join(str(a) for a in BMAP)))
 path = os.path.join("satfilt-plugin", "src", "params.rs")
 os.makedirs(os.path.dirname(path), exist_ok=True)
 open(path, "w").write("\n".join(out) + "\n")

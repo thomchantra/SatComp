@@ -12,7 +12,7 @@ use satcomp_ui::kit::{Kit, Meta, Widgets};
 use satcomp_ui::spectrum::{freq_to_x, x_to_freq, Spectrum};
 use satfilt_dsp::filter::Family;
 use satfilt_dsp::lfo::DIV_NAMES;
-use satfilt_dsp::{response, EngineParams};
+use satfilt_dsp::{response, EngineParams, ROUTE_A, ROUTE_AB};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 
@@ -22,20 +22,23 @@ const LW: f32 = 330.0;
 const SX: f32 = 348.0;
 const SW: f32 = 62.0;
 const ROW_H: f32 = 20.0;
-const ROW_P: f32 = 21.0;
+const ROW_P: f32 = 23.0;
 const HY: f32 = 8.0;
 const R2Y: f32 = 30.0;
 const VY: f32 = 56.0;
 const VH: f32 = 150.0;
 const KY: f32 = 214.0;
-const KH: f32 = 38.0;
-const R3Y: f32 = 258.0;
-const R3H: f32 = 41.0;
-const SY: f32 = 308.0;
+const KH: f32 = 40.0;
+const R3Y: f32 = 260.0;
+const R3H: f32 = ROW_H + ROW_P;
+const SY: f32 = 312.0;
 /// saturation transfer view width, and the width of its two control columns (= the LFO columns below)
 const SATW: f32 = 136.0;
 const SATCW: f32 = 93.0;
-const LFY: f32 = SY + 5.0 * ROW_P + 9.0;
+const LFY: f32 = SY + 4.0 * ROW_P + ROW_H + 9.0;
+/// scene routing names: (first line, second line) per route
+const ROUTE_NAMES: [(&str, &str); 4] = [("SINGLE", "A"), ("SERIES", "A>B"), ("SERIES", "A<B"), ("PARALLEL", "A||B")];
+const ROUTE_MENU: [&str; 4] = ["SINGLE  A ONLY", "SERIES  A > B", "SERIES  A < B", "PARALLEL  A || B"];
 
 const VIEW_ACT: i32 = 1000;
 const ACT_NODE: i32 = 1100;
@@ -72,6 +75,7 @@ enum MenuKind {
     Pick(usize),
     Os,
     Size,
+    Route,
 }
 
 #[derive(Clone)]
@@ -117,6 +121,8 @@ pub struct State {
     spec_dry_s: Spectrum,
     /// viewport shows the side signal (L - R) / 2 instead of the sum
     side: bool,
+    /// the editor shows (and edits) scene B instead of scene A
+    pub eb: bool,
     /// gain-bracket drag: the gain and the pointer y at the start
     grab: (f32, f32),
     vu: Vu,
@@ -125,10 +131,10 @@ pub struct State {
     /// limiter gain reduction readout (dB, decays)
     gr_hold: f32,
     menu: Option<Menu>,
-    /// cached small-signal response: the parameters it was made for, sample rate, dB per FFT bin
-    resp_key: [f32; 16],
+    /// cached small-signal response per scene (A, B): the parameters it was made for, dB per FFT bin; and the sample rate
+    resp_key: [[f32; 16]; 2],
     resp_sr: f32,
-    resp_db: Vec<f32>,
+    resp_db: [Vec<f32>; 2],
     pub ptr_pt: (f32, f32),
     pub win_pt: (f32, f32),
     resizing: bool,
@@ -154,8 +160,10 @@ impl State {
             kit.meta[n] = Meta { min: mn, max: mx, def: df, mode: 0, snap: 0, step: 1.0 };
         }
         let mut sp = |n: usize, mode: u8, step: f32| {
-            kit.meta[n].mode = mode;
-            kit.meta[n].step = step;
+            for n in [n, bslot(n)] {
+                kit.meta[n].mode = mode;
+                kit.meta[n].step = step;
+            }
         };
         sp(S_CUTOFF, 1, 1.0);
         sp(S_RES, 0, 1.0);
@@ -171,6 +179,8 @@ impl State {
         sp(S_BIAS, 0, 1.0);
         sp(S_MIX, 0, 1.0);
         sp(S_OUT_GAIN, 0, 0.1);
+        sp(S_A_WET, 0, 1.0);
+        sp(S_B_WET, 0, 1.0);
         let mut app = AppState::new();
         let pal = params.palette_v2.load(Ordering::Relaxed).max(0) as usize;
         let pal = app.restore_custom(pal, "");
@@ -185,15 +195,16 @@ impl State {
             spec_s: Spectrum::new(),
             spec_dry_s: Spectrum::new(),
             side: false,
+            eb: false,
             grab: (0.0, 0.0),
             vu: Vu::default(),
             clip_lat: false,
             pk_hold: 0.0,
             gr_hold: 0.0,
             menu: None,
-            resp_key: [f32::NAN; 16],
+            resp_key: [[f32::NAN; 16]; 2],
             resp_sr: 0.0,
-            resp_db: vec![],
+            resp_db: [vec![], vec![]],
             ptr_pt: (0.0, 0.0),
             win_pt: (super::W, super::H),
             resizing: false,
@@ -216,6 +227,15 @@ impl State {
         self.pal = self.app.restore_custom(pal, "");
         self.light = params.light.load(Ordering::Relaxed);
         self.face = (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1);
+    }
+
+    /// The slot of a per-scene parameter in the scene being edited.
+    pub fn sl(&self, n: usize) -> usize {
+        if self.eb {
+            bslot(n)
+        } else {
+            n
+        }
     }
 
     pub fn colors(&self) -> [f32; 9] {
@@ -265,12 +285,12 @@ impl<'a> Widgets<'a> for Gui<'a> {
     }
     fn fmt(&self, n: usize, v: f32) -> String {
         let i = (v + 0.5).floor().max(0.0) as usize;
-        match n {
+        match aslot(n) {
             S_SLOPE => SLOPE_NAMES[i.min(max_slope(self.family()))].to_string(),
             S_FBTAP => TAP_NAMES[i.min(5)].to_string(),
             S_STAGE => STAGE_NAMES[i.min(5)].to_string(),
             S_SHAPE => SHAPER_NAMES[i.min(13)].to_string(),
-            S_MODE => match self.ival(S_FAMILY) {
+            S_MODE => match self.ival(self.sl(S_FAMILY)) {
                 6 => format!("{} stg", 1 + (v * 0.11).round() as i32),
                 12 => {
                     if v < 0.5 {
@@ -281,9 +301,26 @@ impl<'a> Widgets<'a> for Gui<'a> {
                 }
                 _ => format!("{:.0}%", v),
             },
-            _ => fmt_slot(n, v),
+            _ => fmt_slot(aslot(n), v),
         }
     }
+}
+
+/// CRUSH's viewport curve: the linear part of a sample-and-hold at `2 x cutoff` (the impulse probe the other families use gives a
+/// flat line). HOLD is the zero-order hold's sinc (nulls at every multiple of the hold rate), HOLD- the input minus the held
+/// signal (half an interval late on average), GLIDE the linear interpolation between holds (sinc squared).
+fn crush_db(mode_pct: f32, f: f32, cutoff: f32) -> f32 {
+    let x = (f / (2.0 * cutoff.max(1.0))) as f64;
+    let px = std::f64::consts::PI * x;
+    let s = if px.abs() < 1e-9 { 1.0 } else { px.sin() / px };
+    let mag = if mode_pct < 100.0 / 3.0 {
+        s.abs()
+    } else if mode_pct < 200.0 / 3.0 {
+        (1.0 - 2.0 * s * px.cos() + s * s).max(0.0).sqrt()
+    } else {
+        s * s
+    };
+    (20.0 * (mag + 1e-6).log10()) as f32
 }
 
 fn hz(v: f32) -> String {
@@ -313,7 +350,7 @@ fn family_defaults(fam: i32) -> (f32, [f32; 3]) {
 fn fmt_slot(n: usize, v: f32) -> String {
     match n {
         S_CUTOFF => hz(v),
-        S_RES | S_MIX => format!("{:.0}%", v),
+        S_RES | S_MIX | S_A_WET | S_B_WET => format!("{:.0}%", v),
         S_MODE | S_P1 | S_P2 | S_P3 | S_P4 => format!("{:.0}%", v),
         S_GAIN | S_SAT_DRIVE => format!("{:.1}dB", v),
         S_LFO_HZ => format!("{:.2}Hz", v),
@@ -332,7 +369,7 @@ impl<'a> Gui<'a> {
     }
 
     fn family(&self) -> Family {
-        family_of(self.ival(S_FAMILY))
+        family_of(self.ival(self.sl(S_FAMILY)))
     }
 
     fn snapshot(&self) -> EngineParams {
@@ -342,32 +379,32 @@ impl<'a> Gui<'a> {
     // ------------------------------------------------------------------ choices and presets
     /// A click on a choice slot.
     fn choose(&mut self, n: usize, v: f32) {
-        let changed = n == S_FAMILY && (v - self.sget(S_FAMILY)).abs() > 0.5;
+        let changed = n == self.sl(S_FAMILY) && (v - self.sget(self.sl(S_FAMILY))).abs() > 0.5;
         self.click_set(n, v);
         if changed {
             // a new family starts from its own mode / p1..p3 (the generic slots mean something else in each)
             let (m, p) = family_defaults(v.round() as i32);
-            self.click_set(S_MODE, m);
-            for (s, d) in [S_P1, S_P2, S_P3].into_iter().zip(p) {
+            self.click_set(self.sl(S_MODE), m);
+            for (s, d) in [self.sl(S_P1), self.sl(S_P2), self.sl(S_P3)].into_iter().zip(p) {
                 self.click_set(s, d);
             }
-            self.click_set(S_P4, 0.0);
+            self.click_set(self.sl(S_P4), 0.0);
         }
     }
 
     fn resp_name(&self) -> String {
         match self.resp_tab() {
             Some(i) => RESP_NAMES[i].to_string(),
-            None => format!("MORPH {:.0}%", self.sget(S_MODE)),
+            None => format!("MORPH {:.0}%", self.sget(self.sl(S_MODE))),
         }
     }
 
     /// The current response tab (LP HP BP NOTCH) from mode class + mode.
     fn resp_tab(&self) -> Option<usize> {
-        if self.ival(S_MODE_CLS) == 1 {
+        if self.ival(self.sl(S_MODE_CLS)) == 1 {
             return Some(3);
         }
-        let m = self.sget(S_MODE);
+        let m = self.sget(self.sl(S_MODE));
         // the morph is continuous: a tab lights only at its own position
         [(0.0, 0usize), (100.0, 1), (50.0, 2)].iter().find(|(p, _)| (m - p).abs() < 2.0).map(|(_, t)| *t)
     }
@@ -435,7 +472,7 @@ impl<'a> Gui<'a> {
         let m = self.menu.as_ref()?;
         let tw = m.items.iter().map(|i| self.cv.text_w(&i.label)).fold(0.0, f32::max);
         let rows = m.items.len().min(MENU_ROWS);
-        let fam = matches!(m.kind, MenuKind::Pick(S_FAMILY));
+        let fam = matches!(m.kind, MenuKind::Pick(n) if aslot(n) == S_FAMILY);
         let (mw, mh) = ((tw + 26.0 + if fam { 12.0 } else { 0.0 }).max(if fam { 188.0 } else { 0.0 }), MENU_ROW_H * rows as f32 + 2.0);
         Some((m.x.min(super::W - mw).max(0.0), m.y.min(super::H - mh).max(0.0), mw, mh, rows))
     }
@@ -472,6 +509,7 @@ impl<'a> Gui<'a> {
                 match kind {
                     MenuKind::Pick(n) => self.choose(n, id as f32),
                     MenuKind::Os => self.click_set(S_OS, id as f32),
+                    MenuKind::Route => self.click_set(S_ROUTE, id as f32),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
                 }
             }
@@ -487,7 +525,7 @@ impl<'a> Gui<'a> {
         let Some(m) = self.menu.as_ref() else { return };
         let items: Vec<MItem> = m.items.iter().skip(m.scroll).take(rows).cloned().collect();
         let checked = m.checked;
-        let fam_menu = matches!(m.kind, MenuKind::Pick(S_FAMILY));
+        let fam_menu = matches!(m.kind, MenuKind::Pick(n) if aslot(n) == S_FAMILY);
         self.cv.dk = 1.0;
         self.cv.setbg();
         self.cv.fill(x, y, mw, mh);
@@ -541,7 +579,7 @@ impl<'a> Gui<'a> {
     }
 
     /// `< NAME >` selector over a choice slot: arrows step, the middle opens the list, wheel steps, right-click opens the list.
-    fn cycle_row(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: &[&str]) {
+    fn cycle_row(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: &[&str], inv: bool) {
         let aw = 14.0;
         let cy = y + h * 0.5;
         let max = names.len() as i32 - 1;
@@ -552,7 +590,7 @@ impl<'a> Gui<'a> {
             self.choose(n, (sel + d).clamp(0, max) as f32);
         }
         let open = |s: &mut Self| {
-            let items: Vec<MItem> = if n == S_FAMILY { family_menu_items() } else { names.iter().enumerate().map(|(i, n)| MItem { label: n.to_string(), id: i as i32 }).collect() };
+            let items: Vec<MItem> = if aslot(n) == S_FAMILY { family_menu_items() } else { names.iter().enumerate().map(|(i, n)| MItem { label: n.to_string(), id: i as i32 }).collect() };
             s.menu = Some(Menu { kind: MenuKind::Pick(n), x, y: y + h, items, checked: sel, scroll: 0 });
         };
         if hv && self.kit.rpress && self.menu.is_none() {
@@ -569,8 +607,14 @@ impl<'a> Gui<'a> {
             }
             self.kit.press = false;
         }
+        // `inv`: drawn filled with everything in the background colour (scene B is being edited, like SatDiff's selector)
         self.setc(false);
-        self.cv.boxr(x, y, w, h);
+        if inv {
+            self.cv.fill(x, y, w, h);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, h);
+        }
         self.cv.fill(x + aw, y, 1.0, h);
         self.cv.fill(x + w - aw - 1.0, y, 1.0, h);
         self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
@@ -592,41 +636,30 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ viewport
-    /// The response FFT for the current parameters (cached until they change).
-    fn refresh_response(&mut self, sr: f32) {
+    /// The response FFT of scene `sc` (0 A, 1 B) for the current parameters (cached until they change).
+    fn refresh_response(&mut self, sc: usize, sr: f32) {
         let ep = self.snapshot();
-        let f = &ep.f;
-        let key = [
-            self.sget(S_FAMILY),
-            self.sget(S_MODE_CLS),
-            self.sget(S_MODE),
-            self.sget(S_SLOPE),
-            self.sget(S_CUTOFF),
-            self.sget(S_RES),
-            self.sget(S_FBTAP),
-            self.sget(S_STAGE),
-            self.sget(S_P1),
-            self.sget(S_P2),
-            self.sget(S_P3),
-            self.sget(S_SAT_ON),
-            self.sget(S_SAT_DRIVE),
-            self.sget(S_SHAPE),
-            self.sget(S_BIAS),
-            f.fbtap as f32,
-        ];
-        if key != self.resp_key || sr != self.resp_sr || self.resp_db.is_empty() {
-            self.resp_db = response(f, sr as f64, RESP_N);
-            self.resp_key = key;
-            self.resp_sr = sr;
+        let f = if sc == 0 { &ep.f } else { &ep.fb };
+        let s = |n: usize| self.sget(if sc == 0 { n } else { bslot(n) });
+        let key = [s(S_FAMILY), s(S_MODE_CLS), s(S_MODE), s(S_SLOPE), s(S_CUTOFF), s(S_RES), s(S_FBTAP), s(S_STAGE), s(S_P1), s(S_P2), s(S_P3), s(S_SAT_ON), s(S_SAT_DRIVE), s(S_SHAPE), s(S_BIAS), f.fbtap as f32];
+        if key != self.resp_key[sc] || sr != self.resp_sr || self.resp_db[sc].is_empty() {
+            self.resp_db[sc] = response(f, sr as f64, RESP_N);
+            self.resp_key[sc] = key;
         }
     }
 
-    fn resp_at(&self, f: f32, sr: f32) -> f32 {
+    /// Scene `sc`'s response in dB at `f` Hz (its filter GAIN lifts the whole curve: 0 dB = the passband matches the dry input).
+    fn resp_at(&self, sc: usize, f: f32, sr: f32) -> f32 {
         let p = (f / sr * RESP_N as f32).clamp(0.0, (RESP_N / 2 - 1) as f32);
         let i = p.floor() as usize;
         let t = p - i as f32;
-        // the filter GAIN lifts the whole curve (0 dB = the passband matches the dry input)
-        self.resp_db[i] + (self.resp_db[i + 1] - self.resp_db[i]) * t + self.sget(S_GAIN)
+        let sl = |n: usize| if sc == 0 { n } else { bslot(n) };
+        let lift = self.sget(sl(S_GAIN));
+        if self.ival(sl(S_FAMILY)) == 10 {
+            return crush_db(self.sget(sl(S_MODE)), f, self.sget(sl(S_CUTOFF))) + lift;
+        }
+        let db = &self.resp_db[sc];
+        db[i] + (db[i + 1] - db[i]) * t + lift
     }
 
     fn draw_spectrum(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -685,16 +718,16 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// The response curve, shifted along the log-frequency axis by `dx` pixels (the modulation underlay reuses it: the
+    /// Scene `sc`'s response curve, shifted along the log-frequency axis by `dx` pixels (the modulation underlay reuses it: the
     /// families' shapes scale with the cutoff, so a shifted copy is the curve at the modulated cutoff).
-    fn curve(&mut self, x0: f32, pw: f32, cy: f32, span: f32, sr: f32, dx: f32, thick: bool) {
+    fn curve(&mut self, sc: usize, x0: f32, pw: f32, cy: f32, span: f32, sr: f32, dx: f32, thick: bool) {
         let gy = |db: f32| cy - (db / 24.0).clamp(-1.0, 1.0) * span;
         let n = pw as i32;
         let mut last: Option<(f32, f32)> = None;
         for i in 0..=n {
             let px = x0 + i as f32 * pw / n as f32;
             let f = x_to_freq(px - dx, x0, pw);
-            let p = (px, gy(self.resp_at(f, sr)));
+            let p = (px, gy(self.resp_at(sc, f, sr)));
             if let Some(l) = last {
                 self.cv.line(l.0, l.1, p.0, p.1);
                 if thick {
@@ -730,7 +763,12 @@ impl<'a> Gui<'a> {
 
     fn draw_view(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let sr = self.env.shared.sample_rate.load(Ordering::Relaxed);
-        self.refresh_response(sr);
+        let (es, other) = (self.eb as usize, !self.eb as usize);
+        let two_scenes = self.ival(S_ROUTE) != ROUTE_A as i32;
+        self.refresh_response(es, sr);
+        if two_scenes {
+            self.refresh_response(other, sr);
+        }
         self.draw_spectrum(x, y, w, h);
         // toggles (top right): SIDE view, diff shading
         {
@@ -781,7 +819,7 @@ impl<'a> Gui<'a> {
         }
         self.set_dk(prev_dk);
         // the cutoff: a white dashed vertical line
-        let cut = self.sget(S_CUTOFF);
+        let cut = self.sget(self.sl(S_CUTOFF));
         let vx = freq_to_x(cut, x0, pw).floor();
         self.setc(false);
         let mut yy = y + 1.0;
@@ -790,10 +828,11 @@ impl<'a> Gui<'a> {
             yy += 4.0;
         }
         // modulation underlay: the sweep range as two dotted lines, the live curve(s) as dim copies shifted to the modulated cutoff
-        if self.sget(S_LFO_ON) > 0.5 {
-            let depth = self.sget(S_LFO_DEPTH) as f64 * 0.04;
+        if self.sget(self.sl(S_LFO_ON)) > 0.5 {
+            let depth = self.sget(self.sl(S_LFO_DEPTH)) as f64 * 0.04;
             let sh = self.env.shared;
-            let lv = [sh.lfo[0].load(Ordering::Relaxed) as f64, sh.lfo[1].load(Ordering::Relaxed) as f64];
+            let lf = if self.eb { &sh.lfo_b } else { &sh.lfo };
+            let lv = [lf[0].load(Ordering::Relaxed) as f64, lf[1].load(Ordering::Relaxed) as f64];
             let dk = self.kit.dk;
             self.set_dk(dk * 0.3);
             self.setc(false);
@@ -808,40 +847,59 @@ impl<'a> Gui<'a> {
             }
             self.set_dk(dk * 0.5);
             self.setc(true);
-            let two = self.sget(S_LFO_WIDTH) > 0.5;
+            let two = self.sget(self.sl(S_LFO_WIDTH)) > 0.5;
             for c in 0..if two { 2 } else { 1 } {
                 let f = (cut as f64 * (lv[c] * depth).exp2()).clamp(20.0, 20000.0) as f32;
                 let dx = freq_to_x(f, x0, pw) - freq_to_x(cut, x0, pw);
-                self.curve(x0, pw, cy, span, sr, dx, false);
+                self.curve(es, x0, pw, cy, span, sr, dx, false);
             }
+            self.set_dk(dk);
+        }
+        // the other scene's curve underneath (dim, riding its own LFO), when the route uses both
+        if two_scenes {
+            let sb = |n: usize| if other == 0 { n } else { bslot(n) };
+            let cut_o = self.sget(sb(S_CUTOFF));
+            let mut dx = 0.0;
+            if self.sget(sb(S_LFO_ON)) > 0.5 {
+                let lf = if other == 1 { &self.env.shared.lfo_b } else { &self.env.shared.lfo };
+                let l0 = lf[0].load(Ordering::Relaxed) as f64;
+                let f = (cut_o as f64 * (l0 * self.sget(sb(S_LFO_DEPTH)) as f64 * 0.04).exp2()).clamp(20.0, 20000.0) as f32;
+                dx = freq_to_x(f, x0, pw) - freq_to_x(cut_o, x0, pw);
+            }
+            let dk = self.kit.dk;
+            self.set_dk(dk * 0.4);
+            self.setc(false);
+            self.curve(other, x0, pw, cy, span, sr, dx, false);
             self.set_dk(dk);
         }
         // the small-signal response curve (accent, thick)
         self.setc(true);
-        self.curve(x0, pw, cy, span, sr, 0.0, true);
+        self.curve(es, x0, pw, cy, span, sr, 0.0, true);
         // the point: cutoff along x, resonance up y
         let (ry0, ry1) = (y + h - 10.0, y + 10.0);
-        let res = self.sget(S_RES);
+        let res = self.sget(self.sl(S_RES));
         let (px, py) = (vx, ry0 + (ry1 - ry0) * (res / 100.0).clamp(0.0, 1.0));
         let hv = self.hit(x, y, w, h);
         let fam = self.family();
         let has_slope = matches!(fam, Family::Ladder | Family::Svf | Family::Warp | Family::Dual | Family::Triple);
         let smax = max_slope(fam) as i32;
-        let sidx = self.ival(S_SLOPE).clamp(0, smax);
-        let dside = 14.0 + 5.0 * sidx as f32;
-        let gain = self.sget(S_GAIN);
-        let gby = (py - 18.0 - gain).clamp(y + 6.0, y + h - 14.0);
+        let sidx = self.ival(self.sl(S_SLOPE)).clamp(0, smax);
+        // like the EQ's brackets: closed (near the node) = steep, open = broad
+        let dside = 14.0 + 5.0 * (smax - sidx) as f32;
+        let gain = self.sget(self.sl(S_GAIN));
+        // the gain bracket rides 12 px above the node at the lowest gain (never behind it) and 1 px per dB higher
+        let gby = (py - 12.0 - (gain + 24.0)).clamp(y + 6.0, y + h - 14.0);
         let near_l = has_slope && (self.kit.mx - (px - dside)).abs() < 5.0 && (self.kit.my - py).abs() < 10.0;
         let near_r = has_slope && (self.kit.mx - (px + dside)).abs() < 5.0 && (self.kit.my - py).abs() < 10.0;
         let near_g = (self.kit.mx - px).abs() < 12.0 && (self.kit.my - gby).abs() < 6.0;
         let near = (self.kit.mx - px).powi(2) + (self.kit.my - py).powi(2) < 14.0 * 14.0;
         if hv && self.kit.wheel != 0 && self.menu.is_none() {
-            self.wheel_adj(S_RES);
+            self.wheel_adj(self.sl(S_RES));
         }
         if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             if near_g {
                 if self.dbl(141) {
-                    self.click_set(S_GAIN, 0.0);
+                    self.click_set(self.sl(S_GAIN), 0.0);
                 } else {
                     self.kit.act = ACT_GAIN;
                     self.grab = (gain, self.kit.my);
@@ -852,9 +910,9 @@ impl<'a> Gui<'a> {
                 self.kit.press = false;
             } else if near {
                 if self.dbl(140) {
-                    let (dc, dr) = (self.kit.meta[S_CUTOFF].def, self.kit.meta[S_RES].def);
-                    self.click_set(S_CUTOFF, dc);
-                    self.click_set(S_RES, dr);
+                    let (dc, dr) = (self.kit.meta[self.sl(S_CUTOFF)].def, self.kit.meta[self.sl(S_RES)].def);
+                    self.click_set(self.sl(S_CUTOFF), dc);
+                    self.click_set(self.sl(S_RES), dr);
                 } else {
                     self.kit.act = ACT_NODE;
                 }
@@ -862,16 +920,16 @@ impl<'a> Gui<'a> {
             }
         }
         if self.kit.act == ACT_NODE && self.kit.down {
-            self.setv(S_CUTOFF, x_to_freq(self.kit.mx, x0, pw));
-            self.setv(S_RES, ((ry0 - self.kit.my) / (ry0 - ry1) * 100.0).clamp(0.0, 100.0));
+            self.setv(self.sl(S_CUTOFF), x_to_freq(self.kit.mx, x0, pw));
+            self.setv(self.sl(S_RES), ((ry0 - self.kit.my) / (ry0 - ry1) * 100.0).clamp(0.0, 100.0));
         }
         if self.kit.act == ACT_SLOPE && self.kit.down {
             let d = (self.kit.mx - px).abs();
-            self.setv(S_SLOPE, (((d - 14.0) / 5.0).round() as i32).clamp(0, smax) as f32);
+            self.setv(self.sl(S_SLOPE), (smax - (((d - 14.0) / 5.0).round() as i32).clamp(0, smax)) as f32);
         }
         if self.kit.act == ACT_GAIN && self.kit.down {
             let k = if self.kit.shift { 0.1 } else { 1.0 };
-            self.setv(S_GAIN, (self.grab.0 + (self.grab.1 - self.kit.my) * k).clamp(-24.0, 36.0));
+            self.setv(self.sl(S_GAIN), (self.grab.0 + (self.grab.1 - self.kit.my) * k).clamp(-24.0, 36.0));
         }
         // handles: side brackets (slope, where the family has one) and the top bracket (filter gain), around the node
         if has_slope {
@@ -889,8 +947,10 @@ impl<'a> Gui<'a> {
         self.setc(false);
         // readout: what runs, and the output peak below it
         self.cv.set_font(1);
-        let stage = if self.sget(S_SAT_ON) > 0.5 { STAGE_NAMES[self.ival(S_STAGE).clamp(0, 5) as usize] } else { "OFF" };
-        let line = if self.ival(S_FAMILY) <= 3 { format!("{} {}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 12) as usize], self.resp_name(), stage) } else { format!("{}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 12) as usize], stage) };
+        let stage = if self.sget(self.sl(S_SAT_ON)) > 0.5 { STAGE_NAMES[self.ival(self.sl(S_STAGE)).clamp(0, 5) as usize] } else { "OFF" };
+        let tag = if two_scenes { if self.eb { "B " } else { "A " } } else { "" };
+        let fname = FAMILY_NAMES[self.ival(self.sl(S_FAMILY)).clamp(0, 12) as usize];
+        let line = if self.ival(self.sl(S_FAMILY)) <= 3 { format!("{tag}{fname} {}  {}", self.resp_name(), stage) } else { format!("{tag}{fname}  {}", stage) };
         self.cv.text(x + 3.0, y + 2.0, &line);
         let pk = if self.pk_hold > 0.00001 { format!("PK {:+05.1}dB", 8.6858896 * self.pk_hold.ln()) } else { "PK -----dB".into() };
         self.setc(self.clip_lat);
@@ -1001,56 +1061,73 @@ impl<'a> Gui<'a> {
         }
     }
 
-    /// A button holding one or more filter glyphs (`L` `B` `H` letters of a shape group, e.g. "LB" for a dual pair).
-    fn glyph_btn(&mut self, x: f32, y: f32, w: f32, h: f32, letters: &str, lit: bool) -> bool {
-        let clicked = self.btn(x, y, w, h, "", lit as u8);
-        self.over_btn(x, y, w, h, lit);
-        let n = letters.chars().count() as f32;
-        let gw = ((w - 6.0) / n).min(22.0);
-        let x0 = x + (w - gw * n) * 0.5;
-        for (i, c) in letters.chars().enumerate() {
-            let kind = match c {
-                'L' => 0,
-                'B' => 1,
-                _ => 2,
-            };
-            self.glyph(kind, x0 + i as f32 * gw + 1.0, y + 4.0, gw - 2.0, h - 8.0);
-        }
+    /// A borderless selector (like the EQ's filter-kind grid): one outer box, `cols` tiles per row, no lines between the tiles,
+    /// the picked tile filled (inverted), the hovered one filled. Each tile holds one or more glyph kinds (see `glyph`).
+    /// Returns the tile that was clicked.
+    fn glyph_group(&mut self, x: f32, y: f32, w: f32, h: f32, cols: usize, tiles: &[&[u8]], lit: Option<usize>) -> Option<usize> {
+        let rows = (tiles.len() + cols - 1) / cols;
+        let (tw, th) = (w / cols as f32, h / rows as f32);
+        let mut clicked = None;
         self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        for (i, kinds) in tiles.iter().enumerate() {
+            let (c, r) = (i % cols, i / cols);
+            let (tx, ty) = ((x + tw * c as f32).floor(), (y + th * r as f32).floor());
+            let (tx2, ty2) = ((x + tw * (c + 1) as f32).floor(), (y + th * (r + 1) as f32).floor());
+            let (cw, ch) = (tx2 - tx, ty2 - ty);
+            let hv = self.hit(tx, ty, cw, ch);
+            if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+                clicked = Some(i);
+                self.kit.press = false;
+            }
+            let on = lit == Some(i);
+            self.setc(false);
+            if on || hv {
+                self.cv.fill(tx + 1.0, ty + 1.0, cw - 2.0, ch - 2.0);
+                self.cv.setbg();
+            }
+            let n = kinds.len() as f32;
+            let gw = ((cw - 8.0) / n).min(22.0);
+            let gx = tx + (cw - gw * n) * 0.5;
+            for (k, kind) in kinds.iter().enumerate() {
+                self.glyph(*kind, gx + k as f32 * gw + 1.0, ty + 4.0, gw - 2.0, ch - 8.0);
+            }
+            self.setc(false);
+        }
         clicked
     }
 
     fn sat_panel(&mut self) {
         let (rx, cw) = (X0 + SATW + 4.0, SATCW);
-        let on = self.sget(S_SAT_ON) > 0.5;
+        let on = self.sget(self.sl(S_SAT_ON)) > 0.5;
         if self.btn(rx, SY, 2.0 * cw + 4.0, ROW_H, "SATURATE", on as u8) {
-            self.click_set(S_SAT_ON, if on { 0.0 } else { 1.0 });
+            self.click_set(self.sl(S_SAT_ON), if on { 0.0 } else { 1.0 });
         }
         let prev = self.kit.dk;
         self.set_dk(prev * if on { 1.0 } else { 0.4 });
-        let shape = self.ival(S_SHAPE).clamp(0, 13);
-        let (drv, bias) = (self.sget(S_SAT_DRIVE), self.sget(S_BIAS));
-        self.shaper_view(shape, drv, bias, X0, SY, SATW, 5.0 * ROW_P - 1.0);
+        let shape = self.ival(self.sl(S_SHAPE)).clamp(0, 13);
+        let (drv, bias) = (self.sget(self.sl(S_SAT_DRIVE)), self.sget(self.sl(S_BIAS)));
+        self.shaper_view(shape, drv, bias, X0, SY, SATW, 4.0 * ROW_P + ROW_H);
         let y1 = SY + ROW_P;
-        self.combo(S_STAGE, rx, y1, cw, 2.0 * ROW_H + 1.0, "STAGE", &STAGE_NAMES);
-        self.combo(S_SHAPE, rx + cw + 4.0, y1, cw, 2.0 * ROW_H + 1.0, "SHAPE", &SHAPER_NAMES[..14]);
+        self.combo(self.sl(S_STAGE), rx, y1, cw, ROW_P + ROW_H, "STAGE", &STAGE_NAMES);
+        self.combo(self.sl(S_SHAPE), rx + cw + 4.0, y1, cw, ROW_P + ROW_H, "SHAPE", &SHAPER_NAMES[..14]);
         let y2 = SY + 3.0 * ROW_P;
-        self.cell(S_SAT_DRIVE, rx, y2, cw, 2.0 * ROW_H + 1.0, "DRIVE");
+        self.cell(self.sl(S_SAT_DRIVE), rx, y2, cw, ROW_P + ROW_H, "DRIVE");
         self.dead_cell(rx + cw + 4.0, y2, cw, ROW_H, "ASYM", "---");
-        self.cell1(S_BIAS, rx + cw + 4.0, y2 + ROW_P, cw, ROW_H, "BIAS");
+        self.cell1(self.sl(S_BIAS), rx + cw + 4.0, y2 + ROW_P, cw, ROW_H, "BIAS");
         self.set_dk(prev);
     }
 
     // ------------------------------------------------------------------ filter rows (knobs, shape group, family cells)
     fn filter_rows(&mut self) {
-        let fam = self.ival(S_FAMILY).clamp(0, 12);
+        let fam = self.ival(self.sl(S_FAMILY)).clamp(0, 12);
         let famf = self.family();
         let (mlabel, plabels) = FAMILY_CELLS[fam as usize];
         let kw = (LW - 3.0 * 4.0) / 4.0;
         let colx = |i: usize| X0 + i as f32 * (kw + 4.0);
-        self.cell(S_CUTOFF, colx(0), KY, kw, KH, "CUTOFF");
-        self.cell(S_RES, colx(1), KY, kw, KH, "RES");
-        self.cell(S_GAIN, colx(2), KY, kw, KH, "GAIN");
+        self.cell(self.sl(S_CUTOFF), colx(0), KY, kw, KH, "CUTOFF");
+        self.cell(self.sl(S_RES), colx(1), KY, kw, KH, "RES");
+        self.cell(self.sl(S_GAIN), colx(2), KY, kw, KH, "GAIN");
         // fourth slot: SLOPE where the family has one (a crossed cell for K35, which is fixed), else the first family cell
         let mut slot4_p: Option<usize> = None;
         if fam <= 5 {
@@ -1058,10 +1135,10 @@ impl<'a> Gui<'a> {
                 self.x_cell(colx(3), KY, kw, KH);
             } else {
                 let n = max_slope(famf) + 1;
-                self.combo(S_SLOPE, colx(3), KY, kw, KH, "SLOPE", &SLOPE_NAMES[..n]);
+                self.combo(self.sl(S_SLOPE), colx(3), KY, kw, KH, "SLOPE", &SLOPE_NAMES[..n]);
             }
         } else if let Some(i) = plabels.iter().position(|l| !l.is_empty()) {
-            self.cell([S_P1, S_P2, S_P3][i], colx(3), KY, kw, KH, plabels[i]);
+            self.cell([self.sl(S_P1), self.sl(S_P2), self.sl(S_P3)][i], colx(3), KY, kw, KH, plabels[i]);
             slot4_p = Some(i);
         } else {
             self.x_cell(colx(3), KY, kw, KH);
@@ -1088,20 +1165,27 @@ impl<'a> Gui<'a> {
         if has_mode {
             if btns.is_empty() {
                 // a plain mode slider (ALLPASS stages, TANK low cut): one cell on the left
-                self.cell(S_MODE, X0, R3Y, kw, R3H, mlabel);
+                self.cell(self.sl(S_MODE), X0, R3Y, kw, R3H, mlabel);
             } else {
-                self.cell1(S_MODE, X0, R3Y, shw, ROW_H, mlabel);
+                self.cell1(self.sl(S_MODE), X0, R3Y, shw, ROW_H, mlabel);
                 let n = btns.len();
                 let bw = ((shw + (n as f32 - 1.0)) / n as f32).floor();
-                let m = self.sget(S_MODE);
+                let m = self.sget(self.sl(S_MODE));
                 let lit = if fam <= 3 { btns.iter().position(|(_, v, _)| (m - v).abs() < 2.0) } else { btns.iter().enumerate().min_by(|a, b| (m - a.1 .1).abs().total_cmp(&(m - b.1 .1).abs())).map(|(i, _)| i) };
-                for (i, (l, v, g)) in btns.iter().enumerate() {
-                    let bx = X0 + i as f32 * (bw - 1.0);
-                    let w = if i + 1 == n { shw - i as f32 * (bw - 1.0) } else { bw };
-                    let on = lit == Some(i);
-                    let clicked = if g.is_empty() { self.btn(bx, R3Y + ROW_P, w, ROW_H, l, on as u8) } else { self.glyph_btn(bx, R3Y + ROW_P, w, ROW_H, g, on) };
-                    if clicked {
-                        self.click_set(S_MODE, *v);
+                if btns.iter().all(|b| !b.2.is_empty()) {
+                    // the shape glyphs (LP BP HP, dual pairs, triple sets): one borderless group
+                    let kinds: Vec<Vec<u8>> = btns.iter().map(|b| b.2.chars().map(|c| match c { 'L' => 0, 'B' => 1, _ => 2 }).collect()).collect();
+                    let tiles: Vec<&[u8]> = kinds.iter().map(|k| k.as_slice()).collect();
+                    if let Some(i) = self.glyph_group(X0, R3Y + ROW_P, shw, ROW_H, n, &tiles, lit) {
+                        self.click_set(self.sl(S_MODE), btns[i].1);
+                    }
+                } else {
+                    for (i, (l, v, _)) in btns.iter().enumerate() {
+                        let bx = X0 + i as f32 * (bw - 1.0);
+                        let w = if i + 1 == n { shw - i as f32 * (bw - 1.0) } else { bw };
+                        if self.btn(bx, R3Y + ROW_P, w, ROW_H, l, (lit == Some(i)) as u8) {
+                            self.click_set(self.sl(S_MODE), *v);
+                        }
                     }
                 }
             }
@@ -1113,8 +1197,8 @@ impl<'a> Gui<'a> {
         for e in &extras {
             let ex = colx(col);
             match e {
-                Some(i) => self.cell([S_P1, S_P2, S_P3, S_P4][*i], ex, R3Y, kw, R3H, plabels[*i]),
-                None => self.combo(S_FBTAP, ex, R3Y, kw, R3H, "FB TAP", &TAP_NAMES),
+                Some(i) => self.cell([self.sl(S_P1), self.sl(S_P2), self.sl(S_P3), self.sl(S_P4)][*i], ex, R3Y, kw, R3H, plabels[*i]),
+                None => self.combo(self.sl(S_FBTAP), ex, R3Y, kw, R3H, "FB TAP", &TAP_NAMES),
             }
             col += 1;
         }
@@ -1138,7 +1222,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let t = if on { format!("-{:.1}", self.gr_hold) } else { "---".into() };
         self.cv.textc(SX, KY + ROW_P + 6.0, SW, &t);
-        let out_y = LFY + 2.0 * ROW_P - 38.0;
+        let out_y = LFY + ROW_P + ROW_H - 38.0;
         let mix_y = out_y - 42.0;
         let my = KY + 2.0 * ROW_P + 2.0;
         let mh = mix_y - 4.0 - my;
@@ -1278,35 +1362,29 @@ impl<'a> Gui<'a> {
     /// The cutoff LFO: power toggle (dims the section) over FREE | SYNC, the six shapes, DEPTH / RATE and WIDTH / PHASE.
     fn lfo_panel(&mut self) {
         let prev = self.kit.dk;
-        let on = self.sget(S_LFO_ON) > 0.5;
-        let sync = self.sget(S_LFO_SYNC) > 0.5;
+        let on = self.sget(self.sl(S_LFO_ON)) > 0.5;
+        let sync = self.sget(self.sl(S_LFO_SYNC)) > 0.5;
         if self.btn(X0, LFY, 66.0, ROW_H, "LFO MOD", on as u8) {
-            self.click_set(S_LFO_ON, if on { 0.0 } else { 1.0 });
+            self.click_set(self.sl(S_LFO_ON), if on { 0.0 } else { 1.0 });
         }
         self.set_dk(prev * if on { 1.0 } else { 0.4 });
         if let Some(i) = self.tab_group(X0, LFY + ROW_P, 66.0, &["FREE", "SYNC"], Some(sync as usize)) {
-            self.click_set(S_LFO_SYNC, i as f32);
+            self.click_set(self.sl(S_LFO_SYNC), i as f32);
         }
-        let shape = self.ival(S_LFO_SHAPE).clamp(0, 5);
-        for i in 0..6usize {
-            let (cx, cy) = (X0 + 70.0 + (i % 3) as f32 * 21.0, LFY + (i / 3) as f32 * ROW_P);
-            let on = shape == i as i32;
-            if self.btn(cx, cy, 23.0, ROW_H, "", on as u8) {
-                self.click_set(S_LFO_SHAPE, i as f32);
-            }
-            self.over_btn(cx, cy, 23.0, ROW_H, on);
-            self.glyph(10 + i as u8, cx + 4.0, cy + 4.0, 15.0, ROW_H - 8.0);
-            self.setc(false);
+        let shape = self.ival(self.sl(S_LFO_SHAPE)).clamp(0, 5);
+        let tiles: [&[u8]; 6] = [&[10], &[11], &[12], &[13], &[14], &[15]];
+        if let Some(i) = self.glyph_group(X0 + 70.0, LFY, 66.0, ROW_P + ROW_H, 3, &tiles, Some(shape as usize)) {
+            self.click_set(self.sl(S_LFO_SHAPE), i as f32);
         }
         let (c1, cw) = (X0 + 140.0, 93.0);
-        self.cell1(S_LFO_DEPTH, c1, LFY, cw, ROW_H, "DEPTH");
+        self.cell1(self.sl(S_LFO_DEPTH), c1, LFY, cw, ROW_H, "DEPTH");
         if sync {
-            self.cycle_row(S_LFO_DIV, c1, LFY + ROW_P, cw, ROW_H, &DIV_NAMES);
+            self.cycle_row(self.sl(S_LFO_DIV), c1, LFY + ROW_P, cw, ROW_H, &DIV_NAMES, false);
         } else {
-            self.cell1(S_LFO_HZ, c1, LFY + ROW_P, cw, ROW_H, "RATE");
+            self.cell1(self.sl(S_LFO_HZ), c1, LFY + ROW_P, cw, ROW_H, "RATE");
         }
-        self.cell1(S_LFO_WIDTH, c1 + cw + 4.0, LFY, cw, ROW_H, "WIDTH");
-        self.cell1(S_LFO_PHASE, c1 + cw + 4.0, LFY + ROW_P, cw, ROW_H, "PHASE");
+        self.cell1(self.sl(S_LFO_WIDTH), c1 + cw + 4.0, LFY, cw, ROW_H, "WIDTH");
+        self.cell1(self.sl(S_LFO_PHASE), c1 + cw + 4.0, LFY + ROW_P, cw, ROW_H, "PHASE");
         self.set_dk(prev);
     }
 
@@ -1353,14 +1431,102 @@ impl<'a> Gui<'a> {
             self.cv.textc(x, HY + 4.0, w, "INIT");
             self.setc(false);
         }
-        // row 2: oversampling dropdown, family selector (grouped list), window scale, BYPASS
+        // row 2: the A | B scenes (A>B copies the edited scene over the other, INIT resets it), the family selector (drawn
+        // inverted while scene B is edited), BYPASS at the head of the right column
+        let route = self.ival(S_ROUTE);
+        let eb = self.eb;
+        for (i, l) in ["A", "B"].iter().enumerate() {
+            let prev = self.kit.dk;
+            if i == 1 && route == ROUTE_A as i32 && !eb {
+                self.set_dk(prev * 0.5); // B is parked until it is picked
+            }
+            if self.btn(X0 + 21.0 * i as f32, R2Y, 22.0, ROW_H, l, (eb as usize == i) as u8) {
+                self.scene_switch(i == 1);
+            }
+            self.set_dk(prev);
+        }
+        let (cp, rs) = if eb { ("B>A", "INIT B") } else { ("A>B", "INIT A") };
+        if self.btn(X0 + 48.0, R2Y, 46.0, ROW_H, cp, 0) {
+            self.scene_copy();
+        }
+        if self.btn(X0 + 93.0, R2Y, 56.0, ROW_H, rs, 0) {
+            self.scene_init();
+        }
+        let fx = X0 + 158.0;
+        self.cycle_row(self.sl(S_FAMILY), fx, R2Y, X0 + LW - fx, ROW_H, &FAMILY_NAMES, eb);
+        if self.btn(SX, R2Y, SW, ROW_H, "BYPASS", byp as u8) {
+            self.click_set(S_BYPASS, if byp { 0.0 } else { 1.0 });
+        }
+    }
+
+    // ------------------------------------------------------------------ scenes
+    /// Pick the scene the editor shows. Picking B while the route is A-only brings B into the chain (A > B).
+    fn scene_switch(&mut self, b: bool) {
+        self.eb = b;
+        if b && self.ival(S_ROUTE) == ROUTE_A as i32 {
+            self.click_set(S_ROUTE, ROUTE_AB as f32);
+        }
+    }
+
+    /// The edited scene's parameters over the other scene's.
+    fn scene_copy(&mut self) {
+        let (from, to) = (self.eb, !self.eb);
+        for &n in SCENE_SLOTS {
+            let v = self.sget(if from { bslot(n) } else { n });
+            self.click_set(if to { bslot(n) } else { n }, v);
+        }
+    }
+
+    /// The edited scene back to the factory sound.
+    fn scene_init(&mut self) {
+        for &n in SCENE_SLOTS {
+            let d = self.kit.meta[n].def;
+            let s = self.sl(n);
+            self.click_set(s, d);
+        }
+    }
+
+    /// The routing cell: the two lines name the route, a click steps A only > A>B > A<B > A||B, right-click lists them.
+    fn route_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let r = self.ival(S_ROUTE).clamp(0, 3);
+        let hv = self.hit(x, y, w, h);
+        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            self.click_set(S_ROUTE, ((r + 1) % 4) as f32);
+            self.kit.press = false;
+        }
+        if hv && self.kit.rpress && self.menu.is_none() {
+            let items = ROUTE_MENU.iter().enumerate().map(|(i, s)| MItem { label: s.to_string(), id: i as i32 }).collect();
+            self.menu = Some(Menu { kind: MenuKind::Route, x: x - 60.0, y: y + h, items, checked: r, scroll: 0 });
+            self.kit.rpress = false;
+        }
+        self.setc(false);
+        if hv {
+            self.cv.fill(x, y, w, h);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, h);
+        }
+        let (l1, l2) = ROUTE_NAMES[r as usize];
+        self.cv.set_font(1);
+        self.cv.textc(x, y + 9.0, w, l1);
+        self.cv.set_font(2);
+        self.cv.textc(x, y + 21.0, w, l2);
+        self.setc(false);
+    }
+
+    /// Head of the right column: window scale and oversampling, the routing, and each scene's filter wet.
+    fn route_column(&mut self) {
+        let label = format!("{:.0}%", self.cur_scale() * 100.0);
+        if self.btn(SX, VY, SW, ROW_H, &label, 0) {
+            self.open_size_menu(SX - 30.0, VY + ROW_H);
+        }
         let os = self.ival(S_OS).clamp(0, 3);
-        let eff = self.snapshot().f.eff_os();
-        let (ox, ow) = (X0, 56.0);
-        let hv = self.hit(ox, R2Y, ow, ROW_H);
+        let eff = self.snapshot().f.eff_os().max(if self.ival(S_ROUTE) != ROUTE_A as i32 { self.snapshot().fb.eff_os() } else { 0 });
+        let (ox, oy) = (SX, VY + ROW_P);
+        let hv = self.hit(ox, oy, SW, ROW_H);
         if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             let items = (0..4).map(|i| MItem { label: format!("{}x OVERSAMPLE", 1 << i), id: i }).collect();
-            self.menu = Some(Menu { kind: MenuKind::Os, x: ox, y: R2Y + ROW_H, items, checked: os, scroll: 0 });
+            self.menu = Some(Menu { kind: MenuKind::Os, x: ox - 40.0, y: oy + ROW_H, items, checked: os, scroll: 0 });
             self.kit.press = false;
         }
         if hv && self.kit.wheel != 0 && self.menu.is_none() {
@@ -1368,22 +1534,21 @@ impl<'a> Gui<'a> {
         }
         self.setc(false);
         if hv {
-            self.cv.fill(ox, R2Y, ow, ROW_H);
+            self.cv.fill(ox, oy, SW, ROW_H);
             self.cv.setbg();
         } else {
-            self.cv.boxr(ox, R2Y, ow, ROW_H);
+            self.cv.boxr(ox, oy, SW, ROW_H);
         }
         self.cv.set_font(2);
-        self.cv.textc(ox, R2Y + 6.0, ow, &format!("{}x{}", 1 << eff, if eff > os { "*" } else { "" }));
+        self.cv.textc(ox, oy + 6.0, SW, &format!("{}x{}", 1 << eff, if eff > os { "*" } else { "" }));
         self.setc(false);
-        self.cycle_row(S_FAMILY, X0 + 62.0, R2Y, 188.0, ROW_H, &FAMILY_NAMES);
-        let label = format!("{:.0}%", self.cur_scale() * 100.0);
-        if self.btn(262.0, R2Y, 50.0, ROW_H, &label, 0) {
-            self.open_size_menu(262.0, R2Y + ROW_H);
-        }
-        if self.btn(318.0, R2Y, 92.0, ROW_H, "BYPASS", byp as u8) {
-            self.click_set(S_BYPASS, if byp { 0.0 } else { 1.0 });
-        }
+        let ry = VY + 2.0 * ROW_P + 6.0;
+        self.route_cell(SX, ry, SW, 40.0);
+        let prev = self.kit.dk;
+        self.cell1(S_A_WET, SX, ry + 40.0 + 3.0, SW, ROW_H, "A");
+        self.set_dk(prev * if self.ival(S_ROUTE) == ROUTE_A as i32 { 0.4 } else { 1.0 });
+        self.cell1(S_B_WET, SX, ry + 40.0 + 3.0 + ROW_P, SW, ROW_H, "B");
+        self.set_dk(prev);
     }
 
     // ------------------------------------------------------------------ frame
@@ -1403,7 +1568,7 @@ impl<'a> Gui<'a> {
             }
         }
         if self.kit.act >= VIEW_ACT && !self.kit.down {
-            for n in [S_CUTOFF, S_RES, S_SLOPE, S_GAIN] {
+            for n in [self.sl(S_CUTOFF), self.sl(S_RES), self.sl(S_SLOPE), self.sl(S_GAIN)] {
                 self.end_touch(n);
             }
             self.kit.act = 0;
@@ -1414,7 +1579,8 @@ impl<'a> Gui<'a> {
         self.header(byp);
 
         self.set_dk(if byp { 0.5 } else { 1.0 });
-        self.draw_view(X0, VY, LW + 8.0 + SW, VH);
+        self.draw_view(X0, VY, LW, VH);
+        self.route_column();
         self.filter_rows();
         self.setc(false);
         let prev = self.kit.dk;
@@ -1422,7 +1588,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.fill(X0, SY - 5.0, LW, 1.0);
         self.cv.fill(X0, LFY - 5.0, LW, 1.0);
-        self.cv.fill(X0 + LW + 4.0, KY, 1.0, LFY + 2.0 * ROW_P - KY - 1.0);
+        self.cv.fill(X0 + LW + 4.0, KY, 1.0, LFY + ROW_P + ROW_H - KY);
         self.set_dk(prev);
         self.sat_panel();
         self.strip();

@@ -125,30 +125,39 @@ fn script() -> (u64, Vec<String>) {
     for _ in 0..4 {
         r.frame(vec![]);
     }
-    r.drag(236.0, 157.0, 300.0, 100.0); // the viewport point: cutoff and resonance
+    r.drag(197.0, 157.0, 260.0, 100.0); // the viewport point: cutoff and resonance
     r.drag(50.0, 234.0, 50.0, 214.0); // CUTOFF cell
     r.drag(210.0, 235.0, 210.0, 215.0); // GAIN cell
     r.drag(190.0, 400.0, 190.0, 380.0); // DRIVE cell of the saturation section
-    r.click(30.0, 40.0); // oversampling dropdown
-    r.click(30.0, 93.0); // 8x
-    r.click(252.0, 40.0); // family: next
-    r.click(300.0, 289.0); // mode shortcut HP
-    r.click(190.0, 339.0); // STAGE combo: open the list
-    r.click(190.0, 356.0); // and pick the first entry
-    r.click(290.0, 339.0); // SHAPE combo: open
-    r.click(290.0, 356.0); // first shaper
-    r.click(240.0, 318.0); // SATURATE toggle off
-    r.click(240.0, 318.0); // and on
-    r.drag(370.0, 455.0, 370.0, 435.0); // OUT GAIN
-    r.click(370.0, 224.0); // LIMIT on
-    r.click(40.0, 432.0); // LFO MOD on
-    r.click(60.0, 453.0); // SYNC
-    r.click(133.0, 453.0); // shape: noise
-    r.click(236.0, 453.0); // RATE division: next
-    r.click(364.0, 40.0); // BYPASS on
-    r.click(364.0, 40.0); // and off
-    r.rclick(408.0, 463.0); // grip: size menu
-    r.rclick(408.0, 463.0);
+    r.click(380.0, 89.0); // oversampling dropdown
+    r.click(330.0, 142.0); // 8x
+    r.click(333.0, 40.0); // family: next
+    r.click(300.0, 293.0); // mode shortcut HP
+    r.click(190.0, 345.0); // STAGE combo: open the list
+    r.click(190.0, 363.0); // and pick the first entry
+    r.click(290.0, 345.0); // SHAPE combo: open
+    r.click(290.0, 363.0); // first shaper
+    r.click(240.0, 322.0); // SATURATE toggle off
+    r.click(240.0, 322.0); // and on
+    r.drag(380.0, 458.0, 380.0, 438.0); // OUT GAIN
+    r.click(380.0, 224.0); // LIMIT on
+    r.click(40.0, 443.0); // LFO MOD on
+    r.click(60.0, 466.0); // SYNC
+    r.click(135.0, 466.0); // shape: noise
+    r.click(236.0, 466.0); // RATE division: next
+    r.click(380.0, 40.0); // BYPASS on
+    r.click(380.0, 40.0); // and off
+    // scenes: B, its own cutoff, the routing, the wets, A>B, INIT B
+    r.click(42.0, 40.0);
+    r.drag(50.0, 234.0, 50.0, 220.0);
+    r.click(380.0, 128.0);
+    r.drag(380.0, 161.0, 380.0, 150.0);
+    r.drag(380.0, 184.0, 380.0, 174.0);
+    r.click(70.0, 40.0);
+    r.click(120.0, 40.0);
+    r.click(20.0, 40.0);
+    r.rclick(415.0, 481.0); // grip: size menu
+    r.rclick(415.0, 481.0);
     r.click(380.0, 16.0); // INIT
     r.reopen_editor();
     r.frame(vec![]);
@@ -160,7 +169,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h1, _) = script();
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
-    for want in ["Cutoff", "Resonance", "Gain", "Sat Drive", "Oversampling", "Family", "Mode", "Shaper", "Stage", "Saturate", "Out Gain", "Limit", "LFO", "LFO Sync", "LFO Shape", "Bypass"] {
+    for want in ["Cutoff", "Resonance", "Gain", "Sat Drive", "Oversampling", "Family", "Mode", "Shaper", "Stage", "Saturate", "Out Gain", "Limit", "LFO", "LFO Sync", "LFO Shape", "Bypass", "B Cutoff", "Scene Route", "A Wet", "B Wet", "B Family"] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
 }
@@ -173,4 +182,30 @@ fn init_writes_every_parameter_back_to_its_default() {
     }
     r.click(380.0, 16.0);
     assert_eq!(r.log().len(), crate::params::TABLE.len(), "{:?}", r.log());
+}
+
+#[test]
+fn the_scene_tabs_edit_their_own_twins() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.drag(50.0, 234.0, 50.0, 214.0); // CUTOFF on scene A
+    let a = r.log();
+    assert!(a.iter().any(|l| l.starts_with("Cutoff ")) && !a.iter().any(|l| l.starts_with("B ")), "{a:?}");
+    r.click(42.0, 40.0); // the B tab brings B into the chain (route A > B) and edits it
+    r.drag(50.0, 234.0, 50.0, 214.0);
+    let log = r.log();
+    assert!(log.iter().any(|l| l.starts_with("Scene Route")), "{log:?}");
+    assert!(log.iter().any(|l| l.starts_with("B Cutoff")), "{log:?}");
+    let n_a = log.iter().filter(|l| l.starts_with("Cutoff ")).count();
+    r.drag(50.0, 234.0, 50.0, 224.0);
+    let after = r.log();
+    assert_eq!(after.iter().filter(|l| l.starts_with("Cutoff ")).count(), n_a, "scene B edits must not write scene A: {after:?}");
+    // B>A copies B over A: every per-scene A slot is written
+    let before = after.len();
+    r.click(70.0, 40.0);
+    let copied = r.log()[before..].to_vec();
+    assert_eq!(copied.len(), crate::params::SCENE_SLOTS.len(), "{copied:?}");
+    assert!(copied.iter().all(|l| !l.starts_with("B ")), "{copied:?}");
 }

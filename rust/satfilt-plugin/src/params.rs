@@ -568,6 +568,41 @@ pub fn bslot(n: usize) -> usize {
     }
 }
 
+/// Scene A's per-scene slots (scene B's twins are `bslot` of these).
+pub const SCENE_SLOTS: &[usize] = &[6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
+
+/// The A slot a scene B slot twins (any other slot maps to itself).
+pub fn aslot(n: usize) -> usize {
+    match n {
+        35 => 6,
+        36 => 8,
+        37 => 9,
+        38 => 10,
+        39 => 11,
+        40 => 12,
+        41 => 13,
+        42 => 14,
+        43 => 15,
+        44 => 16,
+        45 => 17,
+        46 => 18,
+        47 => 19,
+        48 => 20,
+        49 => 21,
+        50 => 22,
+        51 => 23,
+        52 => 24,
+        53 => 25,
+        54 => 26,
+        55 => 27,
+        56 => 28,
+        57 => 29,
+        58 => 30,
+        59 => 31,
+        _ => n,
+    }
+}
+
 /// One scene's filter and LFO from the slot values (`b`: read scene B's slots).
 fn scene_params(get: &impl Fn(usize) -> f32, b: bool) -> (FilterParams, LfoParams) {
     let g = |n: usize| get(if b { bslot(n) } else { n });
