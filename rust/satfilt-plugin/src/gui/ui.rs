@@ -238,6 +238,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
     match n {
         S_CUTOFF => hz(v),
         S_RES | S_MIX => format!("{:.0}%", v),
+        S_MODE => format!("{:.0}%", v),
         S_GAIN | S_SAT_DRIVE => format!("{:.1}dB", v),
         S_LFO_HZ => format!("{:.2}Hz", v),
         S_LFO_DEPTH => format!("{:.1}oct", v * 0.04),
@@ -268,14 +269,21 @@ impl<'a> Gui<'a> {
         self.click_set(n, v);
     }
 
-    /// The current response tab (LP HP BP NOTCH) from mode class + mode.
-    fn resp_tab(&self) -> usize {
-        match crate::params::resp_of(self.ival(S_MODE_CLS), self.sget(S_MODE)) {
-            Resp::Lp => 0,
-            Resp::Hp => 1,
-            Resp::Bp => 2,
-            Resp::Notch => 3,
+    fn resp_name(&self) -> String {
+        match self.resp_tab() {
+            Some(i) => RESP_NAMES[i].to_string(),
+            None => format!("MORPH {:.0}%", self.sget(S_MODE)),
         }
+    }
+
+    /// The current response tab (LP HP BP NOTCH) from mode class + mode.
+    fn resp_tab(&self) -> Option<usize> {
+        if self.ival(S_MODE_CLS) == 1 {
+            return Some(3);
+        }
+        let m = self.sget(S_MODE);
+        // the morph is continuous: a tab lights only at its own position
+        [(0.0, 0usize), (100.0, 1), (50.0, 2)].iter().find(|(p, _)| (m - p).abs() < 2.0).map(|(_, t)| *t)
     }
 
     fn init_all(&mut self) {
@@ -677,7 +685,7 @@ impl<'a> Gui<'a> {
         let ep = self.snapshot();
         self.cv.set_font(1);
         let stage = if self.sget(S_SAT_ON) > 0.5 { STAGE_NAMES[self.ival(S_STAGE).clamp(0, 5) as usize] } else { "OFF" };
-        self.cv.text(x + 3.0, y + 2.0, &format!("{} {}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 3) as usize], RESP_NAMES[self.resp_tab()], stage));
+        self.cv.text(x + 3.0, y + 2.0, &format!("{} {}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 3) as usize], self.resp_name(), stage));
         let _ = ep;
         self.setc(false);
     }
@@ -756,6 +764,12 @@ impl<'a> Gui<'a> {
         let (lx, rx, cw) = (X0, X0 + 204.0, 196.0);
         let y0 = LY + 20.0;
         self.lab_choice(S_FBTAP, lx, y0, cw, "FB TAP", &TAP_NAMES, ladder);
+        {
+            let prev = self.kit.dk;
+            self.set_dk(prev * if self.ival(S_MODE_CLS) == 1 { 0.4 } else { 1.0 });
+            self.cell1(S_MODE, lx, y0 + ROW_P, cw, ROW_H, "MODE LP-BP-HP");
+            self.set_dk(prev);
+        }
         self.cell1(S_MIX, rx, y0, cw, ROW_H, "MIX");
         self.cell1(S_OUT_GAIN, rx, y0 + ROW_P, cw, ROW_H, "OUT GAIN");
         {
@@ -915,7 +929,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cycle_row(S_FAMILY, X0 + 62.0, R2Y, 188.0, ROW_H, &FAMILY_NAMES);
         let resp = self.resp_tab();
-        if let Some(i) = self.tab_group(X0 + 256.0, R2Y, 144.0, &RESP_NAMES, Some(resp)) {
+        if let Some(i) = self.tab_group(X0 + 256.0, R2Y, 144.0, &RESP_NAMES, resp) {
             // LP / BP / HP are positions 0 / 50 / 100 of class 0, NOTCH is class 1
             let (cls, mode) = [(0.0, 0.0), (0.0, 100.0), (0.0, 50.0), (1.0, 0.0)][i.min(3)];
             self.click_set(S_MODE_CLS, cls);

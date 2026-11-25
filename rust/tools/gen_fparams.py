@@ -158,7 +158,8 @@ pub fn stage_of(v: i32) -> Stage {
 pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     let i = |n: usize| (get(n) + 0.5).floor() as i32;
     let family = family_of(i(S_FAMILY));
-    let mut f = FilterParams::new(family, resp_of(i(S_MODE_CLS), get(S_MODE)), get(S_CUTOFF) as f64, get(S_RES) as f64 * 0.01);
+    let mut f = FilterParams::new(family, if i(S_MODE_CLS) == 1 { Resp::Notch } else { Resp::Lp }, get(S_CUTOFF) as f64, get(S_RES) as f64 * 0.01);
+    f.mode = get(S_MODE) as f64 * 0.01;
     f.slope = SLOPES[(i(S_SLOPE)).clamp(0, max_slope(family) as i32) as usize];
     f.drive_db = get(S_GAIN) as f64;
     f.sat_drive_db = get(S_SAT_DRIVE) as f64;

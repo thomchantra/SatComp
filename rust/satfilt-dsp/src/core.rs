@@ -168,6 +168,9 @@ pub struct Ladder {
     k: f64,
     comp: f64,
     cfg: LadderCfg,
+    /// continuous LP-BP-HP morph weights (low-pass, band-pass, high-pass); `morph` off = the discrete `cfg.resp`
+    morph: bool,
+    mw: [f64; 3],
     s: [f64; 4],
     y: [f64; 4],
     u: f64,
@@ -182,7 +185,16 @@ fn binom(n: usize, k: usize) -> f64 {
 
 impl Ladder {
     pub fn new() -> Self {
-        Self { g: 0.1, k: 0.0, comp: 1.0, cfg: LadderCfg { resp: Resp::Lp, n: 4, tap: -4, coupling: 0.0, rescomp: 0.0 }, s: [0.0; 4], y: [0.0; 4], u: 0.0, f: 0.0, kscale: 1.0 }
+        Self { g: 0.1, k: 0.0, comp: 1.0, cfg: LadderCfg { resp: Resp::Lp, n: 4, tap: -4, coupling: 0.0, rescomp: 0.0 }, morph: false, mw: [1.0, 0.0, 0.0], s: [0.0; 4], y: [0.0; 4], u: 0.0, f: 0.0, kscale: 1.0 }
+    }
+
+    /// Continuous LP-BP-HP morph (see `Svf::set_morph`): HP / BP are binomial mixes of the stage outputs, so the position mixes
+    /// those coefficient sets.
+    pub fn set_morph(&mut self, m: Option<f64>) {
+        self.morph = m.is_some();
+        if let Some(m) = m {
+            self.mw = morph_weights(m);
+        }
     }
 
     pub fn reset(&mut self) {
@@ -278,13 +290,29 @@ impl Ladder {
         self.u = u;
         self.f = if pos { y[m - 1] - y[m] } else { y[m] };
         let n = self.cfg.n;
+        let hp = |y: &[f64; 5]| -> f64 { (0..=n).map(|i| binom(n, i) * if i % 2 == 0 { 1.0 } else { -1.0 } * y[i]).sum() };
+        let bp = |y: &[f64; 5]| -> f64 {
+            let a = n / 2;
+            (0..=a).map(|i| binom(a, i) * if i % 2 == 0 { 1.0 } else { -1.0 } * y[i + n - a]).sum()
+        };
+        if self.morph {
+            let w = self.mw;
+            let mut o = 0.0;
+            if w[0] > 0.0 {
+                o += w[0] * y[n];
+            }
+            if w[1] > 0.0 {
+                o += w[1] * bp(&y);
+            }
+            if w[2] > 0.0 {
+                o += w[2] * hp(&y);
+            }
+            return o;
+        }
         match self.cfg.resp {
             Resp::Lp | Resp::Notch => y[n],
-            Resp::Hp => (0..=n).map(|i| binom(n, i) * if i % 2 == 0 { 1.0 } else { -1.0 } * y[i]).sum(),
-            Resp::Bp => {
-                let a = n / 2;
-                (0..=a).map(|i| binom(a, i) * if i % 2 == 0 { 1.0 } else { -1.0 } * y[i + n - a]).sum()
-            }
+            Resp::Hp => hp(&y),
+            Resp::Bp => bp(&y),
         }
     }
 }
@@ -313,11 +341,19 @@ pub struct Svf {
     one_s: f64,
     r2: [f64; 4],
     sec: [Sec; 4],
+    morph: bool,
+    mw: [f64; 3],
+}
+
+/// LP-BP-HP morph weights for a position 0 (LP) .. 0.5 (BP) .. 1 (HP).
+pub fn morph_weights(m: f64) -> [f64; 3] {
+    let m = m.clamp(0.0, 1.0);
+    [(1.0 - 2.0 * m).max(0.0), 1.0 - (2.0 * m - 1.0).abs(), (2.0 * m - 1.0).max(0.0)]
 }
 
 impl Svf {
     pub fn new() -> Self {
-        Self { g: 0.1, resp: Resp::Lp, n2: 1, one: false, one_s: 0.0, r2: [1.414; 4], sec: [Sec::default(); 4] }
+        Self { g: 0.1, resp: Resp::Lp, n2: 1, one: false, one_s: 0.0, r2: [1.414; 4], sec: [Sec::default(); 4], morph: false, mw: [1.0, 0.0, 0.0] }
     }
 
     pub fn reset(&mut self) {
@@ -328,6 +364,15 @@ impl Svf {
     /// Butterworth section Q (k = 1 is the highest) of an order-`n` filter.
     pub fn butter_q(n: usize, k: usize) -> f64 {
         1.0 / (2.0 * ((2 * k - 1) as f64 * PI / (2.0 * n as f64)).sin())
+    }
+
+    /// Continuous LP-BP-HP morph (`m` 0 LP .. 0.5 BP .. 1 HP); `None` = the discrete response of the last `set`. The cascade
+    /// structure comes from `set` (call it with Bp for in-between positions so the pole count is even).
+    pub fn set_morph(&mut self, m: Option<f64>) {
+        self.morph = m.is_some();
+        if let Some(m) = m {
+            self.mw = morph_weights(m);
+        }
     }
 
     /// `slope` in dB / oct: 6 .. 48. `res` 0..1 raises the Q of the highest-Q section from Butterworth to `qmax`.
@@ -371,11 +416,15 @@ impl Svf {
             c.s2 = 2.0 * lp - c.s2;
             c.hp = hp;
             c.bp = bp;
-            v = match self.resp {
-                Resp::Lp => lp,
-                Resp::Hp => hp,
-                Resp::Bp => bp * r2,
-                Resp::Notch => hp + lp,
+            v = if self.morph {
+                self.mw[0] * lp + self.mw[1] * bp * r2 + self.mw[2] * hp
+            } else {
+                match self.resp {
+                    Resp::Lp => lp,
+                    Resp::Hp => hp,
+                    Resp::Bp => bp * r2,
+                    Resp::Notch => hp + lp,
+                }
             };
         }
         v

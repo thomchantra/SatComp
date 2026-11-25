@@ -97,6 +97,8 @@ pub fn flavor(f: Flavor) -> (i32, f64, f64, i32, f64) {
 pub struct FilterParams {
     pub family: Family,
     pub resp: Resp,
+    /// continuous LP (0) .. BP (0.5) .. HP (1) morph for the classic families; negative = off (the discrete `resp`); ignored for NOTCH
+    pub mode: f64,
     /// dB / oct: 6 .. 24 for the ladder, 6 .. 48 for SVF / WARP (K35 is fixed at 12)
     pub slope: u32,
     pub cutoff: f64,
@@ -124,7 +126,7 @@ impl FilterParams {
     pub fn new(family: Family, resp: Resp, cutoff: f64, res: f64) -> Self {
         let (shape, bias, coupling, fbtap, rescomp) = flavor(Flavor::Moog);
         let (fbtap, coupling, rescomp, bias, shape) = if family == Family::K35 { (2, 0.0, 0.0, 0.05, 0) } else { (fbtap, coupling, rescomp, bias, shape) };
-        Self { family, resp, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0 }
+        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0 }
     }
 
     pub fn with_flavor(mut self, f: Flavor) -> Self {
@@ -235,14 +237,26 @@ impl Filter {
         self.sh.set_drive_db(p.sat_drive_db);
         let in_loop = p.stage == Stage::Loop;
         self.sh.on = in_loop;
+        // LP-BP-HP morph: the structure (pole count parity, ladder BP needs two poles) follows the position
+        let morph = if p.mode >= 0.0 && p.resp != Resp::Notch { Some(p.mode.clamp(0.0, 1.0)) } else { None };
+        let structure = match morph {
+            Some(m) if m < 0.001 => Resp::Lp,
+            Some(m) if m > 0.999 => Resp::Hp,
+            Some(_) => Resp::Bp,
+            None => p.resp,
+        };
         // the core runs at the oversampled rate in LOOP, at the base rate otherwise
         let sr = if in_loop { self.sr * (1u32 << self.os) as f64 } else { self.sr };
         match p.family {
-            Family::Svf | Family::Warp => self.svf.set(p.cutoff, p.res, sr, p.slope, p.resp, p.qmax),
+            Family::Svf | Family::Warp => {
+                self.svf.set(p.cutoff, p.res, sr, p.slope, structure, p.qmax);
+                self.svf.set_morph(morph);
+            }
             Family::Ladder | Family::K35 => {
                 let k35 = p.family == Family::K35;
-                let cfg = LadderCfg { resp: p.resp, n: if k35 { 2 } else { (p.slope / 6) as usize }, tap: if k35 { 2 } else { p.fbtap }, coupling: if k35 { 0.0 } else { p.coupling }, rescomp: if k35 { 0.0 } else { p.rescomp } };
+                let cfg = LadderCfg { resp: structure, n: if k35 { 2 } else { (p.slope / 6) as usize }, tap: if k35 { 2 } else { p.fbtap }, coupling: if k35 { 0.0 } else { p.coupling }, rescomp: if k35 { 0.0 } else { p.rescomp } };
                 self.ladder.set(p.cutoff, p.res, sr, cfg, in_loop, p.osc_pct);
+                self.ladder.set_morph(morph);
             }
         }
         let fh = (0.7 * p.cutoff).max(40.0);
@@ -675,6 +689,38 @@ mod tests {
             let y = render(&p, 48000.0, &x);
             let d = rms_db(&y[1 << 14..]) - lvl;
             assert!(d.abs() < 4.0, "shaper {sh}: {d} dB at drive 0");
+        }
+    }
+
+    #[test]
+    fn mode_morph_endpoints_are_lp_bp_hp_and_the_middle_is_band_pass() {
+        for fam in [Family::Svf, Family::Ladder, Family::K35] {
+            let mk = |m: f64| {
+                let mut p = FilterParams::new(fam, Resp::Lp, 1000.0, 0.0);
+                p.mode = m;
+                p.slope = 24;
+                p
+            };
+            let level = |p: &FilterParams, f: f64| {
+                let x = tone(f, -30.0);
+                let y = render(p, SR, &x);
+                rms_db(&y[WARM..]) - rms_db(&x[WARM..])
+            };
+            // endpoints: the discrete responses
+            for (m, resp) in [(0.0, Resp::Lp), (0.5, Resp::Bp), (1.0, Resp::Hp)] {
+                let d = FilterParams::new(fam, resp, 1000.0, 0.0);
+                let mut d = d;
+                d.slope = 24;
+                for f in [100.0, 1000.0, 8000.0] {
+                    let (a, b) = (level(&mk(m), f), level(&d, f));
+                    assert!((a - b).abs() < 0.05, "{fam:?} m {m} {f} Hz: {a} vs {b}");
+                }
+            }
+            // in between: a quarter of the way is a blend (low and mid pass, highs cut), three quarters mirrors it
+            let q = mk(0.25);
+            assert!(level(&q, 100.0) > -14.0 && level(&q, 8000.0) < -20.0, "{fam:?} 0.25");
+            let t = mk(0.75);
+            assert!(level(&t, 8000.0) > -14.0 && level(&t, 100.0) < -20.0, "{fam:?} 0.75");
         }
     }
 }
