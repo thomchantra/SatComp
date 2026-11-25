@@ -1376,13 +1376,13 @@ impl<'a> Gui<'a> {
             if it.kind == 2 {
                 self.set_dk(0.4);
                 self.cv.fill(x + 4.0, iy + 5.0, mw - 8.0, 1.0);
-                self.cv.dk = 1.0;
+                self.set_dk(1.0);
                 continue;
             }
             if it.kind == 1 {
                 self.set_dk(0.5);
                 self.cv.text(x + 6.0, iy + 1.0, &it.label);
-                self.cv.dk = 1.0;
+                self.set_dk(1.0);
                 continue;
             }
             if inside && hov == i as i32 {
