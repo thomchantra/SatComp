@@ -84,6 +84,8 @@ pub struct State {
     spec_dry: Spectrum,
     clip_lat: bool,
     pk_hold: f32,
+    /// limiter gain reduction readout (dB, decays)
+    gr_hold: f32,
     menu: Option<Menu>,
     /// cached small-signal response: the parameters it was made for, sample rate, dB per FFT bin
     resp_key: [f32; 12],
@@ -137,6 +139,7 @@ impl State {
             spec_dry: Spectrum::new(),
             clip_lat: false,
             pk_hold: 0.0,
+            gr_hold: 0.0,
             menu: None,
             resp_key: [f32::NAN; 12],
             resp_sr: 0.0,
@@ -744,18 +747,31 @@ impl<'a> Gui<'a> {
         self.lab_choice(S_FBTAP, lx, y0, cw, "FB TAP", &TAP_NAMES, ladder);
         self.cell1(S_MIX, rx, y0, cw, ROW_H, "MIX");
         self.cell1(S_OUT_GAIN, rx, y0 + ROW_P, cw, ROW_H, "OUT GAIN");
+        {
+            let sh = self.env.shared;
+            let taken = sh.gr.swap(0.0, Ordering::Relaxed);
+            self.gr_hold = taken.max(self.gr_hold * 0.96);
+            let on = self.sget(S_LIMIT_ON) > 0.5;
+            if self.btn(rx, y0 + 2.0 * ROW_P, 70.0, ROW_H, "LIMIT", on as u8) {
+                self.click_set(S_LIMIT_ON, if on { 0.0 } else { 1.0 });
+            }
+            self.setc(false);
+            self.cv.set_font(1);
+            let t = if on { format!("GR -{:.1}dB", self.gr_hold) } else { "GR ---".into() };
+            self.cv.text(rx + 78.0, y0 + 2.0 * ROW_P + 6.0, &t);
+        }
         // status
         let ep = self.snapshot();
         let eff = ep.f.eff_os();
         let lat = latency(eff);
         self.setc(false);
-        let sy = y0 + 2.0 * ROW_P + 5.0;
+        let sy = y0 + 3.0 * ROW_P + 5.0;
         self.cv.text(rx + 1.0, sy, &format!("EFFECTIVE OS x{}{}   LATENCY {} smp", 1 << eff, if eff > self.ival(S_OS) { "*" } else { "" }, lat));
         let prev = self.kit.dk;
         self.set_dk(prev * 0.5);
         self.setc(false);
         let note = if ladderish && ep.f.stage == satfilt_dsp::filter::Stage::Loop && ep.f.res > 0.95 / (1.0 + ep.f.osc_pct * 0.01) { "viewport: small-signal response, loop oscillates" } else { "viewport: small-signal response" };
-        self.cv.text(X0 + 1.0, y0 + 3.0 * ROW_P + 6.0, note);
+        self.cv.text(X0 + 1.0, y0 + 4.0 * ROW_P + 6.0, note);
         self.set_dk(prev);
     }
 

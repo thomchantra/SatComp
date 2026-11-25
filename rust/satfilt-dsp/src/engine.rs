@@ -14,7 +14,12 @@ pub struct EngineParams {
     /// 0..100 %
     pub mix: f64,
     pub bypass: bool,
+    /// zero-latency safety limiter on the output (a buffer safety net, not a mastering limiter)
+    pub limit: bool,
 }
+
+/// Output ceiling of the safety limiter (linear): 0 dBFS.
+const CEIL: f64 = 1.0;
 
 /// The cutoff and the smoothed gains move in chunks of this many samples.
 const CHUNK: usize = 32;
@@ -33,6 +38,10 @@ pub struct Engine {
     pub tap_on: bool,
     /// output peaks per channel since the last time the owner reset them
     pub opk: [f64; 2],
+    /// deepest gain reduction (dB, positive) of the limiter since the owner last reset it
+    pub gr_max: f64,
+    lim_g: f64,
+    lim_rel: f64,
 }
 
 impl Engine {
@@ -50,6 +59,9 @@ impl Engine {
             tap_dry: Arc::new(TapRing::new()),
             tap_on: false,
             opk: [0.0; 2],
+            gr_max: 0.0,
+            lim_g: 1.0,
+            lim_rel: (-1.0 / (0.08 * sr)).exp(),
         }
     }
 
@@ -106,6 +118,23 @@ impl Engine {
                 for c in 0..2 {
                     let wet = if self.p.bypass { d[c] } else { d[c] + (w[c] - d[c]) * self.mixv };
                     o[c] = wet * if self.p.bypass { 1.0 } else { self.gain };
+                }
+                if self.p.limit && !self.p.bypass {
+                    // instant attack on the linked peak (no lookahead, no latency: the output never exceeds the ceiling),
+                    // 80 ms release; unity and bit-exact while the signal stays under the ceiling
+                    let pk = o[0].abs().max(o[1].abs());
+                    let need = if pk > CEIL { CEIL / pk } else { 1.0 };
+                    self.lim_g = if need < self.lim_g { need } else { 1.0 - (1.0 - self.lim_g) * self.lim_rel };
+                    let g = self.lim_g.min(need);
+                    o[0] *= g;
+                    o[1] *= g;
+                    if g < 1.0 {
+                        self.gr_max = self.gr_max.max(-20.0 * g.log10());
+                    }
+                } else {
+                    self.lim_g = 1.0;
+                }
+                for c in 0..2 {
                     self.opk[c] = self.opk[c].max(o[c].abs());
                 }
                 if self.tap_on {
@@ -141,7 +170,7 @@ mod tests {
     use crate::filter::{Family, Resp};
 
     fn params(f: FilterParams) -> EngineParams {
-        EngineParams { f, out_gain_db: 0.0, mix: 100.0, bypass: false }
+        EngineParams { f, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false }
     }
 
     #[test]
@@ -174,6 +203,30 @@ mod tests {
                 assert!((l[i] - x[i - lat]).abs() < 1e-6, "mix {mix} byp {byp} @ {i}");
             }
         }
+    }
+
+    #[test]
+    fn the_safety_limiter_holds_the_ceiling_and_is_transparent_below_it() {
+        let loud: Vec<f32> = (0..8192).map(|i| ((i as f32) * 0.02).sin() * if (3000..3400).contains(&i) { 6.0 } else { 0.5 }).collect();
+        let run = |lim: bool, x: &[f32]| {
+            let fp = FilterParams::new(Family::Svf, Resp::Lp, 20000.0, 0.0);
+            let mut p = params(fp);
+            p.limit = lim;
+            let mut e = Engine::new(48000.0, p);
+            let (mut l, mut r) = (x.to_vec(), x.to_vec());
+            for (a, b) in l.chunks_mut(128).zip(r.chunks_mut(128)) {
+                e.process(a, b);
+            }
+            (l, e.gr_max)
+        };
+        let (y, gr) = run(true, &loud);
+        assert!(y.iter().all(|v| v.abs() <= 1.0 + 1e-6), "over the ceiling");
+        assert!(gr > 10.0, "gr {gr}");
+        let quiet: Vec<f32> = loud.iter().map(|v| v.clamp(-0.5, 0.5)).collect();
+        let (a, g0) = run(true, &quiet);
+        let (b, _) = run(false, &quiet);
+        assert_eq!(a, b);
+        assert_eq!(g0, 0.0);
     }
 
     #[test]

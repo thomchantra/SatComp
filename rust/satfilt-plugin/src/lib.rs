@@ -23,6 +23,8 @@ pub struct Shared {
     /// output peaks (L, R), accumulated with fetch_max and consumed with swap(0)
     pub opk: [AtomicF32; 2],
     pub clip: AtomicBool,
+    /// deepest limiter gain reduction (dB) since the editor last took it
+    pub gr: AtomicF32,
     /// last time (ms since epoch + 1000) the spectrum view drew; the audio thread only feeds the tap while this is fresh
     pub spec_vis_ms: AtomicU64,
 }
@@ -36,6 +38,7 @@ impl Shared {
             sample_rate: AtomicF32::new(48000.0),
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             clip: AtomicBool::new(false),
+            gr: AtomicF32::new(0.0),
             spec_vis_ms: AtomicU64::new(0),
         }
     }
@@ -134,6 +137,8 @@ impl Plugin for SatFilt {
             sh.clip.store(true, Ordering::Relaxed);
         }
         e.opk = [0.0; 2];
+        sh.gr.fetch_max(e.gr_max as f32, Ordering::Relaxed);
+        e.gr_max = 0.0;
         ProcessStatus::Normal
     }
 }

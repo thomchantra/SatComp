@@ -153,7 +153,7 @@ pub fn stage_of(v: i32) -> Stage {
 }
 
 /// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
-/// values it has just written, so both go through this). Reserved ids (limit_on, p1..p3, sat_asym, lfo_*) are frozen
+/// values it has just written, so both go through this). Reserved ids (p1..p3, sat_asym, lfo_*) are frozen
 /// but not wired yet.
 pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     let i = |n: usize| (get(n) + 0.5).floor() as i32;
@@ -170,7 +170,7 @@ pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     f.fbtap = FB_TAPS[(i(S_FBTAP)).clamp(0, 5) as usize];
     f.rescomp = 1.0; // baked at 100 % (audit 2026-11-25)
     f.qmax = 10.0; // SVF Q range capped (audit 2026-11-25)
-    EngineParams { f, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5 }
+    EngineParams { f, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
 }""")
 path = os.path.join("satfilt-plugin", "src", "params.rs")
 os.makedirs(os.path.dirname(path), exist_ok=True)
