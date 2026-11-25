@@ -110,7 +110,7 @@ enum Page {
 
 const KIND_SHORT: [&str; 8] = ["HPF", "LPF", "L-SHF", "H-SHF", "BAND", "APF", "BPF", "NOTCH"];
 const KIND_LONG: [&str; 8] = ["HIGHPASS", "LOWPASS", "LO-SHELF", "HI-SHELF", "BAND", "ALLPASS", "BANDPASS", "NOTCH"];
-const STAGE_NAMES: [&str; 6] = ["DELTA-H", "DELTA", "RESID", "EXCITE", "PRE", "POST"];
+const STAGE_NAMES: [&str; 4] = ["DELTA-H", "DELTA", "RESID", "EXCITE"];
 
 /// Whether the filter kind has a gain.
 fn has_gain(kind: i32) -> bool {
@@ -378,7 +378,7 @@ pub struct Gui<'a> {
 const ABOUT_TEXT: &[&[&str]] = &[
     &["A 7-band EQ with a waveshaping saturator and dynamics in every band.", "Two sets at once, SUM and SIDE: each is shaped on its own :>"],
     &["Pick a band along the bottom or in the viewport. Drag a node for frequency and gain, the brackets for Q, double-click to reset. Drag an HPF / LPF node up and down to step its slope."],
-    &["SATURATE adds harmonics made from the band. DELTA-H, DELTA and RESID keep the EQ clean and add only what the shaper makes of it, EXCITE keeps what lies above twice the band, PRE and POST put the shaper before or after the filter.", "[LMB] The hamburger icon opens the full page: ASYM, a custom drawn curve (pencil) and the stage."],
+    &["SATURATE adds harmonics made from the band. DELTA-H, DELTA and RESID keep the EQ clean and add only what the shaper makes of it, EXCITE keeps what lies above twice the band.", "[LMB] The hamburger icon opens the full page: ASYM, a custom drawn curve (pencil) and the stage."],
     &["DYNAMIC lets a bell or shelf follow the level, downward, upward or both. Key it from the signal (INT) or the host's sidechain (EXT). GR DELTA lets you hear what the dynamics take away."],
     &["TILT leans the whole set around PIVOT. GAIN MATCH holds the output at the input level from the EQ curve, so it never pumps. B.SOLO plays one band on its own."],
     &["A | B holds two complete settings: A>B copies the one you edit over the other, RESET goes back to the loaded preset."],
@@ -389,7 +389,7 @@ const ABOUT_TEXT: &[&[&str]] = &[
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[("v0.1.0", &[
     "First release: seven bands in two sets (SUM + SIDE, or MID + SIDE), with HPF / LPF up to 48 dB/oct, shelves, bells, notch, band-pass and all-pass.",
-    "A saturator per band with six stages, ASYM and a drawn curve, and dynamics per band (downward, upward or both) with an external sidechain.",
+    "A saturator per band with four stages, ASYM and a drawn curve, and dynamics per band (downward, upward or both) with an external sidechain.",
     "TILT, GAIN MATCH, B.SOLO, GR DELTA, A | B scenes and presets, and a spectrum viewport with RMS / SLOW / MED / FAST speeds."])];
 
 impl<'a> Gui<'a> {
@@ -1204,7 +1204,7 @@ impl<'a> Gui<'a> {
             line = format!("{}  B{} SOLO", line, (self.sget(SOLO) as usize - 1) % NB + 1);
         }
         if self.sget(bbase(ss, sb) + SAT_ON) > 0.5 {
-            line = format!("{}  B{} {}", line, sb + 1, STAGE_NAMES[((self.sget(bbase(ss, sb) + STAGE) + 0.5).floor() as usize).min(5)]);
+            line = format!("{}  B{} {}", line, sb + 1, STAGE_NAMES[((self.sget(bbase(ss, sb) + STAGE) + 0.5).floor() as usize).min(3)]);
         }
         self.cv.text(x + 3.0, y + 2.0, &line);
     }
@@ -1763,16 +1763,8 @@ impl<'a> Gui<'a> {
         self.cell1(o + DRIVE, LX, ry, LW, ROW_H, "DRIVE");
         self.cell1(o + BIAS, LX, ry + ROW_P, LW, ROW_H, "BIAS");
         self.cell1(o + ASYM, LX, ry + 2.0 * ROW_P, LW, ROW_H, "ASYM");
-        // PRE / POST shape the whole signal: no residue, so no overdrive trim and no key Q
-        let stage = ((self.sget(o + STAGE) + 0.5).floor() as usize).min(5);
-        let resid = stage < 4;
-        let keep = self.kit.dk;
-        if !resid {
-            self.set_dk(keep * 0.4);
-        }
         self.cell1(o + AMOUNT, LX, ry + 3.0 * ROW_P, LW, ROW_H, "OVRDRV");
         self.cell1(o + KEYQ, LX, ry + 4.0 * ROW_P, LW, ROW_H, "SAT Q");
-        self.set_dk(keep);
         // stage
         let sy = ry + 5.0 * ROW_P + 4.0;
         self.cycle_row(o + STAGE, LX, sy, LW, ROW_H, &STAGE_NAMES, MenuKind::Shape(o + STAGE));

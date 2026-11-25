@@ -70,7 +70,7 @@ fn scenario_gain_tracking(shape: i32) {
     println!("\n### Gain tracking: 100 Hz at -18 dBFS, bell 100 Hz Q1, {} drive 20 %. 3f1 level in dBc vs the fundamental\n", SHAPER_NAMES[shape as usize]);
     let gains = [-12.0, -6.0, 0.0, 6.0, 12.0];
     header("stage", &["-12 dB", "-6 dB", "0 dB", "+6 dB", "+12 dB"]);
-    for st in [Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH] {
+    for st in [Stage::Resid, Stage::Delta, Stage::DeltaH] {
         let v: Vec<f64> = gains
             .iter()
             .map(|g| {
@@ -107,11 +107,11 @@ fn scenario_level(shape: i32) {
         *v = (0.35 * *v + 1.2 * z) * 0.5;
     }
     println!("\n### Level: pink-ish noise (RMS {:.1} dBFS), {} drive 20 %. Output RMS change vs OFF, dB\n", rms_db(&n[WARM..]), SHAPER_NAMES[shape as usize]);
-    header("band", &["PRE", "POST", "DELTA", "DELTA-H"]);
+    header("band", &["RESID", "DELTA", "DELTA-H"]);
     for (name, gain) in [("bell 100 Hz -9", -9.0), ("bell 100 Hz 0", 0.0), ("bell 100 Hz +9", 9.0), ("bell 100 Hz +15", 15.0)] {
         let cfg = BandCfg { kind: 4, freq: 100.0, gain, q: 1.0, shape, ..BandCfg::default() };
         let off = rms_db(&run(Stage::Off, &n, cfg)[WARM..]);
-        let v: Vec<f64> = [Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH].iter().map(|st| rms_db(&run(*st, &n, cfg)[WARM..]) - off).collect();
+        let v: Vec<f64> = [Stage::Resid, Stage::Delta, Stage::DeltaH].iter().map(|st| rms_db(&run(*st, &n, cfg)[WARM..]) - off).collect();
         row(name, &v);
     }
 }
@@ -125,7 +125,7 @@ fn scenario_gainless(shape: i32) {
     let types = [("HPF 100", 0u8, 100.0), ("LPF 1k", 1, 1000.0), ("bandpass 1k Q2", 6, 1000.0), ("notch 1k Q2", 7, 1000.0)];
     for (name, kind, f) in types {
         let q = if kind >= 6 { 2.0 } else { 0.707 };
-        for st in [Stage::Off, Stage::Post, Stage::Delta, Stage::DeltaH] {
+        for st in [Stage::Off, Stage::Resid, Stage::Delta, Stage::DeltaH] {
             let s = Spec::new(&run(st, &x, BandCfg { kind, freq: f, gain: 0.0, q, shape, ..BandCfg::default() }), N, SR);
             let v: Vec<f64> = [f1, f2, 2.0 * f1, 3.0 * f1, 2.0 * f2, 3.0 * f2].iter().map(|f| s.db_at(*f)).collect();
             row(&format!("{name} {}", st.name()), &v);
@@ -254,7 +254,7 @@ fn bench() {
     println!("\n### CPU: 14 bands with saturation on (bell, Tube, drive 30 %), stereo, 48 kHz, single core. % of one core (lower is better)\n");
     header("stage", &["x1", "x2", "x4"]);
     let x = noise(48000 * 10, 11);
-    for st in [Stage::Pre, Stage::Post, Stage::Delta, Stage::DeltaH] {
+    for st in [Stage::Resid, Stage::Delta, Stage::DeltaH] {
         let mut v = Vec::new();
         for os in 0..3 {
             let mut bands: Vec<Band> = (0..14)

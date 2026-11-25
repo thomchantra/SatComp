@@ -10,11 +10,10 @@ fn main() {
     println!("| config | x1 | x2 | x4 |\n|---|---:|---:|---:|");
     // (label, saturators on the bells, stage, dynamics on every bell / shelf, tilt on both sets)
     for (name, sat, stage, dynm, tilt) in [
-        ("EQ only (no saturators)", false, Stage::Pre, false, false),
-        ("EQ + dynamics", false, Stage::Pre, true, false),
-        ("EQ + tilt", false, Stage::Pre, false, true),
-        ("PRE", true, Stage::Pre, false, false),
-        ("POST", true, Stage::Post, false, false),
+        ("EQ only (no saturators)", false, Stage::DeltaH, false, false),
+        ("EQ + dynamics", false, Stage::DeltaH, true, false),
+        ("EQ + tilt", false, Stage::DeltaH, false, true),
+        ("RESID", true, Stage::Resid, false, false),
         ("DELTA", true, Stage::Delta, false, false),
         ("DELTA-H", true, Stage::DeltaH, false, false),
         ("DELTA-H + dynamics", true, Stage::DeltaH, true, false),

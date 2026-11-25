@@ -46,8 +46,6 @@ The **SATURATE** block adds a waveshaper to the band. Choose a shape (14 built-i
 | **DELTA** | the same, plus the shaper's change of gain inside the band |
 | **RESID** | the band's own pass-band (low-pass for a low shelf or HPF, high-pass for a high shelf or LPF, band-pass otherwise), independent of the band gain |
 | **EXCITE** | RESID, keeping only what lies above twice the band frequency (air and bite from a low or mid band) |
-| **PRE** | the shaper before the filter, on the whole signal |
-| **POST** | the shaper after the filter, on the whole signal |
 
 The small window shows the transfer curve as it is heard. With audio playing, two dots ride the curve at the peak level reaching the shaper. Click the pencil in the full page to draw a **Custom** curve (up to 20 points, with ODD and EVEN symmetry tools).
 

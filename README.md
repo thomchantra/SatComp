@@ -70,7 +70,7 @@ A dual waveshaping saturator with phase colouring effects. Dedicated to sweet sa
 A 7-band EQ where every band can saturate and compress on its own, in two sets at once: SUM (or MID) and SIDE.
 
 - **Seven bands per set:** HPF / LPF with 6 to 48 dB/oct slopes, shelves, bells, notch, band-pass and all-pass (with a WET blend). Drag nodes for frequency and gain, brackets for Q.
-- **A saturator per band** with six stages: DELTA-H, DELTA and RESID add only the harmonics the band makes, EXCITE keeps what lies above twice the band, PRE and POST shape the whole signal. Drive, bias, ASYM and a Custom shaper you draw yourself.
+- **A saturator per band** with four stages: DELTA-H, DELTA and RESID add only the harmonics the band makes, and EXCITE keeps what lies above twice the band. Drive, bias, ASYM and a Custom shaper you draw yourself.
 - **Dynamic bands:** downward, upward or both, with threshold, ratio, attack, release and range; keyed from the signal or the host sidechain. GR DELTA lets you hear what the dynamics take away.
 - **TILT** around a pivot, curve-derived **GAIN MATCH** (never pumps), **B.SOLO**, **A | B** scenes and presets.
 - **Spectrum viewport** with the other set hatched underneath, gain-difference shading and RMS / SLOW / MED / FAST speeds (RMS is a slow master view).

@@ -18,7 +18,7 @@ FDEF = {  # name: (kind, min, max, step, unit, label)
     "shape": ("int", 0, 14, None, "", "Shape"),
     "drive": ("f", 0.0, 100.0, 0.1, " %", "Drive"),
     "bias": ("f", -100.0, 100.0, 0.1, " %", "Bias"),
-    "stage": ("int", 0, 5, None, "", "Stage"),
+    "stage": ("int", 0, 3, None, "", "Stage"),
     "amount": ("f", 0.0, 36.0, 0.1, " dB", "Overdrive"),
     "keyq": ("f", -4.0, 2.0, 0.05, " oct", "Key Q"),
     "wet": ("f", 0.0, 100.0, 1.0, " %", "Wet"),
@@ -139,7 +139,7 @@ for s in range(2):
         pre = f"s{s + 1}_b{b + 1}_"
         w(f"        p.sets[{s}][{b}] = BandCfg {{ on: self.{pre}on.value(), kind: self.{pre}type.value() as u8, freq: self.{pre}freq.value() as f64, q: self.{pre}q.value() as f64, gain: self.{pre}gain.value() as f64, stage: stage_of(self.{pre}stage.value()), sat_on: self.{pre}sat_on.value(), shape: self.{pre}shape.value(), drive: self.{pre}drive.value() as f64, bias: self.{pre}bias.value() as f64, amount: self.{pre}amount.value() as f64, key_q: self.{pre}keyq.value() as f64, wet: self.{pre}wet.value() as f64, slope: self.{pre}slope.value() as u8, dyn_on: self.{pre}dyn_on.value(), dyn_mode: self.{pre}dyn_mode.value() as u8, ext: self.{pre}dyn_ext.value(), thres: self.{pre}thres.value() as f64, ratio: self.{pre}ratio.value() as f64, atk: self.{pre}atk.value() as f64, rel: self.{pre}rel.value() as f64, range: self.{pre}range.value() as f64, asym: self.{pre}asym.value() as f64, curve: curves[{s * NB + b}], os: 0, ..default_band({b}) }};")
 w("        p\n    }\n}\n")
-w("pub fn stage_of(v: i32) -> Stage {\n    match v {\n        0 => Stage::DeltaH,\n        1 => Stage::Delta,\n        2 => Stage::Resid,\n        3 => Stage::Excite,\n        4 => Stage::Pre,\n        _ => Stage::Post,\n    }\n}\n")
+w("pub fn stage_of(v: i32) -> Stage {\n    match v {\n        0 => Stage::DeltaH,\n        1 => Stage::Delta,\n        2 => Stage::Resid,\n        _ => Stage::Excite,\n    }\n}\n")
 w("const _: () = assert!(NB == 7);")
 path = os.path.join("sateq-plugin", "src", "params.rs")
 os.makedirs(os.path.dirname(path), exist_ok=True)

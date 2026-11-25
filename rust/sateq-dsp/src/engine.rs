@@ -619,7 +619,7 @@ mod tests {
                 // flat bells (gain 0): only the saturators are in play, so the impulse peak marks the latency
                 p.sets[0][b].on = true;
                 p.sets[0][b].sat_on = true;
-                p.sets[0][b].stage = Stage::Post;
+                p.sets[0][b].stage = Stage::Resid;
             }
             let busy = peak_at(&p);
             assert_eq!(flat.1, busy.1);
