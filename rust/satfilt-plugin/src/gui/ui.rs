@@ -518,7 +518,8 @@ impl<'a> Gui<'a> {
         let p = (f / sr * RESP_N as f32).clamp(0.0, (RESP_N / 2 - 1) as f32);
         let i = p.floor() as usize;
         let t = p - i as f32;
-        self.resp_db[i] + (self.resp_db[i + 1] - self.resp_db[i]) * t
+        // the filter GAIN lifts the whole curve (0 dB = the passband matches the dry input)
+        self.resp_db[i] + (self.resp_db[i + 1] - self.resp_db[i]) * t + self.sget(S_GAIN)
     }
 
     fn draw_spectrum(&mut self, x: f32, y: f32, w: f32, h: f32) {

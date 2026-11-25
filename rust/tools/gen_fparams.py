@@ -20,7 +20,7 @@ P = [
     ("slope", "Slope", "int", 0, 5, 3, None, "", "lin"),  # 6 12 18 24 36 48 dB/oct
     ("cutoff", "Cutoff", "f", 20.0, 20000.0, 1000.0, 1.0, " Hz", "lin"),  # linear: the kit maps plain <-> normalized linearly (the log taper is the widget's)
     ("res", "Resonance", "f", 0.0, 100.0, 30.0, 1.0, " %", "lin"),
-    ("gain", "Gain", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),  # filter drive: staging gain ahead of the saturator + filter
+    ("gain", "Gain", "f", -24.0, 36.0, 0.0, 0.1, " dB", "lin"),  # filter gain: staging gain ahead of the saturator + filter, 0 dB = unity (the filter passband matches the dry input)
     ("p1", "Family 1", "f", 0.0, 100.0, 50.0, 1.0, " %", "lin"),  # relabelled per family (SPREAD, STAGES, DAMP, BITS, ...)
     ("p2", "Family 2", "f", 0.0, 100.0, 50.0, 1.0, " %", "lin"),
     ("p3", "Family 3", "f", 0.0, 100.0, 50.0, 1.0, " %", "lin"),
@@ -29,7 +29,7 @@ P = [
     ("sat_on", "Saturate", "bool", 0, 1, 1, None, "", "lin"),
     ("stage", "Stage", "int", 0, 5, 2, None, "", "lin"),  # PRE POST LOOP DELTA DELTA-H RESID
     ("shape", "Shaper", "int", 0, 13, 1, None, "", "lin"),
-    ("sat_drive", "Sat Drive", "f", 0.0, 36.0, 12.0, 0.1, " dB", "lin"),  # shaper intensity only (decoupled from gain)
+    ("sat_drive", "Sat Drive", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),  # shaper intensity only (decoupled from gain)
     ("sat_asym", "Sat Asym", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
     ("bias", "Bias", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
     # LFO (one destination: cutoff)

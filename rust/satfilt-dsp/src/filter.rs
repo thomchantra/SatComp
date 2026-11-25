@@ -316,10 +316,9 @@ impl Filter {
             }
             Stage::Loop => {
                 let sh = &self.sh;
-                // drive = pre-gain into the loop, the output carries the shaper's fixed level constant
+                // drive = pre-gain into the loop (no makeup): unity at drive 0 dB
                 let xg = xg * sh.gain();
-                let nrm = sh.norm;
-                let y = nrm * match self.p.family {
+                let y = match self.p.family {
                     Family::Svf | Family::Warp => {
                         let c = RefCell::new(&mut self.svf);
                         self.ov.process_fn(&self.taps, self.os, xg, |u| c.borrow_mut().tick(u, sh))
@@ -575,12 +574,7 @@ mod tests {
                 let l = Filter::new(SR, a).latency();
                 // coupling uses a 1-sample delay, the oversampled run differs from base rate: compare spectrally
                 let (sa, sb) = (Spec::new(&ya, N, SR).db_at(bin_freq(300.0, N, SR)), Spec::new(&yb, N, SR).db_at(bin_freq(300.0, N, SR)));
-                // the drive is a plain pre-gain now: the loop's small-signal gain is drive x the shaper's level constant
-                let mut sh = crate::core::Shaper::new();
-                sh.set(b.shape, b.bias);
-                sh.set_drive_db(b.sat_drive_db);
-                let off = 20.0 * sh.ss_gain_loop().log10();
-                assert!((sa + off - sb).abs() < 0.3, "{} res {res}: {sa} + {off} vs {sb} (lat {l})", fl.name());
+                assert!((sa - sb).abs() < 0.3, "{} res {res}: {sa} vs {sb} (lat {l})", fl.name());
             }
         }
     }
@@ -597,16 +591,7 @@ mod tests {
                     // magnitude at the tone (the PRE / POST DC blocker turns the phase by a degree or so at 300 Hz)
                     let fb = bin_freq(300.0, N, SR);
                     let (a, b) = (Spec::new(&off, N, SR).db_at(fb), Spec::new(&y, N, SR).db_at(fb));
-                    // PRE / POST add the drive and the level constant at small signal; the delta stages add nothing
-                    let off = if matches!(st, Stage::Pre | Stage::Post) {
-                        let mut sh = crate::core::Shaper::new();
-                        sh.set(base.shape, base.bias);
-                        sh.set_drive_db(base.sat_drive_db);
-                        20.0 * sh.ss_gain_bleed().log10()
-                    } else {
-                        0.0
-                    };
-                    assert!((a + off - b).abs() < 0.05, "{fam:?} os{os} {}: {b} vs off {a} + {off}", st.name());
+                    assert!((a - b).abs() < 0.05, "{fam:?} os{os} {}: {b} vs off {a}", st.name());
                 }
             }
         }
@@ -677,19 +662,19 @@ mod tests {
 
     #[test]
     fn the_default_drive_puts_every_shaper_in_the_same_ballpark() {
-        // the fixed level constant: noise at the reference level through each shaper at the default drive stays near unity
+        // the fixed level constant: noise at the reference level through each shaper at the default drive (0 dB) stays near unity
         let x: Vec<f64> = noise(1 << 15, 4).iter().map(|v| v * 0.14).collect();
         let lvl = rms_db(&x[1 << 14..]);
         for sh in 0..14 {
-            if sh == 11 {
-                continue; // Bitcrush: the quantiser makes its level the least predictable
+            if matches!(sh, 7 | 10 | 11) {
+                continue; // Crossover, Rectify, Bitcrush: a dead zone or a fold at 0, level-dependent by nature
             }
             let mut p = FilterParams::new(Family::Svf, Resp::Lp, 20000.0, 0.0).stage(Stage::Post);
             p.shape = sh;
-            p.sat_drive_db = 12.0;
+            p.sat_drive_db = 0.0;
             let y = render(&p, 48000.0, &x);
             let d = rms_db(&y[1 << 14..]) - lvl;
-            assert!(d.abs() < 4.0, "shaper {sh}: {d} dB at the default drive");
+            assert!(d.abs() < 4.0, "shaper {sh}: {d} dB at drive 0");
         }
     }
 }
