@@ -515,6 +515,10 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
     fn fill_label(&self) -> &'static str {
         "SPECTRUM FILL"
     }
+    /// Names of its two states (false, true).
+    fn fill_choices(&self) -> [&'static str; 2] {
+        ["OUTLINE", "SOLID"]
+    }
 
     /// About page copy: paragraphs of source lines.
     fn about_paras(&self) -> &'static [&'static [&'static str]];
@@ -824,7 +828,8 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             let (ly0, lx0, bx0) = if narrow { (r.y + 26.0, lx, r.x + 100.0) } else { (r.y + 4.0, r.x + 240.0, r.x + 330.0) };
             let label = self.fill_label();
             self.cv().text(lx0, ly0 + 4.0, label);
-            for (dx, l, sd) in [(0.0, "OUTLINE", false), (74.0, "SOLID", true)] {
+            let ch = self.fill_choices();
+            for (dx, l, sd) in [(0.0, ch[0], false), (74.0, ch[1], true)] {
                 if self.btn(bx0 + dx, ly0, if sd { 56.0 } else { 72.0 }, 16.0, l, (solid == sd) as u8) {
                     self.commit_fft_solid(sd);
                 }

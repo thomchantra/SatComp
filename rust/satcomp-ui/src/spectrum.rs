@@ -10,6 +10,9 @@ pub struct Spectrum {
     t: f64,
     /// averaging speed (see the `SPEED_*` constants)
     pub speed: u8,
+    /// what `columns` reads: `db` eased toward its latest analysis every frame, so the slow views glide instead of stepping
+    shown: Vec<f32>,
+    tick: f64,
 }
 
 /// Master view: very slow, power-averaged, smoothed across a third of an octave (for judging the balance of a whole mix).
@@ -32,12 +35,13 @@ impl Spectrum {
 
     pub fn new() -> Self {
         let win = (0..Self::N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / Self::N as f32).cos()).collect();
-        Self { win, db: vec![-140.0; Self::N / 2 + 1], t: 0.0, speed: SPEED_MED }
+        Self { win, db: vec![-140.0; Self::N / 2 + 1], t: 0.0, speed: SPEED_MED, shown: vec![-140.0; Self::N / 2 + 1], tick: 0.0 }
     }
 
     /// Re-base the update clock (the egui clock restarts when the editor window is reopened).
     pub fn rebase(&mut self, now: f64) {
         self.t = now;
+        self.tick = now;
     }
 
     /// (minimum seconds between analyses, rise, fall) of the smoothing, per analysis, for the current speed.
@@ -52,6 +56,22 @@ impl Spectrum {
 
     /// Analyse at most every 30 ms (slower views less often). `head` = write position of the tap ring, `get(i)` reads sample `i` of it.
     pub fn update(&mut self, now: f64, head: usize, get: impl Fn(usize) -> f32) {
+        self.analyse(now, head, get);
+        // glide: the slow views analyse a few times a second, the picture follows every frame
+        let tau = match self.speed {
+            SPEED_RMS => 0.07,
+            SPEED_SLOW => 0.04,
+            _ => 0.0,
+        };
+        let dt = (now - self.tick).clamp(0.0, 0.25);
+        self.tick = now;
+        let a = if tau > 0.0 { 1.0 - (-dt / tau).exp() as f32 } else { 1.0 };
+        for (s, d) in self.shown.iter_mut().zip(&self.db) {
+            *s += (*d - *s) * a;
+        }
+    }
+
+    fn analyse(&mut self, now: f64, head: usize, get: impl Fn(usize) -> f32) {
         let (period, rise, fall) = self.timing();
         if now - self.t < period {
             return;
@@ -106,13 +126,13 @@ impl Spectrum {
                 if bh - bl < 1.0 {
                     let k = bl.floor() as usize;
                     let fr = bl - k as f32;
-                    v = self.db[k] + (self.db[k + 1] - self.db[k]) * fr;
+                    v = self.shown[k] + (self.shown[k + 1] - self.shown[k]) * fr;
                 } else {
                     v = -140.0;
                     let (mut k, kk) = (bl.floor() as usize, bh.floor() as usize);
                     let mut cnt = 0;
                     while k <= kk && cnt < 512 {
-                        v = v.max(self.db[k]);
+                        v = v.max(self.shown[k]);
                         k += 1;
                         cnt += 1;
                     }

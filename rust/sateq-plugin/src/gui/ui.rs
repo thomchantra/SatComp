@@ -500,11 +500,18 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
         self.env.params.light.store(light, Ordering::Relaxed);
         self.apply_pal();
     }
+    // the Preferences switch that other plug-ins use for the spectrum fill is SatEQ's op mode: SUM + SIDE or MID + SIDE
     fn fft_solid(&self) -> Option<bool> {
-        Some(self.env.params.fft_solid.load(Ordering::Relaxed))
+        Some(self.env.params.mid_side.load(Ordering::Relaxed))
     }
-    fn commit_fft_solid(&mut self, solid: bool) {
-        self.env.params.fft_solid.store(solid, Ordering::Relaxed);
+    fn commit_fft_solid(&mut self, mid: bool) {
+        self.env.params.mid_side.store(mid, Ordering::Relaxed);
+    }
+    fn fill_label(&self) -> &'static str {
+        "EQ OP MODE"
+    }
+    fn fill_choices(&self) -> [&'static str; 2] {
+        ["SUM", "MID"]
     }
     fn plugin_key(&self) -> &'static str {
         "sateq"
@@ -812,7 +819,8 @@ impl<'a> Gui<'a> {
         let hh = |v: f32| (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 2.0)).floor();
         let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
         // with the other channel hatched underneath the edited one is always a stroke (a solid fill would hide the hatch)
-        let solid = self.env.params.fft_solid.load(Ordering::Relaxed) && cx.is_none();
+        let solid = false; // no fill switch any more (Preferences carries the op mode instead)
+        let _ = &cx;
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         if let Some(cx) = &cx {
@@ -1524,7 +1532,7 @@ impl<'a> Gui<'a> {
         self.cv.fill(x + (w * 0.5).floor(), y + 1.0, 1.0, h - 2.0);
         self.cv.fill(x + 1.0, y + (h * 0.5).floor(), w - 2.0, 1.0);
         self.set_dk(prev);
-        self.setc(true);
+        self.setc(false);
         let g = 10f64.powf(drive as f64 * 0.01 * 36.0 / 20.0);
         let b = bias as f64 * 0.01;
         let r = 0.5 * (1.0 - asym as f64 * 0.01);
@@ -2489,11 +2497,16 @@ impl<'a> Gui<'a> {
 
         // row 1: preset bar (from the title to the INIT button), INIT and the window scale at the viewport's right edge, output meter
         let right = VX + VW;
-        let (zw, iw) = (46.0, 46.0);
-        self.preset_bar(150.0, right - zw - iw - 4.0 - 150.0 + 2.0);
+        // both rows share the columns of row 2's groups: the preset bar runs from the left edge of OFF | SPEC to the right edge of
+        // the oversampling group, INIT and the scale sit over SUM | SIDE
+        let widths = [82.0f32, 152.0, 88.0, 100.0];
+        let x0 = VX + 80.0;
+        let gap = ((right - x0 - widths.iter().sum::<f32>()) / 3.0).floor().max(2.0);
+        let gx = |i: usize| x0 + widths[..i].iter().sum::<f32>() + gap * i as f32;
+        self.preset_bar(gx(0), gx(2) + widths[2] - gx(0));
         // INIT: factory reset of the preset; red with white text under the pointer in every theme
         {
-            let (x, w) = (right - zw - iw + 1.0, iw);
+            let (x, w) = (gx(3), 50.0);
             let hv = self.hit(x, HY1, w, 16.0);
             if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
                 self.apply_preset(&Preset::init());
@@ -2512,8 +2525,8 @@ impl<'a> Gui<'a> {
             self.setc(false);
         }
         let label = format!("{:.0}%", self.cur_scale() * 100.0);
-        if self.btn(right - zw, HY1, zw, 16.0, &label, 0) {
-            self.open_size_menu(right - zw, HY1 + 16.0);
+        if self.btn(gx(3) + 49.0, HY1, right - gx(3) - 49.0, 16.0, &label, 0) {
+            self.open_size_menu(gx(3) + 49.0, HY1 + 16.0);
         }
         self.out_meter(RX, HY1, RW, 16.0);
 
@@ -2536,10 +2549,6 @@ impl<'a> Gui<'a> {
         // ending at the viewport's right edge
         let ms = self.mid_side();
         let first = if ms { "MID" } else { "SUM" };
-        let widths = [82.0f32, 152.0, 88.0, 100.0];
-        let x0 = VX + 80.0;
-        let gap = ((right - x0 - widths.iter().sum::<f32>()) / 3.0).floor().max(2.0);
-        let gx = |i: usize| x0 + widths[..i].iter().sum::<f32>() + gap * i as f32;
         if let Some(i) = self.tab_group(gx(0), HY2, widths[0], &["OFF", "SPEC"], Some(self.view_on as usize)) {
             self.view_on = i == 1;
         }
