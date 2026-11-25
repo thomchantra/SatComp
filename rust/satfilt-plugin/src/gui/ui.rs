@@ -12,6 +12,7 @@ use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
 use satcomp_ui::spectrum::{freq_to_x, x_to_freq, Spectrum};
 use satfilt_dsp::filter::{Family, Resp};
+use satfilt_dsp::lfo::DIV_NAMES;
 use satfilt_dsp::{response, EngineParams};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
@@ -29,6 +30,7 @@ const KY: f32 = 242.0;
 const KH: f32 = 40.0;
 const SY: f32 = 298.0;
 const LY: f32 = 458.0;
+const LFY: f32 = 584.0;
 
 const VIEW_ACT: i32 = 1000;
 const ACT_NODE: i32 = 1100;
@@ -123,6 +125,10 @@ impl State {
         sp(S_RES, 0, 1.0);
         sp(S_GAIN, 0, 0.1);
         sp(S_SAT_DRIVE, 0, 0.1);
+        sp(S_LFO_HZ, 1, 0.01);
+        sp(S_LFO_DEPTH, 0, 1.0);
+        sp(S_LFO_WIDTH, 0, 1.0);
+        sp(S_LFO_PHASE, 0, 1.0);
         sp(S_BIAS, 0, 1.0);
         sp(S_MIX, 0, 1.0);
         sp(S_OUT_GAIN, 0, 0.1);
@@ -233,6 +239,10 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_CUTOFF => hz(v),
         S_RES | S_MIX => format!("{:.0}%", v),
         S_GAIN | S_SAT_DRIVE => format!("{:.1}dB", v),
+        S_LFO_HZ => format!("{:.2}Hz", v),
+        S_LFO_DEPTH => format!("{:.1}oct", v * 0.04),
+        S_LFO_WIDTH => format!("{:.0}deg", v * 1.8),
+        S_LFO_PHASE => format!("{:.0}deg", v),
         S_OUT_GAIN => format!("{:+.1}dB", v),
         S_BIAS => format!("{:+.0}%", v),
         _ => format!("{:.1}", v),
@@ -775,6 +785,41 @@ impl<'a> Gui<'a> {
         self.set_dk(prev);
     }
 
+    // ------------------------------------------------------------------ LFO module
+    /// The cutoff LFO: power toggle (dims the section), FREE | SYNC, shape, RATE (Hz or a note division), DEPTH, WIDTH, PHASE.
+    fn lfo_panel(&mut self) {
+        let prev = self.kit.dk;
+        self.setc(false);
+        self.set_dk(prev * 0.5);
+        self.setc(false);
+        self.cv.fill(X0, LFY - 6.0, CW, 1.0);
+        self.set_dk(prev);
+        let on = self.sget(S_LFO_ON) > 0.5;
+        let sync = self.sget(S_LFO_SYNC) > 0.5;
+        if self.btn(X0, LFY, 70.0, ROW_H, "LFO MOD", on as u8) {
+            self.click_set(S_LFO_ON, if on { 0.0 } else { 1.0 });
+        }
+        self.set_dk(prev * if on { 1.0 } else { 0.4 });
+        if let Some(i) = self.tab_group(X0 + 78.0, LFY, 100.0, &["FREE", "SYNC"], Some(sync as usize)) {
+            self.click_set(S_LFO_SYNC, i as f32);
+        }
+        let shape = self.ival(S_LFO_SHAPE).clamp(0, 5) as usize;
+        if let Some(i) = self.tab_group(X0 + 190.0, LFY, 210.0, &["SIN", "TRI", "SQR", "UP", "DOWN", "RND"], Some(shape)) {
+            self.click_set(S_LFO_SHAPE, i as f32);
+        }
+        let (rx, cw) = (X0 + 204.0, 196.0);
+        let y1 = LFY + ROW_P;
+        if sync {
+            self.lab_choice(S_LFO_DIV, X0, y1, cw, "RATE", &DIV_NAMES, true);
+        } else {
+            self.cell1(S_LFO_HZ, X0, y1, cw, ROW_H, "RATE");
+        }
+        self.cell1(S_LFO_DEPTH, rx, y1, cw, ROW_H, "DEPTH");
+        self.cell1(S_LFO_WIDTH, X0, y1 + ROW_P, cw, ROW_H, "WIDTH");
+        self.cell1(S_LFO_PHASE, rx, y1 + ROW_P, cw, ROW_H, "PHASE");
+        self.set_dk(prev);
+    }
+
     // ------------------------------------------------------------------ header
     fn logo(&mut self, x: f32, y: f32) {
         let hv = self.hit(x, y, 20.0, 20.0);
@@ -937,6 +982,7 @@ impl<'a> Gui<'a> {
         self.set_dk(if byp { 0.5 } else { 1.0 });
         self.sat_panel();
         self.lab();
+        self.lfo_panel();
         self.set_dk(1.0);
         self.resize_grip();
         self.menu_draw();

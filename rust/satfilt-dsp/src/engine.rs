@@ -2,6 +2,7 @@
 //! dry / wet mix against the delay-matched input, bypass, the spectrum taps, plus the small-signal response probe the viewport draws.
 
 use crate::filter::{Filter, FilterParams, Stage};
+use crate::lfo::{Lfo, LfoParams, Transport};
 use sateq_dsp::analysis::fft;
 use satcomp_dsp::delay::StereoDelay;
 use satcomp_dsp::TapRing;
@@ -16,6 +17,8 @@ pub struct EngineParams {
     pub bypass: bool,
     /// zero-latency safety limiter on the output (a buffer safety net, not a mastering limiter)
     pub limit: bool,
+    /// the cutoff LFO
+    pub lfo: LfoParams,
 }
 
 /// Output ceiling of the safety limiter (linear): 0 dBFS.
@@ -42,6 +45,8 @@ pub struct Engine {
     pub gr_max: f64,
     lim_g: f64,
     lim_rel: f64,
+    lfo: Lfo,
+    tr: Transport,
 }
 
 impl Engine {
@@ -62,7 +67,14 @@ impl Engine {
             gr_max: 0.0,
             lim_g: 1.0,
             lim_rel: (-1.0 / (0.08 * sr)).exp(),
+            lfo: Lfo::new(sr),
+            tr: Transport::default(),
         }
+    }
+
+    /// The host's time at the start of the next block (SYNC takes its phase from it).
+    pub fn set_transport(&mut self, t: Transport) {
+        self.tr = t;
     }
 
     pub fn sample_rate(&self) -> f64 {
@@ -95,16 +107,21 @@ impl Engine {
         let n = l.len().min(r.len());
         let lat = self.latency() as usize;
         let (gt, mt) = (10f64.powf(self.p.out_gain_db / 20.0), self.p.mix * 0.01);
+        self.lfo.begin_block(&self.tr);
         let mut i = 0;
         while i < n {
             let m = CHUNK.min(n - i);
             // cutoff: exponential ramp over the chunk towards the target (a block-wide jump would step)
             let target = self.p.f.cutoff;
             self.cut *= (target / self.cut).powf((m as f64 / (self.sr * 0.004)).min(1.0));
-            let mut fp = self.p.f;
-            fp.cutoff = self.cut;
-            self.filt[0].set(&fp);
-            self.filt[1].set(&fp);
+            // the LFO moves the cutoff in octaves, per channel (WIDTH offsets R); the filters take it every chunk
+            let lv = if self.p.lfo.on { self.lfo.step(&self.p.lfo, m) } else { [0.0; 2] };
+            let top = (self.sr * 0.45).min(20000.0);
+            for c in 0..2 {
+                let mut fp = self.p.f;
+                fp.cutoff = (self.cut * (lv[c] * self.p.lfo.depth_oct).exp2()).clamp(20.0, top);
+                self.filt[c].set(&fp);
+            }
             let k = 1.0 - (-(m as f64) / (0.01 * self.sr)).exp();
             self.gain += (gt - self.gain) * k;
             self.mixv += (mt - self.mixv) * k;
@@ -170,7 +187,7 @@ mod tests {
     use crate::filter::{Family, Resp};
 
     fn params(f: FilterParams) -> EngineParams {
-        EngineParams { f, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false }
+        EngineParams { f, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false, lfo: LfoParams::default() }
     }
 
     #[test]
@@ -227,6 +244,29 @@ mod tests {
         let (b, _) = run(false, &quiet);
         assert_eq!(a, b);
         assert_eq!(g0, 0.0);
+    }
+
+    #[test]
+    fn the_lfo_sweeps_the_cutoff_and_off_is_the_static_filter() {
+        let x: Vec<f32> = (0..24000).map(|i| ((i as f32) * 0.7).sin() * 0.3).collect(); // a tone far above the cutoff
+        let run = |on: bool| {
+            let fp = FilterParams::new(Family::Svf, Resp::Lp, 500.0, 0.0);
+            let mut p = params(fp);
+            p.lfo = LfoParams { on, hz: 4.0, depth_oct: 3.0, shape: 0, ..LfoParams::default() };
+            let mut e = Engine::new(48000.0, p);
+            let (mut l, mut r) = (x.clone(), x.clone());
+            for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+                e.process(a, b);
+            }
+            l
+        };
+        let (off, on) = (run(false), run(true));
+        let rms = |v: &[f32]| (v.iter().map(|a| a * a).sum::<f32>() / v.len() as f32).sqrt();
+        // the 0.7 rad / sample tone (5.3 kHz) is attenuated by a 500 Hz low-pass; a cutoff swept up to 4 kHz lets it through
+        let wins: Vec<f32> = on.chunks(2400).map(rms).collect();
+        let (lo, hi) = (wins.iter().cloned().fold(f32::MAX, f32::min), wins.iter().cloned().fold(0.0f32, f32::max));
+        assert!(hi > 4.0 * lo, "no sweep: {lo} {hi}");
+        assert!(rms(&on) > 2.0 * rms(&off));
     }
 
     #[test]

@@ -4,6 +4,8 @@
 pub mod core;
 pub mod engine;
 pub mod filter;
+pub mod lfo;
 
 pub use engine::{response, Engine, EngineParams};
+pub use lfo::{Lfo, LfoParams, Transport};
 pub use filter::{flavor, Family, Filter, FilterParams, Flavor, Resp, Stage};

@@ -140,10 +140,14 @@ fn script() -> (u64, Vec<String>) {
     r.click(190.0, 394.0); // and on
     r.drag(300.0, 551.0, 300.0, 540.0); // OUT GAIN
     r.click(250.0, 540.0); // LIMIT on
+    r.click(40.0, 594.0); // LFO MOD on
+    r.click(150.0, 594.0); // SYNC
+    r.click(360.0, 594.0); // shape: noise
+    r.drag(100.0, 626.0, 100.0, 612.0); // RATE division
     r.click(370.0, 16.0); // BYPASS on
     r.click(370.0, 16.0); // and off
-    r.rclick(408.0, 600.0); // grip: size menu
-    r.rclick(408.0, 600.0);
+    r.rclick(408.0, 652.0); // grip: size menu
+    r.rclick(408.0, 652.0);
     r.click(260.0, 16.0); // INIT
     r.reopen_editor();
     r.frame(vec![]);
@@ -155,7 +159,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h1, _) = script();
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
-    for want in ["Cutoff", "Resonance", "Gain", "Oversampling", "Family", "Mode", "Shaper", "Stage", "Saturate", "Out Gain", "Limit", "Bypass"] {
+    for want in ["Cutoff", "Resonance", "Gain", "Oversampling", "Family", "Mode", "Shaper", "Stage", "Saturate", "Out Gain", "Limit", "LFO", "LFO Sync", "LFO Shape", "Bypass"] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
 }

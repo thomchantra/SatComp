@@ -121,6 +121,8 @@ impl Plugin for SatFilt {
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
         self.engine.set_params(&self.params.to_dsp());
+        let t = context.transport();
+        self.engine.set_transport(satfilt_dsp::Transport { playing: t.playing, tempo: t.tempo, beats: t.pos_beats() });
         let lat = self.engine.latency();
         if lat != self.last_latency {
             self.last_latency = lat;
