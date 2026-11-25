@@ -1549,21 +1549,35 @@ impl<'a> Gui<'a> {
             }
             last = Some(pt);
         }
-        // the signal as it reaches the shaper: its peak and the mirrored one ride the curve (a vertical tick up to it)
+        // the signal as it reaches the shaper: the stretch of the curve it covers (-peak .. +peak) redrawn in the accent, on top;
+        // the big view also marks the two ends with a dot
         if live > 0.0005 {
             let a = (live as f64).min(1.0);
             self.setc(true);
-            for sgn in [1.0f64, -1.0] {
-                let v = (sgn * a * g + b).clamp(-4.0, 4.0);
+            let mut last: Option<(f32, f32)> = None;
+            let mut ends = [(0.0f32, 0.0f32); 2];
+            for i in 0..=(iw as i32) {
+                let xin = (i as f64 / iw as f64) * 2.0 - 1.0;
+                if xin.abs() > a {
+                    last = None;
+                    continue;
+                }
+                let v = (xin * g + b).clamp(-4.0, 4.0);
                 let yo = (f(v) * (1.0 - r) - r * f(-v)).clamp(-1.0, 1.0);
-                let px = (x + 1.0 + ((sgn * a + 1.0) * 0.5 * iw as f64).floor() as f32).clamp(x + 1.0, x + w - 3.0);
-                let py = (y + 1.0 + ((1.0 - yo as f32) * 0.5 * ih).min(ih - 1.0)).floor();
-                let (t, bm) = (py.min(y + h * 0.5).floor(), py.max(y + h * 0.5).floor());
-                let prev = self.kit.dk;
-                self.set_dk(prev * 0.5);
-                self.cv.fill(px, t, 1.0, (bm - t).max(1.0));
-                self.set_dk(prev);
-                self.cv.fill(px - 1.0, (py - 1.0).max(y + 1.0), 3.0, 3.0);
+                let pt = (x + 1.0 + i as f32, y + 1.0 + ((1.0 - yo as f32) * 0.5 * ih).min(ih - 1.0));
+                if let Some(l) = last {
+                    self.cv.line(l.0, l.1, pt.0, pt.1);
+                    self.cv.line(l.0, l.1 + 1.0, pt.0, pt.1 + 1.0);
+                } else {
+                    ends[0] = pt;
+                }
+                ends[1] = pt;
+                last = Some(pt);
+            }
+            if w > 60.0 {
+                for e in ends {
+                    self.cv.fill(e.0.floor() - 1.0, (e.1.floor() - 1.0).max(y + 1.0), 3.0, 3.0);
+                }
             }
         }
         self.setc(false);
