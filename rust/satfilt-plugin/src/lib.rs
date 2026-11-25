@@ -27,6 +27,8 @@ pub struct Shared {
     pub lfo: [AtomicF32; 2],
     /// scene B's LFO, the same
     pub lfo_b: [AtomicF32; 2],
+    /// each scene's input peak since the editor last took it (the saturator view's signal marker)
+    pub sat_pk: [AtomicF32; 2],
     pub epoch: Instant,
     pub sample_rate: AtomicF32,
     /// output peaks (L, R), accumulated with fetch_max and consumed with swap(0)
@@ -48,6 +50,7 @@ impl Shared {
             ipk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             lfo: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             lfo_b: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
+            sat_pk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             epoch: Instant::now(),
             sample_rate: AtomicF32::new(48000.0),
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
@@ -166,6 +169,9 @@ impl Plugin for SatFilt {
         sh.lfo[1].store(e.lfo_now[1] as f32, Ordering::Relaxed);
         sh.lfo_b[0].store(e.lfo_now_b[0] as f32, Ordering::Relaxed);
         sh.lfo_b[1].store(e.lfo_now_b[1] as f32, Ordering::Relaxed);
+        let pk = e.take_sat_pk();
+        sh.sat_pk[0].fetch_max(pk[0] as f32, Ordering::Relaxed);
+        sh.sat_pk[1].fetch_max(pk[1] as f32, Ordering::Relaxed);
         sh.gr.fetch_max(e.gr_max as f32, Ordering::Relaxed);
         e.gr_max = 0.0;
         ProcessStatus::Normal

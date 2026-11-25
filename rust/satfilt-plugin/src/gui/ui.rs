@@ -161,6 +161,8 @@ pub struct State {
     pk_hold: f32,
     /// limiter gain reduction readout (dB, decays)
     gr_hold: f32,
+    /// each scene's input peak (decaying), for the saturator view's signal marker
+    sat_pk: [f32; 2],
     menu: Option<Menu>,
     /// cached small-signal response per scene (A, B): the parameters it was made for, dB per FFT bin; and the sample rate
     resp_key: [[f32; 16]; 2],
@@ -243,6 +245,7 @@ impl State {
             clip_lat: false,
             pk_hold: 0.0,
             gr_hold: 0.0,
+            sat_pk: [0.0; 2],
             menu: None,
             resp_key: [[f32::NAN; 16]; 2],
             resp_sr: 0.0,
@@ -1429,7 +1432,7 @@ impl<'a> Gui<'a> {
 
     // ------------------------------------------------------------------ saturation panel
     /// Transfer curve of the shaper (preview: drive as pre-gain, bias as offset) with the drive readout.
-    fn shaper_view(&mut self, shape: i32, curve: &Curve, drive_db: f32, bias_pct: f32, x: f32, y: f32, w: f32, h: f32) {
+    fn shaper_view(&mut self, shape: i32, curve: &Curve, drive_db: f32, bias_pct: f32, pk: f32, x: f32, y: f32, w: f32, h: f32) {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         let prev = self.kit.dk;
@@ -1438,20 +1441,32 @@ impl<'a> Gui<'a> {
         self.cv.fill(x + (w * 0.5).floor(), y + 1.0, 1.0, h - 2.0);
         self.cv.fill(x + 1.0, y + (h * 0.5).floor(), w - 2.0, 1.0);
         self.set_dk(prev);
-        self.setc(true);
         let g = 10f64.powf(drive_db as f64 / 20.0);
         let b = bias_pct as f64 * 0.01;
         let (iw, ih) = (w - 2.0, h - 2.0);
+        let f = |xin: f64| {
+            let v = (xin * g + b).clamp(-8.0, 8.0);
+            if shape == CUSTOM { curve.eval_tiled(v) } else { shaper(shape, v) }.clamp(-1.0, 1.0)
+        };
+        let to_y = |yo: f64| y + 1.0 + ((1.0 - yo as f32) * 0.5 * ih).min(ih - 1.0);
+        // the curve in the UI colour; the stretch the signal reaches (its input peak, drive and gain included) lights in the accent
+        // with a dot at each end, like SatDiff's plot
         let mut last: Option<(f32, f32)> = None;
         for i in 0..=(iw as i32) {
             let xin = (i as f64 / iw as f64) * 2.0 - 1.0;
-            let v = (xin * g + b).clamp(-8.0, 8.0);
-            let yo = if shape == CUSTOM { curve.eval_tiled(v) } else { shaper(shape, v) }.clamp(-1.0, 1.0);
-            let pt = (x + 1.0 + i as f32, y + 1.0 + ((1.0 - yo as f32) * 0.5 * ih).min(ih - 1.0));
+            let pt = (x + 1.0 + i as f32, to_y(f(xin)));
+            self.setc(pk > 0.002 && xin.abs() <= pk as f64);
             if let Some(l) = last {
                 self.cv.line(l.0, l.1, pt.0, pt.1);
             }
             last = Some(pt);
+        }
+        if pk > 0.002 {
+            self.setc(true);
+            for s in [1.0f64, -1.0] {
+                let xin = s * pk as f64;
+                self.cv.fill(x + 1.0 + ((xin + 1.0) * 0.5 * iw as f64) as f32 - 1.0, to_y(f(xin)) - 1.0, 3.0, 3.0);
+            }
         }
         self.setc(false);
         self.cv.set_font(1);
@@ -1551,7 +1566,7 @@ impl<'a> Gui<'a> {
                 self.kit.press = false;
             }
             let on = lit == Some(i);
-            self.setc(false);
+            self.setc(on && hv);
             if on || hv {
                 self.cv.fill(tx + 1.0, ty + 1.0, cw - 2.0, ch - 2.0);
                 self.cv.setbg();
@@ -1581,7 +1596,8 @@ impl<'a> Gui<'a> {
         if self.curve_edit {
             self.curve_panel(X0, SY, SATW, 4.0 * ROW_P + ROW_H);
         } else {
-            self.shaper_view(shape, &curve, drv, bias, X0, SY, SATW, 4.0 * ROW_P + ROW_H);
+            let pk = if on { (self.sat_pk[self.eb as usize] * 10f32.powf(self.sget(self.sl(S_GAIN)) / 20.0)).min(1.0) } else { 0.0 };
+            self.shaper_view(shape, &curve, drv, bias, pk, X0, SY, SATW, 4.0 * ROW_P + ROW_H);
         }
         // pencil (top right of the view): opens the draw view in its place; it picks the Custom shaper so edits are heard
         let (pbx, pby) = (X0 + SATW - 19.0, SY + 3.0);
@@ -1902,7 +1918,9 @@ impl<'a> Gui<'a> {
         self.cv.header_title(34.0, 16.0, 20.0, "SATFILT", &ver, 110.0, over);
         self.setc(false);
         // preset bar: save icon | name (dropdown, *name* once edited) | previous next. INIT is the first entry of the menu.
-        self.preset_bar(150.0, 260.0);
+        // its name field starts where the family selector below does
+        let fx = X0 + 158.0;
+        self.preset_bar(fx - 26.0, SX + SW - (fx - 26.0));
         // row 2: the A | B scenes (A>B copies the edited scene over the other, INIT resets it), the family selector (drawn
         // inverted while scene B is edited), BYPASS at the head of the right column
         let route = self.ival(S_ROUTE);
@@ -2269,6 +2287,10 @@ impl<'a> Gui<'a> {
     // ------------------------------------------------------------------ frame
     pub fn frame(&mut self) {
         self.poll_dialog();
+        for i in 0..2 {
+            let taken = self.env.shared.sat_pk[i].swap(0.0, Ordering::Relaxed);
+            self.sat_pk[i] = taken.max(self.sat_pk[i] * 0.85);
+        }
         self.menu_frame();
         // vertical drags of the cells
         if self.kit.act != 0 && self.kit.act < VIEW_ACT {

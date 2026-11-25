@@ -87,11 +87,13 @@ struct Scene {
     lfo_now: [f64; 2],
     /// does the filter run (false: skipped, bypassing at its latency)
     run: bool,
+    /// peak of what was fed to the scene since the editor last took it (the saturator view's signal marker)
+    pk: f64,
 }
 
 impl Scene {
     fn new(sr: f64, p: &FilterParams, wet: f64) -> Self {
-        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: Lfo::new(sr), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true }
+        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: Lfo::new(sr), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true, pk: 0.0 }
     }
 
     fn reset_filters(&mut self) {
@@ -133,6 +135,7 @@ impl Scene {
     /// One sample in: the filter output `y` and the input `d`, both at this scene's latency `lat`.
     #[inline]
     fn tick(&mut self, x: [f64; 2], lat: usize) -> ([f64; 2], [f64; 2]) {
+        self.pk = self.pk.max(x[0].abs().max(x[1].abs()));
         self.dly.advance();
         self.dly.put(x);
         let d = self.dly.tap(lat);
@@ -222,6 +225,11 @@ impl Engine {
     /// PDC latency (samples): the oversamplers of the scenes the route uses, fixed by the type and the dropdown.
     pub fn latency(&self) -> u32 {
         self.p.latency() as u32
+    }
+
+    /// Each scene's input peak (linear) since the last call, then cleared.
+    pub fn take_sat_pk(&mut self) -> [f64; 2] {
+        [std::mem::take(&mut self.a.pk), std::mem::take(&mut self.b.pk)]
     }
 
     pub fn set_params(&mut self, p: &EngineParams) {
