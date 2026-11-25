@@ -5,7 +5,7 @@
 use crate::params::*;
 use crate::Shared;
 use nih_plug::prelude::*;
-use satcomp_dsp::shapers::{shaper, SHAPER_NAMES};
+use satcomp_dsp::shapers::{shaper, Curve, CUSTOM, MAX_BEND, MIN_GAP, PT_CAP, SHAPER_NAMES};
 use satcomp_ui::appearance::AppState;
 use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
@@ -46,6 +46,8 @@ const ACT_SLOPE: i32 = 1101;
 const ACT_GAIN: i32 = 1102;
 const VU_RANGES: [(f32, &[i32]); 4] = [(48.0, &[-6, -12, -24, -36]), (24.0, &[-3, -6, -12, -18]), (12.0, &[-2, -4, -6, -9]), (6.0, &[-1, -2, -3, -4, -5])];
 const RESP_N: usize = 16384;
+/// Points the drawn waveshape may have (15 per half in the odd / even views).
+const DRAW_PTS: usize = PT_CAP;
 const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 const FAMILY_NAMES: [&str; 13] = ["LADDER", "SVF", "WARP", "K35", "DUAL", "TRIPLE", "ALLPASS", "COMB", "RINGMOD", "FSHIFT", "CRUSH", "FORMANT", "TANK"];
@@ -120,6 +122,15 @@ pub struct State {
     spec_s: Spectrum,
     /// the editor shows (and edits) scene B instead of scene A
     pub eb: bool,
+    /// waveshape draw view open (pencil on the shaper view): tool (odd / even mirror or free), handle and point being dragged
+    curve_edit: bool,
+    sym_mode: bool,
+    even: bool,
+    /// shaper was observed as Custom since the draw view opened (host writes land a frame or more later)
+    edit_seen: bool,
+    cpt: usize,
+    chd: usize,
+    chg: bool,
     /// gain-bracket drag: the gain and the pointer y at the start
     grab: (f32, f32),
     vu: Vu,
@@ -191,6 +202,13 @@ impl State {
             spec_dry: Spectrum::new(),
             spec_s: Spectrum::new(),
             eb: false,
+            curve_edit: false,
+            sym_mode: true,
+            even: false,
+            edit_seen: false,
+            cpt: 0,
+            chd: 0,
+            chg: false,
             grab: (0.0, 0.0),
             vu: Vu::default(),
             clip_lat: false,
@@ -285,7 +303,7 @@ impl<'a> Widgets<'a> for Gui<'a> {
             S_SLOPE => SLOPE_NAMES[i.min(max_slope(self.family()))].to_string(),
             S_FBTAP => TAP_NAMES[i.min(5)].to_string(),
             S_STAGE => STAGE_NAMES[i.min(5)].to_string(),
-            S_SHAPE => SHAPER_NAMES[i.min(13)].to_string(),
+            S_SHAPE => SHAPER_NAMES[i.min(14)].to_string(),
             S_MODE => match self.ival(self.sl(S_FAMILY)) {
                 6 => format!("{} stg", 1 + (v * 0.11).round() as i32),
                 12 => {
@@ -369,7 +387,7 @@ impl<'a> Gui<'a> {
     }
 
     fn snapshot(&self) -> EngineParams {
-        engine_params(|n| self.sget(n))
+        engine_params_with(|n| self.sget(n), [self.env.params.curve_snapshot(0), self.env.params.curve_snapshot(1)])
     }
 
     // ------------------------------------------------------------------ choices and presets
@@ -982,9 +1000,408 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
+    /// The waveshape draw view: a panel over the spectrum (one scene's curve), closed with the cross or by choosing another shaper.
+    fn curve_overlay(&mut self) {
+        let (ow, oh) = (210.0, VH);
+        let (ox, oy) = (X0 + ((LW - ow) * 0.5).floor(), VY);
+        if (self.sget(self.sl(S_SHAPE)) + 0.5).floor() as i32 == CUSTOM {
+            self.edit_seen = true;
+        } else if self.edit_seen {
+            self.curve_edit = false; // another shaper was chosen
+            return;
+        }
+        self.set_dk(1.0);
+        self.cv.setbg();
+        self.cv.fill(ox, oy, ow, oh);
+        self.setc(false);
+        self.cv.boxr(ox, oy, ow, oh);
+        if self.hit(ox + ow - 19.0, oy + 3.0, 16.0, 16.0) && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            self.curve_edit = false;
+            self.kit.press = false;
+        }
+        self.tool_btn(ox + ow - 19.0, oy + 3.0, 3, false);
+        self.draw_curve_edit(ox, oy, ow, oh);
+    }
+
+    /// Secondary grid: the domain split 10 x 10, dotted like the centre cross but dimmer (the cross is drawn separately).
+    fn grid10(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let prev = self.dk;
+        self.set_dk(prev * 0.2);
+        self.setc(false);
+        for i in 1..10 {
+            if i == 5 {
+                continue;
+            }
+            // the same 1 px dots every 2 px as the centre cross, only dimmer
+            let gx = (x + w * i as f32 / 10.0).floor();
+            let gy = (y + h * i as f32 / 10.0).floor();
+            for k in 0..(h / 2.0).floor() as i32 {
+                self.cv.fill(gx, y + k as f32 * 2.0, 1.0, 1.0);
+            }
+            for k in 0..(w / 2.0).floor() as i32 {
+                self.cv.fill(x + k as f32 * 2.0, gy, 1.0, 1.0);
+            }
+        }
+        self.set_dk(prev);
+    }
+
+    /// 16x16 square tool button with a hover fill, lit while its tool is active: 0 pencil (free), 1 odd (point mirror),
+    /// 2 even (Y mirror), 3 close cross. The icons are drawn in the background colour on the fill, else in the UI colour.
+    fn tool_btn(&mut self, x: f32, y: f32, kind: u8, lit: bool) {
+        let hv = self.hit(x, y, 16.0, 16.0);
+        self.setc(false);
+        if lit || hv {
+            self.cv.fill(x, y, 16.0, 16.0);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, 16.0, 16.0);
+        }
+        let (ox, oy) = (x + 2.0, y + 2.0);
+        let l = |s: &Self, a: f32, b: f32, c: f32, d: f32| s.cv.line(ox + a, oy + b, ox + c, oy + d);
+        match kind {
+            0 => {
+                l(self, 9.0, 1.0, 11.0, 3.0);
+                l(self, 9.0, 1.0, 1.0, 9.0);
+                l(self, 11.0, 3.0, 3.0, 11.0);
+                l(self, 1.0, 9.0, 0.0, 12.0);
+                l(self, 3.0, 11.0, 0.0, 12.0);
+            }
+            1 => {
+                for w in [(0.0, 11.0), (3.0, 11.0), (5.0, 9.0), (6.0, 6.0), (7.0, 3.0), (9.0, 1.0), (12.0, 1.0)].windows(2) {
+                    l(self, w[0].0, w[0].1, w[1].0, w[1].1);
+                }
+                self.cv.fill(ox + 5.0, oy + 5.0, 2.0, 2.0);
+            }
+            2 => {
+                for w in [(0.0, 2.0), (2.0, 7.0), (4.0, 10.0), (6.0, 11.0), (8.0, 10.0), (10.0, 7.0), (12.0, 2.0)].windows(2) {
+                    l(self, w[0].0, w[0].1, w[1].0, w[1].1);
+                }
+                for k in [0.0, 4.0, 8.0] {
+                    self.cv.fill(ox + 6.0, oy + k, 1.0, 2.0);
+                }
+            }
+            _ => {
+                l(self, 1.0, 1.0, 11.0, 11.0);
+                l(self, 11.0, 1.0, 1.0, 11.0);
+            }
+        }
+        self.setc(false);
+    }
+
+    /// Draw view of the custom curve (unity input, independent of drive/bias). Tools (top right, left of the close cross):
+    /// symmetry (default) draws the right half and mirrors it through the origin, `f(-x) = -f(x)`, the pencil draws free.
+    /// Left click empty space = add a point (and drag it), drag = move, double click = remove.
+    /// The two end points are fixed in x and cannot be removed.
+    fn draw_curve_edit(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let ab = self.eb as usize;
+        let mut c = self.env.params.curve_snapshot(ab);
+        let before = c;
+        let mut lin = c.linear;
+        // LINEAR | CURVE: straight segments, or the smooth monotone cubic
+        if let Some(i) = self.tab_group(x + 3.0, y + 3.0, 104.0, &["LINEAR", "CURVE"], Some(if lin { 0 } else { 1 })) {
+            lin = i == 0;
+            c.linear = lin;
+            self.press = false;
+        }
+        // tool icons left of the close cross: free draw (pencil), odd (point mirror), even (Y mirror)
+        let (pen_x, sym_x, ev_x) = (x + w - 73.0, x + w - 55.0, x + w - 37.0);
+        let (hp, hs, he) = (self.hit(pen_x, y + 3.0, 16.0, 16.0), self.hit(sym_x, y + 3.0, 16.0, 16.0), self.hit(ev_x, y + 3.0, 16.0, 16.0));
+        if self.press && self.act == 0 {
+            // the right half of the curve as drawn (x > 0): switching between the two mirrors reinterprets it
+            let (half, half_b) = {
+                let (h, b) = c.right_half();
+                if h.is_empty() { (vec![(1.0, 1.0)], vec![0.0]) } else { (h, b) }
+            };
+            if hp && self.sym_mode {
+                self.sym_mode = false;
+                self.press = false;
+            } else if hs && (!self.sym_mode || self.even) {
+                // free -> odd keeps the odd part of the curve (what an odd curve can hold); even -> odd keeps the drawn half
+                c = if self.sym_mode { Curve::from_half(&half, &half_b, false, lin) } else { Curve::from_half(&c.odd_half_n(DRAW_PTS), &[], false, lin) };
+                self.sym_mode = true;
+                self.even = false;
+                self.press = false;
+            } else if he && (!self.sym_mode || !self.even) {
+                c = if self.sym_mode { Curve::from_half(&half, &half_b, true, lin) } else { Curve::from_half(&c.even_half_n(DRAW_PTS), &[], true, lin) };
+                self.sym_mode = true;
+                self.even = true;
+                self.press = false;
+            }
+        }
+        let sym = self.sym_mode;
+        // y of the mirror image: odd = point reflection (-y), even = Y mirror (+y)
+        let m: f32 = if self.even { 1.0 } else { -1.0 };
+        // domain [-1,1]^2 is inset so end points and the icons never collide (symmetric margins keep the centre cross true)
+        let (ex, ey, ew, eh) = (x + 14.0, y + 28.0, w - 28.0, h - 28.0 - 18.0);
+        let (px, py) = (|vx: f32| ex + (vx + 1.0) * 0.5 * (ew - 1.0), |vy: f32| ey + (1.0 - (vy + 1.0) * 0.5) * (eh - 1.0));
+        let to_v = |mx: f32, my: f32| (((mx - ex) / (ew - 1.0)) * 2.0 - 1.0, 1.0 - ((my - ey) / (eh - 1.0)) * 2.0);
+        self.grid10(ex, ey, ew - 1.0, eh - 1.0);
+        // working lists: the whole curve, or in symmetry mode its right half (x > 0, ending at x = 1); the left is derived.
+        // `hb[i]`: free = the bend of the segment that starts at point i, symmetry = of the one that ends at it (0 = across the centre)
+        let (mut hv, mut hb): (Vec<(f32, f32)>, Vec<f32>) = if sym {
+            let (h, b) = c.right_half();
+            if h.is_empty() { (vec![(1.0, 1.0)], vec![0.0]) } else { (h, b) }
+        } else {
+            (c.pts().to_vec(), c.bend[..c.n - 1].to_vec())
+        };
+        let cap = if sym { DRAW_PTS / 2 } else { DRAW_PTS };
+        let interior = |i: usize, n: usize| if sym { i + 1 < n } else { i > 0 && i + 1 < n };
+        let xlo = |hv: &Vec<(f32, f32)>, i: usize| if i == 0 { if sym { 0.0 } else { -1.0 } } else { hv[i - 1].0 };
+        // curve handles: (index into hb, spot, y of the unbent curve there, the mirrored ghost's (spot, base y))
+        type Hand = (usize, (f32, f32), f32, Option<((f32, f32), f32)>);
+        let mut hands: Vec<Hand> = Vec::new();
+        if sym {
+            let nh = hv.len();
+            let first = c.n.saturating_sub(nh);
+            for j in 0..nh {
+                if j == 0 && !self.even {
+                    continue; // an odd curve passes through the origin: its middle segment cannot bend
+                }
+                let kf = if j == 0 { first.wrapping_sub(1) } else { first + j - 1 };
+                if kf >= c.n - 1 {
+                    continue;
+                }
+                let (xm, by) = c.handle_base(kf);
+                let ghost = if j >= 1 && first >= j + 1 {
+                    let kl = first - 1 - j;
+                    let (gx, gb) = c.handle_base(kl);
+                    Some(((gx, gb + c.bend[kl]), gb))
+                } else {
+                    None
+                };
+                hands.push((j, (xm, by + c.bend[kf]), by, ghost));
+            }
+        } else {
+            for k in 0..c.n - 1 {
+                let (xm, by) = c.handle_base(k);
+                hands.push((k, (xm, by + c.bend[k]), by, None));
+            }
+        }
+        // a point is picked on its own spot, or in symmetry mode on its mirror image
+        let pick = |s: &Self, hv: &Vec<(f32, f32)>| -> Option<usize> {
+            let mut best: Option<(usize, f32)> = None;
+            for (i, &(vx, vy)) in hv.iter().enumerate() {
+                let mut d = ((s.kit.mx - px(vx)).powi(2) + (s.kit.my - py(vy)).powi(2)).sqrt();
+                if sym {
+                    d = d.min(((s.kit.mx - px(-vx)).powi(2) + (s.kit.my - py(m * vy)).powi(2)).sqrt());
+                }
+                if d <= 6.0 && best.map_or(true, |b| d < b.1) {
+                    best = Some((i, d));
+                }
+            }
+            best.map(|b| b.0)
+        };
+        // a handle is picked on its own spot or on its ghost: (position in `hands`, grabbed on the ghost)
+        let pick_hand = |s: &Self, hands: &Vec<Hand>| -> Option<(usize, bool)> {
+            let mut best: Option<((usize, bool), f32)> = None;
+            for (i, hd) in hands.iter().enumerate() {
+                let d = ((s.kit.mx - px((hd.1).0)).powi(2) + (s.kit.my - py((hd.1).1)).powi(2)).sqrt();
+                if d <= 5.0 && best.map_or(true, |b| d < b.1) {
+                    best = Some(((i, false), d));
+                }
+                if let Some(((gx, gy), _)) = hd.3 {
+                    let d = ((s.kit.mx - px(gx)).powi(2) + (s.kit.my - py(gy)).powi(2)).sqrt();
+                    if d <= 5.0 && best.map_or(true, |b| d < b.1) {
+                        best = Some(((i, true), d));
+                    }
+                }
+            }
+            best.map(|b| b.0)
+        };
+        let in_box = self.hit(x, y, w, h) && !self.hit(pen_x - 2.0, y, w - (pen_x - x) + 2.0, 26.0) && !self.hit(x, y, 110.0, 26.0);
+        if in_box && self.press && self.act == 0 {
+            let n = hv.len();
+            if let Some(i) = pick(self, &hv) {
+                if self.dbl(200 + i as i32) && interior(i, n) {
+                    // removing a point merges its two segments (the merged one is straight again)
+                    hv.remove(i);
+                    if sym {
+                        hb[i + 1] = 0.0;
+                        hb.remove(i);
+                    } else {
+                        hb[i - 1] = 0.0;
+                        hb.remove(i);
+                    }
+                    self.last_clk_n = 0;
+                } else {
+                    self.act = 160;
+                    self.cpt = i;
+                }
+            } else if let Some((hi, ghost)) = pick_hand(self, &hands) {
+                let idx = hands[hi].0;
+                if self.dbl(300 + idx as i32) {
+                    hb[idx] = 0.0; // double click = straighten the segment
+                    self.last_clk_n = 0;
+                } else {
+                    self.act = 161;
+                    self.chd = hi;
+                    self.chg = ghost;
+                }
+            } else if n < cap {
+                let (mut vx, mut vy) = to_v(self.mx, self.my);
+                if sym && vx < 0.0 {
+                    vx = -vx;
+                    vy *= m;
+                }
+                let at = if sym { hv.iter().position(|p| p.0 > vx) } else { (1..n).find(|&k| hv[k].0 > vx) }.unwrap_or(n - 1);
+                let room = vx - xlo(&hv, at) >= MIN_GAP && hv[at].0 - vx >= MIN_GAP;
+                if room {
+                    hv.insert(at, (vx, vy.clamp(-1.0, 1.0)));
+                    // the new point splits a segment: both halves start straight
+                    if sym {
+                        hb[at] = 0.0;
+                        hb.insert(at + 1, 0.0);
+                    } else {
+                        hb[at - 1] = 0.0;
+                        hb.insert(at, 0.0);
+                    }
+                    self.act = 160;
+                    self.cpt = at;
+                    self.last_clk_n = 0; // a creating click never counts towards a double click
+                }
+            }
+            self.press = false;
+        }
+        if self.act == 160 && self.down && self.cpt < hv.len() {
+            let (mut vx, mut vy) = to_v(self.mx, self.my);
+            let i = self.cpt;
+            if sym {
+                // dragging the ghost half moves the real point the other way round
+                if vx < 0.0 {
+                    vx = -vx;
+                    vy *= m;
+                }
+            }
+            let n = hv.len();
+            if interior(i, n) {
+                hv[i].0 = vx.clamp(xlo(&hv, i) + MIN_GAP, hv[i + 1].0 - MIN_GAP);
+            }
+            hv[i].1 = vy.clamp(-1.0, 1.0);
+        }
+        if self.act == 161 && self.down && self.chd < hands.len() {
+            // the handle follows the pointer vertically: its bend is the distance from the unbent curve
+            let (_, vy) = to_v(self.mx, self.my);
+            let hd = &hands[self.chd];
+            let b = match (self.chg, hd.3) {
+                (true, Some((_, gbase))) => m * (vy.clamp(-1.0, 1.0) - gbase),
+                _ => vy.clamp(-1.0, 1.0) - hd.2,
+            };
+            hb[hd.0] = b.clamp(-MAX_BEND, MAX_BEND);
+        }
+        c = if sym { Curve::from_half(&hv, &hb, self.even, lin) } else { Curve::from_points_bends(&hv, &hb, lin) };
+        if c != before {
+            self.env.params.store_curve(ab, &c);
+        }
+        // identity reference (dotted), the curve, then the points
+        let prev = self.dk;
+        self.set_dk(prev * 0.5);
+        self.setc(false);
+        for i in 0..(ew / 3.0).floor() as i32 {
+            let vx = -1.0 + 2.0 * i as f32 / (ew / 3.0).floor();
+            self.cv.fill(px(vx), py(vx), 1.0, 1.0); // identity
+            self.cv.fill(px(vx), py(1.0), 1.0, 1.0); // domain frame (+-1)
+            self.cv.fill(px(vx), py(-1.0), 1.0, 1.0);
+            self.cv.fill(px(1.0), py(vx), 1.0, 1.0);
+            self.cv.fill(px(-1.0), py(vx), 1.0, 1.0);
+        }
+        self.set_dk(prev);
+        let n = 96;
+        let (mut lx, mut ly) = (px(-1.0), py(c.eval(-1.0) as f32));
+        for i in 1..=n {
+            let vx = -1.0 + 2.0 * i as f32 / n as f32;
+            let (qx, qy) = (px(vx), py(c.eval(vx as f64) as f32));
+            // the derived half of a mirrored curve is an accent dash; the half you draw is solid
+            if sym && vx <= 0.0 {
+                self.setc(true);
+                if i % 2 == 0 {
+                    self.cv.line(lx, ly, qx, qy);
+                }
+            } else {
+                self.setc(false);
+                self.cv.line(lx, ly, qx, qy);
+            }
+            lx = qx;
+            ly = qy;
+        }
+        self.setc(false);
+        let hot = if self.act == 160 { Some(self.cpt) } else { pick(self, &hv) };
+        let nh = hv.len();
+        for (i, &(vx, vy)) in hv.iter().enumerate() {
+            let (qx, qy) = (px(vx).round(), py(vy).round());
+            self.setc(hot == Some(i));
+            let end = if sym { i + 1 == nh } else { i == 0 || i + 1 == nh };
+            if end {
+                self.cv.boxr(qx - 2.0, qy - 2.0, 5.0, 5.0); // y-only end points
+            } else {
+                self.cv.fill(qx - 2.0, qy - 2.0, 5.0, 5.0);
+            }
+            if sym {
+                // the mirrored partner: a dim outline you can grab just the same
+                let (gx, gy) = (px(-vx).round(), py(m * vy).round());
+                let pd = self.dk;
+                self.set_dk(pd * 0.6);
+                self.cv.boxr(gx - 2.0, gy - 2.0, 5.0, 5.0);
+                self.set_dk(pd);
+            }
+        }
+        // curve handles: hollow circles on the curve, in the middle of each segment (the hovered / dragged one in the accent)
+        let hot_h = if self.act == 161 { Some(self.chd) } else if hot.is_none() { pick_hand(self, &hands).map(|p| p.0) } else { None };
+        // the handles come from the curve as it was before this frame's edit: redraw from the new one so they never lag the line
+        let mut now: Vec<(usize, (f32, f32))> = Vec::new();
+        if sym {
+            let nh = hv.len();
+            let first = c.n.saturating_sub(nh);
+            for j in 0..nh {
+                if (j == 0 && !self.even) || (if j == 0 { first.wrapping_sub(1) } else { first + j - 1 }) >= c.n - 1 {
+                    continue;
+                }
+                let kf = if j == 0 { first - 1 } else { first + j - 1 };
+                let (xm, by) = c.handle_base(kf);
+                now.push((j, (xm, by + c.bend[kf])));
+            }
+        } else {
+            for k in 0..c.n - 1 {
+                let (xm, by) = c.handle_base(k);
+                now.push((k, (xm, by + c.bend[k])));
+            }
+        }
+        for (ni, (idx, (hx, hy))) in now.iter().enumerate() {
+            let on = hot_h.map_or(false, |hh| hands.get(hh).map_or(false, |hd| hd.0 == *idx)) && ni < now.len();
+            let (qx, qy) = (px(*hx).round(), py(*hy).round());
+            self.setc(on);
+            self.cv.disc(qx, qy, 3.0);
+            self.cv.setbg();
+            self.cv.disc(qx, qy, 1.6);
+            if sym {
+                if let Some(Some(((gx, gy), _))) = hands.iter().find(|hd| hd.0 == *idx).map(|hd| hd.3) {
+                    // keep the ghost in step with the (possibly just edited) bend: it sits on the mirrored curve
+                    let _ = (gx, gy);
+                    let (gx, gy) = (px(-*hx).round(), py(c.eval(-(*hx) as f64) as f32).round());
+                    let pd = self.dk;
+                    self.set_dk(pd * 0.6);
+                    self.setc(false);
+                    self.cv.disc(gx, gy, 3.0);
+                    self.cv.setbg();
+                    self.cv.disc(gx, gy, 1.6);
+                    self.set_dk(pd);
+                }
+            }
+        }
+        self.setc(false);
+        // tools: pencil (free draw), odd, even
+        self.tool_btn(pen_x, y + 3.0, 0, !sym);
+        self.tool_btn(sym_x, y + 3.0, 1, sym && !self.even);
+        self.tool_btn(ev_x, y + 3.0, 2, sym && self.even);
+        self.cv.set_font(1);
+        let _ = (hp, hs, he);
+        let tool = if !sym { "FREE" } else if self.even { "EVEN" } else { "ODD" };
+        self.cv.text(x + 3.0, y + h - 11.0, &format!("DRAW {tool}"));
+        self.cv.textr(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, DRAW_PTS));
+    }
+
     // ------------------------------------------------------------------ saturation panel
     /// Transfer curve of the shaper (preview: drive as pre-gain, bias as offset) with the drive readout.
-    fn shaper_view(&mut self, shape: i32, drive_db: f32, bias_pct: f32, x: f32, y: f32, w: f32, h: f32) {
+    fn shaper_view(&mut self, shape: i32, curve: &Curve, drive_db: f32, bias_pct: f32, x: f32, y: f32, w: f32, h: f32) {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         let prev = self.kit.dk;
@@ -1000,7 +1417,8 @@ impl<'a> Gui<'a> {
         let mut last: Option<(f32, f32)> = None;
         for i in 0..=(iw as i32) {
             let xin = (i as f64 / iw as f64) * 2.0 - 1.0;
-            let yo = shaper(shape, (xin * g + b).clamp(-8.0, 8.0)).clamp(-1.0, 1.0);
+            let v = (xin * g + b).clamp(-8.0, 8.0);
+            let yo = if shape == CUSTOM { curve.eval_tiled(v) } else { shaper(shape, v) }.clamp(-1.0, 1.0);
             let pt = (x + 1.0 + i as f32, y + 1.0 + ((1.0 - yo as f32) * 0.5 * ih).min(ih - 1.0));
             if let Some(l) = last {
                 self.cv.line(l.0, l.1, pt.0, pt.1);
@@ -1129,12 +1547,28 @@ impl<'a> Gui<'a> {
         }
         let prev = self.kit.dk;
         self.set_dk(prev * if on { 1.0 } else { 0.4 });
-        let shape = self.ival(self.sl(S_SHAPE)).clamp(0, 13);
+        let shape = self.ival(self.sl(S_SHAPE)).clamp(0, 14);
         let (drv, bias) = (self.sget(self.sl(S_SAT_DRIVE)), self.sget(self.sl(S_BIAS)));
-        self.shaper_view(shape, drv, bias, X0, SY, SATW, 4.0 * ROW_P + ROW_H);
+        let curve = self.env.params.curve_snapshot(self.eb as usize);
+        self.shaper_view(shape, &curve, drv, bias, X0, SY, SATW, 4.0 * ROW_P + ROW_H);
+        // pencil (top right of the view): opens the draw view over the spectrum; it picks the Custom shaper so edits are heard
+        let (pbx, pby) = (X0 + SATW - 19.0, SY + 3.0);
+        if self.hit(pbx, pby, 16.0, 16.0) && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            self.curve_edit = !self.curve_edit;
+            self.edit_seen = false;
+            if self.curve_edit {
+                let sl = self.sl(S_SHAPE);
+                self.click_set(sl, CUSTOM as f32);
+                // symmetry is the default tool, unless the stored curve is lopsided: opening must not alter it
+                self.sym_mode = curve.is_odd();
+                self.even = false;
+            }
+            self.kit.press = false;
+        }
+        self.tool_btn(pbx, pby, if self.curve_edit { 3 } else { 0 }, false);
         let y1 = SY + ROW_P;
         self.combo(self.sl(S_STAGE), rx, y1, cw, ROW_P + ROW_H, "STAGE", &STAGE_NAMES);
-        self.combo(self.sl(S_SHAPE), rx + cw + 4.0, y1, cw, ROW_P + ROW_H, "SHAPE", &SHAPER_NAMES[..14]);
+        self.combo(self.sl(S_SHAPE), rx + cw + 4.0, y1, cw, ROW_P + ROW_H, "SHAPE", &SHAPER_NAMES);
         let y2 = SY + 3.0 * ROW_P;
         self.cell(self.sl(S_SAT_DRIVE), rx, y2, cw, ROW_P + ROW_H, "DRIVE");
         self.dead_cell(rx + cw + 4.0, y2, cw, ROW_H, "ASYM", "---");
@@ -1603,7 +2037,17 @@ impl<'a> Gui<'a> {
         self.header(byp);
 
         self.set_dk(if byp { 0.5 } else { 1.0 });
+        // while the draw view covers the spectrum the viewport behind it takes no clicks
+        let held = (self.kit.press, self.kit.rpress, self.kit.wheel);
+        if self.curve_edit {
+            self.kit.press = false;
+            self.kit.rpress = false;
+            self.kit.wheel = 0;
+        }
         self.draw_view(X0, VY, LW, VH);
+        if self.curve_edit {
+            (self.kit.press, self.kit.rpress, self.kit.wheel) = held;
+        }
         self.route_column();
         self.filter_rows();
         self.setc(false);
@@ -1617,6 +2061,9 @@ impl<'a> Gui<'a> {
         self.sat_panel();
         self.strip();
         self.lfo_panel();
+        if self.curve_edit {
+            self.curve_overlay();
+        }
         self.set_dk(1.0);
         self.resize_grip();
         self.menu_draw();

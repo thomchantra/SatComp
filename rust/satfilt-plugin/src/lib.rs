@@ -71,6 +71,8 @@ pub struct SatFilt {
     shared: Arc<Shared>,
     engine: Engine,
     last_latency: u32,
+    /// the drawn waveshapes as the audio thread last saw them (a locked one keeps the previous)
+    last_curve: [satcomp_dsp::shapers::Curve; 2],
 }
 
 impl SatFilt {
@@ -93,7 +95,7 @@ impl Default for SatFilt {
         engine.tap_dry = shared.tap_dry.clone();
         engine.tap_out_s = shared.tap_out_s.clone();
         engine.tap_dry_s = shared.tap_dry_s.clone();
-        Self { params, shared, engine, last_latency: u32::MAX }
+        Self { params, shared, engine, last_latency: u32::MAX, last_curve: [satcomp_dsp::shapers::Curve::linear(); 2] }
     }
 }
 
@@ -137,7 +139,7 @@ impl Plugin for SatFilt {
 
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
-        self.engine.set_params(&self.params.to_dsp());
+        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         let t = context.transport();
         self.engine.set_transport(satfilt_dsp::Transport { playing: t.playing, tempo: t.tempo, beats: t.pos_beats() });
         let lat = self.engine.latency();

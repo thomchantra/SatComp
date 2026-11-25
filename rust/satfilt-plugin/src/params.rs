@@ -3,6 +3,7 @@
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use satfilt_dsp::filter::{Family, Resp, Stage};
+use satcomp_dsp::shapers::Curve;
 use satfilt_dsp::{EngineParams, FilterParams, LfoParams};
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
@@ -90,7 +91,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (16, "fbtap", 0.0, 5.0, 0.0),
     (17, "sat_on", 0.0, 1.0, 1.0),
     (18, "stage", 0.0, 5.0, 2.0),
-    (19, "shape", 0.0, 13.0, 1.0),
+    (19, "shape", 0.0, 14.0, 1.0),
     (20, "sat_drive", 0.0, 36.0, 0.0),
     (21, "sat_asym", -100.0, 100.0, 0.0),
     (22, "bias", -100.0, 100.0, 0.0),
@@ -118,7 +119,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (44, "b_fbtap", 0.0, 5.0, 0.0),
     (45, "b_sat_on", 0.0, 1.0, 1.0),
     (46, "b_stage", 0.0, 5.0, 2.0),
-    (47, "b_shape", 0.0, 13.0, 1.0),
+    (47, "b_shape", 0.0, 14.0, 1.0),
     (48, "b_sat_drive", 0.0, 36.0, 0.0),
     (49, "b_sat_asym", -100.0, 100.0, 0.0),
     (50, "b_bias", -100.0, 100.0, 0.0),
@@ -151,6 +152,18 @@ pub struct SatFiltParams {
     pub spec_diff: Arc<AtomicBool>,
     #[persist = "ui-font"]
     pub font: Arc<AtomicI32>,
+    /// The drawn waveshapes (shaper 14) of scene A and B: points on [-1, 1]^2, and the handles / LINEAR flag (`Curve::ext`).
+    #[persist = "custom-curve"]
+    pub custom_curve: Arc<parking_lot::Mutex<Vec<(f32, f32)>>>,
+    #[persist = "custom-curve-ext"]
+    pub custom_curve_ext: Arc<parking_lot::Mutex<Vec<f32>>>,
+    #[persist = "custom-curve-b"]
+    pub custom_curve_b: Arc<parking_lot::Mutex<Vec<(f32, f32)>>>,
+    #[persist = "custom-curve-ext-b"]
+    pub custom_curve_ext_b: Arc<parking_lot::Mutex<Vec<f32>>>,
+    /// Name of the loaded preset (empty = INIT).
+    #[persist = "preset-name"]
+    pub preset_name: Arc<parking_lot::Mutex<String>>,
     #[id = "os"]
     pub os: IntParam,
     #[id = "out_gain"]
@@ -290,6 +303,11 @@ impl SatFiltParams {
             spec_other: Arc::new(AtomicBool::new(true)),
             spec_diff: Arc::new(AtomicBool::new(true)),
             font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),
+            custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
+            custom_curve_ext: Arc::new(parking_lot::Mutex::new(Vec::new())),
+            custom_curve_b: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
+            custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
+            preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
             os: IntParam::new("Oversampling", 0, IntRange::Linear { min: 0, max: 3 }),
             out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             mix: FloatParam::new("Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -308,7 +326,7 @@ impl SatFiltParams {
             fbtap: IntParam::new("FB Tap", 0, IntRange::Linear { min: 0, max: 5 }),
             sat_on: BoolParam::new("Saturate", true),
             stage: IntParam::new("Stage", 2, IntRange::Linear { min: 0, max: 5 }),
-            shape: IntParam::new("Shaper", 1, IntRange::Linear { min: 0, max: 13 }),
+            shape: IntParam::new("Shaper", 1, IntRange::Linear { min: 0, max: 14 }),
             sat_drive: FloatParam::new("Sat Drive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             sat_asym: FloatParam::new("Sat Asym", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             bias: FloatParam::new("Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -336,7 +354,7 @@ impl SatFiltParams {
             b_fbtap: IntParam::new("B FB Tap", 0, IntRange::Linear { min: 0, max: 5 }),
             b_sat_on: BoolParam::new("B Saturate", true),
             b_stage: IntParam::new("B Stage", 2, IntRange::Linear { min: 0, max: 5 }),
-            b_shape: IntParam::new("B Shaper", 1, IntRange::Linear { min: 0, max: 13 }),
+            b_shape: IntParam::new("B Shaper", 1, IntRange::Linear { min: 0, max: 14 }),
             b_sat_drive: FloatParam::new("B Sat Drive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
             b_sat_asym: FloatParam::new("B Sat Asym", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             b_bias: FloatParam::new("B Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -417,9 +435,9 @@ impl SatFiltParams {
         })
     }
 
-    /// Engine snapshot of the current parameter values.
-    pub fn to_dsp(&self) -> EngineParams {
-        engine_params(|n| match n {
+    /// The current plain value of slot `n`.
+    pub fn value(&self, n: usize) -> f32 {
+        match n {
             1 => self.os.value() as f32,
             2 => self.out_gain.value(),
             3 => self.mix.value(),
@@ -480,7 +498,36 @@ impl SatFiltParams {
             58 => self.b_lfo_phase.value(),
             59 => self.b_p4.value(),
             _ => 0.0,
-        })
+        }
+    }
+
+    /// Sanitised copy of scene `sc`'s drawn curve (the UI holds the lock only for a point edit).
+    pub fn curve_snapshot(&self, sc: usize) -> Curve {
+        let (p, e) = if sc == 1 { (&self.custom_curve_b, &self.custom_curve_ext_b) } else { (&self.custom_curve, &self.custom_curve_ext) };
+        Curve::from_parts(&p.lock(), &e.lock())
+    }
+
+    /// Store scene `sc`'s drawn curve (points and handles).
+    pub fn store_curve(&self, sc: usize, c: &Curve) {
+        let (p, e) = if sc == 1 { (&self.custom_curve_b, &self.custom_curve_ext_b) } else { (&self.custom_curve, &self.custom_curve_ext) };
+        *p.lock() = c.pts().to_vec();
+        *e.lock() = c.ext();
+    }
+
+    /// Engine snapshot of the current parameter values (UI side: may wait briefly for the curve locks).
+    pub fn to_dsp(&self) -> EngineParams {
+        engine_params_with(|n| self.value(n), [self.curve_snapshot(0), self.curve_snapshot(1)])
+    }
+
+    /// Audio-thread snapshot: never blocks on a curve lock. While the UI holds one the previous curve is reused.
+    pub fn to_dsp_rt(&self, last: &mut [Curve; 2]) -> EngineParams {
+        if let (Some(p), Some(e)) = (self.custom_curve.try_lock(), self.custom_curve_ext.try_lock()) {
+            last[0] = Curve::from_parts(&p, &e);
+        }
+        if let (Some(p), Some(e)) = (self.custom_curve_b.try_lock(), self.custom_curve_ext_b.try_lock()) {
+            last[1] = Curve::from_parts(&p, &e);
+        }
+        engine_params_with(|n| self.value(n), *last)
     }
 }
 
@@ -608,7 +655,7 @@ pub fn aslot(n: usize) -> usize {
 }
 
 /// One scene's filter and LFO from the slot values (`b`: read scene B's slots).
-fn scene_params(get: &impl Fn(usize) -> f32, b: bool) -> (FilterParams, LfoParams) {
+fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterParams, LfoParams) {
     let g = |n: usize| get(if b { bslot(n) } else { n });
     let i = |n: usize| (g(n) + 0.5).floor() as i32;
     let family = family_of(i(S_FAMILY));
@@ -618,7 +665,8 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool) -> (FilterParams, LfoParam
     f.drive_db = g(S_GAIN) as f64;
     f.sat_drive_db = g(S_SAT_DRIVE) as f64;
     f.stage = if g(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
-    f.shape = i(S_SHAPE).clamp(0, 13);
+    f.shape = i(S_SHAPE).clamp(0, 14);
+    f.curve = curve;
     f.bias = g(S_BIAS) as f64 * 0.01;
     f.os = ((get(S_OS) + 0.5).floor() as i32).clamp(0, 3); // the oversampling dropdown is global
     f.coupling = 0.0; // dropped (audit 2026-11-25)
@@ -646,7 +694,12 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool) -> (FilterParams, LfoParam
 /// values it has just written, so both go through this). Reserved ids (sat_asym, b_sat_asym) are frozen
 /// but not wired yet.
 pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
-    let (f, lfo) = scene_params(&get, false);
-    let (fb, lfo_b) = scene_params(&get, true);
+    engine_params_with(get, [Curve::linear(); 2])
+}
+
+/// The same with the two scenes' drawn waveshapes.
+pub fn engine_params_with(get: impl Fn(usize) -> f32, curves: [Curve; 2]) -> EngineParams {
+    let (f, lfo) = scene_params(&get, false, curves[0]);
+    let (fb, lfo_b) = scene_params(&get, true, curves[1]);
     EngineParams { f, lfo, fb, lfo_b, route: ((get(S_ROUTE) + 0.5).floor() as i32).clamp(0, 3) as u8, wet_a: get(S_A_WET) as f64, wet_b: get(S_B_WET) as f64, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
 }

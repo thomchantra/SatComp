@@ -209,3 +209,22 @@ fn the_scene_tabs_edit_their_own_twins() {
     assert_eq!(copied.len(), crate::params::SCENE_SLOTS.len(), "{copied:?}");
     assert!(copied.iter().all(|l| !l.starts_with("B ")), "{copied:?}");
 }
+
+#[test]
+fn the_pencil_opens_the_draw_view_and_a_click_adds_a_point_to_the_scene_curve() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    assert_eq!(r.params.curve_snapshot(0).n, 2);
+    r.click(135.0, 323.0); // pencil: opens the draw view and picks the Custom shaper
+    assert!(r.log().iter().any(|l| l.starts_with("Shaper")), "{:?}", r.log());
+    r.frame(vec![]);
+    r.click(200.0, 130.0); // a point on the curve (symmetry tool: the mirror image comes with it)
+    let n = r.params.curve_snapshot(0).n;
+    assert!(n > 2, "the click adds a point to scene A's curve: {n}");
+    assert_eq!(r.params.curve_snapshot(1).n, 2, "scene B's curve is its own");
+    r.click(269.0, 67.0); // the close cross
+    r.click(175.0, 100.0); // the viewport is live again: a click there is the filter's, not the curve's
+    assert_eq!(r.params.curve_snapshot(0).n, n);
+}
