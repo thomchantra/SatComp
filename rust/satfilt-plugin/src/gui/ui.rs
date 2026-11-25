@@ -30,14 +30,30 @@ const KY: f32 = 242.0;
 const KH: f32 = 40.0;
 const SY: f32 = 298.0;
 const LY: f32 = 458.0;
-const LFY: f32 = 584.0;
+const LFY: f32 = 606.0;
 
 const VIEW_ACT: i32 = 1000;
 const ACT_NODE: i32 = 1100;
 const RESP_N: usize = 16384;
 const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
-const FAMILY_NAMES: [&str; 4] = ["LADDER", "SVF", "WARP", "K35"];
+const FAMILY_NAMES: [&str; 13] = ["LADDER", "SVF", "WARP", "K35", "DUAL", "TRIPLE", "ALLPASS", "COMB", "RINGMOD", "FSHIFT", "CRUSH", "FORMANT", "TANK"];
+/// Per family: the label of the MODE slider (empty = unused) and of p1..p3 (empty = unused).
+const FAMILY_CELLS: [(&str, [&str; 3]); 13] = [
+    ("MODE LP-BP-HP", ["", "", ""]),
+    ("MODE LP-BP-HP", ["", "", ""]),
+    ("MODE LP-BP-HP", ["", "", ""]),
+    ("MODE LP-BP-HP", ["", "", ""]),
+    ("PAIR", ["SPREAD", "", ""]),
+    ("SET", ["SPREAD", "", ""]),
+    ("STAGES", ["SPREAD", "", ""]),
+    ("POLARITY", ["DAMP", "", ""]),
+    ("RING-AM", ["HPF", "LPF", ""]),
+    ("DOWN-UP", ["HPF", "LPF", ""]),
+    ("HOLD-GLIDE", ["BITS", "JITTER", ""]),
+    ("VOWEL", ["VOICE", "", ""]),
+    ("", ["SIZE", "DIFFUSION", "WIDTH"]),
+];
 const RESP_NAMES: [&str; 4] = ["LP", "HP", "BP", "NOTCH"];
 const SLOPE_NAMES: [&str; 6] = ["6 dB", "12 dB", "18 dB", "24 dB", "36 dB", "48 dB"];
 const STAGE_NAMES: [&str; 6] = ["PRE", "POST", "LOOP", "DELTA", "DELTA-H", "RESID"];
@@ -125,6 +141,9 @@ impl State {
         sp(S_RES, 0, 1.0);
         sp(S_GAIN, 0, 0.1);
         sp(S_SAT_DRIVE, 0, 0.1);
+        for s in [S_P1, S_P2, S_P3, S_MODE] {
+            sp(s, 0, 1.0);
+        }
         sp(S_LFO_HZ, 1, 0.01);
         sp(S_LFO_DEPTH, 0, 1.0);
         sp(S_LFO_WIDTH, 0, 1.0);
@@ -238,7 +257,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
     match n {
         S_CUTOFF => hz(v),
         S_RES | S_MIX => format!("{:.0}%", v),
-        S_MODE => format!("{:.0}%", v),
+        S_MODE | S_P1 | S_P2 | S_P3 => format!("{:.0}%", v),
         S_GAIN | S_SAT_DRIVE => format!("{:.1}dB", v),
         S_LFO_HZ => format!("{:.2}Hz", v),
         S_LFO_DEPTH => format!("{:.1}oct", v * 0.04),
@@ -685,7 +704,7 @@ impl<'a> Gui<'a> {
         let ep = self.snapshot();
         self.cv.set_font(1);
         let stage = if self.sget(S_SAT_ON) > 0.5 { STAGE_NAMES[self.ival(S_STAGE).clamp(0, 5) as usize] } else { "OFF" };
-        self.cv.text(x + 3.0, y + 2.0, &format!("{} {}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 3) as usize], self.resp_name(), stage));
+        self.cv.text(x + 3.0, y + 2.0, &format!("{} {}  {}", FAMILY_NAMES[self.ival(S_FAMILY).clamp(0, 12) as usize], self.resp_name(), stage));
         let _ = ep;
         self.setc(false);
     }
@@ -765,9 +784,22 @@ impl<'a> Gui<'a> {
         let y0 = LY + 20.0;
         self.lab_choice(S_FBTAP, lx, y0, cw, "FB TAP", &TAP_NAMES, ladder);
         {
+            // MODE and p1..p3 are relabelled per family (frozen generic ids); an unused one is dimmed and dead
+            let (mlabel, plabels) = FAMILY_CELLS[self.ival(S_FAMILY).clamp(0, 12) as usize];
             let prev = self.kit.dk;
-            self.set_dk(prev * if self.ival(S_MODE_CLS) == 1 { 0.4 } else { 1.0 });
-            self.cell1(S_MODE, lx, y0 + ROW_P, cw, ROW_H, "MODE LP-BP-HP");
+            if mlabel.is_empty() || (self.ival(S_MODE_CLS) == 1 && self.ival(S_FAMILY) <= 3) {
+                self.dead_cell(lx, y0 + ROW_P, cw, ROW_H, if mlabel.is_empty() { "MODE" } else { mlabel }, "---");
+            } else {
+                self.cell1(S_MODE, lx, y0 + ROW_P, cw, ROW_H, mlabel);
+            }
+            for (i, slot) in [S_P1, S_P2, S_P3].into_iter().enumerate() {
+                let y = y0 + (2 + i) as f32 * ROW_P;
+                if plabels[i].is_empty() {
+                    self.dead_cell(lx, y, cw, ROW_H, &format!("P{}", i + 1), "---");
+                } else {
+                    self.cell1(slot, lx, y, cw, ROW_H, plabels[i]);
+                }
+            }
             self.set_dk(prev);
         }
         self.cell1(S_MIX, rx, y0, cw, ROW_H, "MIX");

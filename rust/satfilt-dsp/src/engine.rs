@@ -120,6 +120,7 @@ impl Engine {
             for c in 0..2 {
                 let mut fp = self.p.f;
                 fp.cutoff = (self.cut * (lv[c] * self.p.lfo.depth_oct).exp2()).clamp(20.0, top);
+                fp.ch = c as u8;
                 self.filt[c].set(&fp);
             }
             let k = 1.0 - (-(m as f64) / (0.01 * self.sr)).exp();

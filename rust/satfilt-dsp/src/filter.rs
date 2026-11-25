@@ -12,6 +12,7 @@
 //! ```
 
 use crate::core::{Ladder, LadderCfg, Shaper, Svf};
+use crate::fx::Fx;
 pub use crate::core::Resp;
 use satcomp_dsp::biquad::{bq, hp as hp_coef, Coef};
 use satcomp_dsp::delay::Delay;
@@ -26,6 +27,23 @@ pub enum Family {
     K35,
     /// SVF with the shaper on the integrator states (always LOOP-capable; the stage still selects where the shaper sits)
     Warp,
+    /// the creative cores, see `fx.rs` (ids 4..12 of the frozen family list)
+    Dual,
+    Triple,
+    Allpass,
+    Comb,
+    RingMod,
+    FShift,
+    Crush,
+    Formant,
+    Tank,
+}
+
+impl Family {
+    /// Has a feedback / state path the stage shaper can sit in (LOOP); the others run LOOP as POST.
+    pub fn has_loop(self) -> bool {
+        !matches!(self, Family::RingMod | Family::FShift | Family::Crush)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -120,13 +138,19 @@ pub struct FilterParams {
     pub osc_pct: f64,
     /// SVF / WARP: the Q reached at res 100 %
     pub qmax: f64,
+    /// family-specific 0..1 controls (`p1..p3` of the id table)
+    pub p1: f64,
+    pub p2: f64,
+    pub p3: f64,
+    /// channel (0 L, 1 R): the TANK offsets its delays between the two
+    pub ch: u8,
 }
 
 impl FilterParams {
     pub fn new(family: Family, resp: Resp, cutoff: f64, res: f64) -> Self {
         let (shape, bias, coupling, fbtap, rescomp) = flavor(Flavor::Moog);
         let (fbtap, coupling, rescomp, bias, shape) = if family == Family::K35 { (2, 0.0, 0.0, 0.05, 0) } else { (fbtap, coupling, rescomp, bias, shape) };
-        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0 }
+        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0, p1: 0.5, p2: 0.5, p3: 0.5, ch: 0 }
     }
 
     pub fn with_flavor(mut self, f: Flavor) -> Self {
@@ -156,6 +180,9 @@ impl FilterParams {
 
     /// Effective oversampling: the in-loop families run x2 at least, whatever the stage (SatDiff's forced rate).
     pub fn eff_os(&self) -> i32 {
+        if self.family == Family::Crush {
+            return 0; // the aliasing is the effect
+        }
         let forced = matches!(self.family, Family::Ladder | Family::K35 | Family::Warp) as i32;
         self.os.clamp(0, 3).max(forced)
     }
@@ -185,6 +212,9 @@ pub struct Filter {
     sh: Shaper,
     ladder: Ladder,
     svf: Svf,
+    fx: Fx,
+    /// the stage that runs: LOOP on a family without a loop runs as POST
+    st: Stage,
     ov: Oversampler,
     taps: Taps,
     d_f: Delay<RING>,
@@ -207,6 +237,8 @@ impl Filter {
             sh: Shaper::new(),
             ladder: Ladder::new(),
             svf: Svf::new(),
+            fx: Fx::new(sr),
+            st: Stage::Off,
             ov: Oversampler::default(),
             taps: Taps::new(),
             d_f: Delay::new(),
@@ -235,7 +267,8 @@ impl Filter {
         self.gain = 10f64.powf(p.drive_db / 20.0);
         self.sh.set(p.shape, p.bias);
         self.sh.set_drive_db(p.sat_drive_db);
-        let in_loop = p.stage == Stage::Loop;
+        self.st = if p.stage == Stage::Loop && !p.family.has_loop() { Stage::Post } else { p.stage };
+        let in_loop = self.st == Stage::Loop;
         self.sh.on = in_loop;
         // LP-BP-HP morph: the structure (pole count parity, ladder BP needs two poles) follows the position
         let morph = if p.mode >= 0.0 && p.resp != Resp::Notch { Some(p.mode.clamp(0.0, 1.0)) } else { None };
@@ -252,6 +285,7 @@ impl Filter {
                 self.svf.set(p.cutoff, p.res, sr, p.slope, structure, p.qmax);
                 self.svf.set_morph(morph);
             }
+            Family::Dual | Family::Triple | Family::Allpass | Family::Comb | Family::RingMod | Family::FShift | Family::Crush | Family::Formant | Family::Tank => self.fx.set(p, sr),
             Family::Ladder | Family::K35 => {
                 let k35 = p.family == Family::K35;
                 let cfg = LadderCfg { resp: structure, n: if k35 { 2 } else { (p.slope / 6) as usize }, tap: if k35 { 2 } else { p.fbtap }, coupling: if k35 { 0.0 } else { p.coupling }, rescomp: if k35 { 0.0 } else { p.rescomp } };
@@ -266,6 +300,7 @@ impl Filter {
     pub fn reset(&mut self) {
         self.ladder.reset();
         self.svf.reset();
+        self.fx.reset();
         self.ov.clear();
         self.hps = [[0.0; 2]; 2];
         self.dcb.x1 = 0.0;
@@ -279,6 +314,7 @@ impl Filter {
         match self.p.family {
             Family::Svf | Family::Warp => self.svf.tick(v, &self.sh),
             Family::Ladder | Family::K35 => self.ladder.tick(v, &self.sh),
+            _ => self.fx.tick(v, &self.sh),
         }
     }
 
@@ -311,7 +347,7 @@ impl Filter {
     pub fn tick(&mut self, x: f64) -> f64 {
         let xg = x * self.gain;
         let l = latency(self.os);
-        match self.p.stage {
+        match self.st {
             Stage::Off => {
                 let f = self.core(xg);
                 self.d_f.advance();
@@ -341,13 +377,17 @@ impl Filter {
                         let c = RefCell::new(&mut self.ladder);
                         self.ov.process_fn(&self.taps, self.os, xg, |u| c.borrow_mut().tick(u, sh))
                     }
+                    _ => {
+                        let c = RefCell::new(&mut self.fx);
+                        self.ov.process_fn(&self.taps, self.os, xg, |u| c.borrow_mut().tick(u, sh))
+                    }
                 };
                 // an asymmetric shaper in the loop moves the operating point and leaves DC at the output
                 self.dcb.run(y)
             }
             Stage::Delta | Stage::DeltaH | Stage::Resid => {
                 let f = self.core(xg);
-                let key = if self.p.stage == Stage::Resid { f } else { f - xg };
+                let key = if self.st == Stage::Resid { f } else { f - xg };
                 self.d_f.advance();
                 self.d_f.put(f);
                 self.d_k.advance();
@@ -355,7 +395,7 @@ impl Filter {
                 let s = self.sat(key);
                 let (fd, kd) = (self.d_f.tap(l), self.d_k.tap(l));
                 let (h, g) = self.harm(s, kd);
-                if self.p.stage == Stage::Delta {
+                if self.st == Stage::Delta {
                     fd + (g - 1.0) * kd + h
                 } else {
                     fd + h

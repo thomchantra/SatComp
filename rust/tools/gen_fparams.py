@@ -108,12 +108,21 @@ for i, (pid, nm, kind, *_r) in enumerate(P):
 w("            _ => 0.0,\n        })\n    }\n}\n")
 w("pub const SLOPES: [u32; 6] = [6, 12, 18, 24, 36, 48];")
 w("pub const FB_TAPS: [i32; 6] = [-4, -3, -2, 2, 3, 4];\n")
-w("""/// Families not built yet (4..12) run as the linear SVF until their cores land; the ids and the order are frozen.
+w("""/// The family list: 0 LADDER 1 SVF 2 WARP 3 K35 | 4 DUAL 5 TRIPLE 6 ALLPASS 7 COMB 8 RINGMOD 9 FSHIFT 10 CRUSH 11 FORMANT 12 TANK (ids and order frozen).
 pub fn family_of(v: i32) -> Family {
     match v {
         0 => Family::Ladder,
         2 => Family::Warp,
         3 => Family::K35,
+        4 => Family::Dual,
+        5 => Family::Triple,
+        6 => Family::Allpass,
+        7 => Family::Comb,
+        8 => Family::RingMod,
+        9 => Family::FShift,
+        10 => Family::Crush,
+        11 => Family::Formant,
+        12 => Family::Tank,
         _ => Family::Svf,
     }
 }
@@ -153,7 +162,7 @@ pub fn stage_of(v: i32) -> Stage {
 }
 
 /// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
-/// values it has just written, so both go through this). Reserved ids (p1..p3, sat_asym) are frozen
+/// values it has just written, so both go through this). Reserved ids (sat_asym) are frozen
 /// but not wired yet.
 pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     let i = |n: usize| (get(n) + 0.5).floor() as i32;
@@ -170,6 +179,9 @@ pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     f.coupling = 0.0; // dropped (audit 2026-11-25)
     f.fbtap = FB_TAPS[(i(S_FBTAP)).clamp(0, 5) as usize];
     f.rescomp = 1.0; // baked at 100 % (audit 2026-11-25)
+    f.p1 = get(S_P1) as f64 * 0.01;
+    f.p2 = get(S_P2) as f64 * 0.01;
+    f.p3 = get(S_P3) as f64 * 0.01;
     f.qmax = 10.0; // SVF Q range capped (audit 2026-11-25)
     let lfo = LfoParams {
         on: get(S_LFO_ON) > 0.5,

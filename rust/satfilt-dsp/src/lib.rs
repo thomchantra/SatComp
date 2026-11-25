@@ -4,6 +4,7 @@
 pub mod core;
 pub mod engine;
 pub mod filter;
+pub mod fx;
 pub mod lfo;
 
 pub use engine::{response, Engine, EngineParams};
