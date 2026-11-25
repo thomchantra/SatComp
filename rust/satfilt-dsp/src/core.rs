@@ -26,27 +26,55 @@ pub struct Shaper {
     slope0: f64,
     /// shaper pre-gain (linear): the saturation intensity, independent of the filter's staging gain
     g: f64,
+    keyed: bool,
     pub on: bool,
 }
 
 impl Shaper {
     pub fn new() -> Self {
-        let mut s = Self { lut: ShaperLut::new(1), sel: 1, bias: 0.0, f0: 0.0, slope0: 1.0, g: 1.0, on: false };
+        let mut s = Self { lut: ShaperLut::new(1), sel: 1, bias: 0.0, f0: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false };
         s.set(1, 0.0);
         s
     }
 
     pub fn set(&mut self, sel: i32, bias: f64) {
+        if sel == self.sel && bias == self.bias && self.keyed {
+            return;
+        }
         if sel != self.sel {
             self.lut.build(sel);
             self.sel = sel;
         }
         self.bias = bias;
         self.f0 = self.lut.eval(bias);
+        self.keyed = true;
         let e = 1e-3;
         let sl = (self.lut.eval(bias + e) - self.lut.eval(bias - e)) / (2.0 * e);
-        // a shaper whose small-signal slope is ~0 (Rectify around 0) cannot be normalised
-        self.slope0 = if sl > 0.05 { sl } else { 1.0 };
+        // RMS gain of the shaper on a fixed noise at a reference level (sigma ~0.1, -20 dBFS), the audit's level reference
+        let (mut i2, mut o2) = (0.0, 0.0);
+        let mut st = 0x2545_f491_4f6c_dd1du64;
+        for _ in 0..2048 {
+            let mut u = 0.0;
+            for _ in 0..4 {
+                st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                u += ((st >> 33) as f64 / (1u64 << 31) as f64) - 0.5;
+            }
+            let x = u * 0.35;
+            let y = self.lut.eval(x + bias) - self.f0;
+            i2 += x * x;
+            o2 += y * y;
+        }
+        let g_rms = (o2 / i2).sqrt();
+        // small-signal gain 1 is the rule; where the shaper's RMS gain at the reference level disagrees with it by more than
+        // about 3 dB (Crossover, Rectify, Bitcrush: a dead zone or a fold at 0, or a steep outer slope) the reference level is
+        // the normaliser instead, so these sit at the level of the others (audit 2026-11-25: +3 .. +13 dB, -16 dB)
+        self.slope0 = if sl > 0.05 && g_rms / sl > 0.7 && g_rms / sl < 1.4 {
+            sl
+        } else if g_rms > 1e-3 {
+            g_rms
+        } else {
+            1.0
+        };
     }
 
     /// Saturation drive in dB: pre-gain into the shaper, taken out again at small signal (the small-signal gain stays 1, so the
@@ -66,7 +94,8 @@ impl Shaper {
         if !self.on || x.abs() < 1e-7 {
             return 1.0;
         }
-        (self.apply(x) / x).clamp(0.0, 1.0)
+        // abs: a shaper that reverses the sign (Rectify) still gives a bounded conductance 0..1 for the ratio form
+        (self.apply(x) / x).abs().clamp(0.0, 1.0)
     }
 }
 
