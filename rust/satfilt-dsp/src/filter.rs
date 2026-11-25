@@ -12,6 +12,7 @@
 //! ```
 
 use crate::core::{Ladder, LadderCfg, Shaper, Svf};
+use satcomp_dsp::shapers::Curve;
 use crate::fx::Fx;
 pub use crate::core::Resp;
 use satcomp_dsp::biquad::{bq, hp as hp_coef, Coef};
@@ -129,6 +130,8 @@ pub struct FilterParams {
     pub stage: Stage,
     pub shape: i32,
     pub bias: f64,
+    /// the drawn waveshape (shaper 14, CUSTOM)
+    pub curve: Curve,
     /// user oversampling 0 x1, 1 x2, 2 x4, 3 x8
     pub os: i32,
     pub coupling: f64,
@@ -152,7 +155,7 @@ impl FilterParams {
     pub fn new(family: Family, resp: Resp, cutoff: f64, res: f64) -> Self {
         let (shape, bias, coupling, fbtap, rescomp) = flavor(Flavor::Moog);
         let (fbtap, coupling, rescomp, bias, shape) = if family == Family::K35 { (2, 0.0, 0.0, 0.05, 0) } else { (fbtap, coupling, rescomp, bias, shape) };
-        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0, p1: 0.5, p2: 0.5, p3: 0.5, p4: 0.0, ch: 0 }
+        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, curve: Curve::linear(), os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0, p1: 0.5, p2: 0.5, p3: 0.5, p4: 0.0, ch: 0 }
     }
 
     pub fn with_flavor(mut self, f: Flavor) -> Self {
@@ -267,7 +270,7 @@ impl Filter {
         self.p = *p;
         self.os = p.eff_os();
         self.gain = 10f64.powf(p.drive_db / 20.0);
-        self.sh.set(p.shape, p.bias);
+        self.sh.set(p.shape, p.bias, &p.curve);
         self.sh.set_drive_db(p.sat_drive_db);
         self.st = if p.stage == Stage::Loop && !p.family.has_loop() { Stage::Post } else { p.stage };
         let in_loop = self.st == Stage::Loop;
@@ -764,5 +767,38 @@ mod tests {
             let t = mk(0.75);
             assert!(level(&t, 8000.0) > -14.0 && level(&t, 100.0) < -20.0, "{fam:?} 0.75");
         }
+    }
+
+    #[test]
+    fn a_drawn_curve_is_the_shaper_and_editing_it_rebakes_the_table() {
+        use satcomp_dsp::shapers::{Curve, CUSTOM};
+        // identity up to +-0.2 on the positive side, a hard ceiling of 0.2 above, untouched on the negative side
+        let clip = Curve::from_points(&[(-1.0, -1.0), (-0.2, -0.2), (0.2, 0.2), (0.21, 0.2), (1.0, 0.2)]);
+        let run = |curve: Curve| {
+            let mut p = FilterParams::new(Family::Svf, Resp::Lp, 20000.0, 0.0).stage(Stage::Post);
+            p.shape = CUSTOM;
+            p.bias = 0.0;
+            p.curve = curve;
+            let mut f = Filter::new(48000.0, p);
+            let y: Vec<f64> = (0..4800).map(|i| f.tick(0.8 * (i as f64 * 0.05).sin())).collect();
+            let (hi, lo) = (y.iter().cloned().fold(f64::MIN, f64::max), y.iter().cloned().fold(f64::MAX, f64::min));
+            (hi, lo)
+        };
+        let (hi, lo) = run(clip);
+        assert!(hi < 0.35 && lo < -0.6, "positive peaks must be clipped, negative not: {hi} {lo}");
+        let (hi, lo) = run(Curve::linear());
+        assert!(hi > 0.6 && lo < -0.6, "the identity curve leaves both: {hi} {lo}");
+        // switching the curve on a running filter rebuilds the table (no stale one)
+        let mut p = FilterParams::new(Family::Svf, Resp::Lp, 20000.0, 0.0).stage(Stage::Post);
+        p.shape = CUSTOM;
+        p.curve = Curve::linear();
+        let mut f = Filter::new(48000.0, p);
+        for i in 0..2000 {
+            f.tick(0.8 * (i as f64 * 0.05).sin());
+        }
+        p.curve = clip;
+        f.set(&p);
+        let hi = (0..2000).map(|i| f.tick(0.8 * (i as f64 * 0.05).sin())).fold(f64::MIN, f64::max);
+        assert!(hi < 0.35, "{hi}");
     }
 }

@@ -4,7 +4,7 @@
 //! Ratio form: a nonlinear one-pole `dy/dt = wc * (S(u) - S(y))` is run as `dy/dt = wc * (tr(u) u - tr(y) y)` with
 //! `tr(x) = S(x) / x` taken from the previous sample (clamped to 0..1), so the zero-delay solve stays linear.
 
-use satcomp_dsp::shapers::ShaperLut;
+use satcomp_dsp::shapers::{Curve, ShaperLut, CUSTOM};
 use std::f64::consts::PI;
 
 /// Response of a core. The ladder has no notch (spec 4.2).
@@ -21,6 +21,8 @@ pub enum Resp {
 pub struct Shaper {
     lut: ShaperLut,
     sel: i32,
+    /// the drawn curve the table was baked from (while `sel` is CUSTOM)
+    curve: Curve,
     bias: f64,
     f0: f64,
     slope0: f64,
@@ -32,16 +34,23 @@ pub struct Shaper {
 
 impl Shaper {
     pub fn new() -> Self {
-        let mut s = Self { lut: ShaperLut::new(1), sel: 1, bias: 0.0, f0: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false };
-        s.set(1, 0.0);
+        let mut s = Self { lut: ShaperLut::new(1), sel: 1, curve: Curve::linear(), bias: 0.0, f0: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false };
+        s.set(1, 0.0, &Curve::linear());
         s
     }
 
-    pub fn set(&mut self, sel: i32, bias: f64) {
-        if sel == self.sel && bias == self.bias && self.keyed {
+    /// `curve` is the drawn waveshape, used when `sel` is CUSTOM (the comparison is skipped for every other shaper: this runs
+    /// every chunk).
+    pub fn set(&mut self, sel: i32, bias: f64, curve: &Curve) {
+        let custom = sel == CUSTOM;
+        if sel == self.sel && bias == self.bias && self.keyed && !(custom && self.curve != *curve) {
             return;
         }
-        if sel != self.sel {
+        if custom {
+            self.lut.build_custom(curve);
+            self.curve = *curve;
+            self.sel = sel;
+        } else if sel != self.sel {
             self.lut.build(sel);
             self.sel = sel;
         }
