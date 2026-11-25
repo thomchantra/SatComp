@@ -45,6 +45,8 @@ const ROW_P: f32 = 19.0;
 const VIEW_ACT: i32 = 1000;
 const ACT_NODE: i32 = 1100;
 const ACT_QBR: i32 = 1120;
+/// the tilt's pivot line being dragged
+const ACT_PIVOT: i32 = 1130;
 /// custom-curve editor: the point being dragged
 const ACT_CURVE: i32 = 1200;
 /// vertical pixels per slope step when a cut node is dragged
@@ -206,6 +208,8 @@ pub struct State {
     /// HPF / LPF node drag: the mouse y and the slope where the press started (a vertical drag steps the slope)
     sl_y0: f32,
     sl_s0: i32,
+    /// the WET of an all-pass / band-pass / notch node where its drag started
+    wet0: f32,
     /// presets: factory bank, user folder listing, the loaded preset as the reference of the modified marker, pending dialog
     factory: Vec<Preset>,
     user: Vec<(String, std::path::PathBuf)>,
@@ -317,6 +321,7 @@ impl State {
             cpt: 0,
             sl_y0: 0.0,
             sl_s0: 0,
+            wet0: 0.0,
             factory: presets::factory(),
             user: presets::scan_user(),
             base: None,
@@ -1043,6 +1048,7 @@ impl<'a> Gui<'a> {
                     self.kit.act = ACT_NODE + b as i32;
                     self.sl_y0 = self.kit.my;
                     self.sl_s0 = (self.sget(bbase(ss, b) + SLOPE) + 0.5).floor() as i32;
+                    self.wet0 = self.sget(bbase(ss, b) + WET);
                 }
                 self.kit.press = false;
             }
@@ -1060,7 +1066,23 @@ impl<'a> Gui<'a> {
                 // a cut has no gain: the vertical drag steps the slope (6 / 12 / 24 / 48 dB/oct), up = steeper
                 let steps = ((self.sl_y0 - self.kit.my) / SLOPE_STEP_PX).round() as i32;
                 self.setv(o + SLOPE, (self.sl_s0 + steps).clamp(0, 3) as f32);
+            } else {
+                // all-pass, band-pass and notch sit on the zero line: the vertical drag blends the filter in (WET)
+                self.setv(o + WET, (self.wet0 + (self.sl_y0 - self.kit.my) * 0.7).clamp(0.0, 100.0));
             }
+        }
+        // the tilt's pivot: the dashed line takes a horizontal drag when no node is in the way
+        let tilt_on = self.sget(TILT[ss]).abs() >= 0.05;
+        if tilt_on && hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            let vx = freq_to_x(self.sget(PIVOT[ss]), x0, pw);
+            if (self.kit.mx - vx).abs() <= 3.0 {
+                self.kit.act = ACT_PIVOT;
+                self.kit.press = false;
+            }
+        }
+        if self.kit.act == ACT_PIVOT && self.kit.down {
+            let f = x_to_freq(self.kit.mx, x0, pw);
+            self.setv(PIVOT[ss], f);
         }
         // dynamics: a marker at each band's current gain, joined to its node (accent = cut, inverse accent = lift)
         let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
@@ -2609,7 +2631,10 @@ impl<'a> Gui<'a> {
                     self.end_touch(bbase(s, b) + FREQ);
                     self.end_touch(bbase(s, b) + GAIN);
                     self.end_touch(bbase(s, b) + Q);
+                    self.end_touch(bbase(s, b) + SLOPE);
+                    self.end_touch(bbase(s, b) + WET);
                 }
+                self.end_touch(PIVOT[s]);
             }
             self.kit.act = 0;
         }

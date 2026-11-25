@@ -2,6 +2,9 @@
 
 mod ui;
 
+#[cfg(test)]
+mod smoke;
+
 use crate::params::SatEqParams;
 use crate::Shared;
 use nih_plug::prelude::Editor;
