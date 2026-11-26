@@ -414,22 +414,17 @@ fn icon_double_click_toggles_light_and_right_click_lists_schemes() {
     assert_eq!(r.params.palette_v2.load(Relaxed), 2);
 }
 
-/// ASYM heads the first stack of the saturator's right column (TONE under it): drag lowers / wheel changes the selected band's value for the current shaper (stored in the project).
+/// ASYM heads the first stack of the saturator's right column (TONE under it): the selected band's ASYM host parameter.
 #[test]
-fn asym_slider_writes_the_selected_shapers_value() {
+fn asym_slider_writes_the_selected_bands_parameter() {
     let mut r = Rig::new();
     for _ in 0..4 {
         r.frame(vec![]);
     }
-    assert_eq!(r.params.asym_snapshot(0)[0], 100.0);
     r.drag(180.0, 228.0, 180.0, 248.0); // drag down = lower
-    let a = r.params.asym_snapshot(0);
-    assert!(a[0] < 100.0, "dragging ASYM changed nothing: {:?}", &a[..3]);
-    assert_eq!(a[1], 100.0, "other shapers keep their own value");
-    assert_eq!(r.params.asym_snapshot(1)[0], 100.0, "other bands keep their own value");
-    r.click(180.0, 228.0);
-    r.click(180.0, 228.0); // double-click = reset
-    assert_eq!(r.params.asym_snapshot(0)[0], 100.0);
+    let log = r.log();
+    assert!(log.iter().any(|l| l.starts_with("Lo Asym ")), "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("ML Asym ") || l.starts_with("MH Asym ") || l.starts_with("Hi Asym ")), "{log:?}");
 }
 
 /// LIM sits left of the output meter and toggles the limiter parameter (on by default).
@@ -518,7 +513,7 @@ fn four_band_tabs_and_the_third_crossover_line() {
 fn draw_view_has_a_symmetry_tool_and_a_free_tool() {
     use nih_plug::prelude::{IntParam, IntRange};
     // on the Custom shaper (the test host does not apply the draw view's own write, which would close the view again)
-    let mut r = Rig::with_params(|p| p.lo_shape = IntParam::new("Lo Shape", 14, IntRange::Linear { min: 0, max: 14 }));
+    let mut r = Rig::with_params(|p| p.lo_shape = IntParam::new("Lo Shape", 14, IntRange::Linear { min: 0, max: satcomp_dsp::shapers::LAST_SHAPER }));
     for _ in 0..4 {
         r.frame(vec![]);
     }

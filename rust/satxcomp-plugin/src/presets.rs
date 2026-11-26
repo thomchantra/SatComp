@@ -40,7 +40,8 @@ pub struct Preset {
     /// Custom waveshaper curve points of the low, mid and high band (absent / empty = all linear).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<Vec<(f32, f32)>>,
-    /// ASYM (0..100 %) per waveshaper of the low, mid and high band (absent / empty = all 100 %).
+    /// Legacy (0.1.x): ASYM per waveshaper of each band. Read only: `from_json` moves each band's value for its own shaper
+    /// into that band's `asym` parameter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asym: Vec<Vec<f32>>,
 }
@@ -57,17 +58,27 @@ impl Preset {
     }
 
     pub fn from_json(s: &str) -> Option<Self> {
-        let p: Preset = serde_json::from_str(s).ok()?;
-        (p.format == "satxcomp-preset").then_some(p)
+        let mut p: Preset = serde_json::from_str(s).ok()?;
+        if p.format != "satxcomp-preset" {
+            return None;
+        }
+        // ASYM used to be one value per shaper and band: each band's value for its own shaper becomes its ASYM parameter
+        for (b, bid) in ["lo", "mid", "mh", "hi"].iter().enumerate() {
+            let key = format!("{bid}_asym");
+            if p.params.contains_key(&key) {
+                continue;
+            }
+            let shape = p.params.get(&format!("{bid}_shape")).copied().unwrap_or(0.0).round().max(0.0) as usize;
+            if let Some(v) = p.asym.get(b).and_then(|l| l.get(shape)).filter(|v| v.is_finite()) {
+                p.params.insert(key, v.clamp(0.0, 100.0));
+            }
+        }
+        p.asym.clear();
+        Some(p)
     }
 
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
-    }
-
-    /// ASYM values of band `b` (empty slice = all 100 %).
-    pub fn asym(&self, b: usize) -> &[f32] {
-        self.asym.get(b).map(|v| &v[..]).unwrap_or(&[])
     }
 
     /// Curve points of band `b` (empty slice = linear).
@@ -218,18 +229,16 @@ mod tests {
     }
 
     #[test]
-    fn asym_roundtrips_and_old_presets_load_without_it() {
-        let mut p = Preset::init();
-        assert!(!p.to_json().contains("asym"), "not written when unused");
-        p.asym = vec![vec![100.0, 40.0], vec![], vec![0.0]];
-        let q = Preset::from_json(&p.to_json()).unwrap();
-        assert_eq!(q.asym, p.asym);
-        assert_eq!(q.asym(0)[1], 40.0);
-        assert!(q.asym(1).is_empty() && q.asym(9).is_empty());
-        let a = crate::params::asym_from(q.asym(0));
-        assert_eq!((a[0], a[1], a[14]), (100.0, 40.0, 100.0));
-        let old = r#"{"format":"satxcomp-preset","version":1,"name":"x","params":{}}"#;
-        assert!(Preset::from_json(old).unwrap().asym.is_empty());
+    fn legacy_asym_lists_become_each_bands_asym_parameter() {
+        assert_eq!(Preset::init().params["lo_asym"], 100.0);
+        // 0.1.x: one list per band; each band's value for its own shaper becomes that band's parameter
+        let old = r#"{"format":"satxcomp-preset","version":1,"name":"x","params":{"mid_shape":1.0},"asym":[[40.0],[100.0,35.0],[],[0.0]]}"#;
+        let o = Preset::from_json(old).unwrap();
+        assert_eq!((o.params["lo_asym"], o.params["mid_asym"], o.params["hi_asym"]), (40.0, 35.0, 0.0));
+        assert!(!o.params.contains_key("mh_asym"), "an empty list leaves the band at its default");
+        assert!(o.asym.is_empty() && !o.to_json().contains("[["));
+        let both = r#"{"format":"satxcomp-preset","version":1,"name":"x","params":{"lo_asym":60.0},"asym":[[10.0]]}"#;
+        assert_eq!(Preset::from_json(both).unwrap().params["lo_asym"], 60.0);
     }
 
     #[test]

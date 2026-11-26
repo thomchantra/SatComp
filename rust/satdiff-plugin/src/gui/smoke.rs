@@ -463,7 +463,7 @@ fn tile_shows_in_the_plot_and_dims_on_the_periodic_shapers() {
         let mut r = Rig::with_params(|p| {
             p.drive = FloatParam::new("Drive", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 });
             p.tile = IntParam::new("Tile", tile, IntRange::Linear { min: 0, max: 2 });
-            p.shape = IntParam::new("Shape", shape, IntRange::Linear { min: 0, max: 14 });
+            p.shape = IntParam::new("Shape", shape, IntRange::Linear { min: 0, max: satcomp_dsp::shapers::LAST_SHAPER });
         });
         for _ in 0..4 {
             r.frame(vec![]);
@@ -537,7 +537,7 @@ fn the_curve_handle_bends_a_segment_and_linear_straightens_the_rest() {
     // the fake host never applies a write; a real one has set the shaper to CUSTOM within a block of the pencil click, and the
     // draw view closes when the shaper is no longer CUSTOM, so the rig starts with it set
     use nih_plug::prelude::{IntParam, IntRange};
-    let mut r = Rig::with_params(|p| p.shape = IntParam::new("Shape", 14, IntRange::Linear { min: 0, max: 14 }));
+    let mut r = Rig::with_params(|p| p.shape = IntParam::new("Shape", 14, IntRange::Linear { min: 0, max: satcomp_dsp::shapers::LAST_SHAPER }));
     for _ in 0..3 {
         r.frame(vec![]);
     }

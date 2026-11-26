@@ -2,7 +2,6 @@
 
 use satcomp_dsp::shapers::Curve;
 
-pub use satcomp_dsp::shapers::SHAPER_COUNT;
 
 /// One band's saturator + compressor + output stage.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -16,8 +15,9 @@ pub struct BandParams {
     // SAT
     pub shape: i32,
     pub curve: Curve,
-    /// ASYM per shaper (0..100 %: how much of the shaper's even part is kept, see `SatParams::asym`); the active one is `asym[shape]`
-    pub asym: [f64; SHAPER_COUNT],
+    /// ASYM, 0..100 %, one value for every shaper (how much of the even part about the operating point is kept, see
+    /// `SatParams::asym`)
+    pub asym: f64,
     pub drive: f64,
     pub bias: f64,
     pub tone: f64,
@@ -55,7 +55,7 @@ impl Default for BandParams {
             delta: false,
             shape: 0,
             curve: Curve::linear(),
-            asym: [100.0; SHAPER_COUNT],
+            asym: 100.0,
             drive: 0.0,
             bias: 0.0,
             tone: 20000.0,

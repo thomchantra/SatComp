@@ -115,7 +115,6 @@ pub struct SatXComp {
     engine: XEngine,
     last_latency: u32,
     last_curves: [Curve; 4],
-    last_asym: [[f64; satxcomp_dsp::params::SHAPER_COUNT]; 4],
 }
 
 impl SatXComp {
@@ -138,7 +137,7 @@ impl Default for SatXComp {
         engine.tap_dry = shared.tap_dry.clone();
         engine.scope = shared.scope.clone();
         engine.meter = shared.meter.clone();
-        Self { params: Arc::new(SatXCompParams::default()), shared, engine, last_latency: u32::MAX, last_curves: [Curve::linear(); 4], last_asym: [[100.0; satxcomp_dsp::params::SHAPER_COUNT]; 4] }
+        Self { params: Arc::new(SatXCompParams::default()), shared, engine, last_latency: u32::MAX, last_curves: [Curve::linear(); 4] }
     }
 }
 
@@ -190,13 +189,13 @@ impl Plugin for SatXComp {
     fn reset(&mut self) {
         let sr = self.engine.sample_rate();
         let mut engine = self.new_engine(sr);
-        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curves, &mut self.last_asym));
+        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curves));
         self.engine = engine;
     }
 
     fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
-        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curves, &mut self.last_asym));
+        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curves));
         let lat = self.engine.latency();
         if lat != self.last_latency {
             self.last_latency = lat;
