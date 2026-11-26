@@ -397,7 +397,7 @@ fn the_theme_editor_page_has_a_filled_scope_in_stacking_order() {
 }
 
 #[test]
-fn the_dice_rolls_a_different_scheme_each_time_and_scrolls_the_list_to_it() {
+fn the_dice_generates_a_random_scheme_each_time_and_scrolls_the_list_to_it() {
     use std::sync::atomic::Ordering::Relaxed;
     let mut r = Rig::new();
     r.click(60.0, 12.0); // About
@@ -405,22 +405,21 @@ fn the_dice_rolls_a_different_scheme_each_time_and_scrolls_the_list_to_it() {
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    let n = r.st.app.n_schemes() as i32;
-    assert!(n >= 27, "the built-in table has grown to 27: {n}");
+    let n0 = r.st.app.n_schemes() as i32;
     let mut seen = std::collections::BTreeSet::new();
-    let mut prev = r.params.palette_v2.load(Relaxed);
-    for _ in 0..12 {
+    let mut slot = None;
+    for _ in 0..8 {
         r.click(110.0, 109.0); // the dice, right of the COLOR SCHEME label
         let now = r.params.palette_v2.load(Relaxed);
-        assert!(now >= 0 && now < n, "scheme {now} of {n}");
-        assert_ne!(now, prev, "a roll never lands on the current scheme");
-        // the list follows the roll: the new scheme is among the visible rows (14 on this page; the scroll is clamped to the last screen)
+        // every roll lands on the one throwaway RANDOM entry, appended once to the user list
+        assert_eq!(r.st.app.n_schemes() as i32, n0 + 1);
+        assert_eq!(r.st.app.scheme_name(now as usize), satcomp_ui::appearance::RANDOM_NAME);
+        assert_eq!(*slot.get_or_insert(now), now);
         let sc = r.st.app.ap_scroll as i32;
         assert!(now >= sc && now < sc + 14, "scheme {now} not visible with the list at {sc}");
-        seen.insert(now);
-        prev = now;
+        seen.insert(format!("{:?}", r.st.app.scheme_cols(now as usize, false)));
     }
-    assert!(seen.len() >= 4, "twelve rolls should land on several different schemes: {seen:?}");
+    assert!(seen.len() >= 7, "eight rolls should give different colours: {}", seen.len());
     assert!(r.log().is_empty(), "UI-only, no host writes");
 }
 

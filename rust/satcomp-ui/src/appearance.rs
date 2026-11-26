@@ -196,12 +196,17 @@ pub fn load_themes() -> Vec<UserTheme> {
         .unwrap_or_default()
 }
 
+/// Name of the dice's throwaway scheme: listed with the user themes, carried by a project that uses it, never written to the
+/// themes file (saving it from the theme editor stores it under a "Random N" name).
+pub const RANDOM_NAME: &str = "RANDOM";
+
 fn save_themes(v: &[UserTheme]) {
+    let v: Vec<&UserTheme> = v.iter().filter(|t| t.name != RANDOM_NAME).collect();
     if let Some(p) = themes_path() {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        if let Ok(s) = serde_json::to_string_pretty(v) {
+        if let Ok(s) = serde_json::to_string_pretty(&v) {
             let _ = std::fs::write(p, s);
         }
     }
@@ -457,6 +462,11 @@ impl AppState {
                     return i;
                 }
                 match self.themes.iter().position(|u| u.name == t.name) {
+                    // the dice's scheme is throwaway: the project's own copy is the one it was saved with
+                    Some(i) if t.name == RANDOM_NAME => {
+                        self.themes[i] = t;
+                        PALETTES.len() + i
+                    }
                     Some(i) => PALETTES.len() + i,
                     None => {
                         self.themes.push(t);
@@ -555,18 +565,11 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.commit_light(l);
     }
 
-    /// Shift + click on the logo: a random colour scheme and a random font, never the current ones.
+    /// Shift + click on the logo: a freshly generated colour scheme (the throwaway RANDOM entry of the user list, replaced on
+    /// every roll and checked for legibility, see `randtheme`) and a random font, never the current one.
     fn roll_dice(&mut self) {
+        self.roll_colour();
         let now = self.kit_ref().now;
-        let (n, pal) = (self.app_ref().n_schemes(), self.pal());
-        if n > 1 {
-            let mut idx = (rand_u32(now) as usize) % (n - 1);
-            if idx >= pal {
-                idx += 1;
-            }
-            self.set_pal(idx);
-            self.app().ap_scroll = idx.saturating_sub(2);
-        }
         let (nf, face) = (FONT_NAMES.len(), self.face());
         if nf > 1 {
             let mut k = (rand_u32(now + 1.7) as usize) % (nf - 1);
@@ -575,6 +578,28 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             }
             self.commit_face(k);
         }
+    }
+
+    /// The colour half of the dice (also the Preferences page's dice): generate a legible scheme into the RANDOM entry and
+    /// select it.
+    fn roll_colour(&mut self) {
+        let now = self.kit_ref().now;
+        let seed = ((rand_u32(now + 3.1) as u64) << 32) | rand_u32(now + 5.9) as u64;
+        let (dark, light) = crate::randtheme::random_scheme(seed);
+        let t = UserTheme { name: RANDOM_NAME.to_string(), dark, light };
+        let a = self.app();
+        let idx = match a.themes.iter().position(|u| u.name == RANDOM_NAME) {
+            Some(i) => {
+                a.themes[i] = t;
+                i
+            }
+            None => {
+                a.themes.push(t);
+                a.themes.len() - 1
+            }
+        };
+        self.set_pal(PALETTES.len() + idx);
+        self.app().ap_scroll = (PALETTES.len() + idx).saturating_sub(2);
     }
 
     /// Save this instance's look (scheme, mode, font, fill, window scale) as the default for new instances: of THIS plug-in
@@ -871,21 +896,13 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let pal = self.pal();
         let user_sel = pal >= PALETTES.len();
         let bx = r.x + r.w - 170.0;
-        // dice: pick a random scheme (built-in or user theme), never the current one
+        // dice: a freshly generated legible scheme (the RANDOM entry), colour only
         let tw = self.cv().text_w("COLOR SCHEME");
         let dx0 = lx + tw + 8.0;
         let dy0 = r.y + 26.0 + hx;
         if dx0 + 18.0 < bx - 4.0 {
             if self.btn(dx0, dy0, 18.0, 14.0, "", 0) {
-                let n = self.app_ref().n_schemes();
-                if n > 1 {
-                    let mut idx = (rand_u32(self.kit_ref().now) as usize) % (n - 1);
-                    if idx >= pal {
-                        idx += 1; // skip the current one
-                    }
-                    self.set_pal(idx);
-                    self.app().ap_scroll = idx.saturating_sub(2);
-                }
+                self.roll_colour();
             }
             self.setc(false);
             self.cv().boxr(dx0 + 4.0, dy0 + 2.0, 10.0, 10.0);
@@ -1189,6 +1206,14 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let mut name = e.name.trim().to_string();
         if name.is_empty() {
             name = format!("Custom {}", self.app_ref().themes.len() + 1);
+        }
+        // saving the dice's throwaway scheme keeps it: under a numbered name (RANDOM itself is never written to the file)
+        if name.eq_ignore_ascii_case(RANDOM_NAME) {
+            let mut k = 1;
+            while self.app_ref().themes.iter().any(|u| u.name.eq_ignore_ascii_case(&format!("Random {k}"))) {
+                k += 1;
+            }
+            name = format!("Random {k}");
         }
         let taken = |a: &AppState, n: &str, skip: Option<usize>| {
             PALETTES.iter().any(|p| p.0.eq_ignore_ascii_case(n))
@@ -1550,6 +1575,20 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_projects_random_scheme_wins_over_the_sessions_and_is_never_saved() {
+        let mut a = AppState { themes: Vec::new(), ..AppState::new() };
+        let mine = UserTheme { name: RANDOM_NAME.into(), dark: [0.1; 9], light: [0.9; 9] };
+        a.themes.push(UserTheme { name: RANDOM_NAME.into(), dark: [0.5; 9], light: [0.5; 9] }); // rolled in this session
+        let i = a.restore_custom(0, &encode(&mine));
+        assert_eq!(i, PALETTES.len());
+        assert_eq!(a.themes.len(), 1);
+        assert_eq!(a.themes[0].dark[0], decode(&encode(&mine)).unwrap().dark[0], "the project's copy replaces the session's");
+        // the filter the themes file goes through drops it
+        let kept: Vec<&UserTheme> = a.themes.iter().filter(|t| t.name != RANDOM_NAME).collect();
+        assert!(kept.is_empty());
+    }
+
     use super::*;
 
     #[test]
