@@ -22,7 +22,8 @@ pub(crate) fn run_frame(
     shared: &Shared,
 ) {
     let screen = ctx.screen_rect();
-    let s = ((screen.width() / W).min(screen.height() / H) * 4.0).floor() / 4.0;
+    // quarter steps; a window a pixel or two short of a step (a host rounding the size down) still gets that step
+    let s = ((screen.width() / W).min(screen.height() / H) * 4.0 + 0.02).floor() / 4.0;
     let s = s.max(0.5);
     let ox = ((screen.width() - W * s) * 0.5).floor();
     let oy = ((screen.height() - H * s) * 0.5).floor();

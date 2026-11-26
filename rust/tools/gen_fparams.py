@@ -12,7 +12,7 @@ P = [
     ("out_gain", "Out Gain", "f", -24.0, 12.0, 0.0, 0.1, " dB", "lin"),
     ("mix", "Mix", "f", 0.0, 100.0, 100.0, 1.0, " %", "lin"),
     ("bypass", "Bypass", "bool", 0, 1, 0, None, "", "lin"),
-    ("limit_on", "Limit", "bool", 0, 1, 0, None, "", "lin"),  # zero-latency safety limiter (forked from SatLim)
+    ("limit_on", "Limit", "bool", 0, 1, 1, None, "", "lin"),  # zero-latency safety limiter (forked from SatLim); on by default
     # filter
     ("family", "Family", "int", 0, 12, 0, None, "", "lin"),  # 0 LADDER 1 SVF 2 WARP 3 K35 | 4 DUAL 5 TRIPLE 6 ALLPASS 7 COMB 8 RINGMOD 9 FSHIFT 10 CRUSH 11 FORMANT 12 TANK
     ("mode_cls", "Mode Class", "int", 0, 3, 0, None, "", "lin"),  # per family: classic 0 LP-BP-HP, 1 NOTCH / PEAK
@@ -98,7 +98,7 @@ for (pid, nm, kind, *_r) in P:
 w("}\n")
 w("impl Default for SatFiltParams {\n    fn default() -> Self {\n        Self::from_defaults(satcomp_ui::appearance::load_defaults_for(\"satfilt\"))\n    }\n}\n")
 w("impl SatFiltParams {\n    pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {\n        Self {")
-w("            editor_state: {\n                let (w, h) = d.as_ref().map(|d| d.size((crate::gui::W, crate::gui::H))).unwrap_or(((crate::gui::W * 1.25) as u32, (crate::gui::H * 1.25) as u32));\n                EguiState::from_size(w, h)\n            },")
+w("            editor_state: {\n                let (w, h) = d.as_ref().map(|d| d.size((crate::gui::W, crate::gui::H))).unwrap_or(((crate::gui::W * 1.25).round() as u32, (crate::gui::H * 1.25).round() as u32));\n                EguiState::from_size(w, h)\n            },")
 w("            palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),")
 w("            light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),")
 w("            fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(false))),")

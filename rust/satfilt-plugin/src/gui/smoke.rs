@@ -355,3 +355,16 @@ fn shift_click_on_the_logo_rolls_colour_and_font() {
     assert_ne!(r.params.font.load(Relaxed), face0, "a new font");
     assert!(!r.params.light.load(Relaxed), "the shift click is not the first half of a double click");
 }
+
+#[test]
+fn a_fresh_instance_opens_at_125_percent_and_the_ui_fills_it() {
+    // the default window is 125 % of the grid; the UI's quarter-step scale must land on 1.25, not floor to 1.0 on a size
+    // rounded down (486 x 1.25 = 607.5 used to truncate to 607 and drew the UI at 100 % inside the bigger window)
+    let p = SatFiltParams::from_defaults(None);
+    let (w, h) = p.editor_state.size();
+    let s = ((w as f32 / super::W).min(h as f32 / super::H) * 4.0 + 0.02).floor() / 4.0;
+    assert_eq!(s, 1.25, "{w} x {h}");
+    let s1 = (((h - 1) as f32 / super::H).min(w as f32 / super::W) * 4.0 + 0.02).floor() / 4.0;
+    assert_eq!(s1, 1.25, "a host one pixel short still gets the step");
+    assert!(p.limit_on.value(), "the safety limiter is on by default");
+}

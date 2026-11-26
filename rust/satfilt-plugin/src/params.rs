@@ -77,7 +77,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (2, "out_gain", -24.0, 12.0, 0.0),
     (3, "mix", 0.0, 100.0, 100.0),
     (4, "bypass", 0.0, 1.0, 0.0),
-    (5, "limit_on", 0.0, 1.0, 0.0),
+    (5, "limit_on", 0.0, 1.0, 1.0),
     (6, "family", 0.0, 12.0, 0.0),
     (7, "mode_cls", 0.0, 3.0, 0.0),
     (8, "mode", 0.0, 100.0, 0.0),
@@ -297,7 +297,7 @@ impl SatFiltParams {
     pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((crate::gui::W, crate::gui::H))).unwrap_or(((crate::gui::W * 1.25) as u32, (crate::gui::H * 1.25) as u32));
+                let (w, h) = d.as_ref().map(|d| d.size((crate::gui::W, crate::gui::H))).unwrap_or(((crate::gui::W * 1.25).round() as u32, (crate::gui::H * 1.25).round() as u32));
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),
@@ -316,7 +316,7 @@ impl SatFiltParams {
             out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             mix: FloatParam::new("Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             bypass: BoolParam::new("Bypass", false),
-            limit_on: BoolParam::new("Limit", false),
+            limit_on: BoolParam::new("Limit", true),
             family: IntParam::new("Family", 0, IntRange::Linear { min: 0, max: 12 }),
             mode_cls: IntParam::new("Mode Class", 0, IntRange::Linear { min: 0, max: 3 }),
             mode: FloatParam::new("Mode", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
