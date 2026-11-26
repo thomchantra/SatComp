@@ -19,7 +19,11 @@ enum MenuKind {
     Palette,
     Size,
     Preset,
+    ClipType,
 }
+
+/// Clip curve names (the CLIP TYPE dropdown), indexed by the `clip_type` parameter (slot 30).
+const CLIP_TYPE_NAMES: [&str; 4] = ["HARD CLIP", "SOFT CLIP", "2:1", "4:1"];
 
 /// kind: 0 selectable item, 1 header (dim, not selectable), 2 separator
 #[derive(Clone)]
@@ -185,6 +189,7 @@ impl State {
         sp(9, 0, 0, 0.1);
         sp(10, 0, 0, 1.0);
         sp(11, 0, 0, 0.1);
+        sp(31, 0, 0, 0.1);
         sp(22, 0, 0, 0.1);
         sp(25, 0, 0, 1.0);
         sp(27, 0, 0, 0.1);
@@ -524,7 +529,7 @@ impl<'a> Gui<'a> {
                     format!("{:.1}k", v * 0.001)
                 }
             }
-            8 | 9 | 11 => format!("{:.1}dB", v),
+            8 | 9 | 11 | 31 => format!("{:.1}dB", v),
             10 => format!("{:.0}ms", v),
             22 | 27 => format!("{:+.1}dB", v),
             _ => format!("{:.1}", v),
@@ -535,6 +540,66 @@ impl<'a> Gui<'a> {
     fn open_menu(&mut self, kind: MenuKind, x: f32, y: f32, items: Vec<String>, checked: usize) {
         let items = items.into_iter().enumerate().map(|(i, label)| MItem { label, kind: 0, id: i as i32 }).collect();
         self.menu = Some(Menu { kind, x, y, items, checked: checked as i32, scroll: 0 });
+    }
+
+    /// CLIP TYPE dropdown (top half: click opens the list, wheel steps) over KNEE (bottom half, a slider; dimmed further on
+    /// HARD CLIP, where it does nothing). The caller sets the dim factor of the whole group; `base` is the undimmed one.
+    fn clip_type_knee(&mut self, x: f32, y: f32, w: f32, h: f32, base: f32) {
+        let hh = (h * 0.5).floor();
+        let n_types = CLIP_TYPE_NAMES.len() as i32;
+        let ty = ((self.sget(30) + 0.5).floor() as i32).clamp(0, n_types - 1);
+        let ha = self.hit(x, y, w, hh);
+        if ha && self.wheel != 0 {
+            self.click_set(30, (ty + if self.wheel > 0 { -1 } else { 1 }).clamp(0, n_types - 1) as f32);
+            self.wheel = 0;
+        }
+        if ha && self.press && self.act == 0 {
+            let items = CLIP_TYPE_NAMES.iter().map(|s| s.to_string()).collect();
+            self.open_menu(MenuKind::ClipType, x, y + hh, items, ty as usize);
+            self.press = false;
+        }
+        let dk = self.dk;
+        let hb = self.hit(x, y + hh, w, h - hh);
+        if hb && self.press && self.act == 0 {
+            self.begin_drag(31);
+        }
+        if hb && self.wheel != 0 {
+            self.wheel_adj(31);
+        }
+        let act = self.act;
+        self.setc(act == 31);
+        self.cv.boxr(x, y, w, h);
+        self.setc(false);
+        self.cv.fill(x, y + hh, w, 1.0);
+        self.cv.set_font(1);
+        let ty = ((self.sget(30) + 0.5).floor() as i32).clamp(0, n_types - 1);
+        self.cv.text(x + 3.0, y + 3.0, CLIP_TYPE_NAMES[ty as usize]);
+        let (ax, ay) = (x + w - 9.0, y + (hh * 0.5).floor());
+        self.cv.tri((ax - 4.0, ay - 2.0), (ax + 4.0, ay - 2.0), (ax, ay + 3.0));
+        self.set_dk(if ty == 0 { dk.min(base) * 0.5 } else { dk });
+        self.setc(act == 31);
+        let v = self.sget(31);
+        let s = self.fmt_slot(31, v);
+        let t = self.n2t(31, v);
+        self.cv.text(x + 3.0, y + hh + 3.0, "KNEE");
+        self.cv.textr(x, y + hh + 3.0, w - 3.0, &s);
+        self.cv.fill(x + 2.0, y + h - 4.0, ((t * (w - 4.0)).floor()).max(1.0), 2.0);
+        self.set_dk(dk);
+        self.setc(false);
+    }
+
+    /// RELEASE cell with the AUTO toggle in its top-right corner (AUTO = program dependent, RELEASE its slow end; off = fixed)
+    fn release_auto(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let auto = self.sget(32) > 0.5;
+        let (bw, bh) = (34.0, 15.0);
+        let (bx, by) = (x + w - bw, y);
+        // the button takes the click before the cell under it can start a drag
+        if self.hit(bx, by, bw, bh) && self.press && self.act == 0 {
+            self.click_set(32, if auto { 0.0 } else { 1.0 });
+            self.press = false;
+        }
+        self.cell(10, x, y, w, h, "RELEASE");
+        self.btn(bx, by, bw, bh, "AUTO", auto as u8);
     }
 
     /// shape selector: [<] NAME [>]
@@ -1215,8 +1280,9 @@ impl<'a> Gui<'a> {
         let tw = m.items.iter().map(|i| self.cv.text_w(&i.label)).fold(0.0, f32::max);
         let rows = m.items.len().min(MENU_ROWS);
         let (mw, mh) = (tw + 26.0, MENU_ROW_H * rows as f32 + 2.0);
-        let x = m.x.min(560.0 - mw).max(0.0);
-        let y = m.y.min(336.0 - mh).max(0.0);
+        // kept on SatLim's canvas (the clamp was SatComp's 560 x 336, which pushed a low dropdown up over its own control)
+        let x = m.x.min(super::W - mw).max(0.0);
+        let y = m.y.min(super::H - mh).max(0.0);
         Some((x, y, mw, mh, rows))
     }
 
@@ -1241,6 +1307,7 @@ impl<'a> Gui<'a> {
                                 MenuKind::Palette => 1,
                                 MenuKind::Size => 2,
                                 MenuKind::Preset => 3,
+                                MenuKind::ClipType => 4,
                             }));
                         } else {
                             return self.eat_menu_input();
@@ -1261,6 +1328,7 @@ impl<'a> Gui<'a> {
                     1 if id >= 1000 => self.set_light(!self.light),
                     1 => self.set_pal(id as usize),
                     2 => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
+                    4 => self.click_set(30, id as f32),
                     _ => self.preset_action(id),
                 }
             }
@@ -1803,13 +1871,20 @@ impl<'a> Gui<'a> {
             self.set_dk(1.0);
             self.cv.set_font(1);
             // GR (the limiter) and CLIP (the clipper) stay in the UI colour at all times; only the true peak turns accent on a clip
+            // a stage that is switched off shows its readout dimmed
+            let (clip_on, lim_on) = (self.sget(28) > 0.5, self.sget(29) > 0.5);
+            let base = if byp { 0.5 } else { 1.0 };
+            self.set_dk(if lim_on { 1.0 } else { 0.5 });
             self.setc(false);
             self.cv.text(cx, 214.0, "GR");
             let s1 = if byp { "-----dB".to_string() } else { format!("{:04.1}dB", self.rd_gr) };
             self.cv.textr(cx, 214.0, cw, &s1);
+            self.set_dk(if clip_on { 1.0 } else { 0.5 });
+            self.setc(false);
             self.cv.text(cx, 225.0, "CLIP");
             let s1 = if byp { "-----dB".to_string() } else { format!("{:04.1}dB", self.rd_clip) };
             self.cv.textr(cx, 225.0, cw, &s1);
+            self.set_dk(1.0);
             self.setc(self.rd_pk > 1.0);
             self.cv.text(cx, 236.0, "TRU.PK");
             let s1 = if self.rd_pk > 0.00001 { format!("{:+05.1}dB", 8.6858896 * self.rd_pk.ln()) } else { "-----dB".into() };
@@ -1819,15 +1894,31 @@ impl<'a> Gui<'a> {
             let s1 = if self.rd_rms > 0.000000001 { format!("{:+05.1}dB", 4.3429448 * self.rd_rms.ln()) } else { "-----dB".into() };
             self.cv.textr(cx, 247.0, cw, &s1);
 
-            self.set_dk(if byp { 0.5 } else { 1.0 });
-            if self.btn(cx, 262.0, cw, 16.0, if look { "L.AHEAD  ON" } else { "L.AHEAD OFF" }, look as u8) {
+            // every control of a stage that is switched off is dimmed (still editable, so it can be set up before switching on)
+            let dim = |on: bool| if on { base } else { base * 0.5 };
+            self.set_dk(dim(lim_on));
+            if self.btn(cx, 262.0, cw, 16.0, if look { "LOOKAHEAD" } else { "LOOKAHEAD OFF" }, look as u8) {
                 self.click_set(12, if look { 0.0 } else { 1.0 });
             }
-            self.cell(8, cx, 284.0, cw, 38.0, "CEILING");
+            // topology: CLIP | LIMIT (either, both or neither), over the clip point above the ceiling (both stages on only)
+            self.set_dk(base);
+            let hw = (cw * 0.5).floor();
+            if self.btn(cx, 284.0, hw + 1.0, 19.0, "CLIP", clip_on as u8) {
+                self.click_set(28, if clip_on { 0.0 } else { 1.0 });
+            }
+            if self.btn(cx + hw, 284.0, cw - hw, 19.0, "LIMIT", lim_on as u8) {
+                self.click_set(29, if lim_on { 0.0 } else { 1.0 });
+            }
+            self.set_dk(dim(clip_on && lim_on));
+            self.cell1(11, cx, 303.0, cw, 19.0, "CLIP");
+            self.set_dk(base);
+            self.cell2(8, 9, cx, 326.0, cw, 38.0, "CEIL", "THRESH");
             if !editing {
-                self.cell(9, cx, 326.0, cw, 38.0, "THRESHOLD");
-                self.cell(11, cx, 368.0, cw, 38.0, "CLIP LVL");
-                self.cell(10, cx, 410.0, cw, 38.0, "RELEASE");
+                self.set_dk(dim(clip_on));
+                self.clip_type_knee(cx, 368.0, cw, 38.0, base);
+                self.set_dk(dim(lim_on));
+                self.release_auto(cx, 410.0, cw, 38.0);
+                self.set_dk(base);
                 self.cell_o(22, cx, 452.0, cw, 38.0, "OUT GAIN");
             }
         }

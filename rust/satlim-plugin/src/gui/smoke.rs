@@ -152,9 +152,12 @@ fn script() -> (u64, Vec<String>) {
     r.click(317.0, 196.0); // oversampling x8
     r.drag(41.0, 388.0, 41.0, 358.0); // DRIVE
     r.click(281.0, 270.0); // L.AHEAD off
-    r.drag(281.0, 303.0, 281.0, 288.0); // CEILING
-    r.drag(281.0, 335.0, 281.0, 355.0); // THRESHOLD (default is the top of its range: drag down)
-    r.drag(281.0, 390.0, 281.0, 375.0); // CLIP
+    r.drag(281.0, 312.0, 281.0, 300.0); // CLIP (level)
+    r.drag(281.0, 335.0, 281.0, 320.0); // CEIL
+    r.drag(281.0, 355.0, 281.0, 375.0); // THRESH (default is the top of its range: drag down)
+    r.drag(281.0, 396.0, 281.0, 416.0); // KNEE (default is the top of its range: drag down)
+    r.click(260.0, 377.0); // clip type menu
+    r.click(260.0, 377.0);
     r.drag(281.0, 472.0, 281.0, 458.0); // OUT GAIN
     r.click(247.0, 14.0); // DELTA
     r.click(247.0, 14.0);
@@ -183,9 +186,46 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h1, _) = script();
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
-    for want in ["Oversampling", "Drive", "Lookahead", "Ceiling", "Threshold", "Clip", "Out Gain", "Bypass"] {
+    for want in ["Oversampling", "Drive", "Lookahead", "Ceiling", "Threshold", "Clip Level", "Knee", "Out Gain", "Bypass"] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
+}
+
+#[test]
+fn the_clip_and_limit_buttons_switch_each_stage() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(256.0, 293.0); // CLIP
+    r.click(305.0, 293.0); // LIMIT
+    let log = r.log();
+    assert!(log.iter().any(|l| l == "Clipper 0.000"), "{log:?}");
+    assert!(log.iter().any(|l| l == "Limiter 0.000"), "{log:?}");
+}
+
+#[test]
+fn the_clip_type_dropdown_picks_a_curve() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(260.0, 377.0); // opens the list under the type row (y 387)
+    r.click(260.0, 408.0); // second row: SOFT CLIP
+    let log = r.log();
+    assert!(log.iter().any(|l| l == "Clip Type 0.333"), "{log:?}");
+}
+
+#[test]
+fn the_auto_button_toggles_without_dragging_the_release_under_it() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(313.0, 417.0);
+    let log = r.log();
+    assert!(log.iter().any(|l| l == "Release Auto 0.000"), "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("Release ") && !l.starts_with("Release Auto")), "{log:?}");
 }
 
 #[test]
