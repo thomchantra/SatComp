@@ -205,6 +205,7 @@ impl State {
         sp(2, 0, 0, 0.5);
         sp(3, 0, 0, 1.0);
         sp(69, 0, 0, 1.0);
+        sp(71, 0, 0, 0.1);
         sp(4, 1, 1, 1.0);
         sp(5, 1, 2, 10.0);
         sp(6, 1, 2, 10.0);
@@ -662,7 +663,7 @@ impl<'a> Gui<'a> {
                     format!("{:.0}ms", v)
                 }
             }
-            13 | 20 => format!("{:.1}dB", v),
+            13 | 20 | 71 => format!("{:.1}dB", v),
             22 | 27 | 64 => format!("{:+.1}dB", v),
             _ => format!("{:.1}", v),
         }
@@ -934,6 +935,29 @@ impl<'a> Gui<'a> {
         }
         self.setc(false);
     }
+    /// Compressor mode switch (DWNWARD / UPWARD / UP/DWN; click or wheel steps through them) over the RANGE slider (the most the
+    /// upward part lifts; dim in the plain downward mode). As SatXComp's per-band group.
+    fn up_group(&mut self, x: f32, y: f32) {
+        let mode = (self.sget(70) + 0.5).floor().clamp(0.0, 2.0) as i32;
+        let label = ["DWNWARD", "UPWARD", "UP/DWN"][mode as usize];
+        if self.btn(x, y, 62.0, 19.0, label, (mode > 0) as u8) {
+            self.click_set(70, ((mode + 1) % 3) as f32);
+        } else if self.hit(x, y, 62.0, 19.0) && self.wheel != 0 {
+            let nx = (mode + if self.wheel > 0 { 1 } else { -1 }).clamp(0, 2);
+            if nx != mode {
+                self.click_set(70, nx as f32);
+            }
+            self.wheel = 0;
+        }
+        let keep = self.dk;
+        if mode == 0 {
+            self.set_dk(keep * 0.5);
+        }
+        self.cell1(71, x, y + 18.0, 62.0, 20.0, "RANGE");
+        self.set_dk(keep);
+        self.setc(false);
+    }
+
     fn draw_plot(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let sh = self.env.shared;
         let dsp = self.env.dsp;
@@ -2349,8 +2373,10 @@ impl<'a> Gui<'a> {
             self.cell(9, 220.0, 196.0, 62.0, 38.0, "RATIO");
             self.cell(10, 288.0, 196.0, 62.0, 38.0, "ATTACK");
             self.cell(11, 356.0, 196.0, 62.0, 38.0, "RELEASE");
-            self.cell(13, 152.0, 240.0, 62.0, 38.0, "KNEE");
-            self.cell(14, 220.0, 240.0, 62.0, 38.0, "K.SHAPE");
+            // the compressor mode switch over RANGE, then KNEE over K.SHAPE (two stacked groups, as SatXComp)
+            self.up_group(152.0, 240.0);
+            self.cell1(13, 220.0, 240.0, 62.0, 19.0, "KNEE");
+            self.cell1(14, 220.0, 258.0, 62.0, 20.0, "K.SHAPE");
             self.cell(15, 288.0, 240.0, 62.0, 38.0, "PEAK>RMS");
             self.cell(16, 356.0, 240.0, 62.0, 38.0, "LOW CUT");
             self.cell(59, 152.0, 284.0, 62.0, 38.0, "L.AHEAD");

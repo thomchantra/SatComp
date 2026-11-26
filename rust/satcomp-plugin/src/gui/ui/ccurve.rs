@@ -117,17 +117,31 @@ impl<'a> Gui<'a> {
         } else {
             gc
         };
+        // static gain change at an input level (dB): the downward reduction above the threshold and / or the upward lift below
+        // it (the mirror of the reduction about the threshold, capped at RANGE), as the compressor computes them
+        let (mode, range) = (self.env.dsp.comp_mode, self.env.dsp.up_range);
+        let (down, up) = (mode != 1, mode >= 1);
+        let net = |v: f32| -> f32 {
+            let mut g = 0.0;
+            if down {
+                g -= gc.gr(v as f64) as f32;
+            }
+            if up {
+                g += (gc.gr(2.0 * gc.thr - v as f64).min(range)) as f32;
+            }
+            g
+        };
         let hxt = vx(thr);
         let hyt = vy(thr);
         // the ratio handle sits on the curve a little below the ceiling (never under the scope icon in the corner)
         let hin = (hi - 6.0).min(0.0);
         let hxr = vx(hin);
-        let hyr = vyc(hin - gc.gr(hin as f64) as f32);
+        let hyr = vyc(hin + net(hin));
         let on_lbl = self.hit(cx, by, cw, bh) || self.hit(fx, by, fw, bh);
         if hv && self.press && self.act == 0 && !on_lbl {
             // an interaction point: the handles first, then the curve itself (above the threshold = ratio, below = threshold)
             let xin = mx_db(self.mx);
-            let curve_y = vyc(xin - gc.gr(xin as f64) as f32);
+            let curve_y = vyc(xin + net(xin));
             let pick = if (self.mx - hxr).abs() <= 6.0 && (self.my - hyr).abs() <= 6.0 {
                 121
             } else if (self.mx - hxt).abs() <= 6.0 && (self.my - hyt).abs() <= 6.0 {
@@ -161,7 +175,7 @@ impl<'a> Gui<'a> {
         for i in 0..(w - 2.0) as i32 {
             let xin = lo + span * i as f32 / (w - 3.0);
             if live && xin <= lvl {
-                let py = vyc(xin - gc.gr(xin as f64) as f32);
+                let py = vyc(xin + net(xin));
                 self.cv.fill(x + 1.0 + i as f32, py, 1.0, y + h - 1.0 - py);
             }
         }
@@ -203,7 +217,7 @@ impl<'a> Gui<'a> {
         for i in 0..=n {
             let xin = lo + span * i as f32 / n as f32;
             let px = x + (i as f32 / n as f32) * (w - 1.0);
-            let py = vyc(xin - gc.gr(xin as f64) as f32);
+            let py = vyc(xin + net(xin));
             if i > 0 {
                 self.cv.line(lx, ly, px, py);
             }
@@ -211,7 +225,7 @@ impl<'a> Gui<'a> {
             ly = py;
         }
         if live {
-            let (px, py) = (vx(lvl), vyc(lvl - gc.gr(lvl as f64) as f32));
+            let (px, py) = (vx(lvl), vyc(lvl + net(lvl)));
             self.cv.fill(px - 1.0, py - 1.0, 3.0, 3.0);
         }
         // threshold: a dashed line from its handle straight down
@@ -224,7 +238,7 @@ impl<'a> Gui<'a> {
         let mn = self.mval(2);
         let mn_db = if mn > 0.000001 { (8.6858896 * mn.ln()).clamp(-96.0, hi) } else { -96.0 };
         if sc_mode && mn_db > SILENT {
-            let gr_now = if live { gc.gr(lvl as f64) as f32 } else { 0.0 };
+            let gr_now = if live { -net(lvl) } else { 0.0 };
             let yin = vyc(mn_db);
             let yout = vyc((mn_db - gr_now).max(lo));
             self.cv.tri((x + 1.0, yin - 3.0), (x + 1.0, yin + 4.0), (x + 6.0, yin + 0.5));
@@ -249,7 +263,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         if self.rd_tick {
             self.rd_lvl = lvl;
-            self.rd_ghr = if live { gc.gr(lvl as f64) as f32 } else { 0.0 };
+            self.rd_ghr = if live { -net(lvl) } else { 0.0 };
         }
         let shown = self.rd_lvl > -90.0;
         let s = if sc_mode {

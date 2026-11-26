@@ -74,6 +74,8 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (65, "sc_hp", 20.0, 2000.0, 20.0),
     (66, "sc_lp", 200.0, 20000.0, 20000.0),
     (67, "sc_mix", 0.0, 100.0, 100.0),
+    (70, "comp_mode", 0.0, 2.0, 0.0),
+    (71, "up_range", 0.0, 24.0, 12.0),
     (68, "lim_on", 0.0, 1.0, 1.0),
 ];
 
@@ -241,6 +243,10 @@ pub struct SatCompParams {
     pub sc_lp: FloatParam,
     #[id = "sc_mix"]
     pub sc_mix: FloatParam,
+    #[id = "comp_mode"]
+    pub comp_mode: IntParam,
+    #[id = "up_range"]
+    pub up_range: FloatParam,
     #[id = "lim_on"]
     pub lim_on: BoolParam,
 }
@@ -334,6 +340,8 @@ impl SatCompParams {
             sc_hp: FloatParam::new("SC HP", 20.0, FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
             sc_lp: FloatParam::new("SC LP", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             sc_mix: FloatParam::new("Key Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            comp_mode: IntParam::new("Comp Mode", 0, IntRange::Linear { min: 0, max: 2 }),
+            up_range: FloatParam::new("Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             lim_on: BoolParam::new("Limiter", true),
         }
     }
@@ -434,6 +442,8 @@ impl SatCompParams {
             sc_hp: FloatParam::new("SC HP", over(65).unwrap_or(self.sc_hp.value()), FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
             sc_lp: FloatParam::new("SC LP", over(66).unwrap_or(self.sc_lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             sc_mix: FloatParam::new("Key Mix", over(67).unwrap_or(self.sc_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            comp_mode: IntParam::new("Comp Mode", over(70).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.comp_mode.value()), IntRange::Linear { min: 0, max: 2 }),
+            up_range: FloatParam::new("Range", over(71).unwrap_or(self.up_range.value()), FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             lim_on: BoolParam::new("Limiter", over(68).map(|v| v > 0.5).unwrap_or(self.lim_on.value())),
         }
     }
@@ -465,6 +475,7 @@ impl SatCompParams {
             thresh: self.thresh.value() as f64, ratio: self.ratio.value() as f64, attack: self.attack.value() as f64,
             release: self.release.value() as f64, speed: self.speed.value() as f64, knee: self.knee.value() as f64,
             knee_shape: self.knee_shape.value() as f64, detector: self.detector.value() as f64, det_hp: self.det_hp.value() as f64,
+            comp_mode: self.comp_mode.value(), up_range: self.up_range.value() as f64,
             ff_fb: self.ff_fb.value() as f64, gr_dist: self.gr_dist.value() as f64, makeup: self.makeup.value() as f64,
             mix: self.mix.value() as f64, out_gain: self.out_gain.value() as f64, gain_match: self.gain_match.value(),
             sat_mix: self.sat_mix.value() as f64, bypass: self.bypass.value(), sat_out: self.sat_out.value() as f64,
@@ -544,6 +555,8 @@ impl SatCompParams {
             65 => self.sc_hp.as_ptr(),
             66 => self.sc_lp.as_ptr(),
             67 => self.sc_mix.as_ptr(),
+            70 => self.comp_mode.as_ptr(),
+            71 => self.up_range.as_ptr(),
             68 => self.lim_on.as_ptr(),
             _ => return None,
         })

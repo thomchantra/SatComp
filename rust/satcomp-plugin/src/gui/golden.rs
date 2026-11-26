@@ -434,3 +434,19 @@ fn asym_slider_writes_the_asym_parameter() {
     r.drag("bias", 110.0, 207.0, 187.0, 5);
     assert!(r.writes.iter().any(|w| w.starts_with("set Bias")), "BIAS half wrote nothing: {:?}", r.writes);
 }
+
+/// The compressor mode switch (top half of the group at 152, 240) cycles DWNWARD > UPWARD > UP/DWN; RANGE sits under it.
+#[test]
+fn the_comp_mode_switch_and_range_write_their_parameters() {
+    let mut r = Rig::new(1.0);
+    r.idle("boot", 3, 0.016);
+    r.click("mode", 183.0, 249.0);
+    assert!(r.writes.iter().any(|w| w.starts_with("set Comp Mode")), "{:?}", r.writes);
+    r.drag("range", 183.0, 268.0, 183.0, 5);
+    r.drag("range2", 183.0, 268.0, 258.0, 5);
+    assert!(r.writes.iter().any(|w| w.starts_with("set Range")), "{:?}", r.writes);
+    // KNEE and K.SHAPE share the next cell
+    r.drag("knee", 251.0, 249.0, 239.0, 5);
+    r.drag("kshape", 251.0, 268.0, 258.0, 5);
+    assert!(r.writes.iter().any(|w| w.starts_with("set Knee ")) && r.writes.iter().any(|w| w.starts_with("set Knee Shape")), "{:?}", r.writes);
+}

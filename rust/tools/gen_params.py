@@ -52,6 +52,8 @@ add(64, "sc_gain", "SC Gain", "f", -24, 24, 0, 0.1, " dB")
 add(65, "sc_hp", "SC HP", "f", 20, 2000, 20, 1, " Hz")
 add(66, "sc_lp", "SC LP", "f", 200, 20000, 20000, 1, " Hz")
 add(67, "sc_mix", "Key Mix", "f", 0, 100, 100, 1, " %")
+add(70, "comp_mode", "Comp Mode", "int", 0, 2, 0)  # 0 downward, 1 upward, 2 both (as SatXComp)
+add(71, "up_range", "Range", "f", 0, 24, 12, 0.1, " dB")  # the most the upward mode lifts
 add(68, "lim_on", "Limiter", "bool", 0, 1, 1)
 
 def f(x):
@@ -119,6 +121,7 @@ o.append("            sat_hp: self.sat_hp.value() as f64, sat_lp: self.sat_lp.va
 o.append("            thresh: self.thresh.value() as f64, ratio: self.ratio.value() as f64, attack: self.attack.value() as f64,")
 o.append("            release: self.release.value() as f64, speed: self.speed.value() as f64, knee: self.knee.value() as f64,")
 o.append("            knee_shape: self.knee_shape.value() as f64, detector: self.detector.value() as f64, det_hp: self.det_hp.value() as f64,")
+o.append("            comp_mode: self.comp_mode.value(), up_range: self.up_range.value() as f64,")
 o.append("            ff_fb: self.ff_fb.value() as f64, gr_dist: self.gr_dist.value() as f64, makeup: self.makeup.value() as f64,")
 o.append("            mix: self.mix.value() as f64, out_gain: self.out_gain.value() as f64, gain_match: self.gain_match.value(),")
 o.append("            sat_mix: self.sat_mix.value() as f64, bypass: self.bypass.value(), sat_out: self.sat_out.value() as f64,")

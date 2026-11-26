@@ -50,6 +50,10 @@ pub struct Params {
     pub speed: f64,       // 12  0..100 %
     pub knee: f64,        // 13  dB
     pub knee_shape: f64,  // 14  0..100 %
+    /// 70  compressor mode: 0 downward, 1 upward (lifts below the threshold, up to `up_range`), 2 both (as SatXComp)
+    pub comp_mode: i32,
+    /// 71  dB: the most the upward mode lifts
+    pub up_range: f64,
     pub detector: f64,    // 15  0..100 % (peak > rms)
     pub det_hp: f64,      // 16  0..400 Hz (<=15 = off)
     pub ff_fb: f64,       // 18  0..100 %
@@ -112,9 +116,9 @@ impl Params {
             ff_fb: self.ff_fb,
             gr_dist: self.gr_dist,
             key_mix: self.sc_mix,
-            up: false,
-            down: true,
-            up_range: 12.0,
+            up: self.comp_mode >= 1,
+            down: self.comp_mode != 1,
+            up_range: self.up_range,
         }
     }
 }
@@ -138,6 +142,8 @@ impl Default for Params {
             speed: 50.0,
             knee: 6.0,
             knee_shape: 0.0,
+            comp_mode: 0,
+            up_range: 12.0,
             detector: 30.0,
             det_hp: 0.0,
             ff_fb: 0.0,
@@ -161,5 +167,19 @@ impl Default for Params {
             sc_mix: 100.0,
             lim_on: false, // the plug-in's own default is on; the engine default stays off so bare-engine renders are untouched
         }
+    }
+}
+
+#[cfg(test)]
+mod comp_mode_tests {
+    use super::*;
+
+    #[test]
+    fn comp_mode_maps_onto_the_compressors_down_up_switches() {
+        for (mode, up, down) in [(0, false, true), (1, true, false), (2, true, true)] {
+            let c = Params { comp_mode: mode, up_range: 9.0, ..Params::default() }.comp();
+            assert_eq!((c.up, c.down, c.up_range), (up, down, 9.0), "mode {mode}");
+        }
+        assert_eq!(Params::default().comp_mode, 0, "downward by default, as before");
     }
 }
