@@ -23,7 +23,8 @@ pub struct Preset {
     /// Custom waveshaper curve points (absent in older presets = linear). Backward compatible: version stays 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curve: Vec<(f32, f32)>,
-    /// ASYM (0..100 %) per waveshaper (absent / empty = all 100 %). Backward compatible: version stays 1.
+    /// Legacy (0.5.3 and older): ASYM per waveshaper. Read only: `from_json` moves the preset shaper's value into the `asym`
+    /// parameter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asym: Vec<f32>,
 }
@@ -40,8 +41,21 @@ impl Preset {
     }
 
     pub fn from_json(s: &str) -> Option<Self> {
-        let p: Preset = serde_json::from_str(s).ok()?;
-        (p.format == "satcomp-preset").then_some(p)
+        let mut p: Preset = serde_json::from_str(s).ok()?;
+        if p.format != "satcomp-preset" {
+            return None;
+        }
+        // ASYM used to be one value per shaper: the value of the preset's own shaper becomes the single ASYM parameter
+        if !p.asym.is_empty() {
+            if !p.params.contains_key("asym") {
+                let shape = p.params.get("shape").copied().unwrap_or(0.0).round().max(0.0) as usize;
+                if let Some(v) = p.asym.get(shape).filter(|v| v.is_finite()) {
+                    p.params.insert("asym".into(), v.clamp(0.0, 100.0));
+                }
+            }
+            p.asym.clear();
+        }
+        Some(p)
     }
 
     pub fn to_json(&self) -> String {
@@ -160,16 +174,16 @@ mod tests {
     }
 
     #[test]
-    fn asym_roundtrips_and_old_presets_load_without_it() {
-        let mut p = Preset::init();
-        assert!(!p.to_json().contains("asym"));
-        p.asym = vec![100.0, 35.0];
-        let q = Preset::from_json(&p.to_json()).unwrap();
-        assert_eq!(q.asym, p.asym);
-        let a = satcomp_dsp::shapers::asym_from(&q.asym);
-        assert_eq!((a[0], a[1], a[14]), (100.0, 35.0, 100.0));
-        let old = r#"{"format":"satcomp-preset","version":1,"name":"x","params":{}}"#;
-        assert!(Preset::from_json(old).unwrap().asym.is_empty());
+    fn a_legacy_asym_list_becomes_the_asym_parameter() {
+        assert_eq!(Preset::init().params["asym"], 100.0);
+        let old = r#"{"format":"satcomp-preset","version":1,"name":"x","params":{"shape":1.0},"asym":[100.0,35.0]}"#;
+        let o = Preset::from_json(old).unwrap();
+        assert_eq!(o.params["asym"], 35.0);
+        assert!(o.asym.is_empty() && !o.to_json().contains("[100"));
+        let both = r#"{"format":"satcomp-preset","version":1,"name":"x","params":{"asym":60.0},"asym":[10.0]}"#;
+        assert_eq!(Preset::from_json(both).unwrap().params["asym"], 60.0);
+        let none = r#"{"format":"satcomp-preset","version":1,"name":"x","params":{}}"#;
+        assert!(!Preset::from_json(none).unwrap().params.contains_key("asym"));
     }
 
     #[test]

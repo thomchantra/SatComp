@@ -2,7 +2,7 @@
 
 use crate::compressor::CompParams;
 use crate::saturator::SatParams;
-use crate::shapers::{Curve, SHAPER_COUNT};
+use crate::shapers::Curve;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct EqBandParams {
@@ -31,10 +31,11 @@ impl Default for EqStageParams {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Params {
     // SAT
-    pub shape: i32,       // 1   0..14 (14 = custom curve, Rust only)
+    pub shape: i32,       // 1   0..16 (14 = custom curve, 15 / 16 = ratio 2:1 / 4:1; Rust only past 13)
     pub curve: Curve,     // user-drawn transfer curve, used when shape == 14
-    /// ASYM per shaper, 0..100 %: how much of the shaper's even part is kept (the part that carries DC / sub-audio pulses)
-    pub asym: [f64; SHAPER_COUNT],
+    /// ASYM, 0..100 %, one value for every shaper: how much of the even part about the operating point is kept (100 = the
+    /// curve as drawn; below 25 % the polarity balancer fades in; see `Saturator`)
+    pub asym: f64,
     pub drive: f64,       // 2   0..100 %
     pub bias: f64,        // 3   -100..100 %
     pub sat_hp: f64,      // 4   20..2000 Hz (<=20.5 = off)
@@ -91,7 +92,7 @@ impl Params {
             os: self.os,
             mix: self.sat_mix,
             out_db: self.sat_out,
-            asym: Some(self.asym[(self.shape.max(0) as usize).min(SHAPER_COUNT - 1)]),
+            asym: Some(self.asym.clamp(0.0, 100.0)),
             steep: false,
         }
     }
@@ -123,7 +124,7 @@ impl Default for Params {
         Self {
             shape: 0,
             curve: Curve::linear(),
-            asym: [100.0; SHAPER_COUNT],
+            asym: 100.0,
             drive: 0.0,
             bias: 0.0,
             sat_hp: 20.0,
