@@ -15,7 +15,7 @@ FDEF = {  # name: (kind, min, max, step, unit, label)
     "q": ("f", 0.1, 18.0, 0.01, "", "Q"),
     "gain": ("f", -18.0, 18.0, 0.1, " dB", "Gain"),
     "sat_on": ("bool", 0, 1, None, "", "Sat On"),
-    "shape": ("int", 0, 14, None, "", "Shape"),
+    "shape": ("int", 0, 16, None, "", "Shape"),  # 0-13 factory, 14 custom, 15 / 16 ratio 2:1 / 4:1
     "drive": ("f", 0.0, 100.0, 0.1, " %", "Drive"),
     "bias": ("f", -100.0, 100.0, 0.1, " %", "Bias"),
     "stage": ("int", 0, 3, None, "", "Stage"),

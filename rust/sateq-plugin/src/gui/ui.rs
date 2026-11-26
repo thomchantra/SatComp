@@ -8,7 +8,7 @@ use crate::Shared;
 use nih_plug::prelude::*;
 use satcomp_dsp::biquad::{mag_db, Coef};
 use sateq_dsp::band::{chain_coefs, tilt_coefs};
-use satcomp_dsp::shapers::{shaper, Curve, CUSTOM, MAX_PTS, MIN_GAP, SHAPER_NAMES};
+use satcomp_dsp::shapers::{shaper, Curve, CUSTOM, MAX_PTS, MENU_ORDER, MIN_GAP, SHAPER_NAMES};
 use satcomp_ui::appearance::{AppState, AppearanceUi, CellGrid, Rect};
 use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
@@ -1471,17 +1471,27 @@ impl<'a> Gui<'a> {
     /// `< NAME >` over a 0..max integer slot: the small triangles step through the items (wrapping), the middle opens the list,
     /// the wheel steps.
     fn cycle_row(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: &[&str], kind: MenuKind) {
+        self.cycle_row_ord(n, x, y, w, h, names, &[], kind);
+    }
+
+    /// `cycle_row` with a display order: `order` lists the stored values in menu / arrow order (empty = 0, 1, 2 ...). The
+    /// shaper rows use `MENU_ORDER`, which keeps Custom last.
+    #[allow(clippy::too_many_arguments)]
+    fn cycle_row_ord(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: &[&str], order: &[i32], kind: MenuKind) {
         let aw = 14.0;
         let cy = y + h * 0.5;
         let max = names.len() as i32 - 1;
+        let ord: Vec<i32> = if order.is_empty() { (0..=max).collect() } else { order.to_vec() };
+        let last = ord.len() as i32 - 1;
         let hv = self.hit(x, y, w, h);
         let sel = ((self.sget(n) + 0.5).floor() as i32).clamp(0, max);
+        let pos = ord.iter().position(|&v| v == sel).unwrap_or(0) as i32;
         if hv && self.kit.wheel != 0 && self.menu.is_none() {
             let d = if self.kit.wheel > 0 { -1 } else { 1 };
-            self.click_set(n, (sel + d).clamp(0, max) as f32);
+            self.click_set(n, ord[(pos + d).clamp(0, last) as usize] as f32);
         }
         let open = |s: &mut Self| {
-            let items = names.iter().enumerate().map(|(i, n)| MItem::pick(n.to_string(), i as i32)).collect();
+            let items = ord.iter().map(|&i| MItem::pick(names[i as usize].to_string(), i)).collect();
             s.menu = Some(Menu { kind, x, y: y + h, items, checked: sel, scroll: 0 });
         };
         if hv && self.kit.rpress && self.menu.is_none() {
@@ -1490,9 +1500,9 @@ impl<'a> Gui<'a> {
         }
         if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             if self.kit.mx < x + aw {
-                self.click_set(n, if sel <= 0 { max } else { sel - 1 } as f32);
+                self.click_set(n, ord[(pos - 1).rem_euclid(last + 1) as usize] as f32);
             } else if self.kit.mx >= x + w - aw {
-                self.click_set(n, if sel >= max { 0 } else { sel + 1 } as f32);
+                self.click_set(n, ord[(pos + 1).rem_euclid(last + 1) as usize] as f32);
             } else {
                 open(self);
             }
@@ -1553,7 +1563,7 @@ impl<'a> Gui<'a> {
         for i in 0..=(iw as i32) {
             let xin = (i as f64 / iw as f64) * 2.0 - 1.0;
             let v = (xin * g + b).clamp(-4.0, 4.0);
-            let yo = (f(v) * (1.0 - r) - r * f(-v)).clamp(-1.0, 1.0);
+            let yo = (f(v) * (1.0 - r) - r * f(2.0 * b - v)).clamp(-1.0, 1.0); // ASYM about the operating point, as the DSP
             let pt = (x + 1.0 + i as f32, y + 1.0 + ((1.0 - yo as f32) * 0.5 * ih).min(ih - 1.0));
             if let Some(l) = last {
                 self.cv.line(l.0, l.1, pt.0, pt.1);
@@ -1574,7 +1584,7 @@ impl<'a> Gui<'a> {
                     continue;
                 }
                 let v = (xin * g + b).clamp(-4.0, 4.0);
-                let yo = (f(v) * (1.0 - r) - r * f(-v)).clamp(-1.0, 1.0);
+                let yo = (f(v) * (1.0 - r) - r * f(2.0 * b - v)).clamp(-1.0, 1.0); // ASYM about the operating point, as the DSP
                 let pt = (x + 1.0 + i as f32, y + 1.0 + ((1.0 - yo as f32) * 0.5 * ih).min(ih - 1.0));
                 if let Some(l) = last {
                     self.cv.line(l.0, l.1, pt.0, pt.1);
@@ -1738,7 +1748,7 @@ impl<'a> Gui<'a> {
         let ys = yd + 5.0 * ROW_P + 15.0;
         let sat = self.sget(o + SAT_ON) > 0.5;
         self.set_dk(if byp || !on || !sat { 0.5 } else { 1.0 });
-        self.cycle_row(o + SHAPE, LX, ys + ROW_P, LW, ROW_H, &SHAPER_NAMES, MenuKind::Shape(o + SHAPE));
+        self.cycle_row_ord(o + SHAPE, LX, ys + ROW_P, LW, ROW_H, &SHAPER_NAMES, &MENU_ORDER, MenuKind::Shape(o + SHAPE));
         let sh = (self.sget(o + SHAPE) + 0.5).floor() as i32;
         let (drv, bias, asym) = (self.sget(o + DRIVE), self.sget(o + BIAS), self.sget(o + ASYM));
         let curve = self.band_curve(ss * NB + sb);
@@ -1764,7 +1774,7 @@ impl<'a> Gui<'a> {
         let byp = self.sget(BYPASS) > 0.5;
         let sat = self.sget(o + SAT_ON) > 0.5;
         self.set_dk(if byp || !on || !sat { 0.5 } else { 1.0 });
-        self.cycle_row(o + SHAPE, LX, VY + ROW_P, LW, ROW_H, &SHAPER_NAMES, MenuKind::Shape(o + SHAPE));
+        self.cycle_row_ord(o + SHAPE, LX, VY + ROW_P, LW, ROW_H, &SHAPER_NAMES, &MENU_ORDER, MenuKind::Shape(o + SHAPE));
         let (drv, bias, asym) = (self.sget(o + DRIVE), self.sget(o + BIAS), self.sget(o + ASYM));
         let wy = VY + 2.0 * ROW_P;
         // the shaper window takes whatever height the controls below it leave, down to the bottom of the inspector column
