@@ -1260,6 +1260,10 @@ fn suite() -> Vec<Case> {
         // ---- limiter
         clap("SatLim (defaults)", sl, vec![]),
         clap("SatLim, limiting (-6 dB threshold, -1 dB ceiling)", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0)]),
+        clap("SatLim 0.2 defaults (clip + lim, x4) -6 dB", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0)]),
+        clap("SatLim 0.2 soft knee -12, x8", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0), c("Clip Type", 1.0, 0.0, 3.0), c("Knee", -12.0, -24.0, 0.0), c("Oversampling", 3.0, 0.0, 3.0)]),
+        clap("SatLim 0.2 4:1 knee -12, x8", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0), c("Clip Type", 3.0, 0.0, 3.0), c("Knee", -12.0, -24.0, 0.0), c("Oversampling", 3.0, 0.0, 3.0)]),
+        clap("SatLim 0.2 hard, x8", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0), c("Oversampling", 3.0, 0.0, 3.0)]),
         clap("SatLim, limiting + drive 30 %, x4", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0), c("Drive", 30.0, 0.0, 100.0), c("Oversampling", 2.0, 0.0, 3.0)]),
         vst3("TDR Limiter 6 GE (defaults)", tl6, vec![]),
         vst3("TDR Limiter 6 GE (peak limiter +6 dB into the ceiling)", tl6, vec![d(18, 6.0)]),
