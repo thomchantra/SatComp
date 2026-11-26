@@ -5,6 +5,7 @@
 //!   plugbench probe <path>                      load, run a sine through it, report peak / time (any format)
 //!   plugbench check <dir>                       probe every plug-in in a folder, one process each
 //!   plugbench run <audio.wav> [block] [secs]    the benchmark suite (see `suite()`), markdown table on stdout
+//!   plugbench render <plug-in> <in.wav> <out.wav> [name=value ...]   latency-compensated float render (see `render`)
 //!
 //! Only macOS / Unix (dlopen).
 
@@ -1069,15 +1070,96 @@ fn read_wav(path: &str) -> (Vec<f32>, Vec<f32>, f64) {
         }
         p += 8 + sz + (sz & 1);
     }
-    assert!(bits == 16, "16-bit only");
-    let frames = data.len() / (2 * ch);
+    // 16 / 24-bit PCM or 32-bit float
+    let bps = bits / 8;
+    assert!(matches!(bits, 16 | 24 | 32), "16 / 24-bit PCM or 32-bit float only");
+    let frames = data.len() / (bps * ch);
     let (mut l, mut r) = (Vec::with_capacity(frames), Vec::with_capacity(frames));
     for i in 0..frames {
-        let s = |c: usize| i16::from_le_bytes(data[(i * ch + c.min(ch - 1)) * 2..(i * ch + c.min(ch - 1)) * 2 + 2].try_into().unwrap()) as f32 / 32768.0;
+        let s = |c: usize| {
+            let o = (i * ch + c.min(ch - 1)) * bps;
+            match bits {
+                16 => i16::from_le_bytes(data[o..o + 2].try_into().unwrap()) as f32 / 32768.0,
+                24 => (i32::from_le_bytes([0, data[o], data[o + 1], data[o + 2]]) >> 8) as f32 / 8388608.0,
+                _ => f32::from_le_bytes(data[o..o + 4].try_into().unwrap()),
+            }
+        };
         l.push(s(0));
         r.push(s(1));
     }
     (l, r, sr as f64)
+}
+
+/// Stereo 32-bit float WAV.
+fn write_wav(path: &str, l: &[f32], r: &[f32], sr: f64) {
+    let n = l.len().min(r.len());
+    let mut b = Vec::with_capacity(44 + n * 8);
+    let data_len = (n * 8) as u32;
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data_len).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&3u16.to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&(sr as u32).to_le_bytes());
+    b.extend_from_slice(&(sr as u32 * 8).to_le_bytes());
+    b.extend_from_slice(&8u16.to_le_bytes());
+    b.extend_from_slice(&32u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data_len.to_le_bytes());
+    for i in 0..n {
+        b.extend_from_slice(&l[i].to_le_bytes());
+        b.extend_from_slice(&r[i].to_le_bytes());
+    }
+    std::fs::write(path, b).expect("write wav");
+}
+
+/// Render a file through a plug-in. Settings are `name=value`: `#3=0.5` / `name=n:0.5` writes a normalised value,
+/// `name=d:6` searches the value whose display text reads 6 (VST2 / VST3). The output is latency-compensated
+/// (the reported latency is dropped from the front and the tail is flushed with silence).
+fn render(plug: &str, inp: &str, out: &str, sets: &[String]) {
+    let block = 512usize;
+    let (l, r, sr) = read_wav(inp);
+    let mut p = load_any(plug, sr, block as i32);
+    for s in sets {
+        let (k, v) = s.split_once('=').expect("name=value");
+        let ok = if let Some(t) = v.strip_prefix("d:") {
+            p.set_display(k, t.parse().expect("number"))
+        } else {
+            let v = v.strip_prefix("n:").unwrap_or(v);
+            p.set(k, v.parse().expect("number"), 0.0, 1.0)
+        };
+        if !ok {
+            eprintln!("! parameter '{k}' not found");
+            std::process::exit(2);
+        }
+    }
+    let lat = p.latency() as usize;
+    let n = l.len();
+    let total = n + lat;
+    let (mut ol, mut or) = (Vec::with_capacity(total + block), Vec::with_capacity(total + block));
+    let mut ib = [vec![0.0f32; block], vec![0.0f32; block]];
+    let mut ob = [vec![0.0f32; block], vec![0.0f32; block]];
+    let mut pos = 0;
+    while pos < total {
+        for i in 0..block {
+            ib[0][i] = l.get(pos + i).copied().unwrap_or(0.0);
+            ib[1][i] = r.get(pos + i).copied().unwrap_or(0.0);
+        }
+        p.prepare(&ib, block);
+        p.run(block);
+        p.collect(&mut ob, block);
+        ol.extend_from_slice(&ob[0]);
+        or.extend_from_slice(&ob[1]);
+        pos += block;
+    }
+    write_wav(out, &ol[lat..lat + n], &or[lat..lat + n], sr);
+    eprintln!("{} -> {out} (latency {lat})", p.name());
+    if std::env::var("PLUGBENCH_SHOW").is_ok() {
+        for l in p.params() {
+            eprintln!("  {l}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- suite
@@ -1357,6 +1439,7 @@ fn main() {
                 }
             }
         }
-        _ => eprintln!("usage: plugbench list <plug-in> | plugbench probe <plug-in> | plugbench check <dir> | plugbench run <audio.wav> [block] [secs]"),
+        Some("render") => render(&a[2], &a[3], &a[4], &a[5..]),
+        _ => eprintln!("usage: plugbench list <plug-in> | plugbench probe <plug-in> | plugbench check <dir> | plugbench run <audio.wav> [block] [secs] | plugbench render <plug-in> <in.wav> <out.wav> [name=value ...]"),
     }
 }
