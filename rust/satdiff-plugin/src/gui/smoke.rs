@@ -582,3 +582,29 @@ fn the_scene_row_copies_the_edited_scene_and_resets_it() {
     assert!((r.params.curve_snapshot().eval(1.0) - 1.0).abs() < 1e-6, "a straight curve again");
     assert!((r.params.curve_snapshot_b().eval(1.0) - 0.5).abs() < 1e-6, "B keeps the copy");
 }
+
+#[test]
+fn the_scope_wipe_restarts_promptly_on_dense_material() {
+    // a steady sine never makes the trigger's "rise above the recent level": the wipe used to wait a whole window (2 s at the
+    // 2 s step) at the bottom before sweeping again
+    let mut r = Rig::new();
+    r.st.set_viz_win(9); // 2 s
+    let mut n = 0usize;
+    let (mut held, mut longest, mut sweeps, mut was_waiting) = (0, 0, 0, false);
+    for _ in 0..260 {
+        for _ in 0..1440 {
+            r.shared.tap.push(0.5 * (n as f32 * 0.0262).sin()); // 200 Hz at 48 kHz, 30 ms per frame
+            n += 1;
+        }
+        r.frame(vec![]);
+        let (_, waiting) = r.st.wipe_state();
+        held = if waiting { held + 1 } else { 0 };
+        longest = longest.max(held);
+        if was_waiting && !waiting {
+            sweeps += 1;
+        }
+        was_waiting = waiting;
+    }
+    assert!(sweeps >= 2, "the wipe should keep sweeping: {sweeps} restarts");
+    assert!(longest <= 3, "held at the bottom for {longest} frames of 30 ms");
+}

@@ -352,6 +352,17 @@ impl State {
     }
 }
 
+#[cfg(test)]
+impl State {
+    /// smoke tests: pick the vertical scope's window step, and read (wipe row, armed and waiting at the bottom)
+    pub(super) fn set_viz_win(&mut self, i: usize) {
+        self.viz_win = i;
+    }
+    pub(super) fn wipe_state(&self) -> (usize, bool) {
+        (self.sc_row, self.sc_wait)
+    }
+}
+
 impl State {
     /// Colours the canvas draws with: the editor preview while editing, else the active scheme.
     pub fn colors(&self) -> [f32; 9] {
@@ -1531,7 +1542,9 @@ impl<'a> Gui<'a> {
             let spr = (VIZ_WIN_MS[self.viz_win] as f64 * 0.001 * sr as f64 / rows as f64).max(1.0);
             let span = satcomp_dsp::TapRing::LEN - 256;
             let from = if head.wrapping_sub(self.sc_head) > span { head.wrapping_sub(span) } else { self.sc_head };
-            let win_n = VIZ_WIN_MS[self.viz_win] as f64 * 0.001 * sr as f64;
+            // the armed wait gives up after one window or 50 ms, whichever is shorter: a trigger keeps the short windows steady,
+            // but waiting a whole long window (2 s at 2 s) for a rise that dense material never makes held the cursor at the bottom
+            let win_n = (VIZ_WIN_MS[self.viz_win] as f64 * 0.001).min(0.05) * sr as f64;
             for k in 0..head.wrapping_sub(from) {
                 let v = tap.get(from.wrapping_add(k));
                 let av = v.abs();
@@ -1550,7 +1563,7 @@ impl<'a> Gui<'a> {
                     continue;
                 }
                 if self.sc_wait {
-                    // armed: start the next sweep on a rise well above the recent level, or after one window of nothing
+                    // armed: start the next sweep on a rise well above the recent level, or after `win_n` of nothing
                     let hit = av > 0.05 && av > self.sc_env * 2.2 + 0.02;
                     self.sc_env += (av - self.sc_env) * 0.0007;
                     self.sc_wait_n += 1.0;
@@ -2807,11 +2820,13 @@ impl<'a> Gui<'a> {
         if !ab {
             self.preset_bar(32.0, 18.0);
         }
-        let label = format!("{:.0}%", self.cur_scale() * 100.0);
-        if self.hbtn(244.0, 32.0, 62.0, 18.0, &label, 0) {
-            let cur = SIZES.iter().position(|v| (v - self.cur_scale()).abs() < 0.13).unwrap_or(0);
-            let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
-            self.open_menu(MenuKind::Size, 244.0, 50.0, items, cur);
+        if !ab {
+            let label = format!("{:.0}%", self.cur_scale() * 100.0);
+            if self.hbtn(244.0, 32.0, 62.0, 18.0, &label, 0) {
+                let cur = SIZES.iter().position(|v| (v - self.cur_scale()).abs() < 0.13).unwrap_or(0);
+                let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
+                self.open_menu(MenuKind::Size, 244.0, 50.0, items, cur);
+            }
         }
         self.set_dk(if byp { 0.5 } else { 1.0 });
         if ab {
