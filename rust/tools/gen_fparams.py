@@ -28,7 +28,7 @@ P = [
     # saturation
     ("sat_on", "Saturate", "bool", 0, 1, 1, None, "", "lin"),
     ("stage", "Stage", "int", 0, 5, 2, None, "", "lin"),  # PRE POST LOOP DELTA DELTA-H RESID
-    ("shape", "Shaper", "int", 0, 14, 1, None, "", "lin"),  # 0..13 factory, 14 = the drawn curve (range extended 2026-11-26)
+    ("shape", "Shaper", "int", 0, 16, 1, None, "", "lin"),  # 0..13 factory, 14 = the drawn curve, 15 / 16 ratio 2:1 / 4:1
     ("sat_drive", "Sat Drive", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),  # shaper intensity only (decoupled from gain)
     ("sat_asym", "Sat Asym", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
     ("bias", "Bias", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
@@ -255,7 +255,7 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterPa
     f.drive_db = g(S_GAIN) as f64;
     f.sat_drive_db = g(S_SAT_DRIVE) as f64;
     f.stage = if g(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
-    f.shape = i(S_SHAPE).clamp(0, 14);
+    f.shape = i(S_SHAPE).clamp(0, satcomp_dsp::shapers::LAST_SHAPER);
     f.curve = curve;
     f.bias = g(S_BIAS) as f64 * 0.01;
     f.os = ((get(S_OS) + 0.5).floor() as i32).clamp(0, 3); // the oversampling dropdown is global

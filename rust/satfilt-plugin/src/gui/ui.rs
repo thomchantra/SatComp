@@ -51,6 +51,8 @@ const ACT_SLOPE: i32 = 1101;
 const ACT_GAIN: i32 = 1102;
 /// draw view: a point / a curve handle is being dragged (view actions are >= VIEW_ACT: below it the frame reads `act` as a slot)
 const ACT_PT: i32 = 1160;
+/// drag of an ordered combo's value row (`combo_ord`): steps through its display order instead of the stored values
+const ACT_ORD: i32 = 1170;
 const ACT_HANDLE: i32 = 1161;
 const VU_RANGES: [(f32, &[i32]); 4] = [(48.0, &[-6, -12, -24, -36]), (24.0, &[-3, -6, -12, -18]), (12.0, &[-2, -4, -6, -9]), (6.0, &[-1, -2, -3, -4, -5])];
 const RESP_N: usize = 16384;
@@ -153,6 +155,8 @@ pub struct State {
     dlg: Option<Arc<parking_lot::Mutex<Dlg>>>,
     /// waveshape draw view open (pencil on the shaper view): tool (odd / even mirror or free), handle and point being dragged
     curve_edit: bool,
+    /// `combo_ord` drag: (slot, pointer y at the press, display position at the press)
+    ord_drag: (usize, f32, i32),
     sym_mode: bool,
     even: bool,
     /// shaper was observed as Custom since the draw view opened (host writes land a frame or more later)
@@ -241,6 +245,7 @@ impl State {
             pending: 0,
             dlg: None,
             curve_edit: false,
+            ord_drag: (0, 0.0, 0),
             sym_mode: true,
             even: false,
             edit_seen: false,
@@ -425,7 +430,7 @@ impl<'a> Widgets<'a> for Gui<'a> {
             S_SLOPE => SLOPE_NAMES[i.min(max_slope(self.family()))].to_string(),
             S_FBTAP => TAP_NAMES[i.min(5)].to_string(),
             S_STAGE => STAGE_NAMES[i.min(5)].to_string(),
-            S_SHAPE => SHAPER_NAMES[i.min(14)].to_string(),
+            S_SHAPE => satcomp_dsp::shapers::shaper_name(i as i32).to_string(),
             S_MODE => match self.ival(self.sl(S_FAMILY)) {
                 6 => format!("{} stg", 1 + (v * 0.11).round() as i32),
                 12 => {
@@ -1613,6 +1618,64 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
+    /// `combo` for a list shown in a display order (`order` = stored values in menu order; the shaper list keeps Custom
+    /// last): the dropdown lists that order, and the value row drags / wheels through it instead of the stored values.
+    #[allow(clippy::too_many_arguments)]
+    fn combo_ord(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, label: &str, names: &[&str], order: &[i32]) {
+        let hh = (h * 0.5).floor();
+        let last = order.len() as i32 - 1;
+        let sel = self.ival(n).clamp(0, names.len() as i32 - 1);
+        let pos = order.iter().position(|&v| v == sel).unwrap_or(0) as i32;
+        let hv = self.hit(x, y, w, hh);
+        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            let items = order.iter().map(|&i| MItem { label: names[i as usize].to_string(), id: i }).collect();
+            self.menu = Some(Menu { kind: MenuKind::Pick(n), x, y: y + hh, items, checked: sel, scroll: 0 });
+            self.kit.press = false;
+        }
+        self.setc(false);
+        if hv {
+            self.cv.fill(x, y, w, hh);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, hh);
+        }
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor(), label);
+        self.cv.tri((x + w - 12.0, y + 5.0), (x + w - 4.0, y + 5.0), (x + w - 8.0, y + 10.0));
+        self.setc(false);
+        let (by, bh) = (y + hh - 1.0, h - hh + 1.0);
+        let hv2 = self.hit(x, by + 1.0, w, bh - 1.0);
+        if hv2 && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            self.kit.act = ACT_ORD;
+            self.ord_drag = (n, self.kit.my, pos);
+            self.kit.press = false;
+        }
+        if hv2 && self.kit.wheel != 0 && self.menu.is_none() {
+            let d = if self.kit.wheel > 0 { 1 } else { -1 };
+            self.choose(n, order[(pos + d).clamp(0, last) as usize] as f32);
+            self.kit.wheel = 0;
+        }
+        let dragging = self.kit.act == ACT_ORD && self.ord_drag.0 == n;
+        if dragging && self.kit.down {
+            // one step per 12 px (shift: 30 px), up = later in the list
+            let step = if self.kit.shift { 30.0 } else { 12.0 };
+            let p = (self.ord_drag.2 + ((self.ord_drag.1 - self.kit.my) / step).round() as i32).clamp(0, last);
+            if order[p as usize] != sel {
+                self.choose(n, order[p as usize] as f32);
+            }
+        }
+        let sel = self.ival(n).clamp(0, names.len() as i32 - 1);
+        let pos = order.iter().position(|&v| v == sel).unwrap_or(0) as i32;
+        self.setc(dragging);
+        let s = self.fmt(n, sel as f32);
+        self.cv.boxr(x, by, w, bh);
+        self.cv.set_font(1);
+        self.cv.textc(x, by + ((bh - 8.0) * 0.5).floor() - 1.0, w, &s);
+        let t = if last > 0 { pos as f32 / last as f32 } else { 0.0 };
+        self.cv.fill(x + 2.0, by + bh - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
+        self.setc(false);
+    }
+
     /// A small filter / wave glyph in a unit box. Kinds: 0 LP, 1 BP, 2 HP; 10 sine, 11 triangle, 12 square, 13 saw up, 14 saw
     /// down, 15 noise. The colour follows `over_btn` (call it first).
     fn glyph(&mut self, kind: u8, x: f32, y: f32, w: f32, h: f32) {
@@ -1676,7 +1739,7 @@ impl<'a> Gui<'a> {
         }
         let prev = self.kit.dk;
         self.set_dk(prev * if on { 1.0 } else { 0.4 });
-        let shape = self.ival(self.sl(S_SHAPE)).clamp(0, 14);
+        let shape = self.ival(self.sl(S_SHAPE)).clamp(0, satcomp_dsp::shapers::LAST_SHAPER);
         let (drv, bias) = (self.sget(self.sl(S_SAT_DRIVE)), self.sget(self.sl(S_BIAS)));
         let curve = self.env.params.curve_snapshot(self.eb as usize);
         if self.curve_edit {
@@ -1702,7 +1765,7 @@ impl<'a> Gui<'a> {
         self.tool_btn(pbx, pby, if self.curve_edit { 3 } else { 0 }, false);
         let y1 = SY + ROW_P;
         self.combo(self.sl(S_STAGE), rx, y1, cw, ROW_P + ROW_H, "STAGE", &STAGE_NAMES);
-        self.combo(self.sl(S_SHAPE), rx + cw + 4.0, y1, cw, ROW_P + ROW_H, "SHAPE", &SHAPER_NAMES);
+        self.combo_ord(self.sl(S_SHAPE), rx + cw + 4.0, y1, cw, ROW_P + ROW_H, "SHAPE", &SHAPER_NAMES, &satcomp_dsp::shapers::MENU_ORDER);
         let y2 = SY + 3.0 * ROW_P;
         self.cell(self.sl(S_SAT_DRIVE), rx, y2, cw, ROW_P + ROW_H, "DRIVE");
         self.dead_cell(rx + cw + 4.0, y2, cw, ROW_H, "ASYM", "---");
