@@ -5,7 +5,6 @@
   "params": {
     "bias": 0.0,
     "ceiling": -0.3,
-    "clip": 20.0,
     "drive": 15.0,
     "lookahead": 1.0,
     "os": 2.0,
@@ -16,7 +15,7 @@
     "sat_lp": 12010.0,
     "sat_mix": 100.0,
     "shape": 14.0,
-    "threshold": -4.0,
+    "threshold": -5.2,
     "tone": 20000.0
   },
   "curve": [

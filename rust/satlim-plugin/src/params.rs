@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
 /// Highest UI slot number + 1.
-pub const SLOTS: usize = 28;
+pub const SLOTS: usize = 33;
 
 /// (slot number, id, min, max, default) for every parameter.
 pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
@@ -18,14 +18,19 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (4, "sat_hp", 20.0, 2000.0, 20.0),
     (5, "sat_lp", 200.0, 20000.0, 20000.0),
     (6, "tone", 1000.0, 20000.0, 20000.0),
-    (7, "os", 0.0, 3.0, 0.0),
+    (7, "os", 0.0, 3.0, 2.0),
     (25, "sat_mix", 0.0, 100.0, 100.0),
     (27, "sat_gain", -24.0, 12.0, 0.0),
     (12, "lookahead", 0.0, 1.0, 1.0),
     (8, "ceiling", -24.0, 0.0, -0.3),
     (9, "threshold", -30.0, 0.0, 0.0),
     (10, "release", 15.0, 80.0, 80.0),
-    (11, "clip", 0.0, 100.0, 0.0),
+    (32, "rel_auto", 0.0, 1.0, 1.0),
+    (28, "clip_on", 0.0, 1.0, 1.0),
+    (29, "lim_on", 0.0, 1.0, 1.0),
+    (30, "clip_type", 0.0, 3.0, 0.0),
+    (31, "knee", -24.0, 0.0, 0.0),
+    (11, "clip_level", 0.0, 6.0, 0.0),
     (22, "out_gain", -24.0, 12.0, 0.0),
     (26, "bypass", 0.0, 1.0, 0.0),
 ];
@@ -87,8 +92,18 @@ pub struct SatLimParams {
     pub threshold: FloatParam,
     #[id = "release"]
     pub release: FloatParam,
-    #[id = "clip"]
-    pub clip: FloatParam,
+    #[id = "rel_auto"]
+    pub rel_auto: BoolParam,
+    #[id = "clip_on"]
+    pub clip_on: BoolParam,
+    #[id = "lim_on"]
+    pub lim_on: BoolParam,
+    #[id = "clip_type"]
+    pub clip_type: IntParam,
+    #[id = "knee"]
+    pub knee: FloatParam,
+    #[id = "clip_level"]
+    pub clip_level: FloatParam,
     #[id = "out_gain"]
     pub out_gain: FloatParam,
     #[id = "bypass"]
@@ -124,14 +139,19 @@ impl SatLimParams {
             sat_hp: FloatParam::new("Sat HP", 20.0, FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
             sat_lp: FloatParam::new("Sat LP", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             tone: FloatParam::new("Tone", 20000.0, FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            os: IntParam::new("Oversampling", 0, IntRange::Linear { min: 0, max: 3 }),
+            os: IntParam::new("Oversampling", 2, IntRange::Linear { min: 0, max: 3 }),
             sat_mix: FloatParam::new("Sat Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             sat_gain: FloatParam::new("Sat Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             lookahead: BoolParam::new("Lookahead", true),
             ceiling: FloatParam::new("Ceiling", -0.3, FloatRange::Linear { min: -24.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             threshold: FloatParam::new("Threshold", 0.0, FloatRange::Linear { min: -30.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             release: FloatParam::new("Release", 80.0, FloatRange::Linear { min: 15.0, max: 80.0 }).with_unit(" ms").with_step_size(1.0),
-            clip: FloatParam::new("Clip", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            rel_auto: BoolParam::new("Release Auto", true),
+            clip_on: BoolParam::new("Clipper", true),
+            lim_on: BoolParam::new("Limiter", true),
+            clip_type: IntParam::new("Clip Type", 0, IntRange::Linear { min: 0, max: 3 }),
+            knee: FloatParam::new("Knee", 0.0, FloatRange::Linear { min: -24.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
+            clip_level: FloatParam::new("Clip Level", 0.0, FloatRange::Linear { min: 0.0, max: 6.0 }).with_unit(" dB").with_step_size(0.1),
             out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             bypass: BoolParam::new("Bypass", false),
         }
@@ -185,7 +205,12 @@ impl SatLimParams {
             ceiling: FloatParam::new("Ceiling", over(8).unwrap_or(self.ceiling.value()), FloatRange::Linear { min: -24.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             threshold: FloatParam::new("Threshold", over(9).unwrap_or(self.threshold.value()), FloatRange::Linear { min: -30.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             release: FloatParam::new("Release", over(10).unwrap_or(self.release.value()), FloatRange::Linear { min: 15.0, max: 80.0 }).with_unit(" ms").with_step_size(1.0),
-            clip: FloatParam::new("Clip", over(11).unwrap_or(self.clip.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            rel_auto: BoolParam::new("Release Auto", over(32).map(|v| v > 0.5).unwrap_or(self.rel_auto.value())),
+            clip_on: BoolParam::new("Clipper", over(28).map(|v| v > 0.5).unwrap_or(self.clip_on.value())),
+            lim_on: BoolParam::new("Limiter", over(29).map(|v| v > 0.5).unwrap_or(self.lim_on.value())),
+            clip_type: IntParam::new("Clip Type", over(30).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.clip_type.value()), IntRange::Linear { min: 0, max: 3 }),
+            knee: FloatParam::new("Knee", over(31).unwrap_or(self.knee.value()), FloatRange::Linear { min: -24.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
+            clip_level: FloatParam::new("Clip Level", over(11).unwrap_or(self.clip_level.value()), FloatRange::Linear { min: 0.0, max: 6.0 }).with_unit(" dB").with_step_size(0.1),
             out_gain: FloatParam::new("Out Gain", over(22).unwrap_or(self.out_gain.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             bypass: BoolParam::new("Bypass", over(26).map(|v| v > 0.5).unwrap_or(self.bypass.value())),
         }
@@ -216,7 +241,9 @@ impl SatLimParams {
             sat_hp: self.sat_hp.value() as f64, sat_lp: self.sat_lp.value() as f64, tone: self.tone.value() as f64,
             sat_mix: self.sat_mix.value() as f64, sat_gain: self.sat_gain.value() as f64, os: self.os.value(),
             lookahead: self.lookahead.value(), ceiling: self.ceiling.value() as f64, threshold: self.threshold.value() as f64,
-            release: self.release.value() as f64, clip: self.clip.value() as f64, out_gain: self.out_gain.value() as f64,
+            release: self.release.value() as f64, release_auto: self.rel_auto.value(), out_gain: self.out_gain.value() as f64,
+            clip_on: self.clip_on.value(), lim_on: self.lim_on.value(), clip_type: self.clip_type.value(),
+            knee: self.knee.value() as f64, clip_level: self.clip_level.value() as f64,
             bypass: self.bypass.value(),
         }
     }
@@ -237,7 +264,12 @@ impl SatLimParams {
             8 => self.ceiling.as_ptr(),
             9 => self.threshold.as_ptr(),
             10 => self.release.as_ptr(),
-            11 => self.clip.as_ptr(),
+            32 => self.rel_auto.as_ptr(),
+            28 => self.clip_on.as_ptr(),
+            29 => self.lim_on.as_ptr(),
+            30 => self.clip_type.as_ptr(),
+            31 => self.knee.as_ptr(),
+            11 => self.clip_level.as_ptr(),
             22 => self.out_gain.as_ptr(),
             26 => self.bypass.as_ptr(),
             _ => return None,

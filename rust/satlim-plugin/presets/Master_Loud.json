@@ -4,9 +4,8 @@
   "name": "Master_Loud",
   "params": {
     "ceiling": -0.5,
-    "threshold": -8.0,
+    "threshold": -11.6,
     "release": 40.0,
-    "clip": 60.0,
     "lookahead": 1.0,
     "os": 3.0
   }

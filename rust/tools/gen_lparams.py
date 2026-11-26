@@ -14,7 +14,7 @@ add(3, "bias", "Bias", "f", -100, 100, 0, 0.1, " %")
 add(4, "sat_hp", "Sat HP", "f", 20, 2000, 20, 1, " Hz")
 add(5, "sat_lp", "Sat LP", "f", 200, 20000, 20000, 1, " Hz")
 add(6, "tone", "Tone", "f", 1000, 20000, 20000, 1, " Hz")
-add(7, "os", "Oversampling", "int", 0, 3, 0)          # x1 x2 x4 x8: saturator and clipper
+add(7, "os", "Oversampling", "int", 0, 3, 2)          # x1 x2 x4 x8: saturator and clipper
 add(25, "sat_mix", "Sat Mix", "f", 0, 100, 100, 1, " %")
 add(27, "sat_gain", "Sat Gain", "f", -24, 12, 0, 0.1, " dB")
 # LIMITER
@@ -22,7 +22,13 @@ add(12, "lookahead", "Lookahead", "bool", 0, 1, 1)    # off = zero latency, samp
 add(8, "ceiling", "Ceiling", "f", -24, 0, -0.3, 0.1, " dB")
 add(9, "threshold", "Threshold", "f", -30, 0, 0, 0.1, " dB")
 add(10, "release", "Release", "f", 15, 80, 80, 1, " ms")
-add(11, "clip", "Clip", "f", 0, 100, 0, 1, " %")
+add(32, "rel_auto", "Release Auto", "bool", 0, 1, 1)  # on = program dependent (RELEASE is the slow end), off = fixed
+# TOPOLOGY + CLIP CURVE (0.2: replaces the old "clip" %, which also added up to +6 dB into the clipper)
+add(28, "clip_on", "Clipper", "bool", 0, 1, 1)
+add(29, "lim_on", "Limiter", "bool", 0, 1, 1)
+add(30, "clip_type", "Clip Type", "int", 0, 3, 0)     # Hard, Soft, 2:1, 4:1
+add(31, "knee", "Knee", "f", -24, 0, 0, 0.1, " dB")  # where soft / ratio leave the line (top pinned to the clip point)
+add(11, "clip_level", "Clip Level", "f", 0, 6, 0, 0.1, " dB")  # clip point above the ceiling while the limiter is on
 add(22, "out_gain", "Out Gain", "f", -24, 12, 0, 0.1, " dB")
 add(26, "bypass", "Bypass", "bool", 0, 1, 0)
 
@@ -52,14 +58,15 @@ o.append('    /// ASYM per waveshaper (0..100 %, index = shaper); saved with the
 for n, i, name, k, mn, mx, df, st, u in P:
     o.append(f'    #[id = "{i}"]\n    pub {i}: {"IntParam" if k=="int" else "BoolParam" if k=="bool" else "FloatParam"},')
 o.append("}\n")
-o.append("impl Default for SatLimParams {\n    fn default() -> Self {\n        Self {")
-o.append("            editor_state: EguiState::from_size(340, 504),")
-o.append("            palette_v2: Arc::new(AtomicI32::new(-1)),")
-o.append("            light: Arc::new(AtomicBool::new(false)),")
-o.append("            font: Arc::new(AtomicI32::new(0)),")
-o.append("            fft_solid: Arc::new(AtomicBool::new(true)),")
+o.append("impl Default for SatLimParams {\n    /// A new instance starts from the shared defaults file (the host then restores a saved project's own look over this).\n    fn default() -> Self {\n        Self::from_defaults(satcomp_ui::appearance::load_defaults_for(\"satlim\"))\n    }\n}\n")
+o.append("impl SatLimParams {\n    pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {\n        Self {")
+o.append("            editor_state: {\n                let (w, h) = d.as_ref().map(|d| d.size((340.0, 504.0))).unwrap_or((340, 504));\n                EguiState::from_size(w, h)\n            },")
+o.append("            palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(-1))),")
+o.append("            light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),")
+o.append("            font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),")
+o.append("            fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(true))),")
 o.append("            scope: Arc::new(AtomicI32::new((5 << 4) | (8 << 8))),")
-o.append("            custom_theme: Arc::new(parking_lot::Mutex::new(String::new())),")
+o.append("            custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),")
 o.append("            preset_name: Arc::new(parking_lot::Mutex::new(String::new())),")
 o.append("            custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),")
 o.append("            asym: Arc::new(parking_lot::Mutex::new(Vec::new())),")
@@ -85,7 +92,9 @@ o.append("            shape: self.shape.value(), curve, asym, drive: self.drive.
 o.append("            sat_hp: self.sat_hp.value() as f64, sat_lp: self.sat_lp.value() as f64, tone: self.tone.value() as f64,")
 o.append("            sat_mix: self.sat_mix.value() as f64, sat_gain: self.sat_gain.value() as f64, os: self.os.value(),")
 o.append("            lookahead: self.lookahead.value(), ceiling: self.ceiling.value() as f64, threshold: self.threshold.value() as f64,")
-o.append("            release: self.release.value() as f64, clip: self.clip.value() as f64, out_gain: self.out_gain.value() as f64,")
+o.append("            release: self.release.value() as f64, release_auto: self.rel_auto.value(), out_gain: self.out_gain.value() as f64,")
+o.append("            clip_on: self.clip_on.value(), lim_on: self.lim_on.value(), clip_type: self.clip_type.value(),")
+o.append("            knee: self.knee.value() as f64, clip_level: self.clip_level.value() as f64,")
 o.append("            bypass: self.bypass.value(),")
 o.append("        }\n    }\n")
 o.append("    /// Parameter by slot number (UI addressing).\n    pub fn ptr(&self, n: usize) -> Option<ParamPtr> {\n        Some(match n {")

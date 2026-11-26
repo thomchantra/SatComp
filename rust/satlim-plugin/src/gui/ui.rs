@@ -184,7 +184,7 @@ impl State {
         sp(8, 0, 0, 0.1);
         sp(9, 0, 0, 0.1);
         sp(10, 0, 0, 1.0);
-        sp(11, 0, 0, 1.0);
+        sp(11, 0, 0, 0.1);
         sp(22, 0, 0, 0.1);
         sp(25, 0, 0, 1.0);
         sp(27, 0, 0, 0.1);
@@ -506,7 +506,7 @@ impl<'a> Gui<'a> {
     // ------------------------------------------------------------------ formatting
     fn fmt_slot(&self, n: usize, v: f32) -> String {
         match n {
-            2 | 25 | 11 => format!("{:.0}%", v),
+            2 | 25 => format!("{:.0}%", v),
             3 => format!("{:+.0}%", v),
             4 => {
                 if v <= 20.5 {
@@ -524,7 +524,7 @@ impl<'a> Gui<'a> {
                     format!("{:.1}k", v * 0.001)
                 }
             }
-            8 | 9 => format!("{:.1}dB", v),
+            8 | 9 | 11 => format!("{:.1}dB", v),
             10 => format!("{:.0}ms", v),
             22 | 27 => format!("{:+.1}dB", v),
             _ => format!("{:.1}", v),
@@ -1826,7 +1826,7 @@ impl<'a> Gui<'a> {
             self.cell(8, cx, 284.0, cw, 38.0, "CEILING");
             if !editing {
                 self.cell(9, cx, 326.0, cw, 38.0, "THRESHOLD");
-                self.cell(11, cx, 368.0, cw, 38.0, "CLIP");
+                self.cell(11, cx, 368.0, cw, 38.0, "CLIP LVL");
                 self.cell(10, cx, 410.0, cw, 38.0, "RELEASE");
                 self.cell_o(22, cx, 452.0, cw, 38.0, "OUT GAIN");
             }

@@ -2,7 +2,7 @@
 //!
 //!   cargo run --release -p satlim-dsp --example limrender -- <in.wav> <out.wav> [key=value ...]
 //!
-//! keys: threshold ceiling clip os release lookahead(0/1) drive shape bias out_gain. Prints the engine's peak readouts.
+//! keys: threshold ceiling clip_on lim_on clip_type knee clip_level release_auto os release lookahead(0/1) drive shape bias out_gain. Prints the engine's peak readouts.
 
 use satlim_dsp::{LimEngine, LimParams};
 
@@ -78,7 +78,12 @@ fn main() {
         match k {
             "threshold" => p.threshold = f,
             "ceiling" => p.ceiling = f,
-            "clip" => p.clip = f,
+            "clip_on" => p.clip_on = f != 0.0,
+            "lim_on" => p.lim_on = f != 0.0,
+            "clip_type" => p.clip_type = f as i32,
+            "knee" => p.knee = f,
+            "clip_level" => p.clip_level = f,
+            "release_auto" => p.release_auto = f != 0.0,
             "os" => p.os = f as i32,
             "release" => p.release = f,
             "lookahead" => p.lookahead = f != 0.0,
