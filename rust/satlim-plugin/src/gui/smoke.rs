@@ -577,6 +577,31 @@ fn the_even_tool_mirrors_the_drawn_half_across_the_y_axis() {
 }
 
 #[test]
+fn the_draw_view_overlays_the_stretch_of_the_curve_the_signal_reaches() {
+    use nih_plug::prelude::{FloatParam, FloatRange, IntParam, IntRange};
+    // the same Custom curve, drive and draw view; with and without a live input peak in the meter ring
+    let run = |peak: f32| {
+        let mut r = Rig::with_params(move |p| {
+            p.shape = IntParam::new("Shape", 14, IntRange::Linear { min: 0, max: satcomp_dsp::shapers::LAST_SHAPER });
+            p.drive = FloatParam::new("Drive", 10.0, FloatRange::Linear { min: 0.0, max: 100.0 });
+        });
+        for _ in 0..3 {
+            r.frame(vec![]);
+        }
+        r.click(PENCIL_OPEN.0 - 6.0, PENCIL_OPEN.1); // opens the draw view
+        for _ in 0..40 {
+            r.shared.meter.push([peak, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        }
+        for _ in 0..6 {
+            r.frame(vec![]);
+        }
+        r.last
+    };
+    assert_ne!(run(0.0), run(0.5), "a live peak should draw the overlay");
+    assert_eq!(run(0.0), run(0.0002), "below the floor nothing is drawn");
+}
+
+#[test]
 fn the_free_pencil_takes_twenty_points() {
     let mut r = custom_rig();
     for _ in 0..3 {

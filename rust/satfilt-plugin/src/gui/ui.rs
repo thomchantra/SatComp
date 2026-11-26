@@ -1445,6 +1445,31 @@ impl<'a> Gui<'a> {
             lx = qx;
             ly = qy;
         }
+        // the signal as it reaches the shaper: the stretch of the curve it covers at the current drive and bias (input peak
+        // x drive around the bias point), redrawn as a dimmed accent line over the curve (a line only: a dot would sit on the
+        // handles). It shows how much of a detailed curve a low drive actually uses.
+        {
+            let (g, b, pk, on): (f64, f64, f64, bool) = { let on = self.sget(self.sl(S_SAT_ON)) > 0.5; let pk = (self.sat_pk[ab] * 10f32.powf(self.sget(self.sl(S_GAIN)) / 20.0)).min(1.0) as f64; (10f64.powf(self.sget(self.sl(S_SAT_DRIVE)) as f64 / 20.0), self.sget(self.sl(S_BIAS)) as f64 * 0.01, pk, on) };
+            if on && pk > 0.0005 {
+                let (lo, hi) = ((b - pk * g).max(-1.0) as f32, (b + pk * g).min(1.0) as f32);
+                if hi > lo {
+                    let keep = self.kit.dk;
+                    self.set_dk(keep * 0.6);
+                    self.setc(true);
+                    let m = ((hi - lo) * 48.0).ceil().max(2.0) as i32;
+                    let (mut ax, mut ay) = (px(lo), py(c.eval(lo as f64) as f32));
+                    for j in 1..=m {
+                        let vx = lo + (hi - lo) * j as f32 / m as f32;
+                        let (qx, qy) = (px(vx), py(c.eval(vx as f64) as f32));
+                        self.cv.line(ax, ay, qx, qy);
+                        ax = qx;
+                        ay = qy;
+                    }
+                    self.set_dk(keep);
+                    self.setc(false);
+                }
+            }
+        }
         self.setc(false);
         let hot = if self.act == ACT_PT { Some(self.cpt) } else { pick(self, &hv) };
         let nh = hv.len();
