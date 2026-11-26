@@ -171,12 +171,25 @@ impl<'a> Gui<'a> {
         let vz = self.mval(1);
         let lvl = if vz > 0.000001 { (8.6858896 * vz.ln()).clamp(-96.0, hi) } else { -96.0 };
         let live = lvl > SILENT;
-        self.setc(true);
+        // the fill up to the live level: the curve in the accent, except the upward lift (the band between the unity line
+        // and the curve above it), which takes the gain colour, as the meter does
+        let inv = self.gain_colour();
         for i in 0..(w - 2.0) as i32 {
             let xin = lo + span * i as f32 / (w - 3.0);
             if live && xin <= lvl {
-                let py = vyc(xin + net(xin));
-                self.cv.fill(x + 1.0 + i as f32, py, 1.0, y + h - 1.0 - py);
+                let g = net(xin);
+                let py = vyc(xin + g);
+                let px = x + 1.0 + i as f32;
+                if g > 0.0 {
+                    let pu = vyc(xin);
+                    self.setc(true);
+                    self.cv.fill(px, pu, 1.0, y + h - 1.0 - pu);
+                    self.cv.setrgb(inv);
+                    self.cv.fill(px, py, 1.0, pu - py);
+                } else {
+                    self.setc(true);
+                    self.cv.fill(px, py, 1.0, y + h - 1.0 - py);
+                }
             }
         }
         self.setc(false);
@@ -273,8 +286,11 @@ impl<'a> Gui<'a> {
             } else {
                 format!("SC -----  IN {}  GR 00.0dB", mn)
             }
+        } else if shown && self.rd_ghr < -0.04 {
+            // the upward part is lifting: UP instead of GR
+            format!("LVL {:+05.1}  OUT {:+05.1}  UP {:04.1}dB", self.rd_lvl, self.rd_lvl - self.rd_ghr, -self.rd_ghr)
         } else if shown {
-            format!("LVL {:+05.1}  OUT {:+05.1}  GR {:04.1}dB", self.rd_lvl, self.rd_lvl - self.rd_ghr, self.rd_ghr)
+            format!("LVL {:+05.1}  OUT {:+05.1}  GR {:04.1}dB", self.rd_lvl, self.rd_lvl - self.rd_ghr, self.rd_ghr.max(0.0))
         } else {
             "LVL -----  OUT -----  GR 00.0dB".to_string()
         };

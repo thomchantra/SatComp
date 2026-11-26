@@ -22,6 +22,8 @@ pub struct Shared {
     pub opk: [AtomicF32; 2],
     pub clip: AtomicBool,
     pub gr_pk: AtomicF32,
+    /// upward compressor lift (dB, positive), accumulated like `gr_pk`
+    pub gl_pk: AtomicF32,
     /// peak limiter gain reduction (dB, positive), accumulated like `gr_pk`
     pub lim_gr_pk: AtomicF32,
     /// post-saturator peak (linear), accumulated and consumed like `opk`
@@ -61,6 +63,7 @@ impl Shared {
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             clip: AtomicBool::new(false),
             gr_pk: AtomicF32::new(0.0),
+            gl_pk: AtomicF32::new(0.0),
             lim_gr_pk: AtomicF32::new(0.0),
             sat_pk: AtomicF32::new(0.0),
             fms: AtomicF32::new(1e-9),
@@ -219,6 +222,8 @@ impl Plugin for SatComp {
         }
         sh.gr_pk.fetch_max(e.gr_pk as f32, Ordering::Relaxed);
         e.gr_pk = 0.0;
+        sh.gl_pk.fetch_max(e.gl_pk as f32, Ordering::Relaxed);
+        e.gl_pk = 0.0;
         sh.lim_gr_pk.fetch_max(e.lim_gr_pk as f32, Ordering::Relaxed);
         e.lim_gr_pk = 0.0;
         sh.sat_pk.fetch_max(e.sat_pk as f32, Ordering::Relaxed);

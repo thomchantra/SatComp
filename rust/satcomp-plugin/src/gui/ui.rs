@@ -101,6 +101,10 @@ pub struct State {
     gr_hold: f32,
     gr_hold_t: f64,
     gr_ri: usize,
+    /// upward compressor lift (dB): decaying display value and its hold, like the gr_* ones
+    gl_disp: f32,
+    gl_hold: f32,
+    gl_hold_t: f64,
     ovl: f32,
     ovr: f32,
     hl_l: f32,
@@ -118,6 +122,7 @@ pub struct State {
     rd_last: f64,
     rd_tick: bool,
     rd_gr: f32,
+    rd_gl: f32,
     rd_lim: f32,
     rd_pk: f32,
     rd_rms: f32,
@@ -185,6 +190,7 @@ impl State {
             self.hl_l_t = now;
             self.hl_r_t = now;
             self.gr_hold_t = now;
+            self.gl_hold_t = now;
             self.sat_clip_t = -10.0;
             self.hold_until = now;
             self.spec_t = now;
@@ -272,6 +278,9 @@ impl State {
             gr_hold: 0.0,
             gr_hold_t: 0.0,
             gr_ri: 0,
+            gl_disp: 0.0,
+            gl_hold: 0.0,
+            gl_hold_t: 0.0,
             ovl: 0.0,
             ovr: 0.0,
             hl_l: 0.0,
@@ -286,6 +295,7 @@ impl State {
             rd_last: 0.0,
             rd_tick: false,
             rd_gr: 0.0,
+            rd_gl: 0.0,
             rd_lim: 0.0,
             rd_pk: 0.0,
             rd_rms: 0.0,
@@ -663,7 +673,8 @@ impl<'a> Gui<'a> {
                     format!("{:.0}ms", v)
                 }
             }
-            13 | 20 | 71 => format!("{:.1}dB", v),
+            13 | 71 => format!("{:.1}", v), // the compact KNEE / RNGE rows: the unit does not fit
+            20 => format!("{:.1}dB", v),
             22 | 27 | 64 => format!("{:+.1}dB", v),
             _ => format!("{:.1}", v),
         }
@@ -812,6 +823,8 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ meters
+    /// Compressor meter; click cycles the range (3 / 6 / 12 / 18 dB). Its look follows Comp Mode: DWNWARD = the gain reduction
+    /// falling from the top (accent), UPWARD = the lift rising from the bottom (gain colour), UP/DWN = centre-tapped (as SatXComp).
     fn draw_meter(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let g = self.env.shared.gr_pk.swap(0.0, Ordering::Relaxed);
         self.gr_disp = g.max(self.gr_disp * 0.9);
@@ -823,9 +836,25 @@ impl<'a> Gui<'a> {
         } else if self.now - self.gr_hold_t > 1.0 {
             self.gr_hold = (self.gr_hold - 0.4).max(0.0);
         }
+        let l = self.env.shared.gl_pk.swap(0.0, Ordering::Relaxed);
+        self.gl_disp = l.max(self.gl_disp * 0.9);
+        if l >= self.gl_hold {
+            self.gl_hold = l;
+            self.gl_hold_t = self.now;
+        } else if self.now - self.gl_hold_t > 1.0 {
+            self.gl_hold = (self.gl_hold - 0.4).max(0.0);
+        }
         if self.hit(x, y, w, h) && self.press && self.act == 0 {
             self.gr_ri = if self.gr_ri >= 3 { 0 } else { self.gr_ri + 1 };
             self.press = false;
+        }
+        let mode = (self.sget(70) + 0.5).floor().clamp(0.0, 2.0) as i32;
+        if mode == 1 {
+            self.draw_lift_meter(x, y, w, h);
+            return;
+        } else if mode == 2 {
+            self.draw_updown_meter(x, y, w, h);
+            return;
         }
         let rng = |i: usize| [3.0f32, 6.0, 12.0, 18.0][i.min(3)];
         while self.gr_ri < 3 && self.gr_disp > rng(self.gr_ri) {
@@ -860,6 +889,122 @@ impl<'a> Gui<'a> {
                 self.cv.text(x + 2.0, (ty - 4.0).min(y + h - 11.0), &s);
             } else {
                 self.cv.fill(x + w - 3.0, ty, 2.0, 1.0);
+            }
+        }
+    }
+
+    /// Colour of gain that is ADDED (the upward compressor's lift): the inverse of the accent, as SatXComp.
+    pub(super) fn gain_colour(&self) -> [f32; 3] {
+        satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac)
+    }
+
+    /// the lift as the meters' number window shows it
+    fn lift_str(l: f32) -> String {
+        if l >= 9.95 { format!("+{:.0}", l) } else if l > 0.04 { format!("+{:.1}", l) } else { "0.0".to_string() }
+    }
+
+    /// UPWARD: the lift rises from the bottom in the gain colour, its number (gain colour) in the window at the top.
+    fn draw_lift_meter(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let rng = |i: usize| [3.0f32, 6.0, 12.0, 18.0][i.min(3)];
+        while self.gr_ri < 3 && self.gl_disp > rng(self.gr_ri) {
+            self.gr_ri += 1;
+        }
+        let rg = rng(self.gr_ri);
+        let inv = self.gain_colour();
+        let bot = y + h - 1.0;
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.setrgb(inv);
+        let up = ((h - 2.0) * (self.gl_disp / rg).min(1.0)).floor();
+        self.cv.fill(x + 1.0, bot - up, w - 2.0, up);
+        self.setc(false);
+        let hp = bot - 1.0 - ((h - 3.0) * (self.gl_hold / rg).min(1.0)).floor();
+        self.cv.fill(x + 1.0, hp, w - 2.0, 1.0);
+        self.cv.set_font(1);
+        self.cv.setbg();
+        self.cv.fill(x + 1.0, y + 1.0, w - 2.0, 11.0);
+        self.setc(false);
+        self.cv.fill(x + 1.0, y + 12.0, w - 2.0, 1.0);
+        let gs = Self::lift_str(self.rd_gl);
+        self.cv.setrgb(inv);
+        self.cv.textc(x, y + 3.0, w, &gs);
+        self.setc(false);
+        let mj = if rg == 3.0 { 1.0 } else if rg == 6.0 { 2.0 } else if rg == 12.0 { 3.0 } else { 6.0 };
+        let stp = if rg <= 6.0 { 0.5 } else { 1.0 };
+        for j in 1..=((rg / stp) as i32) {
+            let v = j as f32 * stp;
+            let ty = bot - (h - 2.0) * (v / rg);
+            if ty < y + 13.0 {
+                continue; // under the number window
+            }
+            if v == v.floor() && (v.floor() % mj) == 0.0 {
+                self.cv.fill(x + w - 5.0, ty, 4.0, 1.0);
+                let s = format!("{}", v as i32);
+                self.cv.text(x + 2.0, (ty + 2.0).clamp(y + 14.0, y + h - 11.0), &s);
+            } else {
+                self.cv.fill(x + w - 3.0, ty, 2.0, 1.0);
+            }
+        }
+    }
+
+    /// UP/DWN: centre-tapped, as SatXComp. The lift grows up from the centre line (gain colour, number window at the top), the
+    /// reduction grows down from it (accent, number window at the bottom).
+    fn draw_updown_meter(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let rng = |i: usize| [3.0f32, 6.0, 12.0, 18.0][i.min(3)];
+        let peak = self.gl_disp.max(self.gr_disp);
+        while self.gr_ri < 3 && peak > rng(self.gr_ri) {
+            self.gr_ri += 1;
+        }
+        let rg = rng(self.gr_ri);
+        let inv = self.gain_colour();
+        let cy = y + (h * 0.5).floor();
+        let half = ((h - 2.0) * 0.5).floor();
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.setrgb(inv);
+        let up_px = (half * (self.gl_disp / rg).min(1.0)).floor();
+        self.cv.fill(x + 1.0, cy - up_px, w - 2.0, up_px);
+        self.setc(true);
+        let dn_px = (half * (self.gr_disp / rg).min(1.0)).floor();
+        self.cv.fill(x + 1.0, cy + 1.0, w - 2.0, dn_px);
+        self.setc(false);
+        let hu = cy - (half * (self.gl_hold / rg).min(1.0)).floor();
+        self.cv.fill(x + 1.0, hu, w - 2.0, 1.0);
+        let hd = cy + 1.0 + (half * (self.gr_hold / rg).min(1.0)).floor();
+        self.cv.fill(x + 1.0, hd, w - 2.0, 1.0);
+        self.cv.fill(x + 1.0, cy, w - 2.0, 1.0);
+        self.cv.set_font(1);
+        // number windows: the lift at the top (gain colour), the reduction at the bottom (accent)
+        for (top, ny) in [(true, y + 1.0), (false, y + h - 12.0)] {
+            self.cv.setbg();
+            self.cv.fill(x + 1.0, ny, w - 2.0, 11.0);
+            self.setc(false);
+            self.cv.fill(x + 1.0, if top { y + 12.0 } else { y + h - 13.0 }, w - 2.0, 1.0);
+        }
+        let gs = Self::lift_str(self.rd_gl);
+        self.cv.setrgb(inv);
+        self.cv.textc(x, y + 3.0, w, &gs);
+        let r = self.rd_gr;
+        let rs = if r > 0.04 { format!("-{:.1}", r) } else { "0.0".to_string() };
+        self.setc(true);
+        self.cv.textc(x, y + h - 10.0, w, &rs);
+        self.setc(false);
+        let mj = if rg == 3.0 { 1.0 } else if rg == 6.0 { 2.0 } else if rg == 12.0 { 3.0 } else { 6.0 };
+        let stp = if rg <= 6.0 { 0.5 } else { 1.0 };
+        for j in 1..=((rg / stp) as i32) {
+            let v = j as f32 * stp;
+            let off = (half + 1.0) * (v / rg);
+            for ty in [cy + off, cy - off] {
+                if ty < y + 13.0 || ty > y + h - 13.0 {
+                    continue; // under a number window
+                }
+                if v == v.floor() && (v.floor() % mj) == 0.0 {
+                    self.cv.fill(x + w - 5.0, ty, 4.0, 1.0);
+                    let s = format!("{}", v as i32);
+                    self.cv.text(x + 2.0, (ty - 4.0).clamp(y + 14.0, y + h - 24.0), &s);
+                } else {
+                    self.cv.fill(x + w - 3.0, ty, 2.0, 1.0);
+                }
             }
         }
     }
@@ -953,7 +1098,7 @@ impl<'a> Gui<'a> {
         if mode == 0 {
             self.set_dk(keep * 0.5);
         }
-        self.cell1(71, x, y + 18.0, 62.0, 20.0, "RANGE");
+        self.cell1(71, x, y + 18.0, 62.0, 20.0, "RNGE");
         self.set_dk(keep);
         self.setc(false);
     }
@@ -2214,6 +2359,7 @@ impl<'a> Gui<'a> {
         if self.rd_tick {
             self.rd_last = self.now;
             self.rd_gr = self.gr_disp;
+            self.rd_gl = self.gl_disp;
             self.rd_lim = self.lim_disp;
             self.rd_pk = self.opk_max;
             self.rd_rms = sh.fms.load(Ordering::Relaxed);
@@ -2376,7 +2522,7 @@ impl<'a> Gui<'a> {
             // the compressor mode switch over RANGE, then KNEE over K.SHAPE (two stacked groups, as SatXComp)
             self.up_group(152.0, 240.0);
             self.cell1(13, 220.0, 240.0, 62.0, 19.0, "KNEE");
-            self.cell1(14, 220.0, 258.0, 62.0, 20.0, "K.SHAPE");
+            self.cell1(14, 220.0, 258.0, 62.0, 20.0, "SHPE");
             self.cell(15, 288.0, 240.0, 62.0, 38.0, "PEAK>RMS");
             self.cell(16, 356.0, 240.0, 62.0, 38.0, "LOW CUT");
             self.cell(59, 152.0, 284.0, 62.0, 38.0, "L.AHEAD");
