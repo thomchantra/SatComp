@@ -1,7 +1,8 @@
 //! SatLim engine: SAT (shared saturator, optionally oversampled) -> level into the ceiling (`ceiling - threshold`) ->
 //! CLIP (oversampled clip curve: hard, soft, 2:1 or 4:1 with a knee) -> true-peak brickwall limiter -> OUT GAIN.
 //! Either stage can be switched off. With both on, the clip point sits CLIP LEVEL dB above the ceiling (0 = the clipper
-//! does all the work and the limiter only catches the inter-sample overs of the clipped wave); with the limiter off it
+//! does all the work and the limiter only catches the inter-sample overs of the clipped wave; below 0 even those mostly
+//! stay under the ceiling); with the limiter off it
 //! sits at the ceiling. The limiter off also drops its lookahead (zero latency from it).
 //!
 //! OUT GAIN is after the limiter on purpose: the ceiling is what the limiter holds, the output gain is the owner's to
@@ -278,7 +279,7 @@ impl LimEngine {
         self.clip_on = p.clip_on;
         self.lim_on = p.lim_on;
         self.clip_type = p.clip_type.clamp(0, 3);
-        let lvl = if p.lim_on { p.clip_level.clamp(0.0, 6.0) } else { 0.0 };
+        let lvl = if p.lim_on { p.clip_level.clamp(-6.0, 6.0) } else { 0.0 };
         self.clip_c = 10f64.powf((p.ceiling + lvl) / 20.0);
         self.knee_k = if self.clip_type == 0 { 1.0 } else { 10f64.powf(p.knee.clamp(-24.0, 0.0) / 20.0) };
         self.knee_g = clip_makeup(self.clip_type, self.knee_k);
@@ -835,5 +836,24 @@ mod tests {
                 assert!(db(pk) <= -1.0 + 0.05, "{:.2}", db(pk));
             }
         }
+    }
+
+    #[test]
+    fn a_clip_point_under_the_ceiling_leaves_the_limiter_almost_idle() {
+        // a tone with tall spikes (full-band white noise is the worst case: its clipped wave overshoots most after the filters)
+        let mut x = vec![0.0f32; 48000];
+        for (i, v) in x.iter_mut().enumerate() {
+            *v = (0.3 * (2.0 * PI * 200.0 * i as f64 / SR).sin()) as f32;
+            if i % 4800 < 24 {
+                *v += 2.0;
+            }
+        }
+        let base = LimParams { ceiling: -1.0, threshold: -1.0, ..LimParams::default() };
+        let (_, at) = run(&LimParams { clip_level: 0.0, ..base }, &x);
+        let (y, under) = run(&LimParams { clip_level: -2.0, ..base }, &x);
+        assert!(at.gr_pk > 0.3, "at the ceiling the limiter catches the overshoot: {}", at.gr_pk);
+        assert!(under.gr_pk < 0.05, "2 dB under, it has nothing left to do: {} (vs {})", under.gr_pk, at.gr_pk);
+        let pk = y[4000..].iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
+        assert!(db(pk) < -1.0 + 1e-3 && db(pk) > -3.5, "the output sits near the clip point: {:.2}", db(pk));
     }
 }

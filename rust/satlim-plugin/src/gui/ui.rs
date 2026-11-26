@@ -527,7 +527,8 @@ impl<'a> Gui<'a> {
                     format!("{:.1}k", v * 0.001)
                 }
             }
-            8 | 9 | 11 | 31 => format!("{:.1}dB", v),
+            8 | 9 | 31 => format!("{:.1}dB", v),
+            11 => format!("{:+.1}dB", v),
             10 => format!("{:.0}ms", v),
             22 | 27 => format!("{:+.1}dB", v),
             _ => format!("{:.1}", v),
@@ -1841,7 +1842,7 @@ impl<'a> Gui<'a> {
             if self.btn(cx, 262.0, cw, 16.0, if look { "LOOKAHEAD" } else { "LOOKAHEAD OFF" }, look as u8) {
                 self.click_set(12, if look { 0.0 } else { 1.0 });
             }
-            // topology: CLIP | LIMIT (either, both or neither), over the clip point above the ceiling (both stages on only)
+            // topology: CLIP | LIMIT (either, both or neither), over the clip point relative to the ceiling (both stages on only)
             self.set_dk(base);
             let hw = (cw * 0.5).floor();
             if self.btn(cx, 284.0, hw + 1.0, 19.0, "CLIP", clip_on as u8) {

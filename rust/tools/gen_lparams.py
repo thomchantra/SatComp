@@ -29,7 +29,7 @@ add(28, "clip_on", "Clipper", "bool", 0, 1, 1)
 add(29, "lim_on", "Limiter", "bool", 0, 1, 1)
 add(30, "clip_type", "Clip Type", "int", 0, 3, 0)     # Hard, Soft, 2:1, 4:1
 add(31, "knee", "Knee", "f", -24, 0, 0, 0.1, " dB")  # where soft / ratio leave the line (top pinned to the clip point)
-add(11, "clip_level", "Clip Level", "f", 0, 6, 0, 0.1, " dB")  # clip point above the ceiling while the limiter is on
+add(11, "clip_level", "Clip Level", "f", -6, 6, 0, 0.1, " dB")  # clip point relative to the ceiling while the limiter is on
 add(22, "out_gain", "Out Gain", "f", -24, 12, 0, 0.1, " dB")
 add(26, "bypass", "Bypass", "bool", 0, 1, 0)
 

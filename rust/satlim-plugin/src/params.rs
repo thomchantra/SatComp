@@ -31,7 +31,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (29, "lim_on", 0.0, 1.0, 1.0),
     (30, "clip_type", 0.0, 3.0, 0.0),
     (31, "knee", -24.0, 0.0, 0.0),
-    (11, "clip_level", 0.0, 6.0, 0.0),
+    (11, "clip_level", -6.0, 6.0, 0.0),
     (22, "out_gain", -24.0, 12.0, 0.0),
     (26, "bypass", 0.0, 1.0, 0.0),
 ];
@@ -151,7 +151,7 @@ impl SatLimParams {
             lim_on: BoolParam::new("Limiter", true),
             clip_type: IntParam::new("Clip Type", 0, IntRange::Linear { min: 0, max: 3 }),
             knee: FloatParam::new("Knee", 0.0, FloatRange::Linear { min: -24.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
-            clip_level: FloatParam::new("Clip Level", 0.0, FloatRange::Linear { min: 0.0, max: 6.0 }).with_unit(" dB").with_step_size(0.1),
+            clip_level: FloatParam::new("Clip Level", 0.0, FloatRange::Linear { min: -6.0, max: 6.0 }).with_unit(" dB").with_step_size(0.1),
             out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             bypass: BoolParam::new("Bypass", false),
         }
@@ -205,7 +205,7 @@ impl SatLimParams {
             lim_on: BoolParam::new("Limiter", over(29).map(|v| v > 0.5).unwrap_or(self.lim_on.value())),
             clip_type: IntParam::new("Clip Type", over(30).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.clip_type.value()), IntRange::Linear { min: 0, max: 3 }),
             knee: FloatParam::new("Knee", over(31).unwrap_or(self.knee.value()), FloatRange::Linear { min: -24.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
-            clip_level: FloatParam::new("Clip Level", over(11).unwrap_or(self.clip_level.value()), FloatRange::Linear { min: 0.0, max: 6.0 }).with_unit(" dB").with_step_size(0.1),
+            clip_level: FloatParam::new("Clip Level", over(11).unwrap_or(self.clip_level.value()), FloatRange::Linear { min: -6.0, max: 6.0 }).with_unit(" dB").with_step_size(0.1),
             out_gain: FloatParam::new("Out Gain", over(22).unwrap_or(self.out_gain.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             bypass: BoolParam::new("Bypass", over(26).map(|v| v > 0.5).unwrap_or(self.bypass.value())),
         }

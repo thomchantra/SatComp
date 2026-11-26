@@ -48,8 +48,9 @@ pub struct LimParams {
     /// dB (-24..0): where the soft / ratio curves leave the straight line, input relative to the clip point (the top of
     /// every curve stays pinned to the clip point, so a lower knee pushes the signal under it up). 0 = hard clip
     pub knee: f64,
-    /// dB (0..+6): the clip point above the ceiling while the limiter is on (it takes what is between the two). With
-    /// the limiter off the clipper always sits at the ceiling.
+    /// dB (-6..+6): the clip point relative to the ceiling while the limiter is on. Above it the limiter takes what is
+    /// between the two; below it the clipped wave (and most of its inter-sample overshoot) stays under the ceiling, so the
+    /// limiter is left only a safety net. With the limiter off the clipper always sits at the ceiling.
     pub clip_level: f64,
     /// dB after the limiter: free by design, the way StandardClip's output gain is
     pub out_gain: f64,

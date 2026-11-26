@@ -268,7 +268,7 @@ fn the_scope_draws_clip_and_knee_guides_when_they_apply() {
     };
     use nih_plug::prelude::{FloatParam, FloatRange, IntParam, IntRange};
     let plain = run(|_| {});
-    let lvl = run(|p| p.clip_level = FloatParam::new("Clip Level", 3.0, FloatRange::Linear { min: 0.0, max: 6.0 }));
+    let lvl = run(|p| p.clip_level = FloatParam::new("Clip Level", 3.0, FloatRange::Linear { min: -6.0, max: 6.0 }));
     let knee = run(|p| {
         p.clip_type = IntParam::new("Clip Type", 1, IntRange::Linear { min: 0, max: 3 });
         p.knee = FloatParam::new("Knee", -12.0, FloatRange::Linear { min: -24.0, max: 0.0 });

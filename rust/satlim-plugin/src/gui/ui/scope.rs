@@ -215,19 +215,19 @@ impl<'a> Gui<'a> {
 
     /// Dashed guide lines over the scope, at the levels the stages work at (everything the scope shows is after the THRESHOLD lift
     /// and OUT GAIN, so THRESHOLD itself lands on the ceiling line): CEIL = the ceiling the output is held under (UI colour);
-    /// CLIP = the clip point, drawn when CLIP LEVEL lifts it above the ceiling (accent); KNEE = where SOFT / 2:1 / 4:1 start
+    /// CLIP = the clip point, drawn when CLIP LEVEL moves it off the ceiling, above or below (accent); KNEE = where SOFT / 2:1 / 4:1 start
     /// to bend (faint). Lines above the scope's own ceiling are left out.
     fn scope_guides(&mut self, x: f32, w: f32, base: f32, span: f32, zoom: f32, full: bool) {
         let d = self.env.dsp;
         let db = |v: f64| 10f64.powf(v / 20.0) as f32;
         let og = db(d.out_gain);
         let ceil = db(d.ceiling);
-        let clip = if d.lim_on { ceil * db(d.clip_level.clamp(0.0, 6.0)) } else { ceil };
+        let clip = if d.lim_on { ceil * db(d.clip_level.clamp(-6.0, 6.0)) } else { ceil };
         let mut lines: Vec<(f32, &str, bool, f32)> = Vec::new(); // (level, label, accent, faint dim factor or 0)
         if d.clip_on || d.lim_on {
             lines.push((ceil * og, "CEIL", false, 0.0));
         }
-        if d.clip_on && d.lim_on && d.clip_level > 0.05 {
+        if d.clip_on && d.lim_on && d.clip_level.abs() > 0.05 {
             lines.push((clip * og, "CLIP", true, 0.0));
         }
         if d.clip_on && d.clip_type != 0 && d.knee < -0.05 {
