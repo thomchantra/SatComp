@@ -205,7 +205,7 @@ impl SatDiffParams {
     pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((316.0, 556.0))).unwrap_or((316, 556));
+                let (w, h) = d.as_ref().map(|d| d.size((316.0, 578.0))).unwrap_or((316, 578));
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(-1))),
@@ -317,7 +317,7 @@ impl SatDiffParams {
         let d: Option<satcomp_ui::appearance::Defaults> = None;
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((316.0, 556.0))).unwrap_or((316, 556));
+                let (w, h) = d.as_ref().map(|d| d.size((316.0, 578.0))).unwrap_or((316, 578));
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(-1))),

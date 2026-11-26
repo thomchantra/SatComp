@@ -555,7 +555,7 @@ const ABOUT_TEXT: &[&[&str]] = &[
     &["A waveshaper saturator with phase coloration effects.", "Dedicated to sweet saturated sounds :>"],
     &["Use tube with low drive for warm saturation, opt for destruction with tri-fold, or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode.", "[Click] the lower-right SAT value to auto-match the gain."],
     &["Draw up to 30 points and drag the hollow handles to bend a segment. Pick LINEAR or CURVE, and mirror the curve odd or even with the tools at the top right of the plot. TILE folds or repeats the curve so BIAS walks through copies of it."],
-    &["A | B holds two complete saturators, each with its own shape, drive, bias, filters and tone. MORPH blends them: XFADE is a static crossfade, A>B and B>A let the input level move it, and SPEED sets how fast it follows."],
+    &["A | B holds two complete saturators, each with its own shape, drive, bias, filters and tone. A>B (B>A) copies the scene you are editing over the other one, INIT A (INIT B) resets it. MORPH blends them: XFADE is a static crossfade, A>B and B>A let the input level move it, and SPEED sets how fast it follows."],
     &["PHASE rotates the signal before the saturator. The colour slot adds a diffusor, phaser, flanger, ring mod or frequency shifter before (PRE-SAT) or after (POST-SAT) the saturator, and COLOR MIX sets how much of it you hear."],
     &["LIMIT is a true-peak output limiter. GAIN MATCH trims the output back to the input level."],
     &["Transient/GR meter: solid = limiter gain reduction."],
@@ -640,6 +640,30 @@ impl<'a> Gui<'a> {
         } else {
             38
         }
+    }
+
+    /// The scene parameters as (scene A slot, scene B slot): shaper, tile, drive, bias, HPF, LPF, tone, ASYM.
+    const SCENE_SLOTS: [(usize, usize); 8] = [(1, 44), (38, 45), (2, 51), (3, 52), (4, 53), (5, 54), (6, 55), (62, 63)];
+
+    /// A>B / B>A: copy scene `from` (its parameters and drawn curve) over the other scene.
+    fn copy_scene(&mut self, from: i32) {
+        for (a, b) in Self::SCENE_SLOTS {
+            let (src, dst) = if from == 1 { (b, a) } else { (a, b) };
+            let v = self.sget(src);
+            self.click_set(dst, v);
+        }
+        let c = self.env.params.curve_of(from);
+        self.env.params.store_curve(1 - from, &c);
+    }
+
+    /// INIT A / INIT B: scene `ab` back to the defaults (and a straight drawn curve); the other scene is untouched.
+    fn init_scene(&mut self, ab: i32) {
+        for (a, b) in Self::SCENE_SLOTS {
+            let n = if ab == 1 { b } else { a };
+            let d = self.meta[n].def;
+            self.click_set(n, d);
+        }
+        self.env.params.store_curve(ab, &Curve::from_parts(&[(-1.0, -1.0), (1.0, 1.0)], &[]));
     }
 
     // ------------------------------------------------------------------ formatting
@@ -2758,7 +2782,7 @@ impl<'a> Gui<'a> {
         let lim_on = self.sget(24) > 0.5;
         self.gr_update();
 
-        // ---------- header row: logo, title, size, BYPASS
+        // ---------- header row: logo, title, BYPASS
         self.set_dk(1.0);
         self.logo(10.0, 6.0);
         self.setc(false);
@@ -2774,77 +2798,88 @@ impl<'a> Gui<'a> {
         // hovering highlights the lockup (a UI-coloured plate behind it, the text in the background colour): it opens About
         self.cv.header_title(34.0, 16.0, 20.0, "SATDIFF", &ver, 152.0, over);
         self.setc(false);
-        let label = format!("{:.0}%", self.cur_scale() * 100.0);
-        // right edge on 236 like the preset arrows and the shape selector below it
-        if self.hbtn(190.0, 6.0, 46.0, 20.0, &label, 0) {
-            let cur = SIZES.iter().position(|v| (v - self.cur_scale()).abs() < 0.13).unwrap_or(0);
-            let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
-            self.open_menu(MenuKind::Size, 190.0, 26.0, items, cur);
-        }
         if self.hbtn(244.0, 6.0, 62.0, 20.0, "BYPASS", byp as u8) {
             self.click_set(26, if byp { 0.0 } else { 1.0 });
         }
 
-        // ---------- preset row (the About tabs take its place while the About page is open)
+        // ---------- preset row, the UI scale beside it (the About tabs take the preset bar's place while the About page is open)
         let ab = self.app.about > 0;
         if !ab {
             self.preset_bar(32.0, 18.0);
-            self.os_dropdown(244.0, 32.0, 62.0, 18.0);
+        }
+        let label = format!("{:.0}%", self.cur_scale() * 100.0);
+        if self.hbtn(244.0, 32.0, 62.0, 18.0, &label, 0) {
+            let cur = SIZES.iter().position(|v| (v - self.cur_scale()).abs() < 0.13).unwrap_or(0);
+            let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
+            self.open_menu(MenuKind::Size, 244.0, 50.0, items, cur);
         }
         self.set_dk(if byp { 0.5 } else { 1.0 });
         if ab {
-            self.draw_about(Rect::new(10.0, 54.0, 296.0, 438.0), byp);
+            self.draw_about(Rect::new(10.0, 54.0, 296.0, 460.0), byp);
         }
 
         if !ab {
             let bd = if byp { 0.5 } else { 1.0 };
-            // ---------- scene row: A | B, shape selector, LIMIT
+            // ---------- scene row: A | B (the edited scene), copy it to the other scene, reset it, oversampling; LIMIT
             self.set_dk(bd);
             let abi = (self.sget(42) + 0.5).floor() as usize;
-            if let Some(i) = self.seg(10.0, 54.0, 52.0, 18.0, &["A", "B"], abi) {
+            if let Some(i) = self.seg(10.0, 54.0, 44.0, 18.0, &["A", "B"], abi) {
                 self.click_set(42, i as f32);
                 self.press = false;
             }
-            let sl = self.sc_shape();
-            self.selector(sl, 70.0, 54.0, 166.0, 18.0);
-            let gr = self.rd_gr;
-            let lim_lab = if lim_on && gr > 0.1 { format!("-{:.1}", gr) } else { "LIMIT".to_string() };
-            if self.hbtn(244.0, 54.0, 62.0, 18.0, &lim_lab, lim_on as u8) {
+            let (me, other) = if abi == 1 { ("B", "A") } else { ("A", "B") };
+            if self.hbtn(59.0, 54.0, 60.0, 18.0, &format!("{me}>{other}"), 0) {
+                self.copy_scene(abi as i32);
+            }
+            if self.hbtn(124.0, 54.0, 60.0, 18.0, &format!("INIT {me}"), 0) {
+                self.init_scene(abi as i32);
+            }
+            self.os_dropdown(189.0, 54.0, 47.0, 18.0);
+            if self.hbtn(244.0, 54.0, 62.0, 18.0, "LIMIT", lim_on as u8) {
                 self.click_set(24, if lim_on { 0.0 } else { 1.0 });
             }
 
+            // ---------- shape row: the edited scene's shaper; the limiter's gain reduction under LIMIT (as SatFilt)
+            let sl = self.sc_shape();
+            self.selector(sl, 10.0, 76.0, 226.0, 18.0);
+            self.setc(false);
+            self.cv.boxr(244.0, 76.0, 62.0, 18.0);
+            self.cv.set_font(1);
+            let t = if lim_on { format!("-{:.1}", self.rd_gr) } else { "---".into() };
+            self.cv.textc(244.0, 81.0, 62.0, &t);
+
             // ---------- plot (the sat plot / draw view); right column: MORPH, then the viz down to the plot's bottom
-            self.draw_plot(10.0, 76.0, 226.0, 226.0);
-            self.morph_block(244.0, 76.0, 62.0);
-            self.vviz(244.0, 191.0, 62.0, 111.0);
+            self.draw_plot(10.0, 98.0, 226.0, 226.0);
+            self.morph_block(244.0, 98.0, 62.0);
+            self.vviz(244.0, 213.0, 62.0, 111.0);
 
             // ---------- sat cells: three columns of 72 (just wide enough for the longest label + value pair)
             if editing {
                 self.theme_cells(CellGrid { x0: 10.0, y0: 308.0, cw: 72.0, ch: 38.0, px: 77.0, py: 42.0 });
             } else {
                 let (s2, s4, s5, s6) = (self.sc(2), self.sc(4), self.sc(5), self.sc(6));
-                self.cell(s2, 10.0, 308.0, 72.0, 38.0, "DRIVE");
-                self.cell(self.sc_asym(), 87.0, 308.0, 72.0, 38.0, "ASYM");
-                self.cell2(s4, s5, 164.0, 308.0, 72.0, 38.0, "HPF", "LPF");
-                self.bias_tile(10.0, 350.0, 149.0, 38.0);
-                self.cell(s6, 164.0, 350.0, 72.0, 38.0, "TONE");
+                self.cell(s2, 10.0, 330.0, 72.0, 38.0, "DRIVE");
+                self.cell(self.sc_asym(), 87.0, 330.0, 72.0, 38.0, "ASYM");
+                self.cell2(s4, s5, 164.0, 330.0, 72.0, 38.0, "HPF", "LPF");
+                self.bias_tile(10.0, 372.0, 149.0, 38.0);
+                self.cell(s6, 164.0, 372.0, 72.0, 38.0, "TONE");
             }
 
             // ---------- colour section: fx row (enable box + type) with PHASE beside it, viewport + PRE-SAT / POST-SAT + COLOR #1, a row
             // of COLOR #2..#4, then (below a divider) COLOR MIX and SAT MIX. IN GAIN and OUT GAIN sit under the meters.
-            self.fx_row(10.0, 392.0, 149.0, 18.0);
+            self.fx_row(10.0, 414.0, 149.0, 18.0);
             let fx_on = self.sget(31) > 0.5;
             self.set_dk(if fx_on { bd } else { bd * 0.5 });
-            self.fx_viz(10.0, 414.0, 72.0, 38.0);
-            self.fx_pos_btns(87.0, 414.0, 72.0, 38.0);
+            self.fx_viz(10.0, 436.0, 72.0, 38.0);
+            self.fx_pos_btns(87.0, 436.0, 72.0, 38.0);
             self.set_dk(bd);
             if !editing {
-                self.cell1(30, 164.0, 392.0, 72.0, 18.0, "PHASE");
+                self.cell1(30, 164.0, 414.0, 72.0, 18.0, "PHASE");
                 self.set_dk(if fx_on { bd } else { bd * 0.5 });
                 // four slots, each a normal cell or a dual one. Diffusor: FREQ, Q, STAGES, SPREAD. Phaser: FREQ | RATE, DEPTH | STAGES,
                 // FDBK, WIDTH. Flanger: DELAY | RATE, DEPTH, FDBK, WIDTH. Ringmod: FREQ, SHAPE, AMOUNT, HPF | LPF. Freq shift: SHIFT,
                 // DELAY | FDBK, WIDTH, HPF | LPF (the last two trim the wide-band wet signal)
-                let slots = [(164.0, 414.0), (10.0, 456.0), (87.0, 456.0), (164.0, 456.0)];
+                let slots = [(164.0, 436.0), (10.0, 478.0), (87.0, 478.0), (164.0, 478.0)];
                 type C = (usize, &'static str, Option<(usize, &'static str)>);
                 let cells: &[C] = match (self.sget(32) + 0.5).floor() as i32 {
                     1 => &[(34, "FREQ", Some((46, "RATE"))), (47, "DEPTH", Some((36, "STAGES"))), (48, "FDBK", None), (43, "WIDTH", None)],
@@ -2863,19 +2898,19 @@ impl<'a> Gui<'a> {
                 // divider between the colour section and the mix / gain stage, with a little more air around it
                 self.set_dk(bd);
                 self.setc(false);
-                self.cv.fill(10.0, 499.0, 226.0, 1.0);
+                self.cv.fill(10.0, 521.0, 226.0, 1.0);
                 self.set_dk(if fx_on { bd } else { bd * 0.5 });
-                self.cell(37, 10.0, 505.0, 72.0, 38.0, "COLOR MIX");
+                self.cell(37, 10.0, 527.0, 72.0, 38.0, "COLOR MIX");
                 self.set_dk(bd);
-                self.cell(25, 87.0, 505.0, 72.0, 38.0, "SAT MIX");
-                self.out_hp_cell(164.0, 505.0, 72.0, 38.0);
-                self.cell(27, 244.0, 456.0, 62.0, 38.0, "IN GAIN");
-                self.cell_o(22, 244.0, 505.0, 62.0, 38.0, "OUT GAIN");
+                self.cell(25, 87.0, 527.0, 72.0, 38.0, "SAT MIX");
+                self.out_hp_cell(164.0, 527.0, 72.0, 38.0);
+                self.cell(27, 244.0, 478.0, 62.0, 38.0, "IN GAIN");
+                self.cell_o(22, 244.0, 527.0, 62.0, 38.0, "OUT GAIN");
             }
 
             // ---------- meters (input hatched, output solid) down the right column beside the cell rows
-            self.in_vu(244.0, 308.0, 27.0, 144.0);
-            self.out_vu(279.0, 308.0, 27.0, 144.0);
+            self.in_vu(244.0, 330.0, 27.0, 144.0);
+            self.out_vu(279.0, 330.0, 27.0, 144.0);
         }
         self.set_dk(1.0);
 
@@ -2889,10 +2924,10 @@ impl<'a> Gui<'a> {
             if osk {
                 self.mask_in(); // picker stays visible underneath but inert
             }
-            self.theme_picker(Rect::new(10.0, 76.0, 296.0, 226.0));
+            self.theme_picker(Rect::new(10.0, 98.0, 296.0, 226.0));
             if osk {
                 self.unmask_in();
-                self.theme_osk(Rect::new(10.0, 76.0, 296.0, 226.0));
+                self.theme_osk(Rect::new(10.0, 98.0, 296.0, 226.0));
             }
         }
     }
