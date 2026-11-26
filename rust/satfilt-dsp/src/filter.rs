@@ -130,6 +130,8 @@ pub struct FilterParams {
     pub stage: Stage,
     pub shape: i32,
     pub bias: f64,
+    /// ASYM 0..100 % (100 = the curve as drawn); PRE / POST / DELTA / DELTA-H / RESID only, never inside the loop
+    pub asym: f64,
     /// the drawn waveshape (shaper 14, CUSTOM)
     pub curve: Curve,
     /// user oversampling 0 x1, 1 x2, 2 x4, 3 x8
@@ -155,7 +157,7 @@ impl FilterParams {
     pub fn new(family: Family, resp: Resp, cutoff: f64, res: f64) -> Self {
         let (shape, bias, coupling, fbtap, rescomp) = flavor(Flavor::Moog);
         let (fbtap, coupling, rescomp, bias, shape) = if family == Family::K35 { (2, 0.0, 0.0, 0.05, 0) } else { (fbtap, coupling, rescomp, bias, shape) };
-        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, curve: Curve::linear(), os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0, p1: 0.5, p2: 0.5, p3: 0.5, p4: 0.0, ch: 0 }
+        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, asym: 100.0, curve: Curve::linear(), os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0, p1: 0.5, p2: 0.5, p3: 0.5, p4: 0.0, ch: 0 }
     }
 
     pub fn with_flavor(mut self, f: Flavor) -> Self {
@@ -275,6 +277,7 @@ impl Filter {
         self.st = if p.stage == Stage::Loop && !p.family.has_loop() { Stage::Post } else { p.stage };
         let in_loop = self.st == Stage::Loop;
         self.sh.on = in_loop;
+        self.sh.set_asym(if in_loop { 100.0 } else { p.asym });
         // LP-BP-HP morph: the structure (pole count parity, ladder BP needs two poles) follows the position
         let morph = if p.mode >= 0.0 && p.resp != Resp::Notch { Some(p.mode.clamp(0.0, 1.0)) } else { None };
         let structure = match morph {
@@ -800,5 +803,22 @@ mod tests {
         f.set(&p);
         let hi = (0..2000).map(|i| f.tick(0.8 * (i as f64 * 0.05).sin())).fold(f64::MIN, f64::max);
         assert!(hi < 0.35, "{hi}");
+    }
+
+    #[test]
+    fn asym_acts_on_the_stage_blocks_and_never_inside_the_loop() {
+        let x = tone(200.0, -6.0);
+        let mut base = FilterParams::new(Family::Ladder, Resp::Lp, 2000.0, 0.3).drive(18.0);
+        base.shape = 0; // Tube
+        base.bias = 0.3;
+        let with = |st: Stage, asym: f64| {
+            let mut p = base.stage(st);
+            p.asym = asym;
+            render(&p, SR, &x)
+        };
+        for st in [Stage::Pre, Stage::Post, Stage::Delta, Stage::Resid] {
+            assert_ne!(with(st, 100.0), with(st, 0.0), "{st:?}: ASYM changes the stage block");
+        }
+        assert_eq!(with(Stage::Loop, 100.0), with(Stage::Loop, 0.0), "LOOP: ASYM is not used inside the filter loop");
     }
 }

@@ -175,7 +175,7 @@ pub struct State {
     sat_pk: [f32; 2],
     menu: Option<Menu>,
     /// cached small-signal response per scene (A, B): the parameters it was made for, dB per FFT bin; and the sample rate
-    resp_key: [[f32; 16]; 2],
+    resp_key: [[f32; 17]; 2],
     resp_sr: f32,
     resp_db: [Vec<f32>; 2],
     pub ptr_pt: (f32, f32),
@@ -220,6 +220,7 @@ impl State {
         sp(S_LFO_WIDTH, 0, 1.0);
         sp(S_LFO_PHASE, 0, 1.0);
         sp(S_BIAS, 0, 1.0);
+        sp(S_SAT_ASYM, 0, 1.0);
         sp(S_MIX, 0, 1.0);
         sp(S_OUT_GAIN, 0, 0.1);
         sp(S_A_WET, 0, 1.0);
@@ -259,7 +260,7 @@ impl State {
             gr_hold: 0.0,
             sat_pk: [0.0; 2],
             menu: None,
-            resp_key: [[f32::NAN; 16]; 2],
+            resp_key: [[f32::NAN; 17]; 2],
             resp_sr: 0.0,
             resp_db: [vec![], vec![]],
             ptr_pt: (0.0, 0.0),
@@ -500,6 +501,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_LFO_PHASE => format!("{:.0}deg", v),
         S_OUT_GAIN => format!("{:+.1}dB", v),
         S_BIAS => format!("{:+.0}%", v),
+        S_SAT_ASYM => format!("{:.0}%", v),
         _ => format!("{:.1}", v),
     }
 }
@@ -779,7 +781,7 @@ impl<'a> Gui<'a> {
         let ep = self.snapshot();
         let f = if sc == 0 { &ep.f } else { &ep.fb };
         let s = |n: usize| self.sget(if sc == 0 { n } else { bslot(n) });
-        let key = [s(S_FAMILY), s(S_MODE_CLS), s(S_MODE), s(S_SLOPE), s(S_CUTOFF), s(S_RES), s(S_FBTAP), s(S_STAGE), s(S_P1), s(S_P2), s(S_P3), s(S_SAT_ON), s(S_SAT_DRIVE), s(S_SHAPE), s(S_BIAS), f.fbtap as f32];
+        let key = [s(S_FAMILY), s(S_MODE_CLS), s(S_MODE), s(S_SLOPE), s(S_CUTOFF), s(S_RES), s(S_FBTAP), s(S_STAGE), s(S_P1), s(S_P2), s(S_P3), s(S_SAT_ON), s(S_SAT_DRIVE), s(S_SHAPE), s(S_BIAS), f.fbtap as f32, s(S_SAT_ASYM)];
         if key != self.resp_key[sc] || sr != self.resp_sr || self.resp_db[sc].is_empty() {
             self.resp_db[sc] = response(f, sr as f64, RESP_N);
             self.resp_key[sc] = key;
@@ -1560,9 +1562,13 @@ impl<'a> Gui<'a> {
         let g = 10f64.powf(drive_db as f64 / 20.0);
         let b = bias_pct as f64 * 0.01;
         let (iw, ih) = (w - 2.0, h - 2.0);
+        // ASYM as heard (the stage blocks; inside the loop it does not act): S(v) - r (S(v) + S(2b - v))
+        let in_loop = self.ival(self.sl(S_STAGE)) == 2 && self.family().has_loop();
+        let r = if in_loop { 0.0 } else { 0.5 * (1.0 - (self.sget(self.sl(S_SAT_ASYM)) as f64 * 0.01).clamp(0.0, 1.0)) };
+        let sv = |v: f64| if shape == CUSTOM { curve.eval_tiled(v) } else { shaper(shape, v) };
         let f = |xin: f64| {
             let v = (xin * g + b).clamp(-8.0, 8.0);
-            if shape == CUSTOM { curve.eval_tiled(v) } else { shaper(shape, v) }.clamp(-1.0, 1.0)
+            (sv(v) * (1.0 - r) - r * sv((2.0 * b - v).clamp(-8.0, 8.0))).clamp(-1.0, 1.0)
         };
         let to_y = |yo: f64| y + 1.0 + ((1.0 - yo as f32) * 0.5 * ih).min(ih - 1.0);
         // the curve in the UI colour; the stretch the signal reaches (its input peak, drive and gain included) lights in the accent
@@ -1793,7 +1799,15 @@ impl<'a> Gui<'a> {
         self.combo_ord(self.sl(S_SHAPE), rx + cw + 4.0, y1, cw, ROW_P + ROW_H, "SHAPE", &SHAPER_NAMES, &satcomp_dsp::shapers::MENU_ORDER);
         let y2 = SY + 3.0 * ROW_P;
         self.cell(self.sl(S_SAT_DRIVE), rx, y2, cw, ROW_P + ROW_H, "DRIVE");
-        self.dead_cell(rx + cw + 4.0, y2, cw, ROW_H, "ASYM", "---");
+        // ASYM works on the stage blocks, not inside the filter loop: dimmed (and inert) on LOOP (a family without a loop runs
+        // LOOP as POST, where ASYM works)
+        let in_loop = self.ival(self.sl(S_STAGE)) == 2 && self.family().has_loop();
+        let dk_a = self.kit.dk;
+        if in_loop {
+            self.set_dk(dk_a * 0.4);
+        }
+        self.cell1(self.sl(S_SAT_ASYM), rx + cw + 4.0, y2, cw, ROW_H, "ASYM");
+        self.set_dk(dk_a);
         self.cell1(self.sl(S_BIAS), rx + cw + 4.0, y2 + ROW_P, cw, ROW_H, "BIAS");
         self.set_dk(prev);
     }

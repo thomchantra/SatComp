@@ -24,7 +24,12 @@ pub struct Shaper {
     /// the drawn curve the table was baked from (while `sel` is CUSTOM)
     curve: Curve,
     bias: f64,
+    /// S(bias): the zero of the plain (in-loop) shaper
     f0: f64,
+    /// the zero of the ASYM-corrected shaper, S(bias) (1 - 2 r)
+    f0a: f64,
+    /// ASYM as the share of the even part about the bias point that is taken away, r = (1 - asym) / 2 (0 = the curve as drawn)
+    r: f64,
     slope0: f64,
     /// shaper pre-gain (linear): the saturation intensity, independent of the filter's staging gain
     g: f64,
@@ -34,7 +39,7 @@ pub struct Shaper {
 
 impl Shaper {
     pub fn new() -> Self {
-        let mut s = Self { lut: ShaperLut::new(1), sel: 1, curve: Curve::linear(), bias: 0.0, f0: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false };
+        let mut s = Self { lut: ShaperLut::new(1), sel: 1, curve: Curve::linear(), bias: 0.0, f0: 0.0, f0a: 0.0, r: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false };
         s.set(1, 0.0, &Curve::linear());
         s
     }
@@ -56,6 +61,7 @@ impl Shaper {
         }
         self.bias = bias;
         self.f0 = self.lut.eval(bias);
+        self.f0a = self.f0 * (1.0 - 2.0 * self.r);
         self.keyed = true;
         let e = 1e-3;
         let sl = (self.lut.eval(bias + e) - self.lut.eval(bias - e)) / (2.0 * e);
@@ -86,6 +92,25 @@ impl Shaper {
         };
     }
 
+    /// ASYM, 0..100 %: how much of the even part about the bias point is kept (the family's ASYM, in its static form: the
+    /// stage blocks' DC blockers take the DC it leaves). 100 = the curve as drawn. Not used by the in-loop element (LOOP).
+    pub fn set_asym(&mut self, pct: f64) {
+        self.r = 0.5 * (1.0 - (pct * 0.01).clamp(0.0, 1.0));
+        self.f0a = self.f0 * (1.0 - 2.0 * self.r);
+    }
+
+    /// The shaper with ASYM applied at `v` (bias included): S(v) - r (S(v) + S(2 bias - v)). Its slope at the bias point is
+    /// S's, so the small-signal normaliser `slope0` holds for it too.
+    #[inline]
+    fn s_asym(&self, v: f64) -> f64 {
+        let y = self.lut.eval(v);
+        if self.r > 0.0 {
+            y * (1.0 - self.r) - self.r * self.lut.eval(2.0 * self.bias - v)
+        } else {
+            y
+        }
+    }
+
     /// Saturation drive in dB: pre-gain into the shaper, taken out again at small signal (the small-signal gain stays 1, so the
     /// drive changes how hard the shaper bites, not the level of what passes below it).
     pub fn set_drive_db(&mut self, db: f64) {
@@ -96,14 +121,14 @@ impl Shaper {
     /// harmonic residue and must not change the level of the clean signal.
     #[inline]
     pub fn apply(&self, x: f64) -> f64 {
-        (self.lut.eval(x * self.g + self.bias) - self.f0) / (self.slope0 * self.g)
+        (self.s_asym(x * self.g + self.bias) - self.f0a) / (self.slope0 * self.g)
     }
 
     /// Saturator form (PRE / POST): the drive is a plain pre-gain with no makeup. The small-signal gain is the drive itself (1 at
     /// drive 0 dB, so the default config passes the level unchanged), the normaliser being the shaper's fixed `slope0`.
     #[inline]
     pub fn apply_bleed(&self, x: f64) -> f64 {
-        (self.lut.eval(x * self.g + self.bias) - self.f0) / self.slope0
+        (self.s_asym(x * self.g + self.bias) - self.f0a) / self.slope0
     }
 
     /// Pre-gain (linear) of the saturation drive.
@@ -443,5 +468,36 @@ impl Svf {
 impl Default for Svf {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod asym_tests {
+    use super::*;
+
+    #[test]
+    fn asym_takes_away_the_even_part_about_the_bias_point_and_keeps_level_and_zero() {
+        let mut s = Shaper::new();
+        s.set(0, 0.3, &Curve::linear()); // Tube with bias: lopsided
+        s.set_drive_db(12.0);
+        let probe = |s: &Shaper| [-0.8, -0.3, 0.3, 0.8].map(|x| s.apply_bleed(x));
+        let full = probe(&s);
+        assert!((full[0] + full[3]).abs() > 0.02, "the biased Tube is lopsided: {full:?}");
+        s.set_asym(0.0);
+        let odd = probe(&s);
+        assert!((odd[0] + odd[3]).abs() < 1e-9 && (odd[1] + odd[2]).abs() < 1e-9, "ASYM 0: odd about the bias point: {odd:?}");
+        assert!(s.apply_bleed(0.0).abs() < 1e-12, "f(0) = 0 still");
+        let e = 1e-4;
+        let slope = |s: &Shaper| (s.apply(e) - s.apply(-e)) / (2.0 * e);
+        let k0 = slope(&s);
+        s.set_asym(100.0);
+        assert!((slope(&s) - k0).abs() < 1e-6, "small-signal level unchanged by ASYM");
+        assert_eq!(probe(&s), full, "ASYM 100 is the curve as drawn");
+        // the in-loop element ignores it
+        s.set_asym(0.0);
+        s.on = true;
+        let t0 = s.tr(0.5);
+        s.set_asym(100.0);
+        assert_eq!(s.tr(0.5), t0);
     }
 }

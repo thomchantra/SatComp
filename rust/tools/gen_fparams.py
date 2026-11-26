@@ -30,7 +30,7 @@ P = [
     ("stage", "Stage", "int", 0, 5, 2, None, "", "lin"),  # PRE POST LOOP DELTA DELTA-H RESID
     ("shape", "Shaper", "int", 0, 16, 1, None, "", "lin"),  # 0..13 factory, 14 = the drawn curve, 15 / 16 ratio 2:1 / 4:1
     ("sat_drive", "Sat Drive", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),  # shaper intensity only (decoupled from gain)
-    ("sat_asym", "Sat Asym", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
+    ("sat_asym", "Sat Asym", "f", 0.0, 100.0, 100.0, 1.0, " %", "lin"),  # the family's ASYM (0.5.4: was a reserved -100..100 placeholder)
     ("bias", "Bias", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
     # LFO (one destination: cutoff)
     ("lfo_on", "LFO", "bool", 0, 1, 0, None, "", "lin"),
@@ -258,6 +258,7 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterPa
     f.shape = i(S_SHAPE).clamp(0, satcomp_dsp::shapers::LAST_SHAPER);
     f.curve = curve;
     f.bias = g(S_BIAS) as f64 * 0.01;
+    f.asym = g(S_SAT_ASYM) as f64;
     f.os = ((get(S_OS) + 0.5).floor() as i32).clamp(0, 3); // the oversampling dropdown is global
     f.coupling = 0.0; // dropped (audit 2026-11-25)
     f.fbtap = FB_TAPS[(i(S_FBTAP)).clamp(0, 5) as usize];
@@ -281,8 +282,7 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterPa
 }
 
 /// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
-/// values it has just written, so both go through this). Reserved ids (sat_asym, b_sat_asym) are frozen
-/// but not wired yet.
+/// values it has just written, so both go through this).
 #[allow(dead_code)]
 pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     engine_params_with(get, [Curve::linear(); 2])

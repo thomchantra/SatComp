@@ -93,7 +93,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (18, "stage", 0.0, 5.0, 2.0),
     (19, "shape", 0.0, 16.0, 1.0),
     (20, "sat_drive", 0.0, 36.0, 0.0),
-    (21, "sat_asym", -100.0, 100.0, 0.0),
+    (21, "sat_asym", 0.0, 100.0, 100.0),
     (22, "bias", -100.0, 100.0, 0.0),
     (23, "lfo_on", 0.0, 1.0, 0.0),
     (24, "lfo_sync", 0.0, 1.0, 0.0),
@@ -121,7 +121,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (46, "b_stage", 0.0, 5.0, 2.0),
     (47, "b_shape", 0.0, 16.0, 1.0),
     (48, "b_sat_drive", 0.0, 36.0, 0.0),
-    (49, "b_sat_asym", -100.0, 100.0, 0.0),
+    (49, "b_sat_asym", 0.0, 100.0, 100.0),
     (50, "b_bias", -100.0, 100.0, 0.0),
     (51, "b_lfo_on", 0.0, 1.0, 0.0),
     (52, "b_lfo_sync", 0.0, 1.0, 0.0),
@@ -332,7 +332,7 @@ impl SatFiltParams {
             stage: IntParam::new("Stage", 2, IntRange::Linear { min: 0, max: 5 }),
             shape: IntParam::new("Shaper", 1, IntRange::Linear { min: 0, max: 16 }),
             sat_drive: FloatParam::new("Sat Drive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
-            sat_asym: FloatParam::new("Sat Asym", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            sat_asym: FloatParam::new("Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             bias: FloatParam::new("Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             lfo_on: BoolParam::new("LFO", false),
             lfo_sync: BoolParam::new("LFO Sync", false),
@@ -360,7 +360,7 @@ impl SatFiltParams {
             b_stage: IntParam::new("B Stage", 2, IntRange::Linear { min: 0, max: 5 }),
             b_shape: IntParam::new("B Shaper", 1, IntRange::Linear { min: 0, max: 16 }),
             b_sat_drive: FloatParam::new("B Sat Drive", 0.0, FloatRange::Linear { min: 0.0, max: 36.0 }).with_unit(" dB").with_step_size(0.1),
-            b_sat_asym: FloatParam::new("B Sat Asym", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            b_sat_asym: FloatParam::new("B Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             b_bias: FloatParam::new("B Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             b_lfo_on: BoolParam::new("B LFO", false),
             b_lfo_sync: BoolParam::new("B LFO Sync", false),
@@ -673,6 +673,7 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterPa
     f.shape = i(S_SHAPE).clamp(0, satcomp_dsp::shapers::LAST_SHAPER);
     f.curve = curve;
     f.bias = g(S_BIAS) as f64 * 0.01;
+    f.asym = g(S_SAT_ASYM) as f64;
     f.os = ((get(S_OS) + 0.5).floor() as i32).clamp(0, 3); // the oversampling dropdown is global
     f.coupling = 0.0; // dropped (audit 2026-11-25)
     f.fbtap = FB_TAPS[(i(S_FBTAP)).clamp(0, 5) as usize];
@@ -696,8 +697,7 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterPa
 }
 
 /// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
-/// values it has just written, so both go through this). Reserved ids (sat_asym, b_sat_asym) are frozen
-/// but not wired yet.
+/// values it has just written, so both go through this).
 #[allow(dead_code)]
 pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
     engine_params_with(get, [Curve::linear(); 2])
