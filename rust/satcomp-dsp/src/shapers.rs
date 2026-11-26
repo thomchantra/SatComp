@@ -22,6 +22,43 @@ pub fn asym_from(v: &[f32]) -> [f64; SHAPER_COUNT] {
 /// Shaper index of the user-drawn curve.
 pub const CUSTOM: i32 = 14;
 
+/// Shapers past Custom, under evaluation (only SatLim lists them so far; the other plug-ins' menus stop at `CUSTOM`, so
+/// `SHAPER_NAMES` / `SHAPER_COUNT` are unchanged). Indices are stable: `RATIO_2` = 15, `RATIO_4` = 16.
+pub const EXTRA_SHAPER_NAMES: [&str; 2] = ["Ratio 2:1", "Ratio 4:1"];
+pub const RATIO_2: i32 = 15;
+pub const RATIO_4: i32 = 16;
+/// Highest shaper index including the extra ones.
+pub const LAST_SHAPER: i32 = RATIO_4;
+
+/// Name of any shaper index (the base roster, then the extra ones).
+pub fn shaper_name(sel: i32) -> &'static str {
+    let i = sel.clamp(0, LAST_SHAPER) as usize;
+    if i < SHAPER_NAMES.len() {
+        SHAPER_NAMES[i]
+    } else {
+        EXTRA_SHAPER_NAMES[i - SHAPER_NAMES.len()]
+    }
+}
+
+/// Where a ratio shaper meets full scale: +12 dB (x = 4). Both ratios compress from their knee up to there, then hold.
+const RATIO_TOP: f64 = 4.0;
+
+/// Ratio shaper (odd): the straight line (unity, like the other shapers at low level) up to the knee, then `r`:1 in dB
+/// until it reaches 1 at `RATIO_TOP`, then flat. The knee follows from the ratio: k = top^(-1 / (r - 1)), so 2:1 bends at
+/// -12 dB and 4:1 at -4 dB. DRIVE moves the signal into the knee, like a threshold.
+fn ratio(x: f64, r: f64) -> f64 {
+    let a = x.abs();
+    let k = RATIO_TOP.powf(-1.0 / (r - 1.0));
+    let y = if a <= k {
+        a
+    } else if a >= RATIO_TOP {
+        1.0
+    } else {
+        k * (a / k).powf(1.0 / r)
+    };
+    y.copysign(x)
+}
+
 /// Max points of the custom curve the SatComp-family editors let you draw, including the two fixed-x end points.
 pub const MAX_PTS: usize = 20;
 /// Points a `Curve` can hold (SatDiff's editor uses all of them: 30 free, 15 per half in the odd / even views).
@@ -355,6 +392,8 @@ pub fn shaper(sel: i32, x: f64) -> f64 {
                 -0.6 * (1.0 - (x / 0.6).exp())
             }
         }
+        RATIO_2 => ratio(x, 2.0),
+        RATIO_4 => ratio(x, 4.0),
         _ => 0.0,
     }
 }
@@ -510,6 +549,31 @@ impl ShaperLut {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_ratio_shapers_bend_at_their_knee_and_meet_full_scale_at_plus_12_db() {
+        let d = |y: f64| 20.0 * y.abs().log10();
+        for (sel, r) in [(RATIO_2, 2.0), (RATIO_4, 4.0)] {
+            let k = 4f64.powf(-1.0 / (r - 1.0)); // -12.04 dB for 2:1, -4.01 dB for 4:1
+            let knee_db = d(k);
+            assert!((shaper(sel, k * 0.5) - k * 0.5).abs() < 1e-12, "straight below the knee");
+            // 6 dB over the knee comes out 6 / r dB over it
+            let y = shaper(sel, k * 2.0);
+            assert!((d(y) - (knee_db + 6.0206 / r)).abs() < 1e-3, "{sel}: {}", d(y));
+            assert!((shaper(sel, 4.0) - 1.0).abs() < 1e-9 && shaper(sel, 7.9) == 1.0);
+            let mut prev = 0.0;
+            for i in 1..8000 {
+                let x = i as f64 * 0.001;
+                let y = shaper(sel, x);
+                assert!(y >= prev - 1e-12 && y <= 1.0 && (y - prev).abs() <= 0.001 + 1e-9, "{sel} at {x}");
+                assert_eq!(shaper(sel, -x), -y);
+                prev = y;
+            }
+        }
+        assert_eq!(shaper_name(RATIO_2), "Ratio 2:1");
+        assert_eq!(shaper_name(CUSTOM), "Custom");
+        assert!(!is_periodic(RATIO_2) && !is_periodic(RATIO_4));
+    }
+
     use super::*;
 
     #[test]
