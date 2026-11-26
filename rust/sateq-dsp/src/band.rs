@@ -117,6 +117,11 @@ impl Default for BandCfg {
 pub fn tilt_coefs(tilt: f64, pivot: f64, sr: f64) -> [Coef; 2] {
     let pv = pivot.clamp(20.0, sr * 0.45);
     let t = tilt.clamp(-12.0, 12.0);
+    if t == 0.0 {
+        // a 0 dB shelf passes everything but its coefficients are not the identity (b = a): FLAT is what lets the engine see
+        // the tilt as idle and skip a set with no bands (with the shelf coefficients both sets ran on every sample)
+        return [Ramped::FLAT; 2];
+    }
     [eq_coef(2, pv, -t * 0.5, 0.4, sr), eq_coef(3, pv, t * 0.5, 0.4, sr)]
 }
 

@@ -593,6 +593,32 @@ mod tests {
     }
 
     #[test]
+    fn a_set_with_nothing_in_it_sleeps() {
+        // SUM bands only: the SIDE set has no band, no gain, no tilt, so it is skipped (it used to run on every sample: a 0 dB
+        // tilt shelf never read as idle)
+        assert_eq!(crate::band::tilt_coefs(0.0, 1000.0, SR), [crate::band::Ramped::FLAT; 2]);
+        let mut p = EqParams::default();
+        p.sets[0][3] = BandCfg { on: true, gain: 4.0, ..default_band(3) };
+        let mut e = Engine::new(SR);
+        e.set_params(&p);
+        let (mut l, mut r) = (vec![0.1f32; 256], vec![0.1f32; 256]);
+        e.process(&mut l, &mut r);
+        assert!(e.set_active(0) && !e.set_active(1), "SUM runs, SIDE sleeps");
+        // and with nothing on at all, neither runs
+        e.set_params(&EqParams::default());
+        for _ in 0..20 {
+            e.process(&mut l, &mut r);
+        }
+        assert!(!e.set_active(0) && !e.set_active(1));
+        // a tilt wakes its set
+        let mut p = EqParams::default();
+        p.tilt[1] = 2.0;
+        e.set_params(&p);
+        e.process(&mut l, &mut r);
+        assert!(e.set_active(1));
+    }
+
+    #[test]
     fn nothing_on_is_the_input_delayed_by_the_latency() {
         let x = tone(8192);
         for os in 0..3 {
