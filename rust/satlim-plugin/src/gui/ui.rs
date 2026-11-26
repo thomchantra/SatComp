@@ -9,7 +9,7 @@ use crate::presets::{self, Preset};
 use crate::Shared;
 use super::{H, W};
 use nih_plug::prelude::*;
-use satcomp_dsp::shapers::{Curve, ShaperLut, CUSTOM, MAX_PTS, MIN_GAP, SHAPER_NAMES};
+use satcomp_dsp::shapers::{shaper_name, Curve, ShaperLut, CUSTOM, LAST_SHAPER, MAX_PTS, MIN_GAP};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -37,7 +37,6 @@ struct MItem {
 const VU_RANGES: [(f32, &[i32]); 4] = [(48.0, &[-6, -12, -24, -36]), (24.0, &[-3, -6, -12, -18]), (12.0, &[-2, -4, -6, -9]), (6.0, &[-1, -2, -3, -4, -5])];
 
 /// ASYM slider drag (viewport-style act id: released with the mouse)
-const ACT_ASYM: i32 = 145;
 const MENU_ROWS: usize = 18;
 const MENU_ROW_H: f32 = 14.0;
 
@@ -77,7 +76,6 @@ pub struct State {
     meter_t: f64,
     scope_t: f64,
     /// ASYM drag anchor: (mouse y, value 0..1) at the press
-    asym_drag: (f32, f32),
     /// colour themes, theme editor and About-page state (satcomp-ui)
     pub app: AppState,
     pub dummy_params: Arc<SatLimParams>,
@@ -187,7 +185,8 @@ impl State {
         sp(6, 1, 2, 10.0);
         sp(8, 0, 0, 0.1);
         sp(9, 0, 0, 0.1);
-        sp(10, 0, 0, 1.0);
+        sp(10, 1, 0, 1.0); // log travel over 5..500 ms
+        sp(33, 0, 0, 1.0);
         sp(11, 0, 0, 0.1);
         sp(31, 0, 0, 0.1);
         sp(22, 0, 0, 0.1);
@@ -204,7 +203,6 @@ impl State {
             meter: satcomp_ui::meter::MeterReader::new(vec![satcomp_ui::meter::Kind::Peak(0.15)]),
             meter_t: 0.0,
             scope_t: 0.0,
-            asym_drag: (0.0, 0.0),
             app: AppState::new(),
             dummy_params: Arc::new(SatLimParams::from_defaults(None)),
             dummy_shared: Arc::new(Shared::new()),
@@ -511,7 +509,7 @@ impl<'a> Gui<'a> {
     // ------------------------------------------------------------------ formatting
     fn fmt_slot(&self, n: usize, v: f32) -> String {
         match n {
-            2 | 25 => format!("{:.0}%", v),
+            2 | 25 | 33 => format!("{:.0}%", v),
             3 => format!("{:+.0}%", v),
             4 => {
                 if v <= 20.5 {
@@ -588,7 +586,8 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// RELEASE cell with the AUTO toggle in its top-right corner (AUTO = program dependent, RELEASE its slow end; off = fixed)
+    /// RELEASE cell with the AUTO toggle in its top-right corner. AUTO = program dependent on its own range (15..80 ms):
+    /// the slider is the fixed release, so while AUTO is on it is dimmed and locked (no drag, wheel or reset).
     fn release_auto(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let auto = self.sget(32) > 0.5;
         let (bw, bh) = (34.0, 15.0);
@@ -598,7 +597,16 @@ impl<'a> Gui<'a> {
             self.click_set(32, if auto { 0.0 } else { 1.0 });
             self.press = false;
         }
+        let dk = self.dk;
+        if auto {
+            if self.hit(x, y, w, h) {
+                self.press = false;
+                self.wheel = 0;
+            }
+            self.set_dk(dk * 0.5);
+        }
         self.cell(10, x, y, w, h, "RELEASE");
+        self.set_dk(dk);
         self.btn(bx, by, bw, bh, "AUTO", auto as u8);
     }
 
@@ -609,15 +617,15 @@ impl<'a> Gui<'a> {
         let hv = self.hit(x, y, w, h);
         let mut sel = (self.sget(n) + 0.5).floor() as i32;
         if hv && self.wheel != 0 {
-            self.click_set(n, (sel + if self.wheel > 0 { -1 } else { 1 }).clamp(0, CUSTOM) as f32);
+            self.click_set(n, (sel + if self.wheel > 0 { -1 } else { 1 }).clamp(0, LAST_SHAPER) as f32);
         }
         if hv && self.press && self.act == 0 {
             if self.mx < x + aw {
-                self.click_set(n, if sel <= 0 { CUSTOM as f32 } else { (sel - 1) as f32 });
+                self.click_set(n, if sel <= 0 { LAST_SHAPER as f32 } else { (sel - 1) as f32 });
             } else if self.mx >= x + w - aw {
-                self.click_set(n, if sel >= CUSTOM { 0.0 } else { (sel + 1) as f32 });
+                self.click_set(n, if sel >= LAST_SHAPER { 0.0 } else { (sel + 1) as f32 });
             } else {
-                let items = SHAPER_NAMES.iter().map(|s| s.to_string()).collect();
+                let items = (0..=LAST_SHAPER).map(|i| shaper_name(i).to_string()).collect();
                 self.open_menu(MenuKind::Shape, x, y + h, items, sel as usize);
             }
             self.press = false;
@@ -630,7 +638,7 @@ impl<'a> Gui<'a> {
         self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
         self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
         self.cv.set_font(2);
-        let name = SHAPER_NAMES[sel.clamp(0, CUSTOM) as usize].to_uppercase();
+        let name = shaper_name(sel).to_uppercase();
         self.cv.textc(x + aw, y + ((h - 8.0) * 0.5).floor(), w - 2.0 * aw, &name);
     }
 
@@ -853,70 +861,6 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ sat plot
-    /// BIAS over ASYM as one stacked group (like HP / LP). ASYM is the current shaper's share of its even part (the part that
-    /// carries DC and sub-audio pulses): one value per shaper, stored in the project / presets (not a host parameter).
-    /// Drag, wheel, double-click = 100 %.
-    fn bias_asym(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let hh = (h * 0.5).floor();
-        let shape = ((self.sget(1) + 0.5).floor() as i32).clamp(0, CUSTOM) as usize;
-        let cell = self.env.params.asym.clone();
-        let get = || satcomp_dsp::shapers::asym_from(&cell.lock())[shape] as f32;
-        let set = |v: f32| {
-            let mut g = cell.lock();
-            if g.len() < SHAPER_NAMES.len() {
-                g.resize(SHAPER_NAMES.len(), 100.0);
-            }
-            g[shape] = v.clamp(0.0, 100.0);
-        };
-        // top half: BIAS (an ordinary slider)
-        let ha = self.hit(x, y, w, hh);
-        if ha && self.press && self.act == 0 {
-            self.begin_drag(3);
-        }
-        if ha && self.wheel != 0 {
-            self.wheel_adj(3);
-        }
-        // bottom half: ASYM
-        let hb = self.hit(x, y + hh, w, h - hh);
-        if hb && self.press && self.act == 0 {
-            if self.dbl(170) {
-                set(100.0);
-            } else {
-                self.act = ACT_ASYM;
-                self.asym_drag = (self.my, get() * 0.01);
-            }
-            self.press = false;
-        }
-        if hb && self.wheel != 0 {
-            let d = if self.wheel > 0 { 1.0 } else { -1.0 } * if self.shift { 0.5 } else { 3.0 };
-            set((get() + d).round());
-        }
-        if self.act == ACT_ASYM && self.down {
-            let k = if self.shift { 0.0008 } else { 0.006 };
-            let t = (self.asym_drag.1 + (self.asym_drag.0 - self.my) * k).clamp(0.0, 1.0);
-            set((t * 100.0).round());
-        }
-        let act = self.act;
-        self.setc(act == 3 || act == ACT_ASYM);
-        self.cv.boxr(x, y, w, h);
-        self.setc(false);
-        self.cv.fill(x, y + hh, w, 1.0);
-        self.cv.set_font(1);
-        self.setc(act == 3);
-        let vb = self.sget(3);
-        let sb = self.fmt(3, vb);
-        let tb = self.n2t(3, vb);
-        self.cv.text(x + 3.0, y + 3.0, "BIAS");
-        self.cv.textr(x, y + 3.0, w - 3.0, &sb);
-        self.cv.fill(x + 2.0, y + hh - 3.0, ((tb * (w - 4.0)).floor()).max(1.0), 1.0);
-        self.setc(act == ACT_ASYM);
-        let v = get();
-        self.cv.text(x + 3.0, y + hh + 3.0, "ASYM");
-        self.cv.textr(x, y + hh + 3.0, w - 3.0, &format!("{:.0}%", v));
-        self.cv.fill(x + 2.0, y + h - 4.0, (((v * 0.01) * (w - 4.0)).floor()).max(1.0), 2.0);
-        self.setc(false);
-    }
-
     fn draw_plot(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let sh = self.env.shared;
         let dsp = self.env.dsp;
@@ -924,11 +868,13 @@ impl<'a> Gui<'a> {
         let pre = (dsp.drive * 0.01 * 36.0 * 0.11512925).exp() as f32;
         let bias = (dsp.bias * 0.01) as f32;
         self.lut.sync(dsp.shape, &dsp.curve);
-        // static curve as heard: the shaper minus the part of its even half that ASYM removes
-        let ak = dsp.asym[(dsp.shape.max(0) as usize).min(dsp.asym.len() - 1)] * 0.01;
+        // static curve as heard: the shaper minus the share of its even part about the operating point (the bias) that ASYM
+        // removes, y = f(v) - (1 - k) (f(v) + f(2b - v)) / 2 (the DSP's high-passes pass the whole audio band)
+        let ak = dsp.asym.clamp(0.0, 100.0) * 0.01;
+        let b2 = 2.0 * dsp.bias * 0.01;
         let eff = move |l: &ShaperLut, v: f64| {
             let r = 0.5 * (1.0 - ak);
-            l.eval(v) * (1.0 - r) - r * l.eval(-v)
+            l.eval(v) * (1.0 - r) - r * l.eval(b2 - v)
         };
         // pencil (top right): toggles the custom-curve draw view; entering selects the Custom shaper so edits are audible
         let pen = self.hit(x + w - 14.0, y + 2.0, 12.0, 12.0);
@@ -1412,7 +1358,6 @@ impl<'a> Gui<'a> {
         // absent curve = linear (deterministic: loading a preset never keeps the previous preset's curve)
         let c = Curve::from_points(&p.curve);
         *self.env.params.custom_curve.lock() = c.pts().to_vec();
-        *self.env.params.asym.lock() = satcomp_dsp::shapers::asym_from(&p.asym).iter().map(|&v| v as f32).collect();
         self.set_preset_name(&p.name);
         self.base = None;
         self.hold_until = self.now + 0.6;
@@ -1444,7 +1389,7 @@ impl<'a> Gui<'a> {
                 return true;
             }
         }
-        Curve::from_points(&b.curve) != self.env.params.curve_snapshot() || satcomp_dsp::shapers::asym_from(&b.asym) != self.env.params.asym_snapshot()
+        Curve::from_points(&b.curve) != self.env.params.curve_snapshot()
     }
 
     fn capture(&self, name: &str) -> Preset {
@@ -1457,10 +1402,6 @@ impl<'a> Gui<'a> {
         let c = self.env.params.curve_snapshot();
         if c != Curve::linear() {
             p.curve = c.pts().to_vec();
-        }
-        let a = self.env.params.asym_snapshot();
-        if a.iter().any(|&v| v != 100.0) {
-            p.asym = a.iter().map(|&v| v as f32).collect();
         }
         p
     }
@@ -1838,7 +1779,7 @@ impl<'a> Gui<'a> {
                 self.theme_cells(CellGrid { x0: 10.0, y0: 368.0, cw: 62.0, ch: 38.0, px: 68.0, py: 42.0 });
             } else {
                 self.cell(2, 10.0, 368.0, 62.0, 38.0, "DRIVE");
-                self.bias_asym(78.0, 368.0, 62.0, 38.0);
+                self.cell2(3, 33, 78.0, 368.0, 62.0, 38.0, "BIAS", "ASYM");
                 self.cell2(4, 5, 10.0, 410.0, 62.0, 38.0, "HP", "LP");
                 self.cell(6, 78.0, 410.0, 62.0, 38.0, "TONE");
                 self.cell(25, 10.0, 452.0, 62.0, 38.0, "SAT MIX");
@@ -1911,11 +1852,11 @@ impl<'a> Gui<'a> {
             }
             self.set_dk(dim(clip_on && lim_on));
             self.cell1(11, cx, 303.0, cw, 19.0, "CLIP");
+            self.set_dk(dim(clip_on));
+            self.clip_type_knee(cx, 326.0, cw, 38.0, base);
             self.set_dk(base);
-            self.cell2(8, 9, cx, 326.0, cw, 38.0, "CEIL", "THRESH");
             if !editing {
-                self.set_dk(dim(clip_on));
-                self.clip_type_knee(cx, 368.0, cw, 38.0, base);
+                self.cell2(8, 9, cx, 368.0, cw, 38.0, "CEIL", "THRESH");
                 self.set_dk(dim(lim_on));
                 self.release_auto(cx, 410.0, cw, 38.0);
                 self.set_dk(base);

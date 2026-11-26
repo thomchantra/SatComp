@@ -267,7 +267,12 @@ impl LimEngine {
         self.os = p.os.clamp(0, 3);
         self.ceil = 10f64.powf(p.ceiling / 20.0);
         self.lim.set_ceiling_db(p.ceiling);
-        self.lim.set_release(p.release, p.release_auto);
+        // AUTO is program dependent on its own range: the RELEASE value is the fixed time constant and only counts with AUTO off
+        if p.release_auto {
+            self.lim.set_release(crate::params::AUTO_RELEASE_MS, true);
+        } else {
+            self.lim.set_release(p.release, false);
+        }
         self.lim.set_clip(false); // the clipper is this engine's own (oversampled)
         self.lim.set_lookahead(p.lookahead && p.lim_on);
         self.clip_on = p.clip_on;
@@ -803,5 +808,32 @@ mod tests {
         let (yf, _) = run(&LimParams { release_auto: false, ..base }, &x);
         let lvl = |y: &[f32]| (y[5500..6500].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / 1000.0).sqrt();
         assert!(lvl(&ya) > lvl(&yf) * 1.05, "auto {} vs fixed {}", lvl(&ya), lvl(&yf));
+    }
+
+    #[test]
+    fn auto_release_ignores_the_release_value() {
+        let x = noise(24000, 47, 0.9);
+        let base = LimParams { ceiling: -1.0, threshold: -10.0, clip_on: false, release_auto: true, ..LimParams::default() };
+        let (a, _) = run(&LimParams { release: 5.0, ..base }, &x);
+        let (b, _) = run(&LimParams { release: 500.0, ..base }, &x);
+        assert_eq!(a, b);
+        let (c, _) = run(&LimParams { release: 500.0, release_auto: false, ..base }, &x);
+        assert_ne!(a, c, "with AUTO off the value counts");
+    }
+
+    #[test]
+    fn the_ratio_shapers_run_through_the_saturator_with_asym_and_bias() {
+        use satcomp_dsp::shapers::{RATIO_2, RATIO_4};
+        let x: Vec<f32> = (0..24000).map(|i| (0.5 * (2.0 * PI * 110.0 * i as f64 / SR).sin()) as f32).collect();
+        for shape in [RATIO_2, RATIO_4] {
+            for (bias, asym) in [(0.0, 100.0), (30.0, 100.0), (30.0, 0.0)] {
+                let p = LimParams { shape, drive: 40.0, bias, asym, ceiling: -1.0, threshold: -1.0, ..LimParams::default() };
+                let (y, e) = run(&p, &x);
+                assert!(y.iter().all(|v| v.is_finite()));
+                assert!(e.sat_out > 0.3 && e.sat_out < 1.2, "shape {shape} bias {bias} asym {asym}: {}", e.sat_out);
+                let pk = y[4000..].iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
+                assert!(db(pk) <= -1.0 + 0.05, "{:.2}", db(pk));
+            }
+        }
     }
 }

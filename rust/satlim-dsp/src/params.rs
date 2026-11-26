@@ -1,7 +1,10 @@
 //! SatLim parameter set (plain f64 values; the plug-in shell maps its nih-plug parameters onto this).
 
-use satcomp_dsp::shapers::{Curve, SHAPER_COUNT};
+use satcomp_dsp::shapers::Curve;
 use satcomp_dsp::SatParams;
+
+/// The slow end of the auto release, ms (the old default of the release range).
+pub const AUTO_RELEASE_MS: f64 = 80.0;
 
 /// Clip curve names, indexed by `LimParams::clip_type`.
 pub const CLIP_TYPES: [&str; 4] = ["Hard", "Soft", "2:1", "4:1"];
@@ -11,8 +14,9 @@ pub struct LimParams {
     // SAT (the SatComp saturator module, verbatim)
     pub shape: i32,
     pub curve: Curve,
-    /// ASYM per shaper, 0..100 %; the active one is `asym[shape]`
-    pub asym: [f64; SHAPER_COUNT],
+    /// ASYM, 0..100 %: one value for every shaper (100 = the shaper as drawn, lower = the even part around the bias
+    /// point removed, below 25 % plus the polarity balancer; see `satcomp_dsp::Saturator`)
+    pub asym: f64,
     pub drive: f64,
     pub bias: f64,
     pub sat_hp: f64,
@@ -30,9 +34,9 @@ pub struct LimParams {
     pub ceiling: f64,
     /// dB: the input level that is mapped onto the ceiling, so the signal is lifted by `ceiling - threshold`
     pub threshold: f64,
-    /// ms: with `release_auto` the slow end of the program-dependent release (the fast end stays at 15 ms or below),
-    /// otherwise a fixed time constant
+    /// ms: the fixed release time constant (ignored while `release_auto` is on)
     pub release: f64,
+    /// program-dependent release (15 ms for isolated peaks up to `AUTO_RELEASE_MS` under sustained reduction)
     pub release_auto: bool,
     // TOPOLOGY: either stage can be on or off (both off = the shaper output, lifted by `ceiling - threshold`)
     /// the oversampled clipper
@@ -57,7 +61,7 @@ impl Default for LimParams {
         Self {
             shape: 0,
             curve: Curve::linear(),
-            asym: [100.0; SHAPER_COUNT],
+            asym: 100.0,
             drive: 0.0,
             bias: 0.0,
             sat_hp: 20.0,
@@ -95,7 +99,7 @@ impl LimParams {
             os: self.os,
             mix: self.sat_mix,
             out_db: self.sat_gain,
-            asym: Some(self.asym[(self.shape.max(0) as usize).min(SHAPER_COUNT - 1)]),
+            asym: Some(self.asym.clamp(0.0, 100.0)),
             steep: false,
         }
     }

@@ -200,6 +200,7 @@ impl<'a> Gui<'a> {
             self.set_dk(keep);
             self.setc(false);
         }
+        self.scope_guides(x, w, base, span, zoom, full);
         if dragging {
             let t = format!("WIN {}  CEIL {}", WIN_L[win], fmt_db(ceil_db(ceil)));
             let tw = self.cv.text_w(&t);
@@ -210,6 +211,56 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             self.cv.text(x + 8.0, y + 8.0, &t);
         }
+    }
+
+    /// Dashed guide lines over the scope, at the levels the stages work at (everything the scope shows is after the THRESHOLD lift
+    /// and OUT GAIN, so THRESHOLD itself lands on the ceiling line): CEIL = the ceiling the output is held under (UI colour);
+    /// CLIP = the clip point, drawn when CLIP LEVEL lifts it above the ceiling (accent); KNEE = where SOFT / 2:1 / 4:1 start
+    /// to bend (faint). Lines above the scope's own ceiling are left out.
+    fn scope_guides(&mut self, x: f32, w: f32, base: f32, span: f32, zoom: f32, full: bool) {
+        let d = self.env.dsp;
+        let db = |v: f64| 10f64.powf(v / 20.0) as f32;
+        let og = db(d.out_gain);
+        let ceil = db(d.ceiling);
+        let clip = if d.lim_on { ceil * db(d.clip_level.clamp(0.0, 6.0)) } else { ceil };
+        let mut lines: Vec<(f32, &str, bool, f32)> = Vec::new(); // (level, label, accent, faint dim factor or 0)
+        if d.clip_on || d.lim_on {
+            lines.push((ceil * og, "CEIL", false, 0.0));
+        }
+        if d.clip_on && d.lim_on && d.clip_level > 0.05 {
+            lines.push((clip * og, "CLIP", true, 0.0));
+        }
+        if d.clip_on && d.clip_type != 0 && d.knee < -0.05 {
+            lines.push((clip * db(d.knee.clamp(-24.0, 0.0)) * og, "KNEE", false, 0.5));
+        }
+        let keep = self.dk;
+        self.cv.set_font(1);
+        for (i, &(lvl, lbl, accent, faint)) in lines.iter().enumerate() {
+            if lvl * zoom >= 1.0 || lvl <= 0.0 {
+                continue;
+            }
+            let off = (lvl * zoom * span).floor();
+            self.set_dk(if faint > 0.0 { keep * faint } else { keep });
+            self.setc(accent);
+            let mut sx = x + 1.0;
+            while sx < x + w - 1.0 {
+                let sw = 3.0f32.min(x + w - 1.0 - sx);
+                self.cv.fill(sx, base - off, sw, 1.0);
+                if full {
+                    self.cv.fill(sx, base + off, sw, 1.0);
+                }
+                sx += 6.0;
+            }
+            // labels: CEIL at the right, CLIP at the left, KNEE in between, above the line (below it when there is no room)
+            let ly = if off + 10.0 < span { base - off - 9.0 } else { base - off + 3.0 };
+            match i {
+                0 => self.cv.textr(x, ly, w - 4.0, lbl),
+                _ if lbl == "CLIP" => self.cv.text(x + 4.0, ly, lbl),
+                _ => self.cv.text(x + (w * 0.4).floor(), ly, lbl),
+            }
+        }
+        self.set_dk(keep);
+        self.setc(false);
     }
 
     /// Settings under the scope: source and wave type cycle on click; window and ceiling are drag sliders (stepped).

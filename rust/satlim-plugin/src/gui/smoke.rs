@@ -153,11 +153,11 @@ fn script() -> (u64, Vec<String>) {
     r.drag(41.0, 388.0, 41.0, 358.0); // DRIVE
     r.click(281.0, 270.0); // L.AHEAD off
     r.drag(281.0, 312.0, 281.0, 300.0); // CLIP (level)
-    r.drag(281.0, 335.0, 281.0, 320.0); // CEIL
-    r.drag(281.0, 355.0, 281.0, 375.0); // THRESH (default is the top of its range: drag down)
-    r.drag(281.0, 396.0, 281.0, 416.0); // KNEE (default is the top of its range: drag down)
-    r.click(260.0, 377.0); // clip type menu
-    r.click(260.0, 377.0);
+    r.drag(281.0, 354.0, 281.0, 374.0); // KNEE (default is the top of its range: drag down)
+    r.click(260.0, 335.0); // clip type menu
+    r.click(260.0, 335.0);
+    r.drag(281.0, 377.0, 281.0, 362.0); // CEIL
+    r.drag(281.0, 396.0, 281.0, 416.0); // THRESH (default is the top of its range: drag down)
     r.drag(281.0, 472.0, 281.0, 458.0); // OUT GAIN
     r.click(247.0, 14.0); // DELTA
     r.click(247.0, 14.0);
@@ -210,8 +210,8 @@ fn the_clip_type_dropdown_picks_a_curve() {
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    r.click(260.0, 377.0); // opens the list under the type row (y 387)
-    r.click(260.0, 408.0); // second row: SOFT CLIP
+    r.click(260.0, 335.0); // opens the list under the type row (y 345)
+    r.click(260.0, 366.0); // second row: SOFT CLIP
     let log = r.log();
     assert!(log.iter().any(|l| l == "Clip Type 0.333"), "{log:?}");
 }
@@ -226,6 +226,55 @@ fn the_auto_button_toggles_without_dragging_the_release_under_it() {
     let log = r.log();
     assert!(log.iter().any(|l| l == "Release Auto 0.000"), "{log:?}");
     assert!(!log.iter().any(|l| l.starts_with("Release ") && !l.starts_with("Release Auto")), "{log:?}");
+}
+
+#[test]
+fn the_release_slider_is_locked_while_auto_is_on() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.drag(260.0, 432.0, 260.0, 412.0); // AUTO is on by default: no write
+    assert!(!r.log().iter().any(|l| l.starts_with("Release ") && !l.starts_with("Release Auto")), "{:?}", r.log());
+    let mut r = Rig::with_params(|p| p.rel_auto = nih_plug::prelude::BoolParam::new("Release Auto", false));
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.drag(260.0, 432.0, 260.0, 412.0);
+    assert!(r.log().iter().any(|l| l.starts_with("Release ") && !l.starts_with("Release Auto")), "{:?}", r.log());
+}
+
+#[test]
+fn asym_is_a_parameter_and_the_selector_reaches_the_ratio_shapers() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.drag(108.0, 397.0, 108.0, 412.0); // ASYM, the bottom half of the BIAS / ASYM cell (default 100 %: drag down)
+    r.click(17.0, 196.0); // shaper selector [<] from Tube wraps to the last shaper, Ratio 4:1
+    let log = r.log();
+    assert!(log.iter().any(|l| l.starts_with("Asym ")), "{log:?}");
+    assert!(log.iter().any(|l| l == "Shape 1.000"), "{log:?}");
+}
+
+#[test]
+fn the_scope_draws_clip_and_knee_guides_when_they_apply() {
+    let run = |tweak: fn(&mut SatLimParams)| {
+        let mut r = Rig::with_params(tweak);
+        for _ in 0..4 {
+            r.frame(vec![]);
+        }
+        r.last
+    };
+    use nih_plug::prelude::{FloatParam, FloatRange, IntParam, IntRange};
+    let plain = run(|_| {});
+    let lvl = run(|p| p.clip_level = FloatParam::new("Clip Level", 3.0, FloatRange::Linear { min: 0.0, max: 6.0 }));
+    let knee = run(|p| {
+        p.clip_type = IntParam::new("Clip Type", 1, IntRange::Linear { min: 0, max: 3 });
+        p.knee = FloatParam::new("Knee", -12.0, FloatRange::Linear { min: -24.0, max: 0.0 });
+    });
+    assert_ne!(plain, lvl, "a CLIP line above the ceiling");
+    assert_ne!(plain, knee, "a KNEE line under it");
 }
 
 #[test]
@@ -498,7 +547,7 @@ const PENCIL_OPEN: (f32, f32) = (132.0, 216.0);
 /// A rig on the Custom shaper (the test host does not apply the draw view's own write, which would close the view again).
 fn custom_rig() -> Rig {
     use nih_plug::prelude::{IntParam, IntRange};
-    Rig::with_params(|p| p.shape = IntParam::new("Shape", 14, IntRange::Linear { min: 0, max: 14 }))
+    Rig::with_params(|p| p.shape = IntParam::new("Shape", 14, IntRange::Linear { min: 0, max: satcomp_dsp::shapers::LAST_SHAPER }))
 }
 
 #[test]
