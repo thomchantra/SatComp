@@ -1,12 +1,31 @@
-//! The 14 waveshapers and the +-8 lookup table (4097 points) the JSFX uses.
+//! The waveshapers (14 from the JSFX, the custom curve, 2 ratio curves) and the +-8 lookup table (4097 points).
 
 pub const LUT_LEN: usize = 4097;
-pub const SHAPER_NAMES: [&str; 15] = [
+/// Names by stored index. Indices are permanent (presets / projects store them): new shapers are appended, so the ratio
+/// curves (15, 16) come after Custom (14). Menus and arrows use `MENU_ORDER`, which keeps Custom last.
+pub const SHAPER_NAMES: [&str; 17] = [
     "Tube", "Soft", "Rational", "Atan", "Hard", "Tri Fold", "Sine Fold", "Crossover", "Cheby", "Wrap",
-    "Rectify", "Bitcrush", "Asym Fold", "Diode", "Custom",
+    "Rectify", "Bitcrush", "Asym Fold", "Diode", "Custom", "Ratio 2:1", "Ratio 4:1",
 ];
-/// Number of waveshapers (14 built-in + custom).
+/// Number of waveshapers (16 built-in + custom).
 pub const SHAPER_COUNT: usize = SHAPER_NAMES.len();
+
+/// Shaper indices in menu / arrow order: the built-in curves, then Custom last.
+pub const MENU_ORDER: [i32; SHAPER_COUNT] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 14];
+
+/// The shaper `d` steps from `sel` in menu order, wrapping around (the [<] [>] arrows).
+pub fn shaper_step(sel: i32, d: i32) -> i32 {
+    let n = MENU_ORDER.len() as i32;
+    let pos = MENU_ORDER.iter().position(|&i| i == sel).unwrap_or(0) as i32;
+    MENU_ORDER[(pos + d).rem_euclid(n) as usize]
+}
+
+/// The shaper `d` steps from `sel` in menu order, stopping at the ends (the mouse wheel).
+pub fn shaper_step_clamped(sel: i32, d: i32) -> i32 {
+    let n = MENU_ORDER.len() as i32;
+    let pos = MENU_ORDER.iter().position(|&i| i == sel).unwrap_or(0) as i32;
+    MENU_ORDER[(pos + d).clamp(0, n - 1) as usize]
+}
 
 /// Persisted per-shaper ASYM values (0..100 %) -> the DSP array (missing / non-finite entries = 100 %, clamped).
 pub fn asym_from(v: &[f32]) -> [f64; SHAPER_COUNT] {
@@ -22,22 +41,15 @@ pub fn asym_from(v: &[f32]) -> [f64; SHAPER_COUNT] {
 /// Shaper index of the user-drawn curve.
 pub const CUSTOM: i32 = 14;
 
-/// Shapers past Custom, under evaluation (only SatLim lists them so far; the other plug-ins' menus stop at `CUSTOM`, so
-/// `SHAPER_NAMES` / `SHAPER_COUNT` are unchanged). Indices are stable: `RATIO_2` = 15, `RATIO_4` = 16.
-pub const EXTRA_SHAPER_NAMES: [&str; 2] = ["Ratio 2:1", "Ratio 4:1"];
+/// The ratio curves (appended after Custom, see `SHAPER_NAMES`).
 pub const RATIO_2: i32 = 15;
 pub const RATIO_4: i32 = 16;
-/// Highest shaper index including the extra ones.
-pub const LAST_SHAPER: i32 = RATIO_4;
+/// Highest shaper index (the range of every Shape parameter is 0..=LAST_SHAPER).
+pub const LAST_SHAPER: i32 = SHAPER_COUNT as i32 - 1;
 
-/// Name of any shaper index (the base roster, then the extra ones).
+/// Name of a shaper index (clamped).
 pub fn shaper_name(sel: i32) -> &'static str {
-    let i = sel.clamp(0, LAST_SHAPER) as usize;
-    if i < SHAPER_NAMES.len() {
-        SHAPER_NAMES[i]
-    } else {
-        EXTRA_SHAPER_NAMES[i - SHAPER_NAMES.len()]
-    }
+    SHAPER_NAMES[sel.clamp(0, LAST_SHAPER) as usize]
 }
 
 /// Where a ratio shaper meets full scale: +12 dB (x = 4). Both ratios compress from their knee up to there, then hold.
@@ -570,6 +582,13 @@ mod tests {
             }
         }
         assert_eq!(shaper_name(RATIO_2), "Ratio 2:1");
+        // menu order: every shaper once, Custom last; the arrows wrap, the wheel stops
+        let mut seen = MENU_ORDER.to_vec();
+        seen.sort();
+        assert_eq!(seen, (0..SHAPER_COUNT as i32).collect::<Vec<_>>());
+        assert_eq!(*MENU_ORDER.last().unwrap(), CUSTOM);
+        assert_eq!((shaper_step(13, 1), shaper_step(RATIO_4, 1), shaper_step(CUSTOM, 1), shaper_step(0, -1)), (RATIO_2, CUSTOM, 0, CUSTOM));
+        assert_eq!((shaper_step_clamped(CUSTOM, 1), shaper_step_clamped(0, -1)), (CUSTOM, 0));
         assert_eq!(shaper_name(CUSTOM), "Custom");
         assert!(!is_periodic(RATIO_2) && !is_periodic(RATIO_4));
     }

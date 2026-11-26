@@ -245,16 +245,16 @@ fn the_release_slider_is_locked_while_auto_is_on() {
 }
 
 #[test]
-fn asym_is_a_parameter_and_the_selector_reaches_the_ratio_shapers() {
+fn asym_is_a_parameter_and_the_selector_wraps_to_custom_last() {
     let mut r = Rig::new();
     for _ in 0..3 {
         r.frame(vec![]);
     }
     r.drag(108.0, 397.0, 108.0, 412.0); // ASYM, the bottom half of the BIAS / ASYM cell (default 100 %: drag down)
-    r.click(17.0, 196.0); // shaper selector [<] from Tube wraps to the last shaper, Ratio 4:1
+    r.click(17.0, 196.0); // shaper selector [<] from Tube wraps to the end of the menu order: Custom (14 of 0..16)
     let log = r.log();
     assert!(log.iter().any(|l| l.starts_with("Asym ")), "{log:?}");
-    assert!(log.iter().any(|l| l == "Shape 1.000"), "{log:?}");
+    assert!(log.iter().any(|l| l == "Shape 0.875"), "{log:?}");
 }
 
 #[test]
