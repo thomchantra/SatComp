@@ -821,4 +821,21 @@ mod tests {
         }
         assert_eq!(with(Stage::Loop, 100.0), with(Stage::Loop, 0.0), "LOOP: ASYM is not used inside the filter loop");
     }
+
+    #[test]
+    fn the_loop_with_the_conductance_table_nulls_against_the_direct_form() {
+        // a ladder in LOOP (default shape, Soft), resonant and driven: the table changes the output only far below it
+        let x: Vec<f64> = noise(48000, 9).iter().map(|v| v * 0.4).collect();
+        let p = FilterParams::new(Family::Ladder, Resp::Lp, 900.0, 0.85).stage(Stage::Loop).drive(9.0);
+        let direct = render(&p, 48000.0, &x);
+        let mut f = Filter::new(48000.0, p);
+        for _ in 0..6 {
+            f.set(&p); // settles the shaper: the table is built
+        }
+        let table: Vec<f64> = x.iter().map(|&v| f.tick(v)).collect();
+        let r = (direct.iter().map(|v| v * v).sum::<f64>() / x.len() as f64).sqrt();
+        let d = (direct.iter().zip(&table).map(|(a, b)| (a - b) * (a - b)).sum::<f64>() / x.len() as f64).sqrt();
+        let db = 20.0 * (r / d.max(1e-30)).log10();
+        assert!(db > 80.0, "null {db:.1} dB");
+    }
 }

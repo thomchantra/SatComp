@@ -16,6 +16,40 @@ pub enum Resp {
     Notch,
 }
 
+/// The normaliser's fixed reference noise (2048 samples, sigma ~0.1) and its energy: the same sequence every time, so it is
+/// generated once (it used to be regenerated on every `Shaper::set` that moved the bias: ~10 us per call while automating).
+fn ref_noise() -> &'static (Vec<f64>, f64) {
+    static N: std::sync::OnceLock<(Vec<f64>, f64)> = std::sync::OnceLock::new();
+    N.get_or_init(|| {
+        let mut st = 0x2545_f491_4f6c_dd1du64;
+        let mut xs = Vec::with_capacity(2048);
+        let mut i2 = 0.0;
+        for _ in 0..2048 {
+            let mut u = 0.0;
+            for _ in 0..4 {
+                st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                u += ((st >> 33) as f64 / (1u64 << 31) as f64) - 0.5;
+            }
+            let x = u * 0.35;
+            i2 += x * x;
+            xs.push(x);
+        }
+        (xs, i2)
+    })
+}
+
+/// Conductance table: `tr` sampled on the shaper table's grid (256 per unit over -8..8), read with the same interpolation.
+const CT_LEN: usize = 16 * 256 + 2;
+/// Chunks the shape and bias must hold still before the table is (re)built; while they move `tr` computes directly.
+const CT_SETTLE: u32 = 4;
+
+/// Shapers whose conductance S(x) / x is smooth through 0, so the table matches the direct computation (null 80-117 dB in
+/// every stable LOOP config of the 2026-11-27 sweep). The others (folds, Wrap, Rectify, Crossover, Bitcrush, Rational, Diode,
+/// Ratio 2:1, drawn curves) have a jump or a sharp turn near 0 that interpolation smears, and keep the direct form.
+fn table_safe(sel: i32) -> bool {
+    matches!(sel, 0 | 1 | 3 | 4 | 8 | 16)
+}
+
 /// The stage shaper: a SatComp factory shaper with a bias, `f(x) = S(x + bias) - S(bias)` (so f(0) = 0), normalised to a
 /// small-signal gain of 1. `on` switches the in-loop use (`tr`); `apply` is the plain shaper for the PRE / POST / DELTA / RESID blocks.
 pub struct Shaper {
@@ -35,11 +69,17 @@ pub struct Shaper {
     g: f64,
     keyed: bool,
     pub on: bool,
+    /// `tr` as a table (built once shape and bias have settled, see `CT_SETTLE`), whether it is current, chunks since a change
+    ct: Vec<f64>,
+    ct_ok: bool,
+    ct_wait: u32,
+    /// 1 / slope0 (the in-loop element multiplies by it: one division less per conductance)
+    inv_s0: f64,
 }
 
 impl Shaper {
     pub fn new() -> Self {
-        let mut s = Self { lut: ShaperLut::new(1), sel: 1, curve: Curve::linear(), bias: 0.0, f0: 0.0, f0a: 0.0, r: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false };
+        let mut s = Self { lut: ShaperLut::new(1), sel: 1, curve: Curve::linear(), bias: 0.0, f0: 0.0, f0a: 0.0, r: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false, ct: vec![1.0; CT_LEN], ct_ok: false, ct_wait: 0, inv_s0: 1.0 };
         s.set(1, 0.0, &Curve::linear());
         s
     }
@@ -49,8 +89,17 @@ impl Shaper {
     pub fn set(&mut self, sel: i32, bias: f64, curve: &Curve) {
         let custom = sel == CUSTOM;
         if sel == self.sel && bias == self.bias && self.keyed && !(custom && self.curve != *curve) {
+            // settled: the in-loop element gets its conductance table once nothing has moved for a few chunks
+            if self.on && !self.ct_ok && table_safe(self.sel) {
+                self.ct_wait += 1;
+                if self.ct_wait >= CT_SETTLE {
+                    self.build_ct();
+                }
+            }
             return;
         }
+        self.ct_ok = false;
+        self.ct_wait = 0;
         if custom {
             self.lut.build_custom(curve);
             self.curve = *curve;
@@ -66,17 +115,10 @@ impl Shaper {
         let e = 1e-3;
         let sl = (self.lut.eval(bias + e) - self.lut.eval(bias - e)) / (2.0 * e);
         // RMS gain of the shaper on a fixed noise at a reference level (sigma ~0.1, -20 dBFS), the audit's level reference
-        let (mut i2, mut o2) = (0.0, 0.0);
-        let mut st = 0x2545_f491_4f6c_dd1du64;
-        for _ in 0..2048 {
-            let mut u = 0.0;
-            for _ in 0..4 {
-                st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                u += ((st >> 33) as f64 / (1u64 << 31) as f64) - 0.5;
-            }
-            let x = u * 0.35;
+        let (xs, i2) = ref_noise();
+        let mut o2 = 0.0;
+        for &x in xs.iter() {
             let y = self.lut.eval(x + bias) - self.f0;
-            i2 += x * x;
             o2 += y * y;
         }
         let g_rms = (o2 / i2).sqrt();
@@ -90,6 +132,7 @@ impl Shaper {
         } else {
             1.0
         };
+        self.inv_s0 = 1.0 / self.slope0;
     }
 
     /// ASYM, 0..100 %: how much of the even part about the bias point is kept (the family's ASYM, in its static form: the
@@ -140,17 +183,49 @@ impl Shaper {
     /// Un-driven shaper, small-signal gain 1: the in-loop element (the drive is applied to the signal entering the loop).
     #[inline]
     fn plain(&self, x: f64) -> f64 {
-        (self.lut.eval(x + self.bias) - self.f0) / self.slope0
+        (self.lut.eval(x + self.bias) - self.f0) * self.inv_s0
     }
 
-    /// Effective conductance `S(x) / x` in 0..1 (1 when the in-loop shaper is off).
+    /// Effective conductance `S(x) / x` in 0..1 (1 when the in-loop shaper is off). From the table once it is built (one read,
+    /// no division: this was about half the cost of a ladder in LOOP), computed directly while the shape or bias moves and
+    /// beyond the table's range.
     #[inline]
     pub fn tr(&self, x: f64) -> f64 {
         if !self.on || x.abs() < 1e-7 {
             return 1.0;
         }
+        if self.ct_ok && x.abs() < 7.99 {
+            return ShaperLut::eval_table(&self.ct, false, x);
+        }
+        self.tr_exact(x)
+    }
+
+    #[inline]
+    fn tr_exact(&self, x: f64) -> f64 {
         // abs: a shaper that reverses the sign (Rectify) still gives a bounded conductance 0..1 for the ratio form
         (self.plain(x) / x).abs().clamp(0.0, 1.0)
+    }
+
+    /// Sample `tr` on the table grid. The point at 0 takes the limit, the shaper's slope there (normalised), so the table
+    /// interpolates smoothly through it.
+    fn build_ct(&mut self) {
+        for i in 0..CT_LEN {
+            let x = (i as f64) / 256.0 - 8.0;
+            self.ct[i] = if x.abs() < 1e-9 {
+                let h = 1.0 / 1024.0;
+                ((self.plain(h) - self.plain(-h)) / (2.0 * h)).abs().clamp(0.0, 1.0)
+            } else {
+                self.tr_exact(x)
+            };
+        }
+        self.ct_ok = true;
+    }
+
+    /// Build the conductance table now if the in-loop element is on (tests and offline renders, which never call `set` again).
+    pub fn settle(&mut self) {
+        if self.on && !self.ct_ok && table_safe(self.sel) {
+            self.build_ct();
+        }
     }
 }
 
@@ -211,6 +286,9 @@ pub struct Ladder {
     f: f64,
     /// calibration: multiplies the critical feedback gain (the coupling moves the self-oscillation point)
     pub kscale: f64,
+    /// signed binomial weights of the HP and BP mixes for the current pole count (set in `set`, read every sample)
+    hpw: [f64; 5],
+    bpw: [f64; 5],
 }
 
 fn binom(n: usize, k: usize) -> f64 {
@@ -219,7 +297,7 @@ fn binom(n: usize, k: usize) -> f64 {
 
 impl Ladder {
     pub fn new() -> Self {
-        Self { g: 0.1, k: 0.0, comp: 1.0, cfg: LadderCfg { resp: Resp::Lp, n: 4, tap: -4, coupling: 0.0, rescomp: 0.0 }, morph: false, mw: [1.0, 0.0, 0.0], s: [0.0; 4], y: [0.0; 4], u: 0.0, f: 0.0, kscale: 1.0 }
+        Self { g: 0.1, k: 0.0, comp: 1.0, cfg: LadderCfg { resp: Resp::Lp, n: 4, tap: -4, coupling: 0.0, rescomp: 0.0 }, morph: false, mw: [1.0, 0.0, 0.0], s: [0.0; 4], y: [0.0; 4], u: 0.0, f: 0.0, kscale: 1.0, hpw: [0.0; 5], bpw: [0.0; 5] }
     }
 
     /// Continuous LP-BP-HP morph (see `Svf::set_morph`): HP / BP are binomial mixes of the stage outputs, so the position mixes
@@ -256,6 +334,10 @@ impl Ladder {
         if self.cfg.resp == Resp::Bp {
             self.cfg.n = self.cfg.n.max(2);
         }
+        let (n, a) = (self.cfg.n, self.cfg.n / 2);
+        let sg = |i: usize| if i % 2 == 0 { 1.0 } else { -1.0 };
+        self.hpw = std::array::from_fn(|i| if i <= n { binom(n, i) * sg(i) } else { 0.0 });
+        self.bpw = std::array::from_fn(|i| if i <= a { binom(a, i) * sg(i) } else { 0.0 });
         let m = (cfg.tap.unsigned_abs() as usize).clamp(2, 4);
         let kc = if cfg.tap < 0 { KCRIT_NEG[m] } else { KCRIT_POS[m] };
         let c = cfg.coupling.clamp(0.0, 1.0);
@@ -300,23 +382,17 @@ impl Ladder {
             xa[i] -= cp[i] * xa[i + 1];
             xb[i] -= cp[i] * xb[i + 1];
         }
-        let mut aa = [1.0; 5];
-        let mut bb = [0.0; 5];
-        for i in 0..4 {
-            aa[i + 1] = xa[i];
-            bb[i + 1] = xb[i];
-        }
+        // the response of stage j to the cascade input: Y_j = a(j) u + b(j), Y_0 = u (read straight from the solve: building
+        // 5-element arrays for it cost a library fill call on every sample)
+        let a = |j: usize| if j == 0 { 1.0 } else { xa[j - 1] };
+        let b = |j: usize| if j == 0 { 0.0 } else { xb[j - 1] };
         let m = (self.cfg.tap.unsigned_abs() as usize).clamp(2, 4);
         let pos = self.cfg.tap > 0;
-        let (fa, fb) = if pos { (aa[m - 1] - aa[m], bb[m - 1] - bb[m]) } else { (aa[m], bb[m]) };
+        let (fa, fb) = if pos { (a(m - 1) - a(m), b(m - 1) - b(m)) } else { (a(m), b(m)) };
         let kk = (if pos { self.k } else { -self.k }) * sh.tr(self.f);
         let den = (1.0 - kk * fa).max(0.05);
         let u = (x * self.comp + kk * fb) / den;
-        let mut y = [0.0; 5];
-        y[0] = u;
-        for j in 1..5 {
-            y[j] = aa[j] * u + bb[j];
-        }
+        let y = [u, xa[0] * u + xb[0], xa[1] * u + xb[1], xa[2] * u + xb[2], xa[3] * u + xb[3]];
         for i in 0..4 {
             self.s[i] = 2.0 * y[i + 1] - self.s[i];
             self.y[i] = y[i + 1];
@@ -324,10 +400,11 @@ impl Ladder {
         self.u = u;
         self.f = if pos { y[m - 1] - y[m] } else { y[m] };
         let n = self.cfg.n;
-        let hp = |y: &[f64; 5]| -> f64 { (0..=n).map(|i| binom(n, i) * if i % 2 == 0 { 1.0 } else { -1.0 } * y[i]).sum() };
+        let (hw, bw) = (&self.hpw, &self.bpw);
+        let hp = |y: &[f64; 5]| -> f64 { (0..=n).map(|i| hw[i] * y[i]).sum() };
         let bp = |y: &[f64; 5]| -> f64 {
             let a = n / 2;
-            (0..=a).map(|i| binom(a, i) * if i % 2 == 0 { 1.0 } else { -1.0 } * y[i + n - a]).sum()
+            (0..=a).map(|i| bw[i] * y[i + n - a]).sum()
         };
         if self.morph {
             let w = self.mw;
@@ -499,5 +576,39 @@ mod asym_tests {
         let t0 = s.tr(0.5);
         s.set_asym(100.0);
         assert_eq!(s.tr(0.5), t0);
+    }
+
+    #[test]
+    fn the_conductance_table_waits_for_the_shaper_to_settle_and_matches_the_direct_form() {
+        let c = Curve::linear();
+        let mut s = Shaper::new();
+        s.on = true;
+        s.set(1, 0.1, &c); // a change: the table is stale
+        assert!(!s.ct_ok);
+        for _ in 0..CT_SETTLE - 1 {
+            s.set(1, 0.1, &c);
+        }
+        assert!(!s.ct_ok, "not before CT_SETTLE quiet chunks");
+        s.set(1, 0.1, &c);
+        assert!(s.ct_ok, "built once settled");
+        // it tracks the direct form closely over the range a loop sees
+        let mut worst = 0.0f64;
+        for i in -3000..=3000 {
+            let x = i as f64 * 0.002 + 0.0007;
+            worst = worst.max((s.tr(x) - s.tr_exact(x)).abs());
+        }
+        assert!(worst < 2e-4, "table vs direct {worst}");
+        // a bias move makes it stale again (automation runs the direct form)
+        s.set(1, 0.12, &c);
+        assert!(!s.ct_ok);
+        // shapers with a jump or a sharp turn at 0 never use it
+        for sel in [5, 9, 10, 11] {
+            let mut s = Shaper::new();
+            s.on = true;
+            for _ in 0..10 {
+                s.set(sel, 0.0, &c);
+            }
+            assert!(!s.ct_ok, "shape {sel}");
+        }
     }
 }
