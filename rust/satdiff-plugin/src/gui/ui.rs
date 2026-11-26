@@ -11,7 +11,7 @@ use crate::Shared;
 use super::{H, W};
 use satcomp_ui::spectrum::Spectrum;
 use nih_plug::prelude::*;
-use satcomp_dsp::shapers::{Curve, ShaperLut, CUSTOM, MAX_BEND, MIN_GAP, PT_CAP, SHAPER_NAMES};
+use satcomp_dsp::shapers::{shaper_name, shaper_step, shaper_step_clamped, Curve, ShaperLut, CUSTOM, MAX_BEND, MENU_ORDER, MIN_GAP, PT_CAP, SHAPER_NAMES};
 
 /// Points the drawn curve may have (15 per half in the odd / even views).
 const DRAW_PTS: usize = PT_CAP;
@@ -48,7 +48,6 @@ const FX_NAMES: [&str; 5] = ["DIFFUSOR", "PHASER", "FLANGER", "RINGMOD", "FREQ S
 const VIZ_WIN_MS: [u32; 11] = [5, 10, 20, 40, 80, 160, 250, 500, 1000, 2000, 4000];
 
 /// ASYM slider drag (viewport-style act id: released with the mouse)
-const ACT_ASYM: i32 = 145;
 const MENU_ROWS: usize = 18;
 const MENU_ROW_H: f32 = 14.0;
 
@@ -89,7 +88,6 @@ pub struct State {
     meter_t: f64,
     scope_t: f64,
     /// ASYM drag anchor: (mouse y, value 0..1) at the press
-    asym_drag: (f32, f32),
     /// colour themes, theme editor and About-page state (satcomp-ui)
     pub app: AppState,
     pub dummy_params: Arc<SatDiffParams>,
@@ -276,7 +274,6 @@ impl State {
             meter: satcomp_ui::meter::MeterReader::new(vec![satcomp_ui::meter::Kind::Peak(0.15), satcomp_ui::meter::Kind::State]),
             meter_t: 0.0,
             scope_t: 0.0,
-            asym_drag: (0.0, 0.0),
             app: AppState::new(),
             dummy_params: Arc::new(SatDiffParams::from_defaults(None)),
             dummy_shared: Arc::new(Shared::new()),
@@ -628,6 +625,15 @@ impl<'a> Gui<'a> {
         }
     }
 
+    /// Slot of the edited scene's ASYM: scene A's (62) or scene B's (63).
+    fn sc_asym(&self) -> usize {
+        if self.ab() == 1 {
+            63
+        } else {
+            62
+        }
+    }
+
     fn sc_tile(&self) -> usize {
         if self.ab() == 1 {
             45
@@ -641,7 +647,7 @@ impl<'a> Gui<'a> {
         // scene B's module settings read like scene A's
         let n = if (51..=55).contains(&n) { n - 49 } else if (60..=61).contains(&n) { n - 56 } else if n == 57 { 4 } else { n };
         match n {
-            2 | 25 | 11 | 36 | 37 | 40 | 41 | 43 | 47 => format!("{:.0}%", v),
+            2 | 25 | 11 | 36 | 37 | 40 | 41 | 43 | 47 | 62 | 63 => format!("{:.0}%", v),
             30 => format!("{:+.0}\u{b0}", v),
             34 => {
                 if v >= 10000.0 {
@@ -695,16 +701,16 @@ impl<'a> Gui<'a> {
         let hv = self.hit(x, y, w, h);
         let mut sel = (self.sget(n) + 0.5).floor() as i32;
         if hv && self.wheel != 0 {
-            self.click_set(n, (sel + if self.wheel > 0 { -1 } else { 1 }).clamp(0, CUSTOM) as f32);
+            self.click_set(n, shaper_step_clamped(sel, if self.wheel > 0 { -1 } else { 1 }) as f32);
         }
         if hv && self.press && self.act == 0 {
             if self.mx < x + aw {
-                self.click_set(n, if sel <= 0 { CUSTOM as f32 } else { (sel - 1) as f32 });
+                self.click_set(n, shaper_step(sel, -1) as f32);
             } else if self.mx >= x + w - aw {
-                self.click_set(n, if sel >= CUSTOM { 0.0 } else { (sel + 1) as f32 });
+                self.click_set(n, shaper_step(sel, 1) as f32);
             } else {
-                let items = SHAPER_NAMES.iter().map(|s| s.to_string()).collect();
-                self.open_menu(MenuKind::Shape, x, y + h, items, sel as usize);
+                let items = MENU_ORDER.iter().map(|&i| MItem { label: SHAPER_NAMES[i as usize].to_string(), kind: 0, id: i }).collect();
+                self.menu = Some(Menu { kind: MenuKind::Shape, x, y: y + h, items, checked: sel, scroll: 0 });
             }
             self.press = false;
         }
@@ -723,7 +729,7 @@ impl<'a> Gui<'a> {
         self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
         self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
         self.cv.set_font(2);
-        let name = SHAPER_NAMES[sel.clamp(0, CUSTOM) as usize].to_uppercase();
+        let name = shaper_name(sel).to_uppercase();
         self.cv.textc(x + aw, y + ((h - 8.0) * 0.5).floor(), w - 2.0 * aw, &name);
     }
 
@@ -963,48 +969,6 @@ impl<'a> Gui<'a> {
             self.setc(false);
         }
         self.cell1(57, x, y + hh - 1.0, w, h - hh + 1.0, "");
-    }
-
-    fn asym_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let shape = ((self.sget(self.sc_shape()) + 0.5).floor() as i32).clamp(0, CUSTOM) as usize;
-        let cell = self.env.params.asym_cell(self.ab()).clone();
-        let get = || cell.lock().get(shape).copied().unwrap_or(100.0);
-        let set = |v: f32| {
-            let mut g = cell.lock();
-            if g.len() <= shape {
-                g.resize(SHAPER_NAMES.len(), 100.0);
-            }
-            g[shape] = v.clamp(0.0, 100.0);
-        };
-        let hb = self.hit(x, y, w, h);
-        if hb && self.press && self.act == 0 {
-            if self.dbl(170) {
-                set(100.0);
-            } else {
-                self.act = ACT_ASYM;
-                self.asym_drag = (self.my, get() * 0.01);
-            }
-            self.press = false;
-        }
-        if hb && self.wheel != 0 {
-            let d = if self.wheel > 0 { 1.0 } else { -1.0 } * if self.shift { 0.5 } else { 3.0 };
-            set((get() + d).round());
-        }
-        if self.act == ACT_ASYM && self.down {
-            let k = if self.shift { 0.0008 } else { 0.006 };
-            let t = (self.asym_drag.1 + (self.asym_drag.0 - self.my) * k).clamp(0.0, 1.0);
-            set((t * 100.0).round());
-        }
-        let on = self.act == ACT_ASYM;
-        self.setc(on);
-        self.cv.boxr(x, y, w, h);
-        self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + 3.0, "ASYM");
-        self.cv.set_font(2);
-        let v = get();
-        self.cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &format!("{:.0}%", v));
-        self.cv.fill(x + 2.0, y + h - 4.0, (((v * 0.01) * (w - 4.0)).floor()).max(1.0), 2.0);
-        self.setc(false);
     }
 
     /// BIAS slider (top half) with the three tile icons under it (bottom half): OFF (diagonal), MIRROR (triangle), REPEAT
@@ -1658,7 +1622,7 @@ impl<'a> Gui<'a> {
         // each scene has its own drive, bias and ASYM: the plot draws the edited one, the underlay the other
         let (ab, ab2) = (self.ab(), 1 - self.ab());
         let tuning = |a: i32| if a == 1 { (dsp.drive_b, dsp.bias_b, dsp.asym_b) } else { (dsp.drive, dsp.bias, dsp.asym) };
-        let (drive, bias_pc, asym_arr) = tuning(ab);
+        let (drive, bias_pc, asym_v) = tuning(ab);
         let sat_on = drive > 0.0 || bias_pc != 0.0;
         let pre = (drive * 0.01 * 36.0 * 0.11512925).exp() as f32;
         let bias = (bias_pc * 0.01) as f32;
@@ -1666,11 +1630,13 @@ impl<'a> Gui<'a> {
         self.lut.sync(shape, &curve);
         let (shape2, curve2) = dsp.scene_view(1 - self.ab());
         self.lut2.sync(shape2, &curve2);
-        // static curve as heard: the shaper minus the part of its even half that ASYM removes
-        let ak = asym_arr[(shape.max(0) as usize).min(asym_arr.len() - 1)] * 0.01;
+        // static curve as heard: the shaper minus the share of its even part about the operating point (the bias) that ASYM
+        // removes, y = f(v) - (1 - k) (f(v) + f(2b - v)) / 2 (the DSP's high-passes pass the whole audio band)
+        let ak = asym_v.clamp(0.0, 100.0) * 0.01;
+        let b2 = 2.0 * bias_pc * 0.01;
         let eff = move |l: &ShaperLut, v: f64| {
             let r = 0.5 * (1.0 - ak);
-            l.eval(v) * (1.0 - r) - r * l.eval(-v)
+            l.eval(v) * (1.0 - r) - r * l.eval(b2 - v)
         };
         // pencil (top right): toggles the custom-curve draw view; entering selects the Custom shaper so edits are audible
         let pen = self.hit(x + w - 19.0, y + 3.0, 16.0, 16.0);
@@ -1731,7 +1697,8 @@ impl<'a> Gui<'a> {
         let (drive2, bias_pc2, asym2) = tuning(ab2);
         let (pre2, bias2) = ((drive2 * 0.01 * 36.0 * 0.11512925).exp() as f32, (bias_pc2 * 0.01) as f32);
         if drive2 > 0.0 || bias_pc2 != 0.0 {
-            let ak2 = asym2[(shape2.max(0) as usize).min(asym2.len() - 1)] * 0.01;
+            let ak2 = asym2.clamp(0.0, 100.0) * 0.01;
+            let b22 = 2.0 * bias_pc2 * 0.01;
             let r2 = 0.5 * (1.0 - ak2);
             let prev = self.dk;
             self.set_dk(prev * 0.35);
@@ -1741,7 +1708,7 @@ impl<'a> Gui<'a> {
             for i in 0..=un {
                 let vx = -1.0 + 2.0 * i as f32 / un as f32;
                 let v = (vx * pre2 + bias2) as f64;
-                let vy = ((self.lut2.eval(v) * (1.0 - r2) - r2 * self.lut2.eval(-v)) as f32).clamp(-1.0, 1.0);
+                let vy = ((self.lut2.eval(v) * (1.0 - r2) - r2 * self.lut2.eval(b22 - v)) as f32).clamp(-1.0, 1.0);
                 let (qx, qy) = (x + (vx + 1.0) * 0.5 * (w - 1.0), y + (1.0 - (vy + 1.0) * 0.5) * (h - 1.0));
                 if i > 0 {
                     self.cv.line(lx, ly, qx, qy);
@@ -2354,8 +2321,6 @@ impl<'a> Gui<'a> {
         // absent curve = linear (deterministic: loading a preset never keeps the previous preset's curve)
         self.env.params.store_curve(0, &Curve::from_parts(&p.curve, &p.curve_ext));
         self.env.params.store_curve(1, &Curve::from_parts(&p.curve_b, &p.curve_ext_b));
-        *self.env.params.asym.lock() = satcomp_dsp::shapers::asym_from(&p.asym).iter().map(|&v| v as f32).collect();
-        *self.env.params.asym_b.lock() = satcomp_dsp::shapers::asym_from(&p.asym_b).iter().map(|&v| v as f32).collect();
         self.set_preset_name(&p.name);
         self.base = None;
         self.hold_until = self.now + 0.6;
@@ -2387,7 +2352,7 @@ impl<'a> Gui<'a> {
                 return true;
             }
         }
-        Curve::from_parts(&b.curve, &b.curve_ext) != self.env.params.curve_snapshot() || Curve::from_parts(&b.curve_b, &b.curve_ext_b) != self.env.params.curve_snapshot_b() || satcomp_dsp::shapers::asym_from(&b.asym) != self.env.params.asym_snapshot() || satcomp_dsp::shapers::asym_from(&b.asym_b) != self.env.params.asym_snapshot_b()
+        Curve::from_parts(&b.curve, &b.curve_ext) != self.env.params.curve_snapshot() || Curve::from_parts(&b.curve_b, &b.curve_ext_b) != self.env.params.curve_snapshot_b()
     }
 
     fn capture(&self, name: &str) -> Preset {
@@ -2406,14 +2371,6 @@ impl<'a> Gui<'a> {
         if cb != Curve::linear() {
             p.curve_b = cb.pts().to_vec();
             p.curve_ext_b = cb.ext();
-        }
-        let a = self.env.params.asym_snapshot();
-        if a.iter().any(|&v| v != 100.0) {
-            p.asym = a.iter().map(|&v| v as f32).collect();
-        }
-        let ab_ = self.env.params.asym_snapshot_b();
-        if ab_.iter().any(|&v| v != 100.0) {
-            p.asym_b = ab_.iter().map(|&v| v as f32).collect();
         }
         p
     }
@@ -2842,7 +2799,7 @@ impl<'a> Gui<'a> {
             } else {
                 let (s2, s4, s5, s6) = (self.sc(2), self.sc(4), self.sc(5), self.sc(6));
                 self.cell(s2, 10.0, 308.0, 72.0, 38.0, "DRIVE");
-                self.asym_cell(87.0, 308.0, 72.0, 38.0);
+                self.cell(self.sc_asym(), 87.0, 308.0, 72.0, 38.0, "ASYM");
                 self.cell2(s4, s5, 164.0, 308.0, 72.0, 38.0, "HPF", "LPF");
                 self.bias_tile(10.0, 350.0, 149.0, 38.0);
                 self.cell(s6, 164.0, 350.0, 72.0, 38.0, "TONE");

@@ -2,17 +2,17 @@
 
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use satcomp_dsp::shapers::{asym_from, Curve, SHAPER_COUNT};
+use satcomp_dsp::shapers::Curve;
 use satdiff_dsp::DiffParams;
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
 /// Highest UI slot number + 1.
-pub const SLOTS: usize = 62;
+pub const SLOTS: usize = 64;
 
 /// (slot number, id, min, max, default) for every parameter.
 pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
-    (1, "shape", 0.0, 14.0, 0.0),
+    (1, "shape", 0.0, 16.0, 0.0),
     (2, "drive", 0.0, 100.0, 0.0),
     (3, "bias", -100.0, 100.0, 0.0),
     (4, "sat_hp", 20.0, 2000.0, 20.0),
@@ -38,7 +38,9 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (40, "morph_depth", 0.0, 100.0, 0.0),
     (41, "morph_speed", 0.0, 100.0, 50.0),
     (42, "ab", 0.0, 1.0, 0.0),
-    (44, "shape_b", 0.0, 14.0, 0.0),
+    (62, "asym", 0.0, 100.0, 100.0),
+    (63, "asym_b", 0.0, 100.0, 100.0),
+    (44, "shape_b", 0.0, 16.0, 0.0),
     (45, "tile_b", 0.0, 2.0, 0.0),
     (46, "fx_rate", 0.02, 20.0, 0.5),
     (47, "fx_depth", 0.0, 100.0, 50.0),
@@ -96,12 +98,6 @@ pub struct SatDiffParams {
     /// Scene B's drawn curve (same format as `custom_curve`).
     #[persist = "custom-curve-b"]
     pub custom_curve_b: Arc<parking_lot::Mutex<Vec<(f32, f32)>>>,
-    /// ASYM per waveshaper (0..100 %, index = shaper); saved with the project and presets (absent = all 100 %).
-    #[persist = "asym"]
-    pub asym: Arc<parking_lot::Mutex<Vec<f32>>>,
-    /// Scene B's ASYM per waveshaper (same format).
-    #[persist = "asym-b"]
-    pub asym_b: Arc<parking_lot::Mutex<Vec<f32>>>,
     #[id = "shape"]
     pub shape: IntParam,
     #[id = "drive"]
@@ -154,6 +150,10 @@ pub struct SatDiffParams {
     pub morph_speed: FloatParam,
     #[id = "ab"]
     pub ab: IntParam,
+    #[id = "asym"]
+    pub asym: FloatParam,
+    #[id = "asym_b"]
+    pub asym_b: FloatParam,
     #[id = "shape_b"]
     pub shape_b: IntParam,
     #[id = "tile_b"]
@@ -219,9 +219,7 @@ impl SatDiffParams {
             custom_curve_ext: Arc::new(parking_lot::Mutex::new(Vec::new())),
             custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
             custom_curve_b: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            asym: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            asym_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            shape: IntParam::new("Shape", 0, IntRange::Linear { min: 0, max: 14 }),
+            shape: IntParam::new("Shape", 0, IntRange::Linear { min: 0, max: 16 }),
             drive: FloatParam::new("Drive", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             bias: FloatParam::new("Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             sat_hp: FloatParam::new("Sat HP", 20.0, FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -247,7 +245,9 @@ impl SatDiffParams {
             morph_depth: FloatParam::new("Morph Depth", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             morph_speed: FloatParam::new("Morph Speed", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             ab: IntParam::new("Scene A/B", 0, IntRange::Linear { min: 0, max: 1 }),
-            shape_b: IntParam::new("Shape B", 0, IntRange::Linear { min: 0, max: 14 }),
+            asym: FloatParam::new("Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            asym_b: FloatParam::new("Asym B", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            shape_b: IntParam::new("Shape B", 0, IntRange::Linear { min: 0, max: 16 }),
             tile_b: IntParam::new("Tile B", 0, IntRange::Linear { min: 0, max: 2 }),
             fx_rate: FloatParam::new("FX Rate", 0.5, FloatRange::Linear { min: 0.02, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
             fx_depth: FloatParam::new("FX Depth", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -306,28 +306,9 @@ impl SatDiffParams {
         }
     }
 
-    /// ASYM per shaper, sanitised (short / missing = 100 %).
-    pub fn asym_snapshot(&self) -> [f64; SHAPER_COUNT] {
-        asym_from(&self.asym.lock())
-    }
-
-    /// Scene B's ASYM per shaper, sanitised.
-    pub fn asym_snapshot_b(&self) -> [f64; SHAPER_COUNT] {
-        asym_from(&self.asym_b.lock())
-    }
-
-    /// The ASYM cell of scene `ab`.
-    pub fn asym_cell(&self, ab: i32) -> &Arc<parking_lot::Mutex<Vec<f32>>> {
-        if ab == 1 {
-            &self.asym_b
-        } else {
-            &self.asym
-        }
-    }
-
     /// Snapshot for the DSP engine (UI side: may wait briefly for the curve lock).
     pub fn to_dsp(&self) -> DiffParams {
-        self.to_dsp_with([self.curve_snapshot(), self.curve_snapshot_b()], [self.asym_snapshot(), self.asym_snapshot_b()])
+        self.to_dsp_with([self.curve_snapshot(), self.curve_snapshot_b()])
     }
 
     // --- shadow (generated by tools/gen_shadow.py, do not edit) ---
@@ -350,9 +331,7 @@ impl SatDiffParams {
             custom_curve_ext: Arc::new(parking_lot::Mutex::new(Vec::new())),
             custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
             custom_curve_b: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            asym: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            asym_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            shape: IntParam::new("Shape", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape.value()), IntRange::Linear { min: 0, max: 14 }),
+            shape: IntParam::new("Shape", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape.value()), IntRange::Linear { min: 0, max: 16 }),
             drive: FloatParam::new("Drive", over(2).unwrap_or(self.drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             bias: FloatParam::new("Bias", over(3).unwrap_or(self.bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             sat_hp: FloatParam::new("Sat HP", over(4).unwrap_or(self.sat_hp.value()), FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -378,7 +357,9 @@ impl SatDiffParams {
             morph_depth: FloatParam::new("Morph Depth", over(40).unwrap_or(self.morph_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             morph_speed: FloatParam::new("Morph Speed", over(41).unwrap_or(self.morph_speed.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             ab: IntParam::new("Scene A/B", over(42).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.ab.value()), IntRange::Linear { min: 0, max: 1 }),
-            shape_b: IntParam::new("Shape B", over(44).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape_b.value()), IntRange::Linear { min: 0, max: 14 }),
+            asym: FloatParam::new("Asym", over(62).unwrap_or(self.asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            asym_b: FloatParam::new("Asym B", over(63).unwrap_or(self.asym_b.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            shape_b: IntParam::new("Shape B", over(44).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape_b.value()), IntRange::Linear { min: 0, max: 16 }),
             tile_b: IntParam::new("Tile B", over(45).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tile_b.value()), IntRange::Linear { min: 0, max: 2 }),
             fx_rate: FloatParam::new("FX Rate", over(46).unwrap_or(self.fx_rate.value()), FloatRange::Linear { min: 0.02, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
             fx_depth: FloatParam::new("FX Depth", over(47).unwrap_or(self.fx_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
@@ -404,30 +385,24 @@ impl SatDiffParams {
     /// follow the mouse and not the host's later answer. Costs a rebuilt parameter set, so use it only while a write is pending.
     pub fn to_dsp_over(&self, over: &dyn Fn(usize) -> Option<f32>) -> DiffParams {
         let shadow = self.from_values(over);
-        shadow.to_dsp_with([self.curve_snapshot(), self.curve_snapshot_b()], [self.asym_snapshot(), self.asym_snapshot_b()])
+        shadow.to_dsp_with([self.curve_snapshot(), self.curve_snapshot_b()])
     }
     // --- end shadow ---
 
     /// Audio-thread snapshot: never blocks on the curve lock. While the UI holds it the previous curve is reused.
-    pub fn to_dsp_rt(&self, last: &mut [Curve; 2], last_asym: &mut [[f64; SHAPER_COUNT]; 2]) -> DiffParams {
+    pub fn to_dsp_rt(&self, last: &mut [Curve; 2]) -> DiffParams {
         if let (Some(g), Some(e)) = (self.custom_curve.try_lock(), self.custom_curve_ext.try_lock()) {
             last[0] = Curve::from_parts(&g, &e);
         }
         if let (Some(g), Some(e)) = (self.custom_curve_b.try_lock(), self.custom_curve_ext_b.try_lock()) {
             last[1] = Curve::from_parts(&g, &e);
         }
-        if let Some(g) = self.asym.try_lock() {
-            last_asym[0] = asym_from(&g);
-        }
-        if let Some(g) = self.asym_b.try_lock() {
-            last_asym[1] = asym_from(&g);
-        }
-        self.to_dsp_with(*last, *last_asym)
+        self.to_dsp_with(*last)
     }
 
-    fn to_dsp_with(&self, curves: [Curve; 2], asyms: [[f64; SHAPER_COUNT]; 2]) -> DiffParams {
+    fn to_dsp_with(&self, curves: [Curve; 2]) -> DiffParams {
         DiffParams {
-            shape: self.shape.value(), curve: curves[0], curve_b: curves[1], shape_b: self.shape_b.value(), tile_b: self.tile_b.value(), asym: asyms[0], asym_b: asyms[1], drive_b: self.drive_b.value() as f64, bias_b: self.bias_b.value() as f64, sat_hp_b: self.sat_hp_b.value() as f64, sat_lp_b: self.sat_lp_b.value() as f64, tone_b: self.tone_b.value() as f64, drive: self.drive.value() as f64, bias: self.bias.value() as f64,
+            shape: self.shape.value(), curve: curves[0], curve_b: curves[1], shape_b: self.shape_b.value(), tile_b: self.tile_b.value(), asym: self.asym.value() as f64, asym_b: self.asym_b.value() as f64, drive_b: self.drive_b.value() as f64, bias_b: self.bias_b.value() as f64, sat_hp_b: self.sat_hp_b.value() as f64, sat_lp_b: self.sat_lp_b.value() as f64, tone_b: self.tone_b.value() as f64, drive: self.drive.value() as f64, bias: self.bias.value() as f64,
             sat_hp: self.sat_hp.value() as f64, sat_lp: self.sat_lp.value() as f64, tone: self.tone.value() as f64,
             sat_mix: self.sat_mix.value() as f64, in_gain: self.in_gain.value() as f64, os: self.os.value(),
             out_gain: self.out_gain.value() as f64, gain_match: self.gain_match.value(), lim_on: self.lim_on.value(),
@@ -467,6 +442,8 @@ impl SatDiffParams {
             40 => self.morph_depth.as_ptr(),
             41 => self.morph_speed.as_ptr(),
             42 => self.ab.as_ptr(),
+            62 => self.asym.as_ptr(),
+            63 => self.asym_b.as_ptr(),
             44 => self.shape_b.as_ptr(),
             45 => self.tile_b.as_ptr(),
             46 => self.fx_rate.as_ptr(),

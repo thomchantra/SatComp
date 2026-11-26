@@ -52,8 +52,22 @@ impl Preset {
     }
 
     pub fn from_json(s: &str) -> Option<Self> {
-        let p: Preset = serde_json::from_str(s).ok()?;
-        (p.format == "satdiff-preset").then_some(p)
+        let mut p: Preset = serde_json::from_str(s).ok()?;
+        if p.format != "satdiff-preset" {
+            return None;
+        }
+        // ASYM used to be one value per shaper and scene: each scene's value for its own shaper becomes its ASYM parameter
+        let legacy = [(std::mem::take(&mut p.asym), "asym", "shape"), (std::mem::take(&mut p.asym_b), "asym_b", "shape_b")];
+        for (list, key, shape_key) in legacy {
+            if list.is_empty() || p.params.contains_key(key) {
+                continue;
+            }
+            let shape = p.params.get(shape_key).copied().unwrap_or(0.0).round().max(0.0) as usize;
+            if let Some(v) = list.get(shape).filter(|v| v.is_finite()) {
+                p.params.insert(key.into(), v.clamp(0.0, 100.0));
+            }
+        }
+        Some(p)
     }
 
     pub fn to_json(&self) -> String {
@@ -173,16 +187,18 @@ mod tests {
     }
 
     #[test]
-    fn asym_and_curve_roundtrip_and_old_presets_load_without_them() {
+    fn the_curve_roundtrips_and_legacy_asym_lists_become_each_scenes_asym_parameter() {
         let mut p = Preset::init();
-        assert!(!p.to_json().contains("asym") && !p.to_json().contains("curve"));
-        p.asym = vec![100.0, 35.0];
+        assert!(!p.to_json().contains("curve") && p.params["asym"] == 100.0 && p.params["asym_b"] == 100.0);
         p.curve = vec![(-1.0, -1.0), (0.0, 0.3), (1.0, 1.0)];
-        let q = Preset::from_json(&p.to_json()).unwrap();
-        assert_eq!((q.asym.clone(), q.curve.clone()), (p.asym, p.curve));
-        let old = r#"{"format":"satdiff-preset","version":1,"name":"x","params":{}}"#;
+        assert_eq!(Preset::from_json(&p.to_json()).unwrap().curve, p.curve);
+        // 0.1.x: one list per scene; each scene's value for its own shaper becomes its parameter
+        let old = r#"{"format":"satdiff-preset","version":1,"name":"x","params":{"shape_b":1.0},"asym":[40.0],"asym_b":[100.0,35.0]}"#;
         let o = Preset::from_json(old).unwrap();
-        assert!(o.asym.is_empty() && o.curve.is_empty());
+        assert_eq!((o.params["asym"], o.params["asym_b"]), (40.0, 35.0));
+        assert!(o.asym.is_empty() && o.asym_b.is_empty() && !o.to_json().contains("[40"));
+        let both = r#"{"format":"satdiff-preset","version":1,"name":"x","params":{"asym":60.0},"asym":[10.0]}"#;
+        assert_eq!(Preset::from_json(both).unwrap().params["asym"], 60.0);
     }
 
     #[test]
@@ -213,7 +229,7 @@ mod tests {
         assert_eq!(n("Burnt Popcorn").curve.len(), 6);
         assert_eq!(n("Bump Me Up").curve_b.len(), 14);
         assert_eq!(n("Shrooms").curve_ext_b.len(), n("Shrooms").curve_b.len());
-        assert_eq!(n("Shrooms").asym_b.len(), 15);
+        assert_eq!(n("Shrooms").params["asym_b"], 55.0, "its scene B ASYM (Custom) is a parameter now");
     }
 
     #[test]

@@ -97,7 +97,6 @@ pub struct SatDiff {
     engine: DiffEngine,
     last_latency: u32,
     last_curve: [Curve; 2],
-    last_asym: [[f64; satcomp_dsp::shapers::SHAPER_COUNT]; 2],
 }
 
 impl SatDiff {
@@ -127,7 +126,6 @@ impl Default for SatDiff {
             engine,
             last_latency: u32::MAX,
             last_curve: [Curve::linear(); 2],
-            last_asym: [[100.0; satcomp_dsp::shapers::SHAPER_COUNT]; 2],
         }
     }
 }
@@ -170,13 +168,13 @@ impl Plugin for SatDiff {
     fn reset(&mut self) {
         let sr = self.engine.sample_rate();
         let mut engine = self.new_engine(sr);
-        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve, &mut self.last_asym));
+        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         self.engine = engine;
     }
 
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
-        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve, &mut self.last_asym));
+        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         let lat = self.engine.latency();
         if lat != self.last_latency {
             self.last_latency = lat;
