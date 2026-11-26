@@ -14,6 +14,8 @@ pub const MIN_ACC: f32 = 4.5;
 pub const MIN_SEP: f32 = 0.2;
 /// Hue gap (degrees) between UI and accent when both are chromatic.
 pub const MIN_HUE: f32 = 60.0;
+/// Share of rolls drawn from the vivid chroma ranges.
+const VIVID: f32 = 0.4;
 /// Chroma above which a colour counts as chromatic for the hue gap.
 const CHROMATIC: f32 = 0.05;
 
@@ -127,11 +129,21 @@ fn flat(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 9] {
 /// both modes; after 400 misses (practically never) it falls back to a fixed safe scheme.
 pub fn random_scheme(seed: u64) -> ([f32; 9], [f32; 9]) {
     let mut r = Rng(seed | 1);
+    // two moods, chosen once per roll (the retries stay in it, so the stricter vivid candidates are not crowded out): about
+    // 40 % vivid (saturated background, UI and accent, the UI a little less light so it can hold colour; sRGB caps what it
+    // can show), the rest pastel / midrange. The legibility checks are the same for both.
+    let vivid = r.next() < VIVID;
     for _ in 0..400 {
         let (hb, hu, ha) = (r.range(0.0, 360.0), r.range(0.0, 360.0), r.range(0.0, 360.0));
-        let (cb, cu, ca) = (r.range(0.0, 0.07), r.range(0.0, 0.14), r.range(0.12, 0.26));
+        let (cb, cu, ca) = if vivid {
+            (r.range(0.06, 0.14), r.range(0.12, 0.30), r.range(0.20, 0.37))
+        } else {
+            (r.range(0.0, 0.07), r.range(0.0, 0.14), r.range(0.12, 0.26))
+        };
+        // lightness: vivid rolls sit where sRGB holds the most chroma (a less dark background, a less light UI, a deeper accent)
+        let (bg_l, ui_l, acc_l) = if vivid { (r.range(0.17, 0.31), r.range(0.76, 0.90), r.range(0.58, 0.76)) } else { (r.range(0.13, 0.30), r.range(0.82, 0.97), r.range(0.64, 0.82)) };
         // dark: a dark background, a light UI colour, a mid-light saturated accent
-        let d = (oklch_to_srgb(r.range(0.13, 0.30), cb, hb), oklch_to_srgb(r.range(0.82, 0.97), cu, hu), oklch_to_srgb(r.range(0.64, 0.82), ca, ha));
+        let d = (oklch_to_srgb(bg_l, cb, hb), oklch_to_srgb(ui_l, cu, hu), oklch_to_srgb(acc_l, ca, ha));
         // light: the same hues with the lightness roles swapped
         let l = (oklch_to_srgb(r.range(0.90, 0.98), cb * 0.6, hb), oklch_to_srgb(r.range(0.18, 0.36), cu, hu), oklch_to_srgb(r.range(0.42, 0.58), ca, ha));
         if legible(d.0, d.1, d.2) && legible(l.0, l.1, l.2) {
@@ -165,6 +177,23 @@ mod tests {
             }
         }
         assert!(misses < 5, "{misses} rolls fell back to the fixed scheme");
+    }
+
+    #[test]
+    fn a_good_share_of_rolls_is_vivid() {
+        // chroma of the dark-mode UI and accent: vivid rolls reach well past the pastel ranges
+        let chroma = |c: [f32; 3]| {
+            let o = srgb_to_oklab(c);
+            (o[1] * o[1] + o[2] * o[2]).sqrt()
+        };
+        let vivid = (0..500u64)
+            .filter(|s| {
+                let (d, _) = random_scheme(s.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x55);
+                // past the pastel ranges on at least one swatch (sRGB and the contrast checks cap how far a light UI colour goes)
+                chroma([d[0], d[1], d[2]]) > 0.07 || chroma([d[3], d[4], d[5]]) > 0.14 || chroma([d[6], d[7], d[8]]) > 0.2
+            })
+            .count();
+        assert!(vivid > 125, "only {vivid} of 500 rolls are vivid");
     }
 
     #[test]
