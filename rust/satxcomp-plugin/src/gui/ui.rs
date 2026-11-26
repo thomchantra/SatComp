@@ -1465,6 +1465,37 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
+    /// Guides of the main view, as SatEQ's: dotted level lines at 20 % (the spectrum's and the band handles' dBFS axis,
+    /// -100..-5) with their legends on the left, and the frequency legend along the bottom, at 50 %.
+    fn main_grid(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let (x0, pw) = (x + 1.0, w - 2.0);
+        let y_of = |t: f32| (y + h - 1.0 - ((t + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 2.0)).floor();
+        let prev = self.kit.dk;
+        self.set_dk(prev * 0.2);
+        self.setc(false);
+        let lines = [(-12.0f32, "-12"), (-24.0, "-24"), (-48.0, "-48"), (-72.0, "-72")];
+        for (db, _) in lines {
+            let mut xx = x0;
+            while xx < x0 + pw {
+                self.cv.fill(xx, y_of(db), 2.0, 1.0);
+                xx += 5.0;
+            }
+        }
+        self.set_dk(prev * 0.5);
+        self.setc(false);
+        self.cv.set_font(1);
+        for (db, l) in lines {
+            self.cv.text(x0 + 3.0, y_of(db) - 10.0, l);
+        }
+        for (f, l) in [(20.0f32, "20"), (50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k"), (20000.0, "20k")] {
+            let tw = self.cv.text_w(l);
+            let lx = (freq_to_x(f, x0, pw) - tw * 0.5).clamp(x0 + 2.0, x0 + pw - tw - 2.0);
+            self.cv.text(lx, y + h - 11.0, l);
+        }
+        self.set_dk(prev);
+        self.setc(false);
+    }
+
     fn draw_crossover(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let mut f = [self.env.dsp.x1 as f32, self.env.dsp.x2 as f32, self.env.dsp.x3 as f32];
         f[1] = f[1].max(f[0] * 1.05);
@@ -2356,7 +2387,8 @@ impl<'a> Gui<'a> {
                 format!("{:.0}k", v * 0.001)
             }
         };
-        let tw = (VW - 96.0) / NB as f32;
+        // the tabs stop 4 px short of the DELTA / SOLO group
+        let tw = (VW - 100.0) / NB as f32;
         for b in 0..NB {
             let x = VX + tw * b as f32;
             let base = band_base(b);
@@ -2963,6 +2995,7 @@ impl<'a> Gui<'a> {
                 self.draw_scope(VX, VY, VW, vh);
             } else {
                 self.draw_spectrum(VX, VY, VW, vh);
+                self.main_grid(VX, VY, VW, vh);
                 self.draw_crossover(VX, VY, VW, vh);
             }
             self.scope_icon(true);
