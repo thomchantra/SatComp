@@ -131,38 +131,38 @@ fn script() -> (u64, Vec<String>) {
         r.frame(vec![]);
     }
     r.drag(197.0, 157.0, 260.0, 100.0); // the viewport point: cutoff and resonance
-    r.drag(50.0, 234.0, 50.0, 214.0); // CUTOFF cell
-    r.drag(210.0, 235.0, 210.0, 215.0); // GAIN cell
-    r.drag(190.0, 400.0, 190.0, 380.0); // DRIVE cell of the saturation section
+    r.drag(50.0, 257.0, 50.0, 237.0); // CUTOFF cell
+    r.drag(210.0, 258.0, 210.0, 238.0); // GAIN cell
+    r.drag(190.0, 423.0, 190.0, 403.0); // DRIVE cell of the saturation section
     r.click(380.0, 89.0); // oversampling dropdown
     r.click(330.0, 142.0); // 8x
     r.click(333.0, 40.0); // family: next
-    r.click(300.0, 293.0); // mode shortcut HP
-    r.click(190.0, 345.0); // STAGE combo: open the list
-    r.click(190.0, 363.0); // and pick the first entry
-    r.click(290.0, 345.0); // SHAPE combo: open
-    r.click(290.0, 363.0); // first shaper
-    r.click(240.0, 322.0); // SATURATE toggle off
-    r.click(240.0, 322.0); // and on
-    r.drag(380.0, 458.0, 380.0, 438.0); // OUT GAIN
-    r.click(380.0, 224.0); // LIMIT on
-    r.click(40.0, 443.0); // LFO MOD on
-    r.click(60.0, 466.0); // SYNC
-    r.click(135.0, 466.0); // shape: noise
-    r.click(236.0, 466.0); // RATE division: next
+    r.click(300.0, 316.0); // mode shortcut HP
+    r.click(190.0, 368.0); // STAGE combo: open the list
+    r.click(190.0, 386.0); // and pick the first entry
+    r.click(290.0, 368.0); // SHAPE combo: open
+    r.click(290.0, 386.0); // first shaper
+    r.click(240.0, 345.0); // SATURATE toggle off
+    r.click(240.0, 345.0); // and on
+    r.drag(380.0, 481.0, 380.0, 461.0); // OUT GAIN
+    r.click(380.0, 247.0); // LIMIT on
+    r.click(40.0, 466.0); // LFO MOD on
+    r.click(60.0, 489.0); // SYNC
+    r.click(135.0, 489.0); // shape: noise
+    r.click(236.0, 489.0); // RATE division: next
     r.click(380.0, 40.0); // BYPASS on
     r.click(380.0, 40.0); // and off
     // scenes: B, its own cutoff, the routing, the wets, A>B, INIT B
     r.click(42.0, 40.0);
-    r.drag(50.0, 234.0, 50.0, 220.0);
+    r.drag(50.0, 257.0, 50.0, 243.0);
     r.click(380.0, 128.0);
     r.drag(380.0, 161.0, 380.0, 150.0);
     r.drag(380.0, 184.0, 380.0, 174.0);
     r.click(70.0, 40.0);
     r.click(120.0, 40.0);
     r.click(20.0, 40.0);
-    r.rclick(415.0, 481.0); // grip: size menu
-    r.rclick(415.0, 481.0);
+    r.rclick(415.0, 504.0); // grip: size menu
+    r.rclick(415.0, 504.0);
     r.click(268.0, 16.0); // preset name: the list
     r.click(250.0, 28.0); // Initialize preset
     r.reopen_editor();
@@ -197,16 +197,16 @@ fn the_scene_tabs_edit_their_own_twins() {
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    r.drag(50.0, 234.0, 50.0, 214.0); // CUTOFF on scene A
+    r.drag(50.0, 257.0, 50.0, 237.0); // CUTOFF on scene A
     let a = r.log();
     assert!(a.iter().any(|l| l.starts_with("Cutoff ")) && !a.iter().any(|l| l.starts_with("B ")), "{a:?}");
     r.click(42.0, 40.0); // the B tab brings B into the chain (route A > B) and edits it
-    r.drag(50.0, 234.0, 50.0, 214.0);
+    r.drag(50.0, 257.0, 50.0, 237.0);
     let log = r.log();
     assert!(log.iter().any(|l| l.starts_with("Scene Route")), "{log:?}");
     assert!(log.iter().any(|l| l.starts_with("B Cutoff")), "{log:?}");
     let n_a = log.iter().filter(|l| l.starts_with("Cutoff ")).count();
-    r.drag(50.0, 234.0, 50.0, 224.0);
+    r.drag(50.0, 257.0, 50.0, 247.0);
     let after = r.log();
     assert_eq!(after.iter().filter(|l| l.starts_with("Cutoff ")).count(), n_a, "scene B edits must not write scene A: {after:?}");
     // B>A copies B over A: every per-scene A slot is written
@@ -224,14 +224,14 @@ fn the_pencil_opens_the_draw_view_and_a_click_adds_a_point_to_the_scene_curve() 
         r.frame(vec![]);
     }
     assert_eq!(r.params.curve_snapshot(0).n, 2);
-    r.click(135.0, 323.0); // pencil: opens the draw view and picks the Custom shaper
+    r.click(135.0, 346.0); // pencil: opens the draw view and picks the Custom shaper
     assert!(r.log().iter().any(|l| l.starts_with("Shaper")), "{:?}", r.log());
     r.frame(vec![]);
-    r.click(100.0, 360.0); // a point on the curve in the saturator's viewport (symmetry tool: the mirror image comes with it)
+    r.click(100.0, 383.0); // a point on the curve in the saturator's viewport (symmetry tool: the mirror image comes with it)
     let n = r.params.curve_snapshot(0).n;
     assert!(n > 2, "the click adds a point to scene A's curve: {n}");
     assert_eq!(r.params.curve_snapshot(1).n, 2, "scene B's curve is its own");
-    r.click(135.0, 323.0); // the close cross (the pencil's place)
+    r.click(135.0, 346.0); // the close cross (the pencil's place)
     r.click(175.0, 100.0); // the viewport is live again: a click there is the filter's, not the curve's
     assert_eq!(r.params.curve_snapshot(0).n, n);
 }
@@ -243,7 +243,7 @@ fn the_draw_view_survives_a_storm_of_clicks_and_drags() {
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    r.click(135.0, 323.0); // pencil
+    r.click(135.0, 346.0); // pencil
     r.frame(vec![]);
     let mut s = 0x1234_5678u32;
     let mut rnd = |lo: f32, hi: f32| {
@@ -251,23 +251,23 @@ fn the_draw_view_survives_a_storm_of_clicks_and_drags() {
         lo + (hi - lo) * ((s >> 8) as f32 / (1u32 << 24) as f32)
     };
     for k in 0..150 {
-        let (x0, y0) = (rnd(10.0, 146.0), rnd(312.0, 424.0));
+        let (x0, y0) = (rnd(10.0, 146.0), rnd(335.0, 447.0));
         match k % 5 {
             0 => r.click(x0, y0),
             1 => {
                 r.click(x0, y0);
                 r.click(x0, y0);
             }
-            2 => r.drag(x0, y0, rnd(10.0, 146.0), rnd(312.0, 424.0)),
-            3 => r.drag(x0, y0, x0, rnd(312.0, 424.0)),
+            2 => r.drag(x0, y0, rnd(10.0, 146.0), rnd(335.0, 447.0)),
+            3 => r.drag(x0, y0, x0, rnd(335.0, 447.0)),
             _ => {
                 // the tool icons and the segment toggle
-                let t = [(80.0, 323.0), (98.0, 323.0), (116.0, 323.0), (16.0, 323.0), (42.0, 323.0)][(k / 5) % 5];
+                let t = [(80.0, 346.0), (98.0, 346.0), (116.0, 346.0), (16.0, 346.0), (42.0, 346.0)][(k / 5) % 5];
                 r.click(t.0, t.1);
             }
         }
         if !r.st.curve_edit_open() {
-            r.click(135.0, 323.0);
+            r.click(135.0, 346.0);
             r.frame(vec![]);
         }
     }
@@ -393,18 +393,19 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 260.0, 16.0, HelpKey::Id("preset".into()));
     hover(&mut r, 366.0, 16.0, HelpKey::Id("prev_next".into()));
     hover(&mut r, 402.0, 16.0, HelpKey::Id("?".into()));
-    hover(&mut r, 40.0, 230.0, HelpKey::Slot(10)); // CUTOFF, scene A
+    hover(&mut r, 40.0, 253.0, HelpKey::Slot(10)); // CUTOFF, scene A
     hover(&mut r, 150.0, 120.0, HelpKey::Id("view".into()));
     hover(&mut r, 20.0, 40.0, HelpKey::Id("A".into()));
-    hover(&mut r, 30.0, 270.0, HelpKey::Id("mode:0".into())); // LADDER's shape group
-    hover(&mut r, 60.0, 350.0, HelpKey::Id("plot".into()));
-    hover(&mut r, 379.0, 224.0, HelpKey::Id("LIMIT".into()));
+    hover(&mut r, 30.0, 293.0, HelpKey::Id("mode:0".into())); // LADDER's shape group
+    hover(&mut r, 60.0, 373.0, HelpKey::Id("plot".into()));
+    hover(&mut r, 379.0, 247.0, HelpKey::Id("LIMIT".into()));
+    hover(&mut r, 379.0, 207.0, HelpKey::Id("in_out".into()));
     hover(&mut r, 379.0, 79.0, HelpKey::Id("os".into()));
     r.click(41.0, 40.0); // edit scene B: the scene cells report B's slots
-    hover(&mut r, 40.0, 230.0, HelpKey::Slot(38));
+    hover(&mut r, 40.0, 253.0, HelpKey::Slot(38));
     r.click(402.0, 16.0);
     assert!(!r.st.kit.help_on);
-    r.frame(vec![Event::PointerMoved(Rig::at(40.0, 230.0))]);
+    r.frame(vec![Event::PointerMoved(Rig::at(40.0, 253.0))]);
     assert_eq!(r.st.kit.help_hit, None);
 }
 

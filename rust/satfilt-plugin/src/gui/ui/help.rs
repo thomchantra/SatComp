@@ -151,6 +151,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "lfo_shape" => LFO_SHAPE,
             "LIMIT" | "gr_box" => LIMIT,
             "meters" => METERS,
+            "in_out" => c::IN_OUT,
             s => {
                 if let Some(f) = s.strip_prefix("mode:") {
                     return mode(f.parse().ok()?);
@@ -199,7 +200,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "A", "B", "A>B", "B>A", "INIT A", "INIT B", "os", "route",
-            "view", "icon_side", "icon_diff", "SATURATE", "plot", "draw", "LFO MOD", "FREE", "SYNC", "lfo_shape", "LIMIT", "gr_box", "meters",
+            "view", "icon_side", "icon_diff", "SATURATE", "plot", "draw", "LFO MOD", "FREE", "SYNC", "lfo_shape", "LIMIT", "gr_box", "meters", "in_out",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }

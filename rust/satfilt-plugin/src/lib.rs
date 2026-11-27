@@ -36,6 +36,8 @@ pub struct Shared {
     pub clip: AtomicBool,
     /// deepest limiter gain reduction (dB) since the editor last took it
     pub gr: AtomicF32,
+    /// output level against input level (dB, slow), the IN>OUT readout
+    pub io_db: AtomicF32,
     /// last time (ms since epoch + 1000) the spectrum view drew; the audio thread only feeds the tap while this is fresh
     pub spec_vis_ms: AtomicU64,
 }
@@ -56,6 +58,7 @@ impl Shared {
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             clip: AtomicBool::new(false),
             gr: AtomicF32::new(0.0),
+            io_db: AtomicF32::new(0.0),
             spec_vis_ms: AtomicU64::new(0),
         }
     }
@@ -174,6 +177,7 @@ impl Plugin for SatFilt {
         sh.sat_pk[1].fetch_max(pk[1] as f32, Ordering::Relaxed);
         sh.gr.fetch_max(e.gr_max as f32, Ordering::Relaxed);
         e.gr_max = 0.0;
+        sh.io_db.store(e.io_db, Ordering::Relaxed);
         ProcessStatus::Normal
     }
 }

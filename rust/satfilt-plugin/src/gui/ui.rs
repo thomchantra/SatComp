@@ -34,12 +34,12 @@ const ROW_P: f32 = 23.0;
 const HY: f32 = 8.0;
 const R2Y: f32 = 30.0;
 const VY: f32 = 56.0;
-const VH: f32 = 150.0;
-const KY: f32 = 214.0;
+const VH: f32 = 173.0;
+const KY: f32 = 237.0;
 const KH: f32 = 40.0;
-const R3Y: f32 = 260.0;
+const R3Y: f32 = 283.0;
 const R3H: f32 = ROW_H + ROW_P;
-const SY: f32 = 312.0;
+const SY: f32 = 335.0;
 /// saturation transfer view width, and the width of its two control columns (= the LFO columns below)
 const SATW: f32 = 136.0;
 const SATCW: f32 = 93.0;
@@ -175,6 +175,9 @@ pub struct State {
     pk_hold: f32,
     /// limiter gain reduction readout (dB, decays)
     gr_hold: f32,
+    /// IN>OUT as displayed (smoothed), and whether the window size was checked against the grid on open
+    io_disp: f32,
+    size_checked: bool,
     /// each scene's input peak (decaying), for the saturator view's signal marker
     sat_pk: [f32; 2],
     menu: Option<Menu>,
@@ -268,6 +271,8 @@ impl State {
             clip_lat: false,
             pk_hold: 0.0,
             gr_hold: 0.0,
+            io_disp: 0.0,
+            size_checked: false,
             sat_pk: [0.0; 2],
             menu: None,
             resp_key: [[f32::NAN; 17]; 2],
@@ -2618,10 +2623,44 @@ impl<'a> Gui<'a> {
         self.set_dk(prev * if self.ival(S_ROUTE) == ROUTE_A as i32 { 0.4 } else { 1.0 });
         self.cell1(S_B_WET, SX, ry + 40.0 + 3.0 + ROW_P, SW, ROW_H, "B");
         self.set_dk(prev);
+        self.in_out(SX, ry + 40.0 + 3.0 + 2.0 * ROW_P, SW, ROW_H);
+    }
+
+    /// IN>OUT: output level against input level (slow), in dB (no unit: the column is narrow), and a bar either side of the
+    /// centre (full = 12 dB).
+    fn in_out(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let io = self.env.shared.io_db.load(Ordering::Relaxed);
+        self.io_disp += (io - self.io_disp) * 0.25;
+        let io = self.io_disp;
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + 3.0, "I>O");
+        self.cv.textr_n(x, y + 3.0, w - 3.0, &format!("{:+.1}", if io.abs() < 0.05 { 0.0 } else { io }));
+        let cx = x + (w * 0.5).floor();
+        let bl = ((io.clamp(-12.0, 12.0) / 12.0).abs() * (w * 0.5 - 3.0)).floor();
+        if io >= 0.0 {
+            self.cv.fill(cx, y + h - 4.0, bl, 2.0);
+        } else {
+            self.cv.fill(cx - bl, y + h - 4.0, bl, 2.0);
+        }
+        self.cv.fill(cx, y + h - 6.0, 1.0, 5.0);
+        self.help_area("in_out", x, y, w, h);
     }
 
     // ------------------------------------------------------------------ frame
     pub fn frame(&mut self) {
+        // a window saved before the grid grew (0.1.0 pre-release: 486 high, now 509) would draw a quarter step small: on open,
+        // ask for the height that goes with the width's scale
+        if !self.size_checked {
+            self.size_checked = true;
+            let (w, h) = self.env.params.editor_state.size();
+            let sc = ((w as f32 / super::W * 4.0).round() / 4.0).clamp(SIZES[0], SIZES[SIZES.len() - 1]);
+            let want = (super::H * sc).round() as u32;
+            if h.abs_diff(want) > 1 {
+                self.env.params.editor_state.set_requested_size(((super::W * sc).round() as u32, want));
+            }
+        }
         // Theme editor: every widget draws with the input masked; only the editor cells and the picker get it.
         let editing = self.app.editing();
         self.begin_frame_editing();
