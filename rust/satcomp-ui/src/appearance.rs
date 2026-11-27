@@ -16,6 +16,10 @@ const FONT_ROW_H: f32 = 15.0;
 /// The rows of a font list as (face, label); `None` = a group header. Mono mode: the mono faces. Sans mode: list 1 = the sans UI
 /// faces, list 2 = the faces that can set numbers, grouped.
 fn font_list_items(sans: bool, list: u8) -> Vec<(Option<usize>, &'static str)> {
+    if list == 3 {
+        // the STARTUP SCALE list: 0 = off (factory sizes), k = START_SCALES[k - 1]
+        return ["OFF (FACTORY)", "100%", "125%", "150%", "175%", "200%", "250%"].iter().enumerate().map(|(k, l)| (Some(k), *l)).collect();
+    }
     if !sans {
         return (0..SANS_START).map(|f| (Some(f), FONT_NAMES[f])).collect();
     }
@@ -798,6 +802,8 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
     // ------------------------------------------------------------------ pages
     /// About / Appearance / Changelog inside `r` (tab row 22 units above it).
     fn draw_about(&mut self, r: Rect, byp: bool) {
+        // the About / Preferences / Changelog pages are not part of the processing: never dimmed by BYPASS
+        self.set_dk(1.0);
         let ty = r.y - 22.0;
         // a narrow page (SatLim) fits three abutting tabs and a single cross icon, with no spacing; wider pages keep the labelled button
         let narrow = r.w < 360.0;
@@ -891,9 +897,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         // a narrow page puts the fill switch on a row of its own under COLOR MODE (everything below moves down)
         let narrow = r.w < 460.0 && self.fft_solid().is_some();
         let hx = if narrow { 22.0 } else { 0.0 };
-        // START SCALE shares the font row on a wide page; a narrow one gives it a row of its own under the font
-        let wide = r.w >= 460.0;
-        let sx_row = if wide { 0.0 } else { 22.0 };
+        let sx_row = 0.0;
         // the font takes two rows (FONT MONO | SANS, then its dropdown or the UI | NUM pair)
         // the scheme list takes what the rest leaves (at least 3 rows: a short page such as SatEQ's scrolls a shorter list)
         let rows = ((r.h - 154.0 - hx - sx_row) / RH).floor().max(3.0) as usize;
@@ -909,7 +913,13 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let right = lx + lw;
         // the dropdowns of row 2: one (mono) or UI | NUM (sans)
         let half = ((right - dx - 34.0) * 0.5).floor();
+        // STARTUP SCALE: label and dropdown at the right end of the FONT row; the MONO | SANS buttons narrow if the label needs it
+        let (sw_dd, label_w) = (52.0, 92.0);
+        let mw = if right - sw_dd - 6.0 - label_w >= dx + 2.0 * 48.0 + 8.0 { 48.0 } else { 40.0 };
         let dd = |k: u8| -> Rect {
+            if k == 3 {
+                return Rect::new(right - sw_dd, fy - 4.0, sw_dd, 18.0);
+            }
             match (sans, k) {
                 (false, _) => Rect::new(dx, fy2 - 4.0, right - dx, 18.0),
                 (true, 1) => Rect::new(dx, fy2 - 4.0, half, 18.0),
@@ -939,7 +949,15 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             if real.0 && self.kit_ref().act == 0 {
                 if real.4 >= list_r.x && real.4 < list_r.x + list_r.w && real.5 >= list_r.y && real.5 < list_r.y + list_r.h {
                     let i = (((real.5 - list_r.y - 1.0) / FONT_ROW_H).floor().max(0.0) as usize).min(items.len() - 1);
-                    if let Some(f) = items[i].0 {
+                    if list_kind == 3 {
+                        if let Some(k) = items[i].0 {
+                            let next = if k == 0 { None } else { Some(START_SCALES[k - 1]) };
+                            save_start_scale(next);
+                            self.app().start_scale = next;
+                            let now = self.kit_ref().now;
+                            self.app().note = (now, if next.is_some() { "Startup scale saved: new instances open at it" } else { "Startup scale off: factory sizes" });
+                        }
+                    } else if let Some(f) = items[i].0 {
                         let packed = match (sans, list_kind) {
                             (false, _) => font_pack(f, f),
                             (true, 1) => font_pack(f, num_face),
@@ -1099,7 +1117,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.cv().text(lx, fy, "FONT");
         for (k, l) in ["MONO", "SANS"].iter().enumerate() {
             let on = sans == (k == 1);
-            if self.btn_sel(dx + k as f32 * 47.0, fy - 4.0, 48.0, 18.0, l, on as u8) && !on {
+            if self.btn_sel(dx + k as f32 * (mw - 1.0), fy - 4.0, mw, 18.0, l, on as u8) && !on {
                 let packed = if k == 1 {
                     // into the sans mode: Hanken Grotesk for the UI, the mono face for the numbers
                     font_pack(SANS_START, ui_face)
@@ -1142,28 +1160,24 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             self.cv().line(ax, ay + 2.0, ax + 3.0, ay - 1.0);
         }
 
-        // START SCALE: the window scale every new instance of every plug-in opens at (prefs.json). Click the lit step again to
-        // clear it (each plug-in back to its factory size). Open instances and saved projects keep their own size.
+        // STARTUP SCALE: the window scale every new instance of every plug-in opens at (prefs.json); OFF = each plug-in's factory
+        // size. Open instances and saved projects keep their own size.
         {
-            let (sx0, sy0) = if wide { (lx + (lw * 0.5).floor() + 4.0, fy) } else { (lx, fy + 44.0) };
+            let d = dd(3);
             self.setc(false);
-            self.cv().text(sx0, sy0, "START SCALE");
-            let bx0 = sx0 + self.cv().text_w("START SCALE") + 8.0;
-            let n = START_SCALES.len();
-            let cur = self.app_ref().start_scale;
-            for (i, &st) in START_SCALES.iter().enumerate() {
-                let x0 = bx0 + ((right - bx0) * i as f32 / n as f32).floor();
-                let x1 = bx0 + ((right - bx0) * (i + 1) as f32 / n as f32).floor();
-                let lit = cur.is_some_and(|c| (c - st).abs() < 0.01);
-                let label = format!("{:.0}", st * 100.0);
-                if self.btn(x0, sy0 - 4.0, x1 - x0 + if i + 1 < n { 1.0 } else { 0.0 }, 18.0, &label, lit as u8) {
-                    let next = if lit { None } else { Some(st) };
-                    save_start_scale(next);
-                    self.app().start_scale = next;
-                    let now = self.kit_ref().now;
-                    self.app().note = (now, if next.is_some() { "Start scale saved: new instances open at it" } else { "Start scale cleared: factory sizes" });
-                }
+            self.cv().textr(d.x - 6.0 - label_w, fy, label_w, "STARTUP SCALE");
+            if !was_open && menu == 0 && self.hit(d.x, d.y, d.w, d.h) && self.kit_ref().press && self.kit_ref().act == 0 {
+                let a = self.app();
+                a.font_open = true;
+                a.font_list = 3;
+                self.kit().press = false;
             }
+            self.cv().boxr(d.x, d.y, d.w, d.h);
+            let cur = self.app_ref().start_scale.map(|s| format!("{:.0}%", s * 100.0)).unwrap_or_else(|| "OFF".into());
+            self.cv().text_n(d.x + 5.0, fy, &cur);
+            let (ax, ay) = (d.x + d.w - 9.0, fy + 3.0);
+            self.cv().line(ax - 3.0, ay - 1.0, ax, ay + 2.0);
+            self.cv().line(ax, ay + 2.0, ax + 3.0, ay - 1.0);
             self.setc(false);
         }
 
@@ -1219,7 +1233,13 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             self.cv().fill(list_r.x, list_r.y, list_r.w, list_r.h);
             self.setc(false);
             self.cv().boxr(list_r.x, list_r.y, list_r.w, list_r.h);
-            let cur = if sans && list_kind == 2 { num_face } else { ui_face };
+            let cur = if list_kind == 3 {
+                self.app_ref().start_scale.and_then(|s| START_SCALES.iter().position(|&v| (v - s).abs() < 0.01)).map_or(0, |k| k + 1)
+            } else if sans && list_kind == 2 {
+                num_face
+            } else {
+                ui_face
+            };
             for (i, (f, label)) in items.iter().enumerate() {
                 let y = list_r.y + 1.0 + i as f32 * FONT_ROW_H;
                 let Some(f) = *f else {
@@ -1239,10 +1259,14 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                 } else if hov {
                     self.cv().boxr(list_r.x + 2.0, y + 1.0, list_r.w - 4.0, FONT_ROW_H - 2.0);
                 }
-                let keep = self.cv().face;
-                self.cv().face = f;
-                self.cv().text(list_r.x + 6.0, y + 4.0, label);
-                self.cv().face = keep;
+                if list_kind == 3 {
+                    self.cv().text(list_r.x + 6.0, y + 4.0, label);
+                } else {
+                    let keep = self.cv().face;
+                    self.cv().face = f;
+                    self.cv().text(list_r.x + 6.0, y + 4.0, label);
+                    self.cv().face = keep;
+                }
             }
             self.setc(false);
         }

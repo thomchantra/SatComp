@@ -132,6 +132,25 @@ pub fn font_family(i: usize) -> FontFamily {
     FontFamily::Name(format!("f{i}").into())
 }
 
+/// `s` split into runs of digits and of everything else: (is digits, run).
+fn digit_runs(s: &str) -> Vec<(bool, &str)> {
+    let mut v = Vec::new();
+    let mut start = 0;
+    let mut cur: Option<bool> = None;
+    for (i, ch) in s.char_indices() {
+        let d = ch.is_ascii_digit();
+        if cur.is_some_and(|c| c != d) {
+            v.push((cur.unwrap(), &s[start..i]));
+            start = i;
+        }
+        cur = Some(d);
+    }
+    if let Some(c) = cur {
+        v.push((c, &s[start..]));
+    }
+    v
+}
+
 pub struct Canvas<'a> {
     pub p: &'a Painter,
     /// pixels_per_point
@@ -326,13 +345,26 @@ impl<'a> Canvas<'a> {
         self.p.text(Pos2::new(self.snap(self.ox + x * self.s), self.snap(self.oy + y * self.s - lift)), Align2::LEFT_TOP, s, fid, self.col);
     }
 
-    /// A number (a value, a readout, a scale mark): set in the numerals face, the same as `text` in the mono mode.
+    /// A number (a value, a readout, a scale mark): set in the numerals face, the same as `text` in the mono mode. A sans
+    /// numerals face has tabular digits but not tabular signs, dots or units (+ and - differ in width, so a value would jump as
+    /// its sign flips): with one, only the digits take it, everything else stays in Fira Code.
     pub fn text_n(&self, x: f32, y: f32, s: &str) {
-        self.text_of(self.num_face, x, y, s);
+        if !is_sans(self.num_face) {
+            return self.text_of(self.num_face, x, y, s);
+        }
+        let mut cx = x;
+        for (digits, run) in digit_runs(s) {
+            let f = if digits { self.num_face } else { 0 };
+            self.text_of(f, cx, y, run);
+            cx += self.text_w_of(f, run);
+        }
     }
 
     pub fn text_w_n(&self, s: &str) -> f32 {
-        self.text_w_of(self.num_face, s)
+        if !is_sans(self.num_face) {
+            return self.text_w_of(self.num_face, s);
+        }
+        digit_runs(s).iter().map(|&(digits, run)| self.text_w_of(if digits { self.num_face } else { 0 }, run)).sum()
     }
 
     pub fn textc_n(&self, x: f32, y: f32, w: f32, s: &str) {
@@ -592,5 +624,13 @@ mod font_pack_tests {
         assert_eq!(font_unpack(0xff), (FONT_NAMES.len() - 1, 0));
         assert_eq!(font_pack(3, 9), 3, "the mono mode stores the UI face alone");
         assert!(num_faces().iter().all(|&f| !is_sans(f) || NUM_SANS.contains(&f)));
+    }
+
+    #[test]
+    fn a_value_splits_into_digit_runs_and_the_rest() {
+        assert_eq!(digit_runs("+12.5dB"), vec![(false, "+"), (true, "12"), (false, "."), (true, "5"), (false, "dB")]);
+        assert_eq!(digit_runs("-----dB"), vec![(false, "-----dB")]);
+        assert_eq!(digit_runs("100"), vec![(true, "100")]);
+        assert!(digit_runs("").is_empty());
     }
 }
