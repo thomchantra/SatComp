@@ -142,17 +142,10 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
 }
 
 impl Gui<'_> {
-    /// End of frame: the bubble for whatever the pointer is over, while help mode is on and nothing else owns the pointer
-    /// (a drag, an open menu, the window grip, the theme editor).
+    /// End of frame: the bubble for whatever the pointer is over (none during a menu, a resize or the theme editor).
     pub(super) fn help_draw(&mut self) {
-        if !self.kit.help_on || self.menu.is_some() || self.act != 0 || self.resizing || self.app.editing() {
-            return;
-        }
-        let Some(key) = self.kit.help_hit.clone() else { return };
-        if let Some(help) = copy(&key) {
-            let (mx, my) = (self.kit.mx, self.kit.my);
-            self.cv.help_bubble(mx, my, &help);
-        }
+        let busy = self.menu.is_some() || self.resizing || self.app.editing();
+        self.help_overlay(busy, 560.0, 336.0, copy);
     }
 
     /// Report a non-parameter area as a help target (`id` as `copy` knows it).

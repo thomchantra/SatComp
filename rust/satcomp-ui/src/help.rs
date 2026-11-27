@@ -3,7 +3,7 @@
 //! `help_id`); each plug-in maps that key to its copy (shared entries live in `common` here) and calls `Canvas::help_bubble`
 //! at the end of its frame. The copy is drafted in docs/internal/helpcopy/ (style rules in its README).
 
-use crate::canvas::{Canvas, H, W};
+use crate::canvas::Canvas;
 use nih_plug_egui::egui::{text::LayoutJob, Align, Color32, FontFamily, FontId, Pos2, TextFormat};
 
 /// What the pointer is over: a parameter slot, or a named widget (button label or an id the page gives a non-parameter area).
@@ -30,9 +30,9 @@ pub fn help_family() -> FontFamily {
 }
 
 /// Bubble text size, line height (both in logical units), widest text line and the padding around the text.
-const SIZE: f32 = 9.5;
-const LINE: f32 = 12.5;
-const TEXT_W: f32 = 214.0;
+const SIZE: f32 = 11.5;
+const LINE: f32 = 15.0;
+const TEXT_W: f32 = 240.0;
 const PAD: f32 = 8.0;
 
 fn rgb(c: [f32; 3]) -> Color32 {
@@ -40,12 +40,16 @@ fn rgb(c: [f32; 3]) -> Color32 {
 }
 
 impl Canvas<'_> {
-    /// Draw the help bubble for `help` next to the pointer at (`mx`, `my`) (logical units): below right of it, flipped to the
-    /// other side where it would leave the window. Background colour plate, UI-colour border and text, never dimmed.
-    pub fn help_bubble(&self, mx: f32, my: f32, help: &Help) {
+    /// Draw the help bubble for `help` next to the pointer at (`mx`, `my`) (logical units) on a `cw` x `ch` canvas: below right
+    /// of the pointer, flipped to the other side where it would leave the window. Background colour plate, UI-colour border and
+    /// text, never dimmed.
+    pub fn help_bubble(&self, mx: f32, my: f32, help: &Help, cw: f32, ch: f32) {
+        #[allow(non_snake_case)]
+        let (W, H) = (cw, ch);
         let (fg, bk) = (rgb(self.fg), rgb(self.bk));
         let text = format!("{}\n------\n{}", help.title, help.body);
-        let mut job = LayoutJob::simple(text, FontId::new(SIZE * self.s, help_family()), fg, TEXT_W * self.s);
+        let text_w = TEXT_W.min(W - 8.0 - 2.0 * PAD);
+        let mut job = LayoutJob::simple(text, FontId::new(SIZE * self.s, help_family()), fg, text_w * self.s);
         job.halign = Align::LEFT;
         for sec in job.sections.iter_mut() {
             sec.format = TextFormat { line_height: Some(LINE * self.s), ..sec.format.clone() };

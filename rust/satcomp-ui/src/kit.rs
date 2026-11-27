@@ -6,7 +6,7 @@
 //! `Kit` (so widget code and page code both read `self.mx`, `self.press`, ...).
 
 use crate::canvas::Canvas;
-use crate::help::HelpKey;
+use crate::help::{Help, HelpKey};
 use nih_plug::prelude::{GuiContext, ParamPtr};
 
 /// Bipolar-log taper: `|v|` in 0..max -> 0..1, fine near zero (the knee sits at 1 % of max), coarse towards the ends.
@@ -282,6 +282,27 @@ pub trait Widgets<'c> {
         if self.kit_ref().help_on && !id.is_empty() && self.hit(x, y, w, h) {
             self.kit().help_hit = Some(HelpKey::Id(id.to_string()));
         }
+    }
+
+    /// The help mode toggle (`?` in the preset field): lit while help is on.
+    fn help_btn(&mut self, x: f32, y: f32, s: f32) {
+        let on = self.kit_ref().help_on;
+        if self.btn(x, y, s, s, "?", on as u8) {
+            self.kit().help_on = !on;
+        }
+    }
+
+    /// End of frame: the bubble for whatever the pointer is over (`copy` maps the target to its text) on a `cw` x `ch` canvas,
+    /// while help mode is on and nothing else owns the pointer (`busy`: an open menu, a resize, the theme editor; a drag counts
+    /// on its own).
+    fn help_overlay(&mut self, busy: bool, cw: f32, ch: f32, copy: fn(&HelpKey) -> Option<Help>) {
+        let k = self.kit_ref();
+        if !k.help_on || busy || k.act != 0 {
+            return;
+        }
+        let Some(help) = k.help_hit.as_ref().and_then(copy) else { return };
+        let (mx, my) = (k.mx, k.my);
+        self.cv().help_bubble(mx, my, &help, cw, ch);
     }
 
     fn dbl(&mut self, id: i32) -> bool {

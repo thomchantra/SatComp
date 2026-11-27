@@ -2193,10 +2193,7 @@ impl<'a> Gui<'a> {
         }
         self.cv.textc(nx, y + ((h - 8.0) * 0.5).floor(), nw, &t);
         // help mode toggle: lit while on (hovering a control then shows its bubble)
-        let help = self.kit.help_on;
-        if self.btn(qx, y, h, h, "?", help as u8) {
-            self.kit.help_on = !help;
-        }
+        self.help_btn(qx, y, h);
         // prev / next
         for (i, dir) in [(0, -1), (1, 1)] {
             let x = ax + i as f32 * h;
