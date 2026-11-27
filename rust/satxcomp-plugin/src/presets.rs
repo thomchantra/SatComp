@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-pub use satxcomp_dsp::preset::{EXCLUDED, EXT, Preset, factory, load_file, save_file, user_dir, value_for};
+pub use satxcomp_dsp::preset::{EXT, Preset, factory, load_file, save_file, user_dir, value_for};
 
 /// (display name, path) of the user presets, sorted case-insensitively.
 pub fn scan_user() -> Vec<(String, PathBuf)> {

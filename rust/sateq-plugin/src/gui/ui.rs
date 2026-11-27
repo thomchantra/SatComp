@@ -2309,13 +2309,9 @@ impl<'a> Gui<'a> {
     }
 
     fn capture(&self, name: &str) -> Preset {
-        let params = TABLE.iter().filter(|e| !presets::EXCLUDED.contains(&e.1)).map(|e| (e.1.to_string(), self.sget(e.0))).collect();
-        let mut p = Preset::new(name, params);
-        let curves: Vec<Curve> = (0..2 * NB).map(|i| self.band_curve(i)).collect();
-        if curves.iter().any(|c| *c != Curve::linear()) {
-            p.curves = curves.iter().map(|c| c.pts().to_vec()).collect();
-        }
-        p
+        // the shared layer decides what a preset keeps (the CLI's --save-preset writes the same)
+        let curves: [Curve; 2 * NB] = std::array::from_fn(|i| self.band_curve(i));
+        Preset::capture(name, |n| self.sget(n), &curves)
     }
 
     fn preset_count(&self) -> usize {

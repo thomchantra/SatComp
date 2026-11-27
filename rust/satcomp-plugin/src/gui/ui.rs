@@ -1989,17 +1989,8 @@ impl<'a> Gui<'a> {
     }
 
     fn capture(&self, name: &str) -> Preset {
-        let params = TABLE
-            .iter()
-            .filter(|e| !presets::EXCLUDED.contains(&e.1))
-            .map(|e| (e.1.to_string(), self.sget(e.0)))
-            .collect();
-        let mut p = Preset::new(name, params);
-        let c = self.env.params.curve_snapshot();
-        if c != Curve::linear() {
-            p.curve = c.pts().to_vec();
-        }
-        p
+        // the shared layer decides what a preset keeps (the CLI's --save-preset writes the same)
+        Preset::capture(name, |n| self.sget(n), &self.env.params.curve_snapshot())
     }
 
     fn preset_count(&self) -> usize {

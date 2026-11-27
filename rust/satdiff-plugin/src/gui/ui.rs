@@ -2418,23 +2418,9 @@ impl<'a> Gui<'a> {
     }
 
     fn capture(&self, name: &str) -> Preset {
-        let params = TABLE
-            .iter()
-            .filter(|e| !presets::EXCLUDED.contains(&e.1))
-            .map(|e| (e.1.to_string(), self.sget(e.0)))
-            .collect();
-        let mut p = Preset::new(name, params);
-        let c = self.env.params.curve_snapshot();
-        if c != Curve::linear() {
-            p.curve = c.pts().to_vec();
-            p.curve_ext = c.ext();
-        }
-        let cb = self.env.params.curve_snapshot_b();
-        if cb != Curve::linear() {
-            p.curve_b = cb.pts().to_vec();
-            p.curve_ext_b = cb.ext();
-        }
-        p
+        // the shared layer decides what a preset keeps (the CLI's --save-preset writes the same)
+        let curves = [self.env.params.curve_snapshot(), self.env.params.curve_snapshot_b()];
+        Preset::capture(name, |n| self.sget(n), &curves)
     }
 
     fn preset_count(&self) -> usize {

@@ -38,6 +38,17 @@ pub struct Preset {
 }
 
 impl Preset {
+    /// A preset of the current settings (the editor's SAVE, the CLI's --save-preset): every parameter presets keep, read
+    /// through `get(slot)`, and the drawn curves when any is not the plain line.
+    pub fn capture(name: &str, get: impl Fn(usize) -> f32, curves: &[Curve; 2 * crate::NB]) -> Self {
+        let params = TABLE.iter().filter(|e| !EXCLUDED.contains(&e.1)).map(|e| (e.1.to_string(), get(e.0))).collect();
+        let mut p = Self::new(name, params);
+        if curves.iter().any(|c| *c != Curve::linear()) {
+            p.curves = curves.iter().map(|c| c.pts().to_vec()).collect();
+        }
+        p
+    }
+
     /// What loading this preset writes, as (slot, plain value) per parameter it sets (clamped to the range; a parameter it
     /// leaves alone is absent). The editor sends each one like a click; the CLI stores them with `spec::Values::set`.
     pub fn writes(&self) -> Vec<(usize, f32)> {

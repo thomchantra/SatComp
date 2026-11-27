@@ -188,7 +188,7 @@ fn initialize_preset_writes_every_stored_parameter_back_to_its_default() {
     }
     r.click(268.0, 16.0); // the preset name opens the list
     r.click(250.0, 28.0); // its first entry: Initialize preset
-    assert_eq!(r.log().len(), crate::params::TABLE.len() - crate::presets::EXCLUDED.len(), "{:?}", r.log());
+    assert_eq!(r.log().len(), crate::params::TABLE.len() - satfilt_dsp::preset::EXCLUDED.len(), "{:?}", r.log());
 }
 
 #[test]
