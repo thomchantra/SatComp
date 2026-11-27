@@ -523,15 +523,6 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn presets_dir(&self) -> Option<std::path::PathBuf> {
         crate::presets::user_dir()
     }
-    fn scale_now(&self) -> f32 {
-        self.cur_scale()
-    }
-    fn set_scale(&mut self, scale: f32) {
-        self.request_scale(scale);
-    }
-    fn factory_scale(&self) -> f32 {
-        1.25
-    }
     fn commit_face(&mut self, face: usize) {
         self.s.face = face;
         self.env.params.font.store(face as i32, Ordering::Relaxed);

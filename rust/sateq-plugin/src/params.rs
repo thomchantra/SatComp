@@ -1077,7 +1077,7 @@ impl SatEqParams {
     pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((790.0, 324.0))).unwrap_or((988, 405));
+                let (w, h) = satcomp_ui::appearance::start_size((790.0, 324.0), 1.25);
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),

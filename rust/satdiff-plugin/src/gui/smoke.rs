@@ -324,7 +324,6 @@ fn preferences_defaults_are_per_plugin_with_a_global_one_behind_a_chevron() {
     let own = load_defaults_for("satdiff").expect("the plug-in's own default");
     assert!(own.light, "the current look is what gets saved");
     assert_eq!((own.pal, own.face), (0, 0));
-    assert!((own.scale - 1.0).abs() < 1e-6, "SatDiff opens at 100%");
     assert!(load_defaults().is_none(), "the main button does not touch the global default");
     // the chevron opens a one-item menu: SET AS GLOBAL DEFAULT
     r.click(140.0, 64.0); // DARK again
@@ -364,13 +363,13 @@ fn the_font_dropdown_opens_over_the_page_and_picks_a_face() {
         r.frame(vec![]);
     }
     let pal = r.params.palette_v2.load(Relaxed);
-    r.click(150.0, 435.0); // the FONT dropdown
+    r.click(150.0, 413.0); // the FONT dropdown
     assert!(r.st.app.font_open, "the list should be open");
-    r.click(150.0, 372.0); // 8th entry, Victor Mono (the list is 11 rows now), drawn over the scheme list
+    r.click(150.0, 350.0); // 8th entry, Victor Mono (the list is 11 rows now), drawn over the scheme list
     assert_eq!(r.params.font.load(Relaxed), 7, "Victor Mono");
     assert!(!r.st.app.font_open, "picking closes the list");
     assert_eq!(r.params.palette_v2.load(Relaxed), pal, "the click must not reach the scheme list under the open list");
-    r.click(150.0, 435.0);
+    r.click(150.0, 413.0);
     r.click(20.0, 300.0); // a click elsewhere closes it without changing anything
     assert!(!r.st.app.font_open);
     assert_eq!(r.params.font.load(Relaxed), 7);

@@ -64,17 +64,10 @@ pub struct Defaults {
     pub face: i32,
     /// spectrum / scope fill (plug-ins without the switch ignore it)
     pub fill_solid: bool,
-    /// window scale relative to each plug-in's base size
-    pub scale: f32,
+    // (files written before 0.5.4 also hold a `scale`: ignored, the start-up scale is its own global setting, `prefs.json`)
 }
 
 impl Defaults {
-    /// Window size in logical pixels for a plug-in with this base size.
-    pub fn size(&self, base: (f32, f32)) -> (u32, u32) {
-        let s = self.scale.clamp(1.0, 2.5);
-        ((base.0 * s).round() as u32, (base.1 * s).round() as u32)
-    }
-
     /// Scheme index as stored in `palette-v2`, kept inside the table.
     pub fn pal_index(&self) -> i32 {
         self.pal.clamp(0, PALETTES.len() as i32)
@@ -98,6 +91,51 @@ fn write_defaults(p: Option<PathBuf>, d: &Defaults) {
             let _ = std::fs::write(p, s);
         }
     }
+}
+
+fn prefs_path() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("prefs.json"))
+}
+
+/// Settings that are not part of a look (`SatComp/prefs.json`, shared by every plug-in).
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
+struct Prefs {
+    /// the window scale every NEW instance of every plug-in opens at; `None` = each plug-in's factory size
+    #[serde(default)]
+    start_scale: Option<f32>,
+}
+
+/// The choices of the START SCALE row (the same steps as the window scale menus).
+pub const START_SCALES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+
+fn read_prefs() -> Prefs {
+    prefs_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// The global start-up scale, if one is set.
+pub fn load_start_scale() -> Option<f32> {
+    read_prefs().start_scale.map(|s| s.clamp(1.0, 2.5))
+}
+
+/// Set (or clear, `None`) the global start-up scale. Takes effect the next time a plug-in instance is created; open instances
+/// and saved projects keep their own size.
+pub fn save_start_scale(scale: Option<f32>) {
+    let Some(p) = prefs_path() else { return };
+    let mut prefs = read_prefs();
+    prefs.start_scale = scale;
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(&prefs) {
+        let _ = std::fs::write(p, s);
+    }
+}
+
+/// The window size (logical pixels) a NEW instance opens at, for a plug-in with base size `base` whose factory scale is
+/// `factory`: the global start-up scale when one is set, else the factory scale. A project restores its own size over this.
+pub fn start_size(base: (f32, f32), factory: f32) -> (u32, u32) {
+    let s = load_start_scale().unwrap_or(factory);
+    ((base.0 * s).round() as u32, (base.1 * s).round() as u32)
 }
 
 /// The GLOBAL default (all plug-ins).
@@ -387,6 +425,8 @@ pub struct AppState {
     pub def_menu: u8,
     /// a global default exists (cached: read when the page opens and after a save / reset; labels the reset button)
     pub has_global: bool,
+    /// the global start-up scale (cached like `has_global`)
+    pub start_scale: Option<f32>,
     pub themes: Vec<UserTheme>,
     pub edit: Option<ThemeEdit>,
     pub real_in: RealInput,
@@ -404,13 +444,14 @@ impl AppState {
             if self.about == 3 {
                 self.ap_scroll = pal.saturating_sub(2);
                 self.has_global = load_defaults().is_some();
+                self.start_scale = load_start_scale();
             }
         }
         self.about_scroll = 0;
     }
 
     pub fn new() -> Self {
-        Self { about: 0, about_last: 1, about_scroll: 0, ap_scroll: 0, del_arm: -10.0, note: (-10.0, ""), font_open: false, def_menu: 0, has_global: load_defaults().is_some(), themes: load_themes().into_iter().filter(|t| builtin_by_name(&t.name).is_none()).collect(), edit: None, real_in: (false, false, false, 0, -1000.0, -1000.0) }
+        Self { about: 0, about_last: 1, about_scroll: 0, ap_scroll: 0, del_arm: -10.0, note: (-10.0, ""), font_open: false, def_menu: 0, has_global: load_defaults().is_some(), start_scale: load_start_scale(), themes: load_themes().into_iter().filter(|t| builtin_by_name(&t.name).is_none()).collect(), edit: None, real_in: (false, false, false, 0, -1000.0, -1000.0) }
     }
 
     /// The egui clock restarted (editor reopened): re-base stored timestamps.
@@ -510,15 +551,10 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
     fn commit_scheme(&mut self, pal: usize, encoded: String);
     fn commit_light(&mut self, light: bool);
     fn commit_face(&mut self, face: usize);
-    /// Current window scale (1.0 = the plug-in's base size) and a request to change it.
-    fn scale_now(&self) -> f32;
-    fn set_scale(&mut self, scale: f32);
     /// This plug-in's key in the defaults files ("satcomp", "satxcomp", "satlim").
     fn plugin_key(&self) -> &'static str;
     /// This plug-in's user preset folder.
     fn presets_dir(&self) -> Option<PathBuf>;
-    /// The scale a fresh instance opens at when no defaults file exists.
-    fn factory_scale(&self) -> f32;
     /// Factory spectrum / scope fill (for plug-ins that have the switch).
     fn factory_fill_solid(&self) -> bool {
         false
@@ -602,7 +638,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.app().ap_scroll = (PALETTES.len() + idx).saturating_sub(2);
     }
 
-    /// Save this instance's look (scheme, mode, font, fill, window scale) as the default for new instances: of THIS plug-in
+    /// Save this instance's look (scheme, mode, font, fill) as the default for new instances: of THIS plug-in
     /// (`global` = false), or of every plug-in that has none of its own (`global` = true).
     fn save_as_default(&mut self, global: bool) {
         let pal = self.pal();
@@ -614,7 +650,6 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             light: self.light(),
             face: self.face() as i32,
             fill_solid: self.fft_solid().unwrap_or_else(|| self.factory_fill_solid()),
-            scale: self.scale_now(),
         };
         if global {
             save_defaults(&d);
@@ -646,7 +681,6 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                 if self.fft_solid().is_some() {
                     self.commit_fft_solid(d.fill_solid);
                 }
-                self.set_scale(d.scale.clamp(1.0, 2.5));
             }
             None => {
                 self.set_pal(0);
@@ -656,8 +690,6 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                     let f = self.factory_fill_solid();
                     self.commit_fft_solid(f);
                 }
-                let f = self.factory_scale();
-                self.set_scale(f);
             }
         }
     }
@@ -750,6 +782,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                 if id == 3 {
                     a.ap_scroll = pal.saturating_sub(2);
                     a.has_global = load_defaults().is_some();
+                    a.start_scale = load_start_scale();
                 }
             }
         }
@@ -827,7 +860,10 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         // a narrow page puts the fill switch on a row of its own under COLOR MODE (everything below moves down)
         let narrow = r.w < 460.0 && self.fft_solid().is_some();
         let hx = if narrow { 22.0 } else { 0.0 };
-        let rows = ((r.h - 232.0 - hx) / RH).floor().max(0.0) as usize + 5;
+        // START SCALE shares the font row on a wide page; a narrow one gives it a row of its own under the font
+        let wide = r.w >= 460.0;
+        let sx_row = if wide { 0.0 } else { 22.0 };
+        let rows = ((r.h - 232.0 - hx - sx_row) / RH).floor().max(0.0) as usize + 5;
         let extra = (rows - 5) as f32 * RH;
         let (lx, ly, lw) = (r.x + 8.0, r.y + 42.0 + hx, r.w - 16.0);
         // Font dropdown: its list opens upwards over the page. The press is taken here, before anything under the list sees
@@ -835,11 +871,11 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         const FH: f32 = 15.0;
         let fy = r.y + 152.0 + extra + hx;
         let n_fonts = FONT_NAMES.len();
-        let (dx, dw) = (lx + 44.0, lw - 44.0);
+        let (dx, dw) = (lx + 44.0, if wide { (lw * 0.5).floor() - 48.0 } else { lw - 44.0 });
         let list_h = n_fonts as f32 * FH + 2.0;
         let list_y = (fy - 4.0 - list_h).max(r.y + 2.0);
         let bw = ((lw - 8.0) * 0.5).floor();
-        let by = fy + 20.0;
+        let by = fy + 20.0 + sx_row;
         let menu = self.app_ref().def_menu;
         // the chevron menu's single item sits right under its button (over the OPEN row)
         let item = Rect::new(if menu == 2 { lx + bw + 8.0 } else { lx }, by + 14.0, bw, 15.0);
@@ -1017,6 +1053,32 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let (ax, ay) = (dx + dw - 10.0, fy + 3.0);
         self.cv().line(ax - 3.0, ay - 1.0, ax, ay + 2.0);
         self.cv().line(ax, ay + 2.0, ax + 3.0, ay - 1.0);
+
+        // START SCALE: the window scale every new instance of every plug-in opens at (prefs.json). Click the lit step again to
+        // clear it (each plug-in back to its factory size). Open instances and saved projects keep their own size.
+        {
+            let (sx0, sy0) = if wide { (lx + (lw * 0.5).floor() + 4.0, fy) } else { (lx, fy + 22.0) };
+            self.setc(false);
+            self.cv().text(sx0, sy0, "START SCALE");
+            let bx0 = sx0 + self.cv().text_w("START SCALE") + 8.0;
+            let right = lx + lw;
+            let n = START_SCALES.len();
+            let cur = self.app_ref().start_scale;
+            for (i, &st) in START_SCALES.iter().enumerate() {
+                let x0 = bx0 + ((right - bx0) * i as f32 / n as f32).floor();
+                let x1 = bx0 + ((right - bx0) * (i + 1) as f32 / n as f32).floor();
+                let lit = cur.is_some_and(|c| (c - st).abs() < 0.01);
+                let label = format!("{:.0}", st * 100.0);
+                if self.btn(x0, sy0 - 4.0, x1 - x0 + if i + 1 < n { 1.0 } else { 0.0 }, 18.0, &label, lit as u8) {
+                    let next = if lit { None } else { Some(st) };
+                    save_start_scale(next);
+                    self.app().start_scale = next;
+                    let now = self.kit_ref().now;
+                    self.app().note = (now, if next.is_some() { "Start scale saved: new instances open at it" } else { "Start scale cleared: factory sizes" });
+                }
+            }
+            self.setc(false);
+        }
 
         // SET AS DEFAULT / RESET: the main part acts on THIS plug-in, the chevron opens a one-item menu for the global default
         let rx = lx + bw + 8.0;
@@ -1575,6 +1637,31 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
 
 #[cfg(test)]
 mod tests {
+    /// START SCALE: unset = each plug-in's factory size; set = every plug-in's new instances open at it; cleared again = factory.
+    /// A look default written before it existed (with its own `scale`) still loads, and its scale plays no part.
+    #[test]
+    fn the_start_scale_sizes_new_instances_and_old_defaults_still_load() {
+        let dir = std::env::temp_dir().join(format!("satcomp-prefs-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::env::set_var("SATCOMP_DATA_DIR", &dir);
+        save_start_scale(None);
+        assert_eq!(load_start_scale(), None);
+        assert_eq!(start_size((560.0, 336.0), 1.25), (700, 420), "factory size while unset");
+        assert_eq!(start_size((316.0, 578.0), 1.0), (316, 578));
+        save_start_scale(Some(1.5));
+        assert_eq!(load_start_scale(), Some(1.5));
+        assert_eq!(start_size((560.0, 336.0), 1.25), (840, 504), "one scale for every plug-in");
+        assert_eq!(start_size((316.0, 578.0), 1.0), (474, 867));
+        save_start_scale(None);
+        assert_eq!(start_size((316.0, 578.0), 1.0), (316, 578), "cleared: factory again");
+        let old = r#"{"pal": 3, "theme": "", "light": true, "face": 2, "fill_solid": false, "scale": 2.0}"#;
+        std::fs::write(dir.join("defaults.json"), old).unwrap();
+        let d = load_defaults().expect("an old defaults file still loads");
+        assert_eq!((d.pal, d.light, d.face), (3, true, 2));
+        assert_eq!(start_size((560.0, 336.0), 1.25), (700, 420), "its scale is ignored");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_projects_random_scheme_wins_over_the_sessions_and_is_never_saved() {
         let mut a = AppState { themes: Vec::new(), ..AppState::new() };

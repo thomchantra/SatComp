@@ -262,7 +262,7 @@ impl SatCompParams {
     pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((560.0, 336.0))).unwrap_or((700, 420));
+                let (w, h) = satcomp_ui::appearance::start_size((560.0, 336.0), 1.25);
                 EguiState::from_size(w, h)
             },
             palette: Arc::new(AtomicI32::new(0)),
@@ -364,7 +364,7 @@ impl SatCompParams {
         let d: Option<satcomp_ui::appearance::Defaults> = None;
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((560.0, 336.0))).unwrap_or((700, 420));
+                let (w, h) = satcomp_ui::appearance::start_size((560.0, 336.0), 1.25);
                 EguiState::from_size(w, h)
             },
             palette: Arc::new(AtomicI32::new(0)),

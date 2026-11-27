@@ -297,7 +297,7 @@ impl SatFiltParams {
     pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((crate::gui::W, crate::gui::H))).unwrap_or(((crate::gui::W * 1.25).round() as u32, (crate::gui::H * 1.25).round() as u32));
+                let (w, h) = satcomp_ui::appearance::start_size((crate::gui::W, crate::gui::H), 1.25);
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),
