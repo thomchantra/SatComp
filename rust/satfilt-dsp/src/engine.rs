@@ -67,6 +67,8 @@ const CEIL: f64 = 1.0;
 
 /// The cutoff and the smoothed gains move in chunks of this many samples.
 const CHUNK: usize = 32;
+/// Bypass cross-fade time constant, seconds.
+const BYP_S: f64 = 0.01;
 
 /// Below this wet level a scene in the chain is skipped (no filter work, the signal passes aligned).
 const WET_OFF: f64 = 0.0005;
@@ -163,6 +165,9 @@ pub struct Engine {
     p: EngineParams,
     gain: f64,
     mixv: f64,
+    /// bypass crossfade (0 = processed, 1 = the aligned input) and its per-sample coefficient
+    byp: f64,
+    byp_c: f64,
     first: bool,
     b_was: bool,
     pub tap_out: Arc<TapRing>,
@@ -195,6 +200,8 @@ impl Engine {
             p,
             gain: 10f64.powf(p.out_gain_db / 20.0),
             mixv: p.mix * 0.01,
+            byp: if p.bypass { 1.0 } else { 0.0 },
+            byp_c: 1.0 - (-1.0 / (BYP_S * sr)).exp(),
             first: true,
             b_was: p.b_in_route(),
             tap_out: Arc::new(TapRing::new()),
@@ -256,6 +263,7 @@ impl Engine {
             self.b.wet = p.wet_b * 0.01;
             self.gain = 10f64.powf(p.out_gain_db / 20.0);
             self.mixv = p.mix * 0.01;
+            self.byp = if p.bypass { 1.0 } else { 0.0 };
         }
         self.first = false;
         self.p = *p;
@@ -267,6 +275,7 @@ impl Engine {
         let (la, lb) = (os_latency(p.f.eff_os()), os_latency(p.fb.eff_os()));
         let lat = p.latency();
         let (gt, mt) = (10f64.powf(p.out_gain_db / 20.0), p.mix * 0.01);
+        let bt = if p.bypass { 1.0 } else { 0.0 };
         self.a.lfo.begin_block(&self.tr);
         self.b.lfo.begin_block(&self.tr);
         let use_b = p.b_in_route();
@@ -321,12 +330,13 @@ impl Engine {
                         [ya[0] * wa + yb[0] * wb + d[0] * rest, ya[1] * wa + yb[1] * wb + d[1] * rest]
                     }
                 };
+                // the processed path (mix, gain, limiter) keeps running under the bypass, so both ways cross-fade from a
+                // settled state instead of switching (the switch clicked)
                 let mut o = [0.0; 2];
                 for c in 0..2 {
-                    let wet = if p.bypass { d[c] } else { d[c] + (z[c] - d[c]) * self.mixv };
-                    o[c] = wet * if p.bypass { 1.0 } else { self.gain };
+                    o[c] = (d[c] + (z[c] - d[c]) * self.mixv) * self.gain;
                 }
-                if p.limit && !p.bypass {
+                if p.limit {
                     // instant attack on the linked peak (no lookahead, no latency: the output never exceeds the ceiling),
                     // 80 ms release; unity and bit-exact while the signal stays under the ceiling
                     let pk = o[0].abs().max(o[1].abs());
@@ -335,11 +345,22 @@ impl Engine {
                     let g = self.lim_g.min(need);
                     o[0] *= g;
                     o[1] *= g;
-                    if g < 1.0 {
+                    if g < 1.0 && self.byp < 1.0 {
                         self.gr_max = self.gr_max.max(-20.0 * g.log10());
                     }
                 } else {
                     self.lim_g = 1.0;
+                }
+                self.byp += (bt - self.byp) * self.byp_c;
+                if (self.byp - bt).abs() < 1e-6 {
+                    self.byp = bt;
+                }
+                if self.byp >= 1.0 {
+                    o = d;
+                } else if self.byp > 0.0 {
+                    for c in 0..2 {
+                        o[c] += (d[c] - o[c]) * self.byp;
+                    }
                 }
                 for c in 0..2 {
                     self.opk[c] = self.opk[c].max(o[c].abs());
@@ -391,6 +412,37 @@ mod tests {
         assert!((at(1000.0) + 3.0).abs() < 0.3, "{}", at(1000.0));
         assert!(at(100.0).abs() < 0.2);
         assert!((at(4000.0) - at(8000.0) - 12.0).abs() < 2.5);
+    }
+
+    /// BYPASS cross-fades instead of switching: a dark, quiet setting toggled on a bright loud tone never jumps further in one
+    /// sample than the louder of the two signals moves on its own (the hard switch stepped by the full difference).
+    #[test]
+    fn bypass_does_not_click() {
+        let sr = 48000.0;
+        let mut f = FilterParams::new(crate::filter::Family::Svf, crate::filter::Resp::Lp, 150.0, 0.0);
+        f.os = 0;
+        let mut p = params(f);
+        p.out_gain_db = -12.0;
+        let n = 48000;
+        let x: Vec<f32> = (0..n).map(|i| (0.8 * (std::f64::consts::TAU * 2000.0 * i as f64 / sr).sin()) as f32).collect();
+        for start in [false, true] {
+            p.bypass = start;
+            let mut e = Engine::new(sr, p);
+            e.set_params(&p);
+            let (mut l, mut r) = (x.clone(), x.clone());
+            let half = n / 2 - (n / 2) % 512;
+            for (k, (cl, cr)) in l.chunks_mut(512).zip(r.chunks_mut(512)).enumerate() {
+                if k * 512 == half {
+                    p.bypass = !start;
+                    e.set_params(&p);
+                }
+                e.process(cl, cr);
+            }
+            let step = |a: &[f32]| a.windows(2).fold(0f32, |m, w| m.max((w[1] - w[0]).abs()));
+            let tone = step(&x[..4096]);
+            let around = step(&l[half - 64..half + 4800]);
+            assert!(around <= tone * 1.05, "bypass {start} -> {}: step {around} vs the tone's {tone}", !start);
+        }
     }
 
     #[test]
