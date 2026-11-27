@@ -3,6 +3,8 @@
 pub mod confine;
 pub mod engine;
 pub mod params;
+pub mod preset;
+pub mod spec;
 pub mod strip;
 pub mod xover;
 
