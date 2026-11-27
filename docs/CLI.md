@@ -58,13 +58,13 @@ Other commands:
 satcomp list [--json]                  the plug-ins and their versions
 satcomp params PLUGIN [--json]         every parameter: id, name, unit, range, default, step, choices
 satcomp presets PLUGIN [--json]        factory and user presets
-satcomp diff A B [--json]              null test: residual peak / RMS in dBFS, the worst sample and where
+satcomp diff A B [--max DB] [--json]   null test: identical, or the residual peak / RMS in dBFS and the worst sample; --max exits 4 above it
 satcomp --version
 ```
 
 Without `--json` or `-v` a successful render prints nothing. Errors go to stderr as one line each, naming the plug-in, the setting and the fix where one can be guessed ("satlim: unknown parameter 'treshold' (did you mean 'threshold'?)").
 
-Exit codes: 0 done; 1 bad arguments or settings; 2 input / output error; 3 the render produced non-finite samples (the output is not written).
+Exit codes: 0 done; 1 bad arguments or settings; 2 input / output error; 3 the render produced non-finite samples (the output is not written); 4 `diff --max` found a residual above the limit.
 
 ## Values
 
@@ -109,7 +109,7 @@ Block size matters: some engines update their settings once per block or after a
 }
 ```
 
-`set` lists only what differs from the plug-in's defaults after the preset and the overrides, with values as the plug-in displays them. Gain reduction is reported where the plug-in meters it.
+`set` lists only what differs from the plug-in's defaults after the preset and the overrides, with values as the plug-in displays them. Meter peaks over the render, in dB (positive): `comp_gr_db`, `upward_lift_db`, `limiter_gr_db` (SatComp); `lo_gr_db` .. `hi_gr_db`, `lo_lift_db` .. `hi_lift_db`, `limiter_gr_db` (SatXComp); `clipper_gr_db`, `limiter_gr_db` (SatLim); `limiter_gr_db` (SatDiff); `dynamics_cut_db`, `dynamics_lift_db` (SatEQ, its dynamic bands). Object keys print in alphabetical order. `--check --json` prints the `chain` part without reading any audio. True peak reads within about 0.1 dB of ffmpeg's `ebur128`, on the high side; loudness within 0.05 LU.
 
 ## Architecture
 
@@ -136,6 +136,7 @@ Block size matters: some engines update their settings once per block or after a
 
 - **Done (step 2, 2026-11-27):** the `satcomp-cli` crate: WAV in / out, chains, sidechain, presets and overrides, discovery commands, `--check`, `--tail`, `--tempo`, exit codes (f69fcb6). `tools/cli_parity.py` renders it against the CLAP builds: 13 / 13 cases bit-identical. Getting there fixed `plugbench`'s CLAP host (fcfb3e0): it never trimmed a CLAP plug-in's latency, and it sent settings after activation instead of before, so older `plugbench render` CLAP outputs are shifted by the plug-in's latency.
 - **Done (step 3 and 4, 2026-11-27):** `--start` / `--duration` (a time selection: input and keys cut, SatFilt's transport counts from the selection) and the formats (FLAC / MP3 / AAC in, FLAC out, `--format`). Checked: our FLAC decodes in ffmpeg to the WAV's exact samples and length; ffmpeg's FLAC reads back exactly; MP3 and both AAC flavours (ffmpeg's edit list, Apple's tag) line up with the source at lag 0.
+- **Done (step 5, 2026-11-27):** `--json`, `--log`, `--check --json`, `diff` with `--max`, `--save-preset` (a0472c8). The save / load round trip found SatEQ's Q default off its step grid (87fb15a, fixed; the table check now rejects that).
 - **SatFilt with LFO SYNC** is not in the parity suite yet: the CLI gives it a playing transport at `--tempo` from beat 0, `plugbench` gives it none. `plugbench` needs a transport before that case can be compared.
 - **Presets in the parity suite:** the CLI and the editors apply presets through the same `Preset::writes` / `drawn`, but no case renders a preset against a host yet (`plugbench` cannot load preset files).
 
