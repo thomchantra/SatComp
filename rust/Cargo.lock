@@ -2292,6 +2292,11 @@ dependencies = [
 [[package]]
 name = "satcomp-dsp"
 version = "0.5.4"
+dependencies = [
+ "include_dir",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "satcomp-ui"

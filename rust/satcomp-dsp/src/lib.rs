@@ -12,9 +12,11 @@ pub mod keyinput;
 pub mod level;
 pub mod limiter;
 pub mod params;
+pub mod preset;
 pub mod paramspec;
 pub mod saturator;
 pub mod shapers;
+pub mod spec;
 
 pub use compressor::{CompParams, Compressor, GainComputer};
 pub use engine::{Engine, MeterRing, ScopeRing, TapRing};

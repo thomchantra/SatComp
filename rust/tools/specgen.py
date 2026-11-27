@@ -107,11 +107,11 @@ def write_spec(path, gen, P, uses, ret, args, body, choices=None, doc=""):
     o.append(f"/// The engine's settings for `v`: the one mapping (the plug-in calls it with its parameters' current values).")
     sig = f"v: &Values, {args}" if args else "v: &Values"
     o.append(f"pub fn to_dsp({sig}) -> {ret} {{")
-    own = path.split("/")[0].replace("-", "_") + "::"  # the plug-in's paths into its own DSP crate become `crate::`
     for line in body:
-        o.append(rewrite(line).replace(own, "crate::"))
+        o.append(rewrite(line))
     o.append("}")
-    open(path, "w").write("\n".join(o) + "\n")
+    own = path.split("/")[0].replace("-", "_") + "::"  # paths into the spec's own crate become `crate::` (satcomp-dsp is its own)
+    open(path, "w").write("\n".join(o).replace(own, "crate::") + "\n")
 
 
 def plugin_values_fn(P, dsp_crate):

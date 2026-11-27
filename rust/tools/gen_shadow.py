@@ -17,6 +17,8 @@ def process(path):
     t = open(path).read()
     if BEGIN in t:  # replace an earlier block
         a = t.index(BEGIN); b = t.index(END) + len(END)
+        if t[b:b + 1] == "\n":  # the blank line the block was inserted with (idempotent: rerunning changes nothing)
+            b += 1
         t = t[:a] + t[b:]
     slots = {name: int(n) for n, name in re.findall(r"^\s+(\d+) => self\.(\w+)\.as_ptr\(\),", t, re.M)}
     m = re.search(r"    pub fn from_defaults\(d: Option<satcomp_ui::appearance::Defaults>\) -> Self \{\n(.*?)\n    \}\n", t, re.S)
