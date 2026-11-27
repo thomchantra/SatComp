@@ -113,7 +113,7 @@ for n, i, name, k, mn, mx, df, st, u in P:
 o.append("}\n")
 o.append("impl Default for SatXCompParams {\n    /// A new instance starts from the shared defaults file (the host then restores a saved project's own look over this).\n    fn default() -> Self {\n        Self::from_defaults(satcomp_ui::appearance::load_defaults_for(\"satxcomp\"))\n    }\n}\n")
 o.append("impl SatXCompParams {\n    pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {\n        Self {")
-o.append("            editor_state: {\n                let (w, h) = d.as_ref().map(|d| d.size((664.0, 400.0))).unwrap_or((830, 500));\n                EguiState::from_size(w, h)\n            },")
+o.append("            editor_state: {\n                let (w, h) = satcomp_ui::appearance::start_size((664.0, 400.0), 1.25);\n                EguiState::from_size(w, h)\n            },")
 o.append("            palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),")
 o.append("            light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),")
 o.append("            fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(false))),")

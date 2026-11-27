@@ -101,7 +101,7 @@ for (n, i, nm, kind, *_r) in P:
 w("}\n")
 w("impl Default for SatEqParams {\n    fn default() -> Self {\n        Self::from_defaults(satcomp_ui::appearance::load_defaults_for(\"sateq\"))\n    }\n}\n")
 w("impl SatEqParams {\n    pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {\n        Self {")
-w("            editor_state: {\n                let (w, h) = d.as_ref().map(|d| d.size((790.0, 324.0))).unwrap_or((988, 405));\n                EguiState::from_size(w, h)\n            },")
+w("            editor_state: {\n                let (w, h) = satcomp_ui::appearance::start_size((790.0, 324.0), 1.25);\n                EguiState::from_size(w, h)\n            },")
 w("            palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),")
 w("            light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),")
 w("            fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(false))),")

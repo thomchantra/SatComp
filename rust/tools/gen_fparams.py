@@ -98,7 +98,7 @@ for (pid, nm, kind, *_r) in P:
 w("}\n")
 w("impl Default for SatFiltParams {\n    fn default() -> Self {\n        Self::from_defaults(satcomp_ui::appearance::load_defaults_for(\"satfilt\"))\n    }\n}\n")
 w("impl SatFiltParams {\n    pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {\n        Self {")
-w("            editor_state: {\n                let (w, h) = d.as_ref().map(|d| d.size((crate::gui::W, crate::gui::H))).unwrap_or(((crate::gui::W * 1.25).round() as u32, (crate::gui::H * 1.25).round() as u32));\n                EguiState::from_size(w, h)\n            },")
+w("            editor_state: {\n                let (w, h) = satcomp_ui::appearance::start_size((crate::gui::W, crate::gui::H), 1.25);\n                EguiState::from_size(w, h)\n            },")
 w("            palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),")
 w("            light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),")
 w("            fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(false))),")
