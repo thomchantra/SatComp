@@ -1,0 +1,137 @@
+# satcomp CLI: spec (debut in 0.5.4)
+
+A command-line renderer for the whole family: SatComp, SatXComp, SatLim, SatDiff, SatEQ and SatFilt, alone or chained, offline, headless. It is written first for agents (and scripts) that cannot listen: every run is deterministic, non-interactive and reports what it did in a form a program can read. Its output for a given input, chain and settings matches what the plug-ins render in a host at the same block size.
+
+Status: spec agreed 2026-11-27. The v0.5.4 tag waits for it.
+
+## Scope of the debut
+
+In:
+- All six plug-ins, alone or as a series chain (the order given, like an FX chain on a REAPER track).
+- Settings from preset files, factory or user presets by name, and `id=value` overrides in real units.
+- An optional external sidechain file for the plug-ins that take one (SatComp, SatXComp, SatEQ).
+- Input: WAV, FLAC, MP3, AAC (`.m4a` / `.aac`). Mono or stereo, any sample rate.
+- Output: WAV or FLAC. Other formats are left to tools such as ffmpeg (pipe or a second step).
+- Latency compensation, an optional tail, a JSON summary, a log file and verbose console output as opt-ins.
+- Discovery commands (plug-ins, parameters, presets), a dry-run check, a null-test diff and saving the chain as preset files.
+
+Out (for now): real-time or streaming to an audio device, more than two channels, parameter automation during a render, lossy output, and the editor-only features (SAT GAIN match, the dice, scenes switched from the UI, drawing curves). Curves and scene values that are stored in a preset are data and are honoured.
+
+## Command line
+
+One binary, `satcomp`. The default command renders, in the style of ffmpeg:
+
+```
+satcomp -i in.wav \
+  -fx sateq -p "Air.sateq" b7_gain=+2dB \
+  -fx satcomp:preset=Drums_Baked thresh=-18dB ratio=4 -sc kick.wav \
+  -fx satlim:ceiling=-1dB,os=x8 \
+  -o out.flac
+```
+
+- `-i FILE` input (`-` = stdin). `-o FILE` output (`-` = stdout, WAV). The format comes from the extension; `--format wav|flac` overrides it.
+- `-fx NAME[:k=v,...]` starts the next plug-in in the chain. `NAME` is the plug-in (`satcomp`, `satxcomp`, `satlim`, `satdiff`, `sateq`, `satfilt`).
+- Settings for the current `-fx` can follow inline after `:` (comma-separated) or as separate `k=v` arguments until the next `-fx` or option.
+- `preset=NAME` loads a factory preset, or a user preset from the plug-in's preset folder, by name. `-p FILE` loads a preset file (`.satcomp`, `.satlim`, ... or `.json`, the plug-ins' own format), so paths with commas or spaces need no escaping. The preset is applied first, then the overrides, whatever their order on the line.
+- `-sc FILE` gives the current `-fx` an external sidechain (opt-in; the plug-in's own sidechain switch is turned on). A sidechain shorter than the input is padded with silence; a sample-rate mismatch is an error.
+- Settings left unset take the plug-in's defaults (its INIT). Parameters that presets never store (bypass, gain match, solo and the like) can still be set explicitly.
+
+Options:
+
+| option | default | |
+|---|---|---|
+| `--block N` | 512 | the processing block size (output matches a host render at the same size) |
+| `--tail SECONDS` | 0 | render past the end of the input (reverb tails, releases); 0 = output length = input length |
+| `--bits 16\|24\|32f` | WAV / FLAC input: same depth; lossy input: 24 | output bit depth (FLAC: 16 or 24) |
+| `--no-dither` | off | 16-bit output is TPDF-dithered unless this is given |
+| `--start T`, `--duration T` | whole file | render a part (seconds or `mm:ss.s`) |
+| `--check` | | resolve the chain and every setting, print the result, render nothing |
+| `--json` | off | the run summary as JSON on stdout (see below) |
+| `--log FILE` | off | the same summary plus per-plug-in detail, appended as one JSON line per run |
+| `-v`, `--verbose` | off | progress and the resolved chain on stderr |
+| `--save-preset DIR` | | write each plug-in's resolved settings as a preset file the plug-in loads (`DIR/01-sateq.sateq`, ...) |
+| `-y` | off | overwrite the output file (otherwise an existing output is an error) |
+
+Other commands:
+
+```
+satcomp list [--json]                  the plug-ins and their versions
+satcomp params PLUGIN [--json]         every parameter: id, name, unit, range, default, step, choices
+satcomp presets PLUGIN [--json]        factory and user presets
+satcomp diff A B [--json]              null test: residual peak / RMS in dBFS, the worst sample and where
+satcomp --version
+```
+
+Without `--json` or `-v` a successful render prints nothing. Errors go to stderr as one line each, naming the plug-in, the setting and the fix where one can be guessed ("satlim: unknown parameter 'treshold' (did you mean 'threshold'?)").
+
+Exit codes: 0 done; 1 bad arguments or settings; 2 input / output error; 3 the render produced non-finite samples (the output is not written).
+
+## Values
+
+Values are given in the parameter's own unit, the way the plug-in displays it:
+
+- dB: `-1`, `-1dB`, `+3dB`. Hz: `2000`, `2k`, `2kHz`. Time: `80`, `80ms`, `0.08s`. Percent: `30`, `30%`. Ratios: `4`, `4:1`.
+- Choices by name, case-insensitive (`os=x8`, `shape=tube`, `b1_type=lshelf`), or by index.
+- Switches: `on` / `off`, `true` / `false`, `1` / `0`.
+- A plain number is in the parameter's unit. Out-of-range values are an error, not clamped (so typos surface).
+
+`satcomp params PLUGIN` lists the ids, units and choices; the ids are the plug-ins' parameter ids (stable, the same ids host automation and presets use).
+
+## Audio
+
+- Every plug-in runs at the file's sample rate. All of the family is stereo: a mono input is processed as identical left and right channels (what a host does with a mono item on a stereo track) and written back as mono, the mean of the two (identical for every chain, since a mono input has no side signal).
+- The chain's latency (the sum of each plug-in's reported latency) is trimmed, so the output lines up with the input sample for sample.
+- Decoding: WAV (PCM 8-32, float), FLAC, MP3, AAC. Encoding: WAV (16, 24, 32-bit float), FLAC (16, 24).
+- The input is decoded to 32-bit float, processed in 32-bit float (the engines compute in double internally, as in the plug-ins) and only quantised at the end.
+
+## Parity with the plug-ins
+
+The CLI and the plug-ins share one parameter layer and the same engines, so for the same settings and block size the CLI's output equals the plug-in's render. A test renders each plug-in, and a chain, both through the CLAP build (`plugbench render`) and through the CLI, and requires them to match (null below -120 dBFS; the target is bit-identical). A mismatch means one side reads a setting differently, which is a bug in the shared layer.
+
+Block size matters: some engines update their settings once per block or after a few blocks of settling, so a render at a different block size can differ slightly. The default 512 is a common host size; `--block` matches another.
+
+## JSON summary
+
+```json
+{
+  "satcomp": "0.5.4",
+  "input": {"path": "in.wav", "sr": 44100, "channels": 2, "seconds": 12.5, "peak_dbfs": -3.1, "true_peak_dbtp": -2.9, "lufs_i": -18.2},
+  "output": {"path": "out.flac", "format": "flac", "bits": 24, "seconds": 12.5, "peak_dbfs": -1.2, "true_peak_dbtp": -1.0, "lufs_i": -9.8, "clipped_samples": 0},
+  "chain": [
+    {"plugin": "sateq", "version": "0.1.0", "preset": "Air.sateq", "set": {"b7_gain": "+2.0 dB"}, "latency": 0},
+    {"plugin": "satcomp", "version": "0.5.4", "preset": "Drums_Baked", "set": {"thresh": "-18.0 dB", "ratio": "4.0:1"}, "sidechain": "kick.wav", "latency": 64, "gr_max_db": 7.5},
+    {"plugin": "satlim", "version": "0.2.0", "set": {"ceiling": "-1.0 dB", "os": "x8"}, "latency": 160, "gr_max_db": 4.2}
+  ],
+  "latency_trimmed": 224,
+  "block": 512,
+  "render_seconds": 0.21
+}
+```
+
+`set` lists only what differs from the plug-in's defaults after the preset and the overrides, with values as the plug-in displays them. Gain reduction is reported where the plug-in meters it.
+
+## Architecture
+
+- **Parameter layer moves into the DSP crates** (first step, all six; done before any CLI code). Each `*-dsp` crate gains a generated `spec` module: the parameter table (slot, id, name, unit, range, default, step, choices), a plain `Values` struct and `to_dsp(&Values, curves) -> Params`. The preset format (read, write, factory bank, user folder, legacy migrations) moves too, with the factory preset files. The plug-in crates keep the nih-plug parameters, the persisted UI state and the file dialogs, and build their engine settings through the same `to_dsp`. Parameter ids, slots, the preset format and saved project state do not change.
+- **`satcomp-cli` crate** in the workspace: depends on the six DSP crates and the decoding / encoding crates only (no nih-plug, no egui). The binary is `satcomp`.
+- **Crates:** symphonia (decoding, MPL-2.0), hound (WAV writing), a FLAC encoder (pure Rust), serde_json. All are GPL-3 compatible and need no system libraries.
+
+## Release
+
+- Versioned with the family (0.5.4). `satcomp --version` also prints each plug-in's version.
+- Built by CI for macOS (universal), Windows and Linux, shipped in the release archive next to the plug-ins (`satcomp` / `satcomp.exe`).
+- The manual gets a CLI page; `docs/releases/v0.5.4.md` announces it.
+
+## Build order
+
+1. Parameter layer into the DSP crates, one plug-in at a time, each checked by the full test suite, the UI goldens and a bit-identical CLAP render before and after.
+2. CLI core: WAV in / out, one plug-in, presets and overrides, latency trim, `params` / `presets` / `list`, `--check`, exit codes.
+3. Chains, sidechain, tail, partial render.
+4. FLAC / MP3 / AAC input, FLAC output, dither.
+5. JSON summary, log, verbose, `diff`, `--save-preset`.
+6. Parity tests (CLAP vs CLI for every plug-in and a chain), CI builds, packaging, manual and release notes.
+
+## Open
+
+- macOS signing and notarisation of the binary (a downloaded unsigned CLI is quarantined by Gatekeeper; the plug-ins have the same question).
+- The other five engines' first `set_params`: they must start from the target values with no ramp from the constructor's defaults, or the first block of a render differs from a host render that ran before playback. Checked in step 1.
