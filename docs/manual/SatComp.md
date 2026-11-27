@@ -72,6 +72,8 @@ Both axes show the same range in dB. **CEIL** (0 to +18 dB) and **FLOOR** (-12 t
 
 The **EQ** button opens two EQ stages, one before and one after the compressor. Each has three bands plus a tilt, with a live spectrum. Use the pre stage to change what the compressor reacts to, the post stage to refine the tone.
 
+In the view, drag a node for its frequency and gain (a cut filter has no gain). The node you clicked last shows two **Q brackets**: drag one sideways to set the band's Q, closed for narrow, open for broad. The wheel sets the Q of the nearest node. Drag the dotted pivot line to move the tilt's pivot, and drag anywhere else to tilt. Double-click a node, the pivot or an empty spot to reset it.
+
 ## 6. Output
 
 | Control | What it does |

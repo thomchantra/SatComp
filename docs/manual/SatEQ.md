@@ -40,6 +40,8 @@ The selected band's node stays visible even when the band is off. A band that is
 
 The **SATURATE** block adds a waveshaper to the band. Choose a shape (14 built-in plus a drawn **Custom** curve), then set **DRIVE**, **BIAS** and **ASYM**. **OVRDRV** trims how much of the harmonic residue is added, and **SAT Q** sets the width of the band the shaper listens to.
 
+A new band starts on **RESID**, the most audible stage.
+
 | Stage | What the shaper hears and what you get |
 |---|---|
 | **DELTA-H** | the difference the band makes. Only the harmonics are added; the EQ stays exactly linear. |
