@@ -4,6 +4,7 @@ pub mod appearance;
 pub mod randtheme;
 pub mod canvas;
 pub mod fft;
+pub mod help;
 pub mod kit;
 pub mod logo_art;
 pub mod meter;
@@ -34,6 +35,9 @@ pub fn init_ctx(ctx: &egui::Context) {
         fonts.font_data.insert(format!("f{i}"), Arc::new(FontData::from_static(bytes)));
         fonts.families.insert(font_family(i), vec![format!("f{i}")]);
     }
+    // help bubbles are always set in Fira Sans, whatever the UI font (owner's call: a proportional face reads easier in prose)
+    fonts.font_data.insert("help".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/FiraSans-Regular.ttf"))));
+    fonts.families.insert(help::help_family(), vec!["help".into()]);
     ctx.set_fonts(fonts);
     ctx.tessellation_options_mut(|o| o.feathering = false);
     ctx.style_mut(|s| s.animation_time = 0.0);

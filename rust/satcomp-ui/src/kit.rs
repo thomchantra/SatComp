@@ -6,6 +6,7 @@
 //! `Kit` (so widget code and page code both read `self.mx`, `self.press`, ...).
 
 use crate::canvas::Canvas;
+use crate::help::HelpKey;
 use nih_plug::prelude::{GuiContext, ParamPtr};
 
 /// Bipolar-log taper: `|v|` in 0..max -> 0..1, fine near zero (the knee sits at 1 % of max), coarse towards the ends.
@@ -61,6 +62,10 @@ pub struct Kit {
     pub now: f64,
     /// 1 = normal, 0.5 = dimmed (modules dimmed while bypassed)
     pub dk: f32,
+    /// help mode (the `?` button): widgets report what is under the pointer in `help_hit`
+    pub help_on: bool,
+    /// the help target under the pointer this frame (cleared by `set_input`; the last widget drawn there wins)
+    pub help_hit: Option<HelpKey>,
 }
 
 /// how long a written value is shown in place of the parameter (the host answers within a few blocks; this covers PulseAudio's
@@ -106,6 +111,8 @@ impl Kit {
             shift: false,
             now: 0.0,
             dk: 1.0,
+            help_on: false,
+            help_hit: None,
         }
     }
 
@@ -121,6 +128,7 @@ impl Kit {
         self.rpress = rdown && !self.last_rdown;
         self.last_rdown = rdown;
         self.shift = shift;
+        self.help_hit = None;
         let restarted = now < self.now;
         if restarted {
             self.last_clk_t = now;
@@ -262,6 +270,20 @@ pub trait Widgets<'c> {
         k.mx >= x && k.mx < x + w && k.my >= y && k.my < y + h
     }
 
+    /// Help mode: report parameter slot `n` as the help target when the pointer is over (x, y, w, h).
+    fn help_slot(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
+        if self.kit_ref().help_on && self.hit(x, y, w, h) {
+            self.kit().help_hit = Some(HelpKey::Slot(n));
+        }
+    }
+
+    /// Help mode: report the named widget `id` (a button label, or an id the page gives an area) when the pointer is over it.
+    fn help_id(&mut self, id: &str, x: f32, y: f32, w: f32, h: f32) {
+        if self.kit_ref().help_on && !id.is_empty() && self.hit(x, y, w, h) {
+            self.kit().help_hit = Some(HelpKey::Id(id.to_string()));
+        }
+    }
+
     fn dbl(&mut self, id: i32) -> bool {
         let k = self.kit();
         let r = k.last_clk_n == id && k.now - k.last_clk_t < 0.35;
@@ -324,6 +346,7 @@ pub trait Widgets<'c> {
 
     // ------------------------------------------------------------------ widgets
     fn cell(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         if hv && self.kit().press && self.kit().act == 0 {
             self.begin_drag(n);
@@ -347,6 +370,7 @@ pub trait Widgets<'c> {
 
     /// inverted cell (lit block) for the gain-stage cells
     fn cell_o(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         if hv && self.kit().press && self.kit().act == 0 {
             self.begin_drag(n);
@@ -374,6 +398,7 @@ pub trait Widgets<'c> {
 
     /// one param in a single short row (label left, value right, value bar on the bottom edge)
     fn cell1(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         if hv && self.kit().press && self.kit().act == 0 {
             self.begin_drag(n);
@@ -399,6 +424,8 @@ pub trait Widgets<'c> {
     /// two stacked params in one cell (label left, value right)
     fn cell2(&mut self, na: usize, nb: usize, x: f32, y: f32, w: f32, h: f32, la: &str, lb: &str) {
         let hh = (h * 0.5).floor();
+        self.help_slot(na, x, y, w, hh);
+        self.help_slot(nb, x, y + hh, w, h - hh);
         let ha = self.hit(x, y, w, hh);
         let hb = self.hit(x, y + hh, w, h - hh);
         if ha && self.kit().press && self.kit().act == 0 {
@@ -455,6 +482,7 @@ pub trait Widgets<'c> {
 
     /// `toggle`: whether a click on a lit button does something (then the hover shows it).
     fn btn_x(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8, toggle: bool) -> bool {
+        self.help_id(s, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let clicked = hv && self.kit().press && self.kit().act == 0;
         if lit > 0 || hv {
