@@ -13,7 +13,7 @@ FDEF = {  # name: (kind, min, max, step, unit, label)
     "on": ("bool", 0, 1, None, "", "On"),
     "type": ("int", 0, 7, None, "", "Type"),
     "freq": ("f", 20.0, 20000.0, 1.0, " Hz", "Freq"),
-    "q": ("f", 0.1, 18.0, 0.01, "", "Q"),
+    "q": ("f", 0.1, 18.0, 0.001, "", "Q"),  # 0.001: the shelves' default 0.707 sits on the grid (0.01 snapped it to 0.71 on every preset load)
     "gain": ("f", -18.0, 18.0, 0.1, " dB", "Gain"),
     "sat_on": ("bool", 0, 1, None, "", "Sat On"),
     "shape": ("int", 0, 16, None, "", "Shape"),  # 0-13 factory, 14 custom, 15 / 16 ratio 2:1 / 4:1

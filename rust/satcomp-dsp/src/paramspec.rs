@@ -56,6 +56,14 @@ pub fn check(specs: &[ParamSpec]) -> Result<(), String> {
         if !(s.min < s.max && s.default >= s.min && s.default <= s.max) {
             return Err(format!("{}: range {}..{} / default {}", s.id, s.min, s.max, s.default));
         }
+        // a default off the step grid is not what a preset load or the editor gives back (both snap to the step), so a fresh
+        // instance and INIT would differ (SatEQ's Q 0.707 at a 0.01 step was such a case)
+        if s.kind == Kind::Float && s.step > 0.0 {
+            let q = s.default / s.step;
+            if (q - q.round()).abs() > 1e-3 {
+                return Err(format!("{}: default {} is off its step {}", s.id, s.default, s.step));
+            }
+        }
         if s.kind == Kind::Bool && (s.min, s.max) != (0.0, 1.0) {
             return Err(format!("{}: a switch must be 0..1", s.id));
         }
@@ -92,6 +100,9 @@ mod tests {
         bad[1].max = 4.0; // five values, four names: the old SatFilt LFO division
         assert!(check(&bad).unwrap_err().contains("4 choice names for 5 values"));
         bad[1].max = 3.0;
+        bad[0].default = 20.05; // off the 0.1 step
+        assert!(check(&bad).unwrap_err().contains("off its step"));
+        bad[0].default = 20.0;
         bad[1].slot = 3;
         assert!(check(&bad).unwrap_err().contains("slot 3"));
     }
