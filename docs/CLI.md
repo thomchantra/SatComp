@@ -33,7 +33,7 @@ satcomp -i in.wav \
 - `-fx NAME[:k=v,...]` starts the next plug-in in the chain. `NAME` is the plug-in (`satcomp`, `satxcomp`, `satlim`, `satdiff`, `sateq`, `satfilt`).
 - Settings for the current `-fx` can follow inline after `:` (comma-separated) or as separate `k=v` arguments until the next `-fx` or option.
 - `preset=NAME` loads a factory preset, or a user preset from the plug-in's preset folder, by name. `-p FILE` loads a preset file (`.satcomp`, `.satlim`, ... or `.json`, the plug-ins' own format), so paths with commas or spaces need no escaping. The preset is applied first, then the overrides, whatever their order on the line.
-- `-sc FILE` gives the current `-fx` an external sidechain (opt-in; the plug-in's own sidechain switch is turned on). A sidechain shorter than the input is padded with silence; a sample-rate mismatch is an error.
+- `-sc FILE` gives the current `-fx` an external sidechain (opt-in). SatComp's and SatXComp's sidechain switch (`sc_on`) is turned on; SatEQ has no global switch, each band picks its key with `sN_bM_dyn_ext`. A mono key feeds both sides, a key shorter than the input is padded with silence, and a sample-rate mismatch is an error. Without `-sc`, a plug-in's sidechain input gets silence, as a host feeds an unrouted sidechain port: a preset with the sidechain switched on then compresses against nothing, exactly as it would in a host.
 - Settings left unset take the plug-in's defaults (its INIT). Parameters that presets never store (bypass, gain match, solo and the like) can still be set explicitly.
 
 Options:
@@ -132,6 +132,10 @@ Block size matters: some engines update their settings once per block or after a
 6. Parity tests (CLAP vs CLI for every plug-in and a chain), CI builds, packaging, manual and release notes.
 
 ## Open
+
+- **Done (step 2, 2026-11-27):** the `satcomp-cli` crate: WAV in / out, chains, sidechain, presets and overrides, discovery commands, `--check`, `--tail`, `--tempo`, exit codes (f69fcb6). `tools/cli_parity.py` renders it against the CLAP builds: 13 / 13 cases bit-identical. Getting there fixed `plugbench`'s CLAP host (fcfb3e0): it never trimmed a CLAP plug-in's latency, and it sent settings after activation instead of before, so older `plugbench render` CLAP outputs are shifted by the plug-in's latency.
+- **SatFilt with LFO SYNC** is not in the parity suite yet: the CLI gives it a playing transport at `--tempo` from beat 0, `plugbench` gives it none. `plugbench` needs a transport before that case can be compared.
+- **Presets in the parity suite:** the CLI and the editors apply presets through the same `Preset::writes` / `drawn`, but no case renders a preset against a host yet (`plugbench` cannot load preset files).
 
 - **Done (step 1, 2026-11-27):** the parameter layer lives in each `*-dsp` crate (`spec.rs`, `preset.rs`; 070d904..120be7b). Every plug-in renders byte-identically before and after; `Values::set` matches what the plug-in holds bit for bit (tests in each plug-in's `shared_layer_tests`).
 - **SatEQ's SUM | MID** is a persisted preference, not a parameter (presets never stored it): `sateq_dsp::spec::to_dsp` takes it as an argument, and the CLI offers it as `mid_side=on|off`.
