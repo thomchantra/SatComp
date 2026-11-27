@@ -12,6 +12,8 @@ pub struct Job<'a> {
     /// extra samples rendered past the input
     pub tail: usize,
     pub tempo: f64,
+    /// where the input starts in the source (a time selection): the transport counts from there
+    pub pos0: usize,
 }
 
 pub struct Rendered {
@@ -42,7 +44,7 @@ pub fn render(job: &mut Job, input: [&[f32]; 2]) -> Result<Rendered, String> {
         }
         let t = Transport {
             tempo: job.tempo,
-            beats: pos as f64 / sr * job.tempo / 60.0,
+            beats: (job.pos0 + pos) as f64 / sr * job.tempo / 60.0,
         };
         for (u, k) in job.units.iter_mut().zip(&job.keys) {
             let sc = if !u.has_sidechain() {
@@ -118,6 +120,7 @@ mod tests {
                     block: 512,
                     tail,
                     tempo: 120.0,
+                pos0: 0,
                 };
                 render(&mut j, [&x[0], &x[1]]).unwrap()
             };
@@ -158,6 +161,7 @@ mod tests {
                     block: 512,
                     tail: 0,
                     tempo: 120.0,
+                pos0: 0,
                 };
                 render(&mut j, [&x[0], &x[1]]).unwrap().out
             };

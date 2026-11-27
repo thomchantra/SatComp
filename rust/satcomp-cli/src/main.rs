@@ -41,7 +41,7 @@ const USAGE: &str = "usage:
   satcomp presets PLUGIN [--json]
   satcomp --version
 
-options: --block N (512)  --tail SECONDS (0)  --bits 16|24|32f  --no-dither  --tempo BPM (120)  --check  -y  -v
+options: --block N (512)  --tail SECONDS (0)  --start T  --duration T  --bits 16|24|32f  --no-dither  --tempo BPM (120)  --check  -y  -v
 plug-ins: satcomp satxcomp satlim satdiff sateq satfilt   (values in real units: -1dB 2k 80ms 30% 4:1 x8 on off)
 see docs/CLI.md";
 
@@ -62,6 +62,9 @@ struct Opts {
     bits: Option<audio::Bits>,
     dither: bool,
     tempo: f64,
+    /// render only from `start` seconds, for `duration` seconds (a time selection)
+    start: f64,
+    duration: Option<f64>,
     check: bool,
     overwrite: bool,
     verbose: bool,
@@ -77,6 +80,8 @@ fn parse_args(a: &[String]) -> Result<Opts, Fail> {
         bits: None,
         dither: true,
         tempo: 120.0,
+        start: 0.0,
+        duration: None,
         check: false,
         overwrite: false,
         verbose: false,
@@ -151,6 +156,14 @@ fn parse_args(a: &[String]) -> Result<Opts, Fail> {
                     return Err(Fail::Args("--tempo takes 20 .. 999 BPM".into()));
                 }
             }
+            "--start" => o.start = parse_time(&next(&mut i, t)?, t)?,
+            "--duration" => {
+                let d = parse_time(&next(&mut i, t)?, t)?;
+                if d <= 0.0 {
+                    return Err(Fail::Args("--duration must be longer than 0".into()));
+                }
+                o.duration = Some(d);
+            }
             "--bits" => {
                 let v = next(&mut i, t)?;
                 o.bits =
@@ -175,6 +188,23 @@ fn parse_args(a: &[String]) -> Result<Opts, Fail> {
         i += 1;
     }
     Ok(o)
+}
+
+/// Seconds from `12.5`, `1:02.5` (m:ss) or `1:02:03.5` (h:mm:ss).
+fn parse_time(s: &str, flag: &str) -> Result<f64, Fail> {
+    let bad = || Fail::Args(format!("{flag}: '{s}' is not a time (seconds, m:ss or h:mm:ss)"));
+    let mut secs = 0.0;
+    for part in s.split(':') {
+        let v: f64 = part.trim().parse().map_err(|_| bad())?;
+        if !v.is_finite() || v < 0.0 {
+            return Err(bad());
+        }
+        secs = secs * 60.0 + v;
+    }
+    if s.split(':').count() > 3 {
+        return Err(bad());
+    }
+    Ok(secs)
 }
 
 fn push_setting(f: &mut FxArg, kv: &str) -> Result<(), Fail> {
@@ -324,13 +354,27 @@ fn run_render(o: Opts) -> Result<(), Fail> {
         }
     }
     let a = read_input(input)?;
+    // a time selection: the input and every key cut to it; the transport starts at its position
+    let s0 = (o.start * a.sr as f64).round() as usize;
+    if s0 >= a.frames() {
+        return Err(Fail::Args(format!(
+            "--start {} s is past the end of {input} ({:.2} s)",
+            o.start,
+            a.frames() as f64 / a.sr as f64
+        )));
+    }
+    let s1 = o
+        .duration
+        .map(|d| (s0 + (d * a.sr as f64).round() as usize).min(a.frames()))
+        .unwrap_or(a.frames());
+    let cut = |c: &Vec<f32>| c[s0.min(c.len())..s1.min(c.len())].to_vec();
     let keys = o
         .chain
         .iter()
-        .map(|f| f.key.as_deref().map(|k| read_key(k, a.sr)).transpose())
+        .map(|f| f.key.as_deref().map(|k| read_key(k, a.sr).map(|[l, r]| [cut(&l), cut(&r)])).transpose())
         .collect::<Result<Vec<_>, _>>()?;
     let mono = a.ch.len() == 1;
-    let (l, r) = (&a.ch[0], a.ch.get(1).unwrap_or(&a.ch[0]));
+    let (l, r) = (cut(&a.ch[0]), cut(a.ch.get(1).unwrap_or(&a.ch[0])));
     if o.verbose {
         eprintln!(
             "satcomp: {input}: {} Hz, {}, {:.2} s",
@@ -360,8 +404,9 @@ fn run_render(o: Opts) -> Result<(), Fail> {
         block: o.block,
         tail: (o.tail * a.sr as f64).round() as usize,
         tempo: o.tempo,
+        pos0: s0,
     };
-    let done = render::render(&mut job, [l, r]).map_err(Fail::NonFinite)?;
+    let done = render::render(&mut job, [&l, &r]).map_err(Fail::NonFinite)?;
     let ch: Vec<Vec<f32>> = if mono {
         vec![done.out[0]
             .iter()
@@ -538,5 +583,32 @@ fn main() -> ExitCode {
             eprintln!("satcomp: {}", f.msg());
             ExitCode::from(f.code())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_in_seconds_minutes_or_hours() {
+        assert_eq!(parse_time("12.5", "--start").ok(), Some(12.5));
+        assert_eq!(parse_time("1:02.5", "--start").ok(), Some(62.5));
+        assert_eq!(parse_time("1:00:03", "--start").ok(), Some(3603.0));
+        for bad in ["", "abc", "-1", "1:2:3:4", "1::2"] {
+            assert!(parse_time(bad, "--start").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_setting_before_any_fx_and_an_unknown_flag_are_errors() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(matches!(a(&["thresh=1"]), Err(Fail::Args(_))));
+        assert!(matches!(a(&["--nope"]), Err(Fail::Args(_))));
+        let o = a(&["-i", "x.wav", "-fx", "satlim:ceiling=-1,preset=Baked", "os=x8", "-fx", "sateq", "-o", "y.wav", "--start", "1:00", "--duration", "5"]).ok().unwrap();
+        assert_eq!(o.chain.len(), 2);
+        assert_eq!(o.chain[0].sets, vec![("ceiling".to_string(), "-1".to_string()), ("os".to_string(), "x8".to_string())]);
+        assert_eq!(o.chain[0].preset, Some(("Baked".to_string(), false)));
+        assert_eq!((o.start, o.duration), (60.0, Some(5.0)));
     }
 }
