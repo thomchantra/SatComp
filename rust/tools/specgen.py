@@ -111,6 +111,10 @@ def write_spec(path, gen, P, uses, ret, args, body, choices=None, doc=""):
         o.append(rewrite(line))
     o.append("}")
     own = path.split("/")[0].replace("-", "_") + "::"  # paths into the spec's own crate become `crate::` (satcomp-dsp is its own)
+    o.append("")
+    o.append("#[cfg(test)]\nmod spec_tests {\n    /// ids / slots unique, ranges and defaults sane, every choice list exactly covers its range.")
+    o.append("    #[test]\n    fn the_table_is_consistent() {\n        satcomp_dsp::paramspec::check(super::SPECS).unwrap();\n        assert_eq!(super::TABLE.len(), super::SPECS.len());")
+    o.append("        let v = super::Values::default();\n        for s in super::SPECS {\n            assert_eq!(v.get(s.slot), Some(s.default), \"{}\", s.id);\n        }\n    }\n}")
     open(path, "w").write("\n".join(o).replace(own, "crate::") + "\n")
 
 

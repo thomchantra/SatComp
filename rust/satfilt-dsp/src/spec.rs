@@ -40,7 +40,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (24, "lfo_sync", 0.0, 1.0, 0.0),
     (25, "lfo_shape", 0.0, 5.0, 0.0),
     (26, "lfo_hz", 0.05, 20.0, 1.0),
-    (27, "lfo_div", 0.0, 20.0, 9.0),
+    (27, "lfo_div", 0.0, 19.0, 9.0),
     (28, "lfo_depth", 0.0, 100.0, 25.0),
     (29, "lfo_width", 0.0, 100.0, 0.0),
     (30, "lfo_phase", 0.0, 360.0, 0.0),
@@ -68,7 +68,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (52, "b_lfo_sync", 0.0, 1.0, 0.0),
     (53, "b_lfo_shape", 0.0, 5.0, 0.0),
     (54, "b_lfo_hz", 0.05, 20.0, 1.0),
-    (55, "b_lfo_div", 0.0, 20.0, 9.0),
+    (55, "b_lfo_div", 0.0, 19.0, 9.0),
     (56, "b_lfo_depth", 0.0, 100.0, 25.0),
     (57, "b_lfo_width", 0.0, 100.0, 0.0),
     (58, "b_lfo_phase", 0.0, 360.0, 0.0),
@@ -103,7 +103,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 24, id: "lfo_sync", name: "LFO Sync", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 25, id: "lfo_shape", name: "LFO Shape", kind: Kind::Int, min: 0.0, max: 5.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SHAPE_NAMES },
     ParamSpec { slot: 26, id: "lfo_hz", name: "LFO Rate", kind: Kind::Float, min: 0.05, max: 20.0, default: 1.0, step: 0.01, unit: "Hz", choices: &[] },
-    ParamSpec { slot: 27, id: "lfo_div", name: "LFO Division", kind: Kind::Int, min: 0.0, max: 20.0, default: 9.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 27, id: "lfo_div", name: "LFO Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::lfo::DIV_NAMES },
     ParamSpec { slot: 28, id: "lfo_depth", name: "LFO Depth", kind: Kind::Float, min: 0.0, max: 100.0, default: 25.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 29, id: "lfo_width", name: "LFO Width", kind: Kind::Float, min: 0.0, max: 100.0, default: 0.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 30, id: "lfo_phase", name: "LFO Phase", kind: Kind::Float, min: 0.0, max: 360.0, default: 0.0, step: 1.0, unit: "deg", choices: &[] },
@@ -131,7 +131,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 52, id: "b_lfo_sync", name: "B LFO Sync", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 53, id: "b_lfo_shape", name: "B LFO Shape", kind: Kind::Int, min: 0.0, max: 5.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SHAPE_NAMES },
     ParamSpec { slot: 54, id: "b_lfo_hz", name: "B LFO Rate", kind: Kind::Float, min: 0.05, max: 20.0, default: 1.0, step: 0.01, unit: "Hz", choices: &[] },
-    ParamSpec { slot: 55, id: "b_lfo_div", name: "B LFO Division", kind: Kind::Int, min: 0.0, max: 20.0, default: 9.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 55, id: "b_lfo_div", name: "B LFO Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::lfo::DIV_NAMES },
     ParamSpec { slot: 56, id: "b_lfo_depth", name: "B LFO Depth", kind: Kind::Float, min: 0.0, max: 100.0, default: 25.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 57, id: "b_lfo_width", name: "B LFO Width", kind: Kind::Float, min: 0.0, max: 100.0, default: 0.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 58, id: "b_lfo_phase", name: "B LFO Phase", kind: Kind::Float, min: 0.0, max: 360.0, default: 0.0, step: 1.0, unit: "deg", choices: &[] },
@@ -367,7 +367,7 @@ impl Values {
             24 => self.lfo_sync = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             25 => self.lfo_shape = (((v - 0.0) / (5.0 - 0.0)).clamp(0.0, 1.0) * (5 - 0) as f32).round() as i32 + 0,
             26 => self.lfo_hz = (((((v - 0.05) / (20.0 - 0.05)).clamp(0.0, 1.0) * (20.0 - 0.05) + 0.05) / 0.01).round() * 0.01).clamp(0.05, 20.0),
-            27 => self.lfo_div = (((v - 0.0) / (20.0 - 0.0)).clamp(0.0, 1.0) * (20 - 0) as f32).round() as i32 + 0,
+            27 => self.lfo_div = (((v - 0.0) / (19.0 - 0.0)).clamp(0.0, 1.0) * (19 - 0) as f32).round() as i32 + 0,
             28 => self.lfo_depth = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 100.0),
             29 => self.lfo_width = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 100.0),
             30 => self.lfo_phase = (((((v - 0.0) / (360.0 - 0.0)).clamp(0.0, 1.0) * (360.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 360.0),
@@ -395,7 +395,7 @@ impl Values {
             52 => self.b_lfo_sync = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             53 => self.b_lfo_shape = (((v - 0.0) / (5.0 - 0.0)).clamp(0.0, 1.0) * (5 - 0) as f32).round() as i32 + 0,
             54 => self.b_lfo_hz = (((((v - 0.05) / (20.0 - 0.05)).clamp(0.0, 1.0) * (20.0 - 0.05) + 0.05) / 0.01).round() * 0.01).clamp(0.05, 20.0),
-            55 => self.b_lfo_div = (((v - 0.0) / (20.0 - 0.0)).clamp(0.0, 1.0) * (20 - 0) as f32).round() as i32 + 0,
+            55 => self.b_lfo_div = (((v - 0.0) / (19.0 - 0.0)).clamp(0.0, 1.0) * (19 - 0) as f32).round() as i32 + 0,
             56 => self.b_lfo_depth = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 100.0),
             57 => self.b_lfo_width = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 100.0),
             58 => self.b_lfo_phase = (((((v - 0.0) / (360.0 - 0.0)).clamp(0.0, 1.0) * (360.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 360.0),
@@ -414,6 +414,20 @@ impl Values {
 /// The engine's settings for `v`: the one mapping (the plug-in calls it with its parameters' current values).
 pub fn to_dsp(v: &Values, curves: [Curve; 2]) -> EngineParams {
     engine_params_with(|n| v.get(n).unwrap_or(0.0), curves)
+}
+
+#[cfg(test)]
+mod spec_tests {
+    /// ids / slots unique, ranges and defaults sane, every choice list exactly covers its range.
+    #[test]
+    fn the_table_is_consistent() {
+        satcomp_dsp::paramspec::check(super::SPECS).unwrap();
+        assert_eq!(super::TABLE.len(), super::SPECS.len());
+        let v = super::Values::default();
+        for s in super::SPECS {
+            assert_eq!(v.get(s.slot), Some(s.default), "{}", s.id);
+        }
+    }
 }
 
 /// Slot of every parameter by id (UI addressing).

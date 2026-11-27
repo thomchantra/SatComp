@@ -201,3 +201,17 @@ pub fn to_dsp(v: &Values, curve: Curve) -> LimParams {
         bypass: v.bypass,
     }
 }
+
+#[cfg(test)]
+mod spec_tests {
+    /// ids / slots unique, ranges and defaults sane, every choice list exactly covers its range.
+    #[test]
+    fn the_table_is_consistent() {
+        satcomp_dsp::paramspec::check(super::SPECS).unwrap();
+        assert_eq!(super::TABLE.len(), super::SPECS.len());
+        let v = super::Values::default();
+        for s in super::SPECS {
+            assert_eq!(v.get(s.slot), Some(s.default), "{}", s.id);
+        }
+    }
+}

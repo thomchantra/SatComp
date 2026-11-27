@@ -38,7 +38,7 @@ P = [
     ("lfo_sync", "LFO Sync", "bool", 0, 1, 0, None, "", "lin"),  # FREE | SYNC (division, phase locked to the host beat)
     ("lfo_shape", "LFO Shape", "int", 0, 5, 0, None, "", "lin"),  # sine tri square saw-up saw-down noise (stepped random)
     ("lfo_hz", "LFO Rate", "f", 0.05, 20.0, 1.0, 0.01, " Hz", "lin"),
-    ("lfo_div", "LFO Division", "int", 0, 20, 9, None, "", "lin"),  # 1/32 .. 8 bars with triplet + dotted (table in the plug-in)
+    ("lfo_div", "LFO Division", "int", 0, 19, 9, None, "", "lin"),  # 1/32 .. 8 bars with triplet + dotted: one value per entry of satfilt_dsp::lfo::DIV_NAMES (was 0..20, one dead top value)
     ("lfo_depth", "LFO Depth", "f", 0.0, 100.0, 25.0, 1.0, " %", "lin"),  # 100 % = +-4 octaves of cutoff
     ("lfo_width", "LFO Width", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),  # L / R phase offset, 100 % = 180 deg
     ("lfo_phase", "LFO Phase", "f", 0.0, 360.0, 0.0, 1.0, " deg", "lin"),  # start phase
@@ -297,7 +297,7 @@ os.makedirs(os.path.dirname(path), exist_ok=True)
 open(path, "w").write("\n".join(out) + "\n")
 FAM = '&["LADDER", "SVF", "WARP", "K35", "DUAL", "TRIPLE", "ALLPASS", "COMB", "RINGMOD", "FSHIFT", "CRUSH", "FORMANT", "TANK"]'
 BASE_CH = {"os": '&["x1", "x2", "x4", "x8"]', "family": FAM, "slope": '&["6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"]',
-           "stage": '&["PRE", "POST", "LOOP", "DELTA", "DELTA-H", "RESID"]', "shape": "&satcomp_dsp::shapers::SHAPER_NAMES", "lfo_shape": "&crate::lfo::SHAPE_NAMES"}
+           "stage": '&["PRE", "POST", "LOOP", "DELTA", "DELTA-H", "RESID"]', "shape": "&satcomp_dsp::shapers::SHAPER_NAMES", "lfo_shape": "&crate::lfo::SHAPE_NAMES", "lfo_div": "&crate::lfo::DIV_NAMES"}
 CH = {pid: BASE_CH[pid[2:] if pid.startswith("b_") else pid] for (pid, *_r) in P if (pid[2:] if pid.startswith("b_") else pid) in BASE_CH}
 specgen.write_spec("satfilt-dsp/src/spec.rs", "gen_fparams.py", P2, ["use crate::filter::{Family, Resp, Stage};", "use crate::{EngineParams, FilterParams, LfoParams};", "use satcomp_dsp::shapers::Curve;"], "EngineParams", "curves: [Curve; 2]",
                    ["    engine_params_with(|n| v.get(n).unwrap_or(0.0), curves)"], choices=CH)

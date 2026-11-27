@@ -43,6 +43,32 @@ pub fn at_slot(specs: &[ParamSpec], slot: usize) -> Option<&ParamSpec> {
     specs.iter().find(|s| s.slot == slot)
 }
 
+/// Consistency of a plug-in's table (each generated `spec` module tests itself with it): ids and slots unique, ranges and
+/// defaults sane, switches 0..1, and a choice list names every value of its range, no more, no less.
+pub fn check(specs: &[ParamSpec]) -> Result<(), String> {
+    for (i, s) in specs.iter().enumerate() {
+        if specs[..i].iter().any(|o| o.id == s.id) {
+            return Err(format!("{}: id used twice", s.id));
+        }
+        if specs[..i].iter().any(|o| o.slot == s.slot) {
+            return Err(format!("{}: slot {} used twice", s.id, s.slot));
+        }
+        if !(s.min < s.max && s.default >= s.min && s.default <= s.max) {
+            return Err(format!("{}: range {}..{} / default {}", s.id, s.min, s.max, s.default));
+        }
+        if s.kind == Kind::Bool && (s.min, s.max) != (0.0, 1.0) {
+            return Err(format!("{}: a switch must be 0..1", s.id));
+        }
+        if !s.choices.is_empty() {
+            let n = (s.max - s.min) as usize + 1;
+            if s.kind != Kind::Int || s.choices.len() != n {
+                return Err(format!("{}: {} choice names for {} values", s.id, s.choices.len(), n));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +83,16 @@ mod tests {
         assert_eq!(find(T, "os").unwrap().slot, 7);
         assert_eq!(at_slot(T, 3).unwrap().id, "drive");
         assert!(find(T, "nope").is_none() && at_slot(T, 4).is_none());
+    }
+
+    #[test]
+    fn check_catches_a_choice_list_that_does_not_cover_its_range() {
+        assert!(check(T).is_ok());
+        let mut bad = T.to_vec();
+        bad[1].max = 4.0; // five values, four names: the old SatFilt LFO division
+        assert!(check(&bad).unwrap_err().contains("4 choice names for 5 values"));
+        bad[1].max = 3.0;
+        bad[1].slot = 3;
+        assert!(check(&bad).unwrap_err().contains("slot 3"));
     }
 }
