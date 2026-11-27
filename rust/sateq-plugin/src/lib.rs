@@ -223,7 +223,6 @@ mod tests {
                 b.q = b.q as f32 as f64;
                 b.drive = b.drive as f32 as f64;
                 b.shape = 1;
-                b.stage = sateq_dsp::band::Stage::DeltaH;
             }
         }
         assert_eq!(p, want);

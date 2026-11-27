@@ -39,7 +39,7 @@ FREQ = [30.0, 120.0, 400.0, 1200.0, 3500.0, 8000.0, 16000.0]
 def band_default(b, f):
     kind = 2 if b == 0 else (3 if b == NB - 1 else 4)  # low shelf, bells, high shelf
     return {"on": 0, "type": kind, "freq": FREQ[b], "q": 0.707 if kind <= 3 else 1.0, "gain": 0.0, "sat_on": 0,
-            "shape": 1, "drive": 20.0, "bias": 0.0, "stage": 0, "amount": 0.0, "keyq": 0.0, "wet": 100.0, "slope": 1, "dyn_on": 0, "dyn_mode": 0, "thres": -24.0, "ratio": 3.0, "atk": 10.0, "rel": 150.0, "range": 12.0, "asym": 100.0, "dyn_ext": 0}[f]
+            "shape": 1, "drive": 20.0, "bias": 0.0, "stage": 2, "amount": 0.0, "keyq": 0.0, "wet": 100.0, "slope": 1, "dyn_on": 0, "dyn_mode": 0, "thres": -24.0, "ratio": 3.0, "atk": 10.0, "rel": 150.0, "range": 12.0, "asym": 100.0, "dyn_ext": 0}[f]
 
 P = []  # (slot, id, name, kind, min, max, default, step, unit)
 P.append((1, "os", "Oversampling", "int", 0, 2, 0, None, ""))

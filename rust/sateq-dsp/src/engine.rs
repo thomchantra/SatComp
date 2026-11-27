@@ -51,7 +51,7 @@ pub fn default_band(b: usize) -> BandCfg {
         6 => 3,
         _ => 4,
     };
-    BandCfg { on: false, kind, freq: F[b], gain: 0.0, q: if kind <= 3 { 0.707 } else { 1.0 }, sat_on: false, drive: 20.0, os: 0, ..BandCfg::default() }
+    BandCfg { on: false, kind, freq: F[b], gain: 0.0, q: if kind <= 3 { 0.707 } else { 1.0 }, sat_on: false, drive: 20.0, stage: crate::band::Stage::Resid, os: 0, ..BandCfg::default() }
 }
 
 impl Default for EqParams {
