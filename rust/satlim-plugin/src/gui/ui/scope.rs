@@ -272,6 +272,7 @@ impl<'a> Gui<'a> {
         for (lbl, names, shift, bits, w) in [("SRC", &SRC[..], 1u32, 3i32, 74.0f32), ("WAVE", &WAVE[..], 3, 1, 64.0)] {
             let n = names.len();
             let cur = self.sc_get(shift, bits).min(n - 1);
+            self.help_id(lbl, cx, y, w, h);
             if self.hit(cx, y, w, h) {
                 if self.press && self.act == 0 {
                     self.sc_set(shift, bits, (cur + 1) % n);
@@ -300,6 +301,7 @@ impl<'a> Gui<'a> {
         for (k, lbl, shift, bits, n, w) in [(0usize, "WIN", 4u32, 15i32, WIN_S.len(), 62.0f32), (1, "CEIL", 8, 31, CEIL_N, ceil_w)] {
             let act = 142 + k as i32;
             let cur = self.sc_get(shift, bits).min(n - 1);
+            self.help_id(lbl, cx, y, w, h);
             if self.hit(cx, y, w, h) {
                 if self.press && self.act == 0 {
                     self.act = act;

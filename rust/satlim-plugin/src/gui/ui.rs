@@ -60,7 +60,11 @@ pub enum Dlg {
     Saved(String),
 }
 
+mod help;
 mod scope;
+
+#[cfg(test)]
+pub(crate) use help::copy as help_copy;
 
 pub struct State {
     /// widget interaction state (satcomp-ui); `State` derefs to it
@@ -547,6 +551,8 @@ impl<'a> Gui<'a> {
         let hh = (h * 0.5).floor();
         let n_types = CLIP_TYPE_NAMES.len() as i32;
         let ty = ((self.sget(30) + 0.5).floor() as i32).clamp(0, n_types - 1);
+        self.help_slot(30, x, y, w, hh);
+        self.help_slot(31, x, y + hh, w, h - hh);
         let ha = self.hit(x, y, w, hh);
         if ha && self.wheel != 0 {
             self.click_set(30, (ty + if self.wheel > 0 { -1 } else { 1 }).clamp(0, n_types - 1) as f32);
@@ -615,6 +621,7 @@ impl<'a> Gui<'a> {
     fn selector(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
         let aw = 16.0;
         let cy = y + h * 0.5;
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let mut sel = (self.sget(n) + 0.5).floor() as i32;
         if hv && self.wheel != 0 {
@@ -1574,45 +1581,51 @@ impl<'a> Gui<'a> {
         self.dlg = None;
     }
 
-    /// Header preset bar (save icon | name | prev next) and the window-scale button.
+    /// Header preset bar (save square | name | prev next | help `?`).
     fn preset_bar(&mut self) {
         let (y, h) = (32.0, 16.0); // the logo box ends at 29: a 3 unit gap above, 4 to the scope below
+        // the bar spans 10..330: save 16 | name 252 | prev 16 | next 16 | gap 4 | ? 16
+        let (sx, nx, nw, ax, qx) = (10.0, 26.0, 252.0, 278.0, 314.0);
         // save icon
-        if self.btn(10.0, y, 26.0, h, "", 0) {
+        if self.btn(sx, y, h, h, "", 0) {
             self.pending = 2;
         }
-        self.over_btn(10.0, y, 26.0, h, false);
-        self.cv.boxr(18.0, y + 3.0, 10.0, 10.0);
-        self.cv.fill(21.0, y + 3.0, 4.0, 3.0);
-        self.cv.boxr(20.0, y + 8.0, 6.0, 5.0);
+        self.help_area("save", sx, y, h, h);
+        self.over_btn(sx, y, h, h, false);
+        self.cv.boxr(sx + 3.0, y + 3.0, 10.0, 10.0);
+        self.cv.fill(sx + 6.0, y + 3.0, 4.0, 3.0);
+        self.cv.boxr(sx + 5.0, y + 8.0, 6.0, 5.0);
         // name -> dropdown
         let name = self.preset_name();
         let shown = if name.is_empty() || name == "INIT" { "-- INIT --".to_string() } else { name };
-        let hv = self.hit(36.0, y, 244.0, h);
+        let hv = self.hit(nx, y, nw, h);
         if hv && self.press && self.act == 0 {
-            self.open_preset_menu(36.0, y + h);
+            self.open_preset_menu(nx, y + h);
             self.press = false;
         }
+        self.help_area("preset", nx, y, nw, h);
         self.setc(false);
-        self.cv.boxr(36.0, y, 244.0, h);
+        self.cv.boxr(nx, y, nw, h);
         self.cv.set_font(2);
         let modified = self.is_modified();
         let mut t = shown;
-        while self.cv.text_w(&t) > if modified { 226.0 } else { 238.0 } && t.chars().count() > 3 {
+        while self.cv.text_w(&t) > if modified { nw - 18.0 } else { nw - 6.0 } && t.chars().count() > 3 {
             t.pop();
         }
         if modified {
             t = format!("*{t}*");
         }
-        self.cv.textc(36.0, y + ((h - 8.0) * 0.5).floor(), 244.0, &t);
+        self.cv.textc(nx, y + ((h - 8.0) * 0.5).floor(), nw, &t);
+        self.help_btn(qx, y, h);
         // prev / next
         for (i, dir) in [(0, -1), (1, 1)] {
-            let x = 280.0 + i as f32 * 25.0;
-            if self.btn(x, y, 25.0, h, "", 0) {
+            let x = ax + i as f32 * h;
+            if self.btn(x, y, h, h, "", 0) {
                 self.step_preset(dir);
             }
-            self.over_btn(x, y, 25.0, h, false);
-            let (cx, cy) = (x + 12.5, y + h * 0.5);
+            self.help_area("prev_next", x, y, h, h);
+            self.over_btn(x, y, h, h, false);
+            let (cx, cy) = (x + h * 0.5, y + h * 0.5);
             if dir < 0 {
                 self.cv.tri((cx + 2.0, cy - 3.0), (cx + 2.0, cy + 3.0), (cx - 2.0, cy));
             } else {
@@ -1765,6 +1778,8 @@ impl<'a> Gui<'a> {
         }
         // hovering highlights the lockup (a UI-coloured plate behind it, the text in the background colour): it opens About
         self.cv.header_title(34.0, 16.0, 20.0, "SATLIM", &ver, 138.0, over);
+        self.help_area("logo", 10.0, 6.0, 20.0, 20.0);
+        self.help_area("title", 31.0, 6.0, tw + 6.0, 20.0);
         self.setc(false);
         let label = format!("{:.0}%", self.cur_scale() * 100.0);
         if self.btn(176.0, 7.0, 42.0, 17.0, &label, 0) {
@@ -1772,6 +1787,7 @@ impl<'a> Gui<'a> {
             let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
             self.open_menu(MenuKind::Size, 176.0, 24.0, items, cur);
         }
+        self.help_area("ui_scale", 176.0, 7.0, 42.0, 17.0);
         let delta = sh.delta_on.load(Ordering::Relaxed);
         if self.btn(222.0, 7.0, 50.0, 17.0, "DELTA", if delta { 2 } else { 0 }) {
             sh.delta_on.store(!delta, Ordering::Relaxed);
@@ -1793,11 +1809,14 @@ impl<'a> Gui<'a> {
         if !ab {
             // ---------- transient scope (what the clipper and limiter removed stacks on the output in the accent colour)
             self.draw_scope(10.0, 52.0, 320.0, 112.0);
+            self.help_area("scope", 10.0, 52.0, 320.0, 112.0);
             self.scope_row(10.0, 163.0, 320.0);
 
             // ---------- SAT module
             self.selector(1, 10.0, 188.0, 130.0, 16.0);
             self.draw_plot(10.0, 208.0, 130.0, 156.0);
+            self.help_area(if self.curve_edit { "draw" } else { "plot" }, 10.0, 208.0, 130.0, 156.0);
+            self.help_area("draw", 126.0, 210.0, 12.0, 12.0);
             // the theme editor's dummy page keeps the plot, the meters (shorter) and the limiter readouts; its cell group
             // takes the place of the sat cells
             let mh = if editing { 146.0 } else { 282.0 };
@@ -1815,6 +1834,7 @@ impl<'a> Gui<'a> {
             self.sat_vu(146.0, 208.0, 20.0, mh);
             self.draw_meter(170.0, 208.0, 24.0, mh);
             self.out_vu(198.0, 208.0, 26.0, mh);
+            self.help_area("meters", 146.0, 208.0, 78.0, mh);
         }
 
         // ---------- limiter column: oversampling, readouts, L.AHEAD, cells (the thin About layout hides them)
@@ -1826,6 +1846,7 @@ impl<'a> Gui<'a> {
             self.set_dk(if byp { 0.5 } else { 1.0 }); // full UI colour like the other components, dimmed on bypass like them
             self.setc(false);
             self.cv.textc(146.0, 192.0, 78.0, "OVERSAMPLE");
+            self.help_area("oversample", 146.0, 188.0, 78.0, 16.0);
             self.set_dk(if byp { 0.5 } else { 1.0 });
             let os_i = (self.sget(7) + 0.5).floor() as i32;
             for i in 0..4 {
@@ -1860,6 +1881,7 @@ impl<'a> Gui<'a> {
             self.cv.text(cx, 247.0, "RMS");
             let s1 = if self.rd_rms > 0.000000001 { format!("{:+05.1}dB", 4.3429448 * self.rd_rms.ln()) } else { "-----dB".into() };
             self.cv.textr(cx, 247.0, cw, &s1);
+            self.help_area("readouts", cx, 211.0, cw, 47.0);
 
             // every control of a stage that is switched off is dimmed (still editable, so it can be set up before switching on)
             let dim = |on: bool| if on { base } else { base * 0.5 };
@@ -1891,7 +1913,9 @@ impl<'a> Gui<'a> {
         }
 
         self.resize_grip();
+        self.help_area("ui_scale", W - 16.0, H - 16.0, 16.0, 16.0);
         self.menu_draw();
+        self.help_draw();
         self.poll_dialog();
         self.run_pending();
         if editing {

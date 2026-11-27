@@ -647,3 +647,40 @@ fn the_title_reopens_the_page_on_the_tab_it_was_left_on() {
     r.click(60.0, 16.0);
     assert_eq!(park(&mut r), log, "reopened on another tab than the changelog");
 }
+
+/// Help mode: the ? button toggles it; hovering then reports the control under the pointer and every target has copy.
+#[test]
+fn help_mode_reports_what_is_under_the_pointer() {
+    use satcomp_ui::help::HelpKey;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(322.0, 40.0); // ?
+    assert!(r.st.kit.help_on);
+    for (x, y, want) in [
+        (41.0, 388.0, HelpKey::Slot(2)),                // DRIVE
+        (108.0, 397.0, HelpKey::Slot(33)),              // ASYM
+        (260.0, 335.0, HelpKey::Slot(30)),              // CLIP TYPE
+        (260.0, 354.0, HelpKey::Slot(31)),              // KNEE
+        (313.0, 417.0, HelpKey::Id("AUTO".into())),     // AUTO wins over the RELEASE cell under it
+        (256.0, 293.0, HelpKey::Id("CLIP".into())),     // the CLIP switch (the CLIP level row is slot 11)
+        (281.0, 312.0, HelpKey::Slot(11)),
+        (150.0, 80.0, HelpKey::Id("scope".into())),
+        (75.0, 290.0, HelpKey::Id("plot".into())),
+        (185.0, 300.0, HelpKey::Id("meters".into())),
+        (280.0, 230.0, HelpKey::Id("readouts".into())),
+        (18.0, 40.0, HelpKey::Id("save".into())),
+        (150.0, 40.0, HelpKey::Id("preset".into())),
+        (300.0, 40.0, HelpKey::Id("prev_next".into())),
+        (322.0, 40.0, HelpKey::Id("?".into())),
+    ] {
+        r.frame(vec![Event::PointerMoved(Rig::at(x, y))]);
+        assert_eq!(r.st.kit.help_hit.as_ref(), Some(&want), "at ({x}, {y})");
+        assert!(super::ui::help_copy(&want).is_some(), "{want:?} has no copy");
+    }
+    r.click(322.0, 40.0);
+    assert!(!r.st.kit.help_on);
+    r.frame(vec![Event::PointerMoved(Rig::at(41.0, 388.0))]);
+    assert_eq!(r.st.kit.help_hit, None);
+}
