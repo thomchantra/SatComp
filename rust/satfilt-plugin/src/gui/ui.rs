@@ -180,7 +180,7 @@ pub struct State {
     menu: Option<Menu>,
     /// cached small-signal response per scene (A, B): the parameters it was made for, dB per FFT bin; and the sample rate
     resp_key: [[f32; 17]; 2],
-    resp_sr: f32,
+    resp_sr: [f32; 2],
     resp_db: [Vec<f32>; 2],
     pub ptr_pt: (f32, f32),
     pub win_pt: (f32, f32),
@@ -201,6 +201,12 @@ impl DerefMut for State {
 }
 
 impl State {
+    /// The cached response of scene `sc` (tests: a new address = it was recomputed).
+    #[cfg(test)]
+    pub(crate) fn resp_ptr(&self, sc: usize) -> *const f32 {
+        self.resp_db[sc].as_ptr()
+    }
+
     pub fn new(params: &SatFiltParams) -> Self {
         let mut kit = Kit::new(SLOTS);
         for &(n, _, mn, mx, df) in TABLE {
@@ -265,7 +271,7 @@ impl State {
             sat_pk: [0.0; 2],
             menu: None,
             resp_key: [[f32::NAN; 17]; 2],
-            resp_sr: 0.0,
+            resp_sr: [0.0; 2],
             resp_db: [vec![], vec![]],
             ptr_pt: (0.0, 0.0),
             win_pt: (super::W, super::H),
@@ -780,9 +786,10 @@ impl<'a> Gui<'a> {
         let f = if sc == 0 { &ep.f } else { &ep.fb };
         let s = |n: usize| self.sget(if sc == 0 { n } else { bslot(n) });
         let key = [s(S_FAMILY), s(S_MODE_CLS), s(S_MODE), s(S_SLOPE), s(S_CUTOFF), s(S_RES), s(S_FBTAP), s(S_STAGE), s(S_P1), s(S_P2), s(S_P3), s(S_SAT_ON), s(S_SAT_DRIVE), s(S_SHAPE), s(S_BIAS), f.fbtap as f32, s(S_SAT_ASYM)];
-        if key != self.resp_key[sc] || sr != self.resp_sr || self.resp_db[sc].is_empty() {
+        if key != self.resp_key[sc] || sr != self.resp_sr[sc] || self.resp_db[sc].is_empty() {
             self.resp_db[sc] = response(f, sr as f64, RESP_N);
             self.resp_key[sc] = key;
+            self.resp_sr[sc] = sr;
         }
     }
 
