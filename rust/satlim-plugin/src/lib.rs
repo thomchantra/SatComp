@@ -266,6 +266,36 @@ mod tests {
         }
     }
 
+    /// The shared layer's `Values::set` (what the CLI and presets use) stores exactly what the plug-in holds after the editor
+    /// or a preset writes the same value: on and off the step grid, inside and past the range. The CLI's parity rests on it.
+    #[test]
+    fn the_shared_values_store_what_the_plug_in_holds() {
+        use nih_plug::prelude::Param;
+        let p = SatLimParams::default();
+        let mut v = satlim_dsp::spec::Values::default();
+        for &(n, id, mn, mx, _) in params::TABLE {
+            for t in [-0.1f32, 0.0, 0.013, 0.25, 0.4999, 0.5, 0.731, 1.0, 1.2] {
+                let want = mn + (mx - mn) * t;
+                let norm = ((want - mn) / (mx - mn)).clamp(0.0, 1.0);
+                let held = match p.ptr(n).unwrap() {
+                    ParamPtr::FloatParam(f) => unsafe { (*f).preview_plain(norm) },
+                    ParamPtr::IntParam(i) => unsafe { (*i).preview_plain(norm) as f32 },
+                    ParamPtr::BoolParam(b) => unsafe { (*b).preview_plain(norm) as i32 as f32 },
+                    _ => continue,
+                };
+                assert!(v.set(n, want), "{id}");
+                assert_eq!(v.get(n).unwrap().to_bits(), held.to_bits(), "{id} = {want}: shared {} vs plug-in {held}", v.get(n).unwrap());
+            }
+        }
+        assert!(!v.set(0, 1.0) && v.get(0).is_none(), "slot 0 is not a parameter");
+    }
+
+    /// The plug-in's defaults read through the shared layer are the shared layer's own defaults.
+    #[test]
+    fn the_plug_in_defaults_are_the_shared_defaults() {
+        assert_eq!(SatLimParams::from_defaults(None).values(), satlim_dsp::spec::Values::default());
+    }
+
     #[test]
     fn ids_are_unique_and_identity_is_thomchantra() {
         let mut ids = std::collections::HashSet::new();

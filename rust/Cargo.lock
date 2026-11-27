@@ -2323,7 +2323,10 @@ dependencies = [
 name = "satdiff-dsp"
 version = "0.1.1"
 dependencies = [
+ "include_dir",
  "satcomp-dsp",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2393,7 +2396,10 @@ dependencies = [
 name = "satlim-dsp"
 version = "0.2.0"
 dependencies = [
+ "include_dir",
  "satcomp-dsp",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

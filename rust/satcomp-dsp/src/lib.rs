@@ -12,6 +12,7 @@ pub mod keyinput;
 pub mod level;
 pub mod limiter;
 pub mod params;
+pub mod paramspec;
 pub mod saturator;
 pub mod shapers;
 

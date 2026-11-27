@@ -3,6 +3,8 @@
 
 pub mod engine;
 pub mod params;
+pub mod preset;
+pub mod spec;
 
 pub use engine::LimEngine;
 pub use params::LimParams;
