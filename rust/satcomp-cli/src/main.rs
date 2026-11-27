@@ -35,13 +35,13 @@ impl Fail {
 }
 
 const USAGE: &str = "usage:
-  satcomp -i IN.wav -fx PLUGIN[:id=value,...] [id=value ...] [-p PRESET_FILE] [-sc KEY.wav] [-fx ...] -o OUT.wav [options]
+  satcomp -i IN.(wav|flac|mp3|m4a|aac) -fx PLUGIN[:id=value,...] [id=value ...] [-p PRESET_FILE] [-sc KEY.wav] [-fx ...] -o OUT.wav [options]
   satcomp list [--json]
   satcomp params PLUGIN [--json]
   satcomp presets PLUGIN [--json]
   satcomp --version
 
-options: --block N (512)  --tail SECONDS (0)  --start T  --duration T  --bits 16|24|32f  --no-dither  --tempo BPM (120)  --check  -y  -v
+options: --block N (512)  --tail SECONDS (0)  --start T  --duration T  --format wav|flac  --bits 16|24|32f  --no-dither  --tempo BPM (120)  --check  -y  -v
 plug-ins: satcomp satxcomp satlim satdiff sateq satfilt   (values in real units: -1dB 2k 80ms 30% 4:1 x8 on off)
 see docs/CLI.md";
 
@@ -60,6 +60,8 @@ struct Opts {
     block: usize,
     tail: f64,
     bits: Option<audio::Bits>,
+    /// output format: from the extension, or --format (stdout: WAV unless --format flac)
+    format: Option<String>,
     dither: bool,
     tempo: f64,
     /// render only from `start` seconds, for `duration` seconds (a time selection)
@@ -78,6 +80,7 @@ fn parse_args(a: &[String]) -> Result<Opts, Fail> {
         block: 512,
         tail: 0.0,
         bits: None,
+        format: None,
         dither: true,
         tempo: 120.0,
         start: 0.0,
@@ -170,6 +173,13 @@ fn parse_args(a: &[String]) -> Result<Opts, Fail> {
                     Some(audio::Bits::parse(&v).ok_or_else(|| {
                         Fail::Args(format!("--bits takes 16, 24 or 32f, not '{v}'"))
                     })?);
+            }
+            "--format" => {
+                let v = next(&mut i, t)?.to_ascii_lowercase();
+                if v != "wav" && v != "flac" {
+                    return Err(Fail::Args(format!("--format takes wav or flac, not '{v}' (convert to other formats with another tool)")));
+                }
+                o.format = Some(v);
             }
             "--no-dither" => o.dither = false,
             "--check" => o.check = true,
@@ -293,7 +303,8 @@ fn read_input(path: &str) -> Result<audio::Audio, Fail> {
     } else {
         std::fs::read(path).map_err(|e| Fail::Io(format!("{path}: {e}")))?
     };
-    audio::read_wav(&bytes).map_err(|e| Fail::Io(format!("{path}: {e}")))
+    let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    audio::read_any(bytes, &ext).map_err(|e| Fail::Io(format!("{path}: {e}")))
 }
 
 /// The key for a unit: stereo (a mono key feeds both sides), at the input's rate.
@@ -338,17 +349,21 @@ fn run_render(o: Opts) -> Result<(), Fail> {
         .output
         .as_deref()
         .ok_or_else(|| Fail::Args(format!("no -o given\n{USAGE}")))?;
-    if output != "-" {
-        let ext = Path::new(output)
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if ext != "wav" {
+    let ext = Path::new(output).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let format = match (&o.format, output) {
+        (Some(f), _) => f.clone(),
+        (None, "-") => "wav".to_string(),
+        (None, _) if ext == "wav" || ext == "flac" => ext.clone(),
+        (None, _) => {
             return Err(Fail::Args(format!(
-                "{output}: this build writes WAV only (FLAC comes with the decoding step)"
-            )));
+                "{output}: the output is WAV or FLAC (.wav / .flac, or --format); convert to other formats with another tool"
+            )))
         }
+    };
+    if format == "flac" && o.bits == Some(audio::Bits::F32) {
+        return Err(Fail::Args("FLAC holds integer samples: --bits 16 or 24".into()));
+    }
+    if output != "-" {
         if Path::new(output).exists() && !o.overwrite {
             return Err(Fail::Io(format!("{output} exists (-y overwrites it)")));
         }
@@ -416,8 +431,16 @@ fn run_render(o: Opts) -> Result<(), Fail> {
     } else {
         done.out.to_vec()
     };
-    let bits = o.bits.unwrap_or_else(|| audio::Bits::of_source(&a));
-    let (bytes, clipped) = audio::write_wav(&ch, a.sr, bits, o.dither && bits == audio::Bits::I16);
+    let mut bits = o.bits.unwrap_or_else(|| audio::Bits::of_source(&a));
+    if format == "flac" && bits == audio::Bits::F32 {
+        bits = audio::Bits::I24; // a float source written as FLAC without --bits: 24-bit
+    }
+    let dither = o.dither && bits == audio::Bits::I16;
+    let (bytes, clipped) = if format == "flac" {
+        audio::write_flac(&ch, a.sr, bits, dither).map_err(Fail::Io)?
+    } else {
+        audio::write_wav(&ch, a.sr, bits, dither)
+    };
     if output == "-" {
         std::io::stdout()
             .write_all(&bytes)
@@ -427,7 +450,8 @@ fn run_render(o: Opts) -> Result<(), Fail> {
     }
     if o.verbose {
         eprintln!(
-            "satcomp: wrote {output} ({}-bit{}, latency {} trimmed, {} clipped samples) in {:.2} s",
+            "satcomp: wrote {output} ({} {}-bit{}, latency {} trimmed, {} clipped samples) in {:.2} s",
+            format.to_uppercase(),
             bits.name(),
             if bits == audio::Bits::I16 && o.dither {
                 ", dithered"

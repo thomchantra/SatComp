@@ -81,7 +81,8 @@ Values are given in the parameter's own unit, the way the plug-in displays it:
 
 - Every plug-in runs at the file's sample rate. All of the family is stereo: a mono input is processed as identical left and right channels (what a host does with a mono item on a stereo track) and written back as mono, the mean of the two (identical for every chain, since a mono input has no side signal).
 - The chain's latency (the sum of each plug-in's reported latency) is trimmed, so the output lines up with the input sample for sample.
-- Decoding: WAV (PCM 8-32, float), FLAC, MP3, AAC. Encoding: WAV (16, 24, 32-bit float), FLAC (16, 24).
+- Decoding: WAV (PCM 8-32, float) by the CLI's own reader; FLAC, MP3 and AAC by Symphonia. Encoder delay and padding are trimmed (gapless) where the file records them: MP3 (LAME / Xing header), AAC in `.m4a` / `.mp4` (the edit list ffmpeg writes, or Apple's `iTunSMPB` tag). Raw ADTS `.aac` cannot record them, so it decodes with the encoder's priming delay at the front (about 1024-2112 samples): use `.m4a` when the timing matters. An edit list stores the length on the movie's timescale, so an `.m4a` can come out a few samples longer than its source, as in any player.
+- Encoding: WAV (16, 24, 32-bit float), FLAC (16, 24). Both go through one quantiser, so a 16-bit FLAC holds exactly the samples of the 16-bit WAV. FLAC from a float source without `--bits` is 24-bit; `--bits 32f` with FLAC is an error.
 - The input is decoded to 32-bit float, processed in 32-bit float (the engines compute in double internally, as in the plug-ins) and only quantised at the end.
 
 ## Parity with the plug-ins
@@ -134,6 +135,7 @@ Block size matters: some engines update their settings once per block or after a
 ## Open
 
 - **Done (step 2, 2026-11-27):** the `satcomp-cli` crate: WAV in / out, chains, sidechain, presets and overrides, discovery commands, `--check`, `--tail`, `--tempo`, exit codes (f69fcb6). `tools/cli_parity.py` renders it against the CLAP builds: 13 / 13 cases bit-identical. Getting there fixed `plugbench`'s CLAP host (fcfb3e0): it never trimmed a CLAP plug-in's latency, and it sent settings after activation instead of before, so older `plugbench render` CLAP outputs are shifted by the plug-in's latency.
+- **Done (step 3 and 4, 2026-11-27):** `--start` / `--duration` (a time selection: input and keys cut, SatFilt's transport counts from the selection) and the formats (FLAC / MP3 / AAC in, FLAC out, `--format`). Checked: our FLAC decodes in ffmpeg to the WAV's exact samples and length; ffmpeg's FLAC reads back exactly; MP3 and both AAC flavours (ffmpeg's edit list, Apple's tag) line up with the source at lag 0.
 - **SatFilt with LFO SYNC** is not in the parity suite yet: the CLI gives it a playing transport at `--tempo` from beat 0, `plugbench` gives it none. `plugbench` needs a transport before that case can be compared.
 - **Presets in the parity suite:** the CLI and the editors apply presets through the same `Preset::writes` / `drawn`, but no case renders a preset against a host yet (`plugbench` cannot load preset files).
 
