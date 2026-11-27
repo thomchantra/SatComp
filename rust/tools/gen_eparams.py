@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates sateq-plugin/src/params.rs and sateq-dsp/src/spec.rs (see tools/specgen.py) (SatEQ parameters). Run from rust/: python3 tools/gen_eparams.py
+"""Generates sateq-plugin/src/params.rs and sateq-dsp/src/spec.rs (SatEQ parameters; see tools/specgen.py). Run from rust/: python3 tools/gen_eparams.py
 
 Ids are permanent once released (pre-alpha until then). UI slot numbers: globals 1..13, band fields from 14:
 slot = 14 + (set * 7 + band) * 24 + field (set 0 = SUM / MID, set 1 = SIDE).

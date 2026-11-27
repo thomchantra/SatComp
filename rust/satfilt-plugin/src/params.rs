@@ -2,137 +2,13 @@
 
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use satfilt_dsp::filter::{Family, Resp, Stage};
 use satcomp_dsp::shapers::Curve;
-use satfilt_dsp::{EngineParams, FilterParams, LfoParams};
+use satfilt_dsp::EngineParams;
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
-/// Highest UI slot number + 1.
-pub const SLOTS: usize = 60;
-
-pub const S_OS: usize = 1;
-pub const S_OUT_GAIN: usize = 2;
-pub const S_MIX: usize = 3;
-pub const S_BYPASS: usize = 4;
-pub const S_LIMIT_ON: usize = 5;
-pub const S_FAMILY: usize = 6;
-pub const S_MODE_CLS: usize = 7;
-pub const S_MODE: usize = 8;
-pub const S_SLOPE: usize = 9;
-pub const S_CUTOFF: usize = 10;
-pub const S_RES: usize = 11;
-pub const S_GAIN: usize = 12;
-pub const S_P1: usize = 13;
-pub const S_P2: usize = 14;
-pub const S_P3: usize = 15;
-pub const S_FBTAP: usize = 16;
-pub const S_SAT_ON: usize = 17;
-pub const S_STAGE: usize = 18;
-pub const S_SHAPE: usize = 19;
-pub const S_SAT_DRIVE: usize = 20;
-pub const S_SAT_ASYM: usize = 21;
-pub const S_BIAS: usize = 22;
-pub const S_LFO_ON: usize = 23;
-pub const S_LFO_SYNC: usize = 24;
-pub const S_LFO_SHAPE: usize = 25;
-pub const S_LFO_HZ: usize = 26;
-pub const S_LFO_DIV: usize = 27;
-pub const S_LFO_DEPTH: usize = 28;
-pub const S_LFO_WIDTH: usize = 29;
-pub const S_LFO_PHASE: usize = 30;
-pub const S_P4: usize = 31;
-pub const S_ROUTE: usize = 32;
-pub const S_A_WET: usize = 33;
-pub const S_B_WET: usize = 34;
-pub const S_B_FAMILY: usize = 35;
-pub const S_B_MODE: usize = 36;
-pub const S_B_SLOPE: usize = 37;
-pub const S_B_CUTOFF: usize = 38;
-pub const S_B_RES: usize = 39;
-pub const S_B_GAIN: usize = 40;
-pub const S_B_P1: usize = 41;
-pub const S_B_P2: usize = 42;
-pub const S_B_P3: usize = 43;
-pub const S_B_FBTAP: usize = 44;
-pub const S_B_SAT_ON: usize = 45;
-pub const S_B_STAGE: usize = 46;
-pub const S_B_SHAPE: usize = 47;
-pub const S_B_SAT_DRIVE: usize = 48;
-pub const S_B_SAT_ASYM: usize = 49;
-pub const S_B_BIAS: usize = 50;
-pub const S_B_LFO_ON: usize = 51;
-pub const S_B_LFO_SYNC: usize = 52;
-pub const S_B_LFO_SHAPE: usize = 53;
-pub const S_B_LFO_HZ: usize = 54;
-pub const S_B_LFO_DIV: usize = 55;
-pub const S_B_LFO_DEPTH: usize = 56;
-pub const S_B_LFO_WIDTH: usize = 57;
-pub const S_B_LFO_PHASE: usize = 58;
-pub const S_B_P4: usize = 59;
-
-/// (slot number, id, min, max, default) for every parameter.
-pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
-    (1, "os", 0.0, 3.0, 0.0),
-    (2, "out_gain", -24.0, 12.0, 0.0),
-    (3, "mix", 0.0, 100.0, 100.0),
-    (4, "bypass", 0.0, 1.0, 0.0),
-    (5, "limit_on", 0.0, 1.0, 1.0),
-    (6, "family", 0.0, 12.0, 0.0),
-    (7, "mode_cls", 0.0, 3.0, 0.0),
-    (8, "mode", 0.0, 100.0, 0.0),
-    (9, "slope", 0.0, 5.0, 3.0),
-    (10, "cutoff", 20.0, 20000.0, 1000.0),
-    (11, "res", 0.0, 100.0, 30.0),
-    (12, "gain", -24.0, 36.0, 0.0),
-    (13, "p1", 0.0, 100.0, 50.0),
-    (14, "p2", 0.0, 100.0, 50.0),
-    (15, "p3", 0.0, 100.0, 50.0),
-    (16, "fbtap", 0.0, 5.0, 0.0),
-    (17, "sat_on", 0.0, 1.0, 1.0),
-    (18, "stage", 0.0, 5.0, 2.0),
-    (19, "shape", 0.0, 16.0, 1.0),
-    (20, "sat_drive", 0.0, 36.0, 0.0),
-    (21, "sat_asym", 0.0, 100.0, 100.0),
-    (22, "bias", -100.0, 100.0, 0.0),
-    (23, "lfo_on", 0.0, 1.0, 0.0),
-    (24, "lfo_sync", 0.0, 1.0, 0.0),
-    (25, "lfo_shape", 0.0, 5.0, 0.0),
-    (26, "lfo_hz", 0.05, 20.0, 1.0),
-    (27, "lfo_div", 0.0, 20.0, 9.0),
-    (28, "lfo_depth", 0.0, 100.0, 25.0),
-    (29, "lfo_width", 0.0, 100.0, 0.0),
-    (30, "lfo_phase", 0.0, 360.0, 0.0),
-    (31, "p4", 0.0, 100.0, 0.0),
-    (32, "route", 0.0, 3.0, 0.0),
-    (33, "a_wet", 0.0, 100.0, 100.0),
-    (34, "b_wet", 0.0, 100.0, 100.0),
-    (35, "b_family", 0.0, 12.0, 0.0),
-    (36, "b_mode", 0.0, 100.0, 0.0),
-    (37, "b_slope", 0.0, 5.0, 3.0),
-    (38, "b_cutoff", 20.0, 20000.0, 1000.0),
-    (39, "b_res", 0.0, 100.0, 30.0),
-    (40, "b_gain", -24.0, 36.0, 0.0),
-    (41, "b_p1", 0.0, 100.0, 50.0),
-    (42, "b_p2", 0.0, 100.0, 50.0),
-    (43, "b_p3", 0.0, 100.0, 50.0),
-    (44, "b_fbtap", 0.0, 5.0, 0.0),
-    (45, "b_sat_on", 0.0, 1.0, 1.0),
-    (46, "b_stage", 0.0, 5.0, 2.0),
-    (47, "b_shape", 0.0, 16.0, 1.0),
-    (48, "b_sat_drive", 0.0, 36.0, 0.0),
-    (49, "b_sat_asym", 0.0, 100.0, 100.0),
-    (50, "b_bias", -100.0, 100.0, 0.0),
-    (51, "b_lfo_on", 0.0, 1.0, 0.0),
-    (52, "b_lfo_sync", 0.0, 1.0, 0.0),
-    (53, "b_lfo_shape", 0.0, 5.0, 0.0),
-    (54, "b_lfo_hz", 0.05, 20.0, 1.0),
-    (55, "b_lfo_div", 0.0, 20.0, 9.0),
-    (56, "b_lfo_depth", 0.0, 100.0, 25.0),
-    (57, "b_lfo_width", 0.0, 100.0, 0.0),
-    (58, "b_lfo_phase", 0.0, 360.0, 0.0),
-    (59, "b_p4", 0.0, 100.0, 0.0),
-];
+/// The table, the slot constants and the slot -> engine mapping live in the shared parameter layer (satfilt-dsp/src/spec.rs).
+pub use satfilt_dsp::spec::*;
 
 #[derive(Params)]
 pub struct SatFiltParams {
@@ -439,6 +315,71 @@ impl SatFiltParams {
         })
     }
 
+    /// The parameters' current values in the shared parameter layer's plain form.
+    pub fn values(&self) -> satfilt_dsp::spec::Values {
+        satfilt_dsp::spec::Values {
+            os: self.os.value(),
+            out_gain: self.out_gain.value(),
+            mix: self.mix.value(),
+            bypass: self.bypass.value(),
+            limit_on: self.limit_on.value(),
+            family: self.family.value(),
+            mode_cls: self.mode_cls.value(),
+            mode: self.mode.value(),
+            slope: self.slope.value(),
+            cutoff: self.cutoff.value(),
+            res: self.res.value(),
+            gain: self.gain.value(),
+            p1: self.p1.value(),
+            p2: self.p2.value(),
+            p3: self.p3.value(),
+            fbtap: self.fbtap.value(),
+            sat_on: self.sat_on.value(),
+            stage: self.stage.value(),
+            shape: self.shape.value(),
+            sat_drive: self.sat_drive.value(),
+            sat_asym: self.sat_asym.value(),
+            bias: self.bias.value(),
+            lfo_on: self.lfo_on.value(),
+            lfo_sync: self.lfo_sync.value(),
+            lfo_shape: self.lfo_shape.value(),
+            lfo_hz: self.lfo_hz.value(),
+            lfo_div: self.lfo_div.value(),
+            lfo_depth: self.lfo_depth.value(),
+            lfo_width: self.lfo_width.value(),
+            lfo_phase: self.lfo_phase.value(),
+            p4: self.p4.value(),
+            route: self.route.value(),
+            a_wet: self.a_wet.value(),
+            b_wet: self.b_wet.value(),
+            b_family: self.b_family.value(),
+            b_mode: self.b_mode.value(),
+            b_slope: self.b_slope.value(),
+            b_cutoff: self.b_cutoff.value(),
+            b_res: self.b_res.value(),
+            b_gain: self.b_gain.value(),
+            b_p1: self.b_p1.value(),
+            b_p2: self.b_p2.value(),
+            b_p3: self.b_p3.value(),
+            b_fbtap: self.b_fbtap.value(),
+            b_sat_on: self.b_sat_on.value(),
+            b_stage: self.b_stage.value(),
+            b_shape: self.b_shape.value(),
+            b_sat_drive: self.b_sat_drive.value(),
+            b_sat_asym: self.b_sat_asym.value(),
+            b_bias: self.b_bias.value(),
+            b_lfo_on: self.b_lfo_on.value(),
+            b_lfo_sync: self.b_lfo_sync.value(),
+            b_lfo_shape: self.b_lfo_shape.value(),
+            b_lfo_hz: self.b_lfo_hz.value(),
+            b_lfo_div: self.b_lfo_div.value(),
+            b_lfo_depth: self.b_lfo_depth.value(),
+            b_lfo_width: self.b_lfo_width.value(),
+            b_lfo_phase: self.b_lfo_phase.value(),
+            b_p4: self.b_p4.value(),
+        }
+    }
+
     /// The current plain value of slot `n`.
     pub fn value(&self, n: usize) -> f32 {
         match n {
@@ -535,177 +476,3 @@ impl SatFiltParams {
     }
 }
 
-pub const SLOPES: [u32; 6] = [6, 12, 18, 24, 36, 48];
-pub const FB_TAPS: [i32; 6] = [-4, -3, -2, 2, 3, 4];
-
-/// The family list: 0 LADDER 1 SVF 2 WARP 3 K35 | 4 DUAL 5 TRIPLE 6 ALLPASS 7 COMB 8 RINGMOD 9 FSHIFT 10 CRUSH 11 FORMANT 12 TANK (ids and order frozen).
-pub fn family_of(v: i32) -> Family {
-    match v {
-        0 => Family::Ladder,
-        2 => Family::Warp,
-        3 => Family::K35,
-        4 => Family::Dual,
-        5 => Family::Triple,
-        6 => Family::Allpass,
-        7 => Family::Comb,
-        8 => Family::RingMod,
-        9 => Family::FShift,
-        10 => Family::Crush,
-        11 => Family::Formant,
-        12 => Family::Tank,
-        _ => Family::Svf,
-    }
-}
-
-/// Mode (class + position) to the discrete response the cores have today; the continuous LP-BP-HP morph replaces this.
-#[allow(dead_code)]
-pub fn resp_of(cls: i32, mode: f32) -> Resp {
-    if cls == 1 {
-        Resp::Notch
-    } else if mode < 25.0 {
-        Resp::Lp
-    } else if mode < 75.0 {
-        Resp::Bp
-    } else {
-        Resp::Hp
-    }
-}
-
-/// Highest slope index a family has: the ladder is four poles (24 dB), K35 is fixed (12 dB), the SVF cascades reach 48 dB.
-/// The slope id keeps its full 0..5 range (frozen); a value above the family's maximum plays as the maximum.
-pub fn max_slope(f: Family) -> usize {
-    match f {
-        Family::Ladder => 3,
-        Family::K35 => 1,
-        _ => 5,
-    }
-}
-
-pub fn stage_of(v: i32) -> Stage {
-    match v {
-        0 => Stage::Pre,
-        1 => Stage::Post,
-        2 => Stage::Loop,
-        3 => Stage::Delta,
-        4 => Stage::DeltaH,
-        _ => Stage::Resid,
-    }
-}
-
-/// Scene B's slot for a scene A slot (the parameters that are not per scene, and mode_cls, map to themselves).
-pub fn bslot(n: usize) -> usize {
-    match n {
-        6 => 35,
-        8 => 36,
-        9 => 37,
-        10 => 38,
-        11 => 39,
-        12 => 40,
-        13 => 41,
-        14 => 42,
-        15 => 43,
-        16 => 44,
-        17 => 45,
-        18 => 46,
-        19 => 47,
-        20 => 48,
-        21 => 49,
-        22 => 50,
-        23 => 51,
-        24 => 52,
-        25 => 53,
-        26 => 54,
-        27 => 55,
-        28 => 56,
-        29 => 57,
-        30 => 58,
-        31 => 59,
-        _ => n,
-    }
-}
-
-/// Scene A's per-scene slots (scene B's twins are `bslot` of these).
-pub const SCENE_SLOTS: &[usize] = &[6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
-
-/// The A slot a scene B slot twins (any other slot maps to itself).
-pub fn aslot(n: usize) -> usize {
-    match n {
-        35 => 6,
-        36 => 8,
-        37 => 9,
-        38 => 10,
-        39 => 11,
-        40 => 12,
-        41 => 13,
-        42 => 14,
-        43 => 15,
-        44 => 16,
-        45 => 17,
-        46 => 18,
-        47 => 19,
-        48 => 20,
-        49 => 21,
-        50 => 22,
-        51 => 23,
-        52 => 24,
-        53 => 25,
-        54 => 26,
-        55 => 27,
-        56 => 28,
-        57 => 29,
-        58 => 30,
-        59 => 31,
-        _ => n,
-    }
-}
-
-/// One scene's filter and LFO from the slot values (`b`: read scene B's slots).
-fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterParams, LfoParams) {
-    let g = |n: usize| get(if b { bslot(n) } else { n });
-    let i = |n: usize| (g(n) + 0.5).floor() as i32;
-    let family = family_of(i(S_FAMILY));
-    let mut f = FilterParams::new(family, if i(S_MODE_CLS) == 1 { Resp::Notch } else { Resp::Lp }, g(S_CUTOFF) as f64, g(S_RES) as f64 * 0.01);
-    f.mode = g(S_MODE) as f64 * 0.01;
-    f.slope = SLOPES[(i(S_SLOPE)).clamp(0, max_slope(family) as i32) as usize];
-    f.drive_db = g(S_GAIN) as f64;
-    f.sat_drive_db = g(S_SAT_DRIVE) as f64;
-    f.stage = if g(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
-    f.shape = i(S_SHAPE).clamp(0, satcomp_dsp::shapers::LAST_SHAPER);
-    f.curve = curve;
-    f.bias = g(S_BIAS) as f64 * 0.01;
-    f.asym = g(S_SAT_ASYM) as f64;
-    f.os = ((get(S_OS) + 0.5).floor() as i32).clamp(0, 3); // the oversampling dropdown is global
-    f.coupling = 0.0; // dropped (audit 2026-11-25)
-    f.fbtap = FB_TAPS[(i(S_FBTAP)).clamp(0, 5) as usize];
-    f.rescomp = 1.0; // baked at 100 % (audit 2026-11-25)
-    f.p1 = g(S_P1) as f64 * 0.01;
-    f.p2 = g(S_P2) as f64 * 0.01;
-    f.p3 = g(S_P3) as f64 * 0.01;
-    f.p4 = g(S_P4) as f64 * 0.01;
-    f.qmax = 10.0; // SVF Q range capped (audit 2026-11-25)
-    let lfo = LfoParams {
-        on: g(S_LFO_ON) > 0.5,
-        sync: g(S_LFO_SYNC) > 0.5,
-        shape: i(S_LFO_SHAPE).clamp(0, 5),
-        hz: g(S_LFO_HZ) as f64,
-        div: i(S_LFO_DIV).clamp(0, 19),
-        depth_oct: g(S_LFO_DEPTH) as f64 * 0.04,
-        width_deg: g(S_LFO_WIDTH) as f64 * 1.8,
-        phase_deg: g(S_LFO_PHASE) as f64,
-    };
-    (f, lfo)
-}
-
-/// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
-/// values it has just written, so both go through this).
-#[allow(dead_code)]
-pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
-    engine_params_with(get, [Curve::linear(); 2])
-}
-
-/// The same with the two scenes' drawn waveshapes.
-pub fn engine_params_with(get: impl Fn(usize) -> f32, curves: [Curve; 2]) -> EngineParams {
-    let (f, lfo) = scene_params(&get, false, curves[0]);
-    let (fb, lfo_b) = scene_params(&get, true, curves[1]);
-    EngineParams { f, lfo, fb, lfo_b, route: ((get(S_ROUTE) + 0.5).floor() as i32).clamp(0, 3) as u8, wet_a: get(S_A_WET) as f64, wet_b: get(S_B_WET) as f64, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
-}

@@ -294,3 +294,60 @@ mod tests {
         }
     }
 }
+
+/// The shared parameter layer (satfilt_dsp::spec, also used by the CLI) against the plug-in's own parameters.
+#[cfg(test)]
+mod shared_layer_tests {
+    use crate::params::{SatFiltParams, TABLE};
+    use nih_plug::prelude::{Param, ParamPtr};
+
+    fn held(p: &SatFiltParams, n: usize, norm: f32) -> Option<f32> {
+        Some(match p.ptr(n)? {
+            ParamPtr::FloatParam(f) => unsafe { (*f).preview_plain(norm) },
+            ParamPtr::IntParam(i) => unsafe { (*i).preview_plain(norm) as f32 },
+            ParamPtr::BoolParam(b) => unsafe { (*b).preview_plain(norm) as i32 as f32 },
+            _ => return None,
+        })
+    }
+
+    /// The editor writes `(v - min) / (max - min)` and reads it back the same way (satcomp-ui kit), so every range must be
+    /// linear: the plug-in holds the value the editor shows.
+    #[test]
+    fn every_parameter_holds_the_value_the_editor_writes() {
+        let p = SatFiltParams::from_defaults(None);
+        for &(n, id, mn, mx, _) in TABLE {
+            for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                let v = mn + (mx - mn) * t;
+                let got = held(&p, n, (v - mn) / (mx - mn)).unwrap();
+                let step = satfilt_dsp::spec::SPECS.iter().find(|s| s.slot == n).unwrap().step;
+                assert!((got - v).abs() <= step.max(1e-4) * 0.51 + 1e-4, "{id}: the editor writes {v}, the plug-in holds {got}");
+            }
+        }
+    }
+
+    /// `Values::set` (the CLI's and presets' path) stores exactly what the plug-in holds after the editor or a preset writes the
+    /// same value: on and off the step grid, inside and past the range. The CLI's parity rests on it.
+    #[test]
+    fn the_shared_values_store_what_the_plug_in_holds() {
+        let p = SatFiltParams::from_defaults(None);
+        let mut v = satfilt_dsp::spec::Values::default();
+        for &(n, id, mn, mx, _) in TABLE {
+            for t in [-0.1f32, 0.0, 0.013, 0.25, 0.4999, 0.5, 0.731, 1.0, 1.2] {
+                let want = mn + (mx - mn) * t;
+                let h = held(&p, n, ((want - mn) / (mx - mn)).clamp(0.0, 1.0)).unwrap();
+                assert!(v.set(n, want), "{id}");
+                assert_eq!(v.get(n).unwrap().to_bits(), h.to_bits(), "{id} = {want}: shared {} vs plug-in {h}", v.get(n).unwrap());
+            }
+        }
+    }
+
+    /// The plug-in's defaults read through the shared layer are the shared layer's own defaults, and the tables agree.
+    #[test]
+    fn the_plug_in_defaults_are_the_shared_defaults() {
+        assert_eq!(SatFiltParams::from_defaults(None).values(), satfilt_dsp::spec::Values::default());
+        assert_eq!(TABLE.len(), satfilt_dsp::spec::SPECS.len());
+        for (e, s) in TABLE.iter().zip(satfilt_dsp::spec::SPECS) {
+            assert_eq!((e.0, e.1, e.2, e.3, e.4), (s.slot, s.id, s.min, s.max, s.default));
+        }
+    }
+}
