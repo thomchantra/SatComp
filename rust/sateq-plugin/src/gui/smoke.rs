@@ -137,7 +137,7 @@ fn script() -> (u64, Vec<String>, Vec<usize>) {
     r.click(660.0, 16.0); // zoom menu
     r.click(380.0, 16.0); // preset name -> list
     r.click(500.0, 16.0); // next preset
-    r.click(540.0, 16.0); // INIT
+    r.click(518.0, 16.0); // next preset again
     (r.hash, r.log(), marks)
 }
 
@@ -172,4 +172,36 @@ fn a_scene_switch_keeps_each_scene_and_a_copy_overwrites_the_other() {
     assert_eq!(r.params.scene_active.load(Ordering::Relaxed), 0);
     r.click(78.0, 40.0); // A>B
     assert_eq!(r.params.scene_vals.lock()[1][on1], 1.0, "A>B copied the live scene over B");
+}
+
+/// Help mode: the ? button toggles it; hovering then reports the control under the pointer (the selected band's slot in the
+/// sidebar) and every target has copy.
+#[test]
+fn help_mode_reports_what_is_under_the_pointer() {
+    use satcomp_ui::help::HelpKey;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(538.0, 16.0); // ?
+    assert!(r.st.kit.help_on);
+    let hover = |r: &mut Rig, x: f32, y: f32, want: HelpKey| {
+        r.frame(vec![Event::PointerMoved(Rig::at(x, y))]);
+        assert_eq!(r.st.kit.help_hit.as_ref(), Some(&want), "at ({x}, {y})");
+        assert!(super::ui::help_copy(&want).is_some(), "{want:?} has no copy");
+    };
+    hover(&mut r, 214.0, 16.0, HelpKey::Id("save".into()));
+    hover(&mut r, 350.0, 16.0, HelpKey::Id("preset".into()));
+    hover(&mut r, 500.0, 16.0, HelpKey::Id("prev_next".into()));
+    hover(&mut r, 538.0, 16.0, HelpKey::Id("?".into()));
+    hover(&mut r, 580.0, 16.0, HelpKey::Id("init".into()));
+    hover(&mut r, 400.0, 150.0, HelpKey::Id("eq_graph".into()));
+    hover(&mut r, 135.0, 261.0, HelpKey::Id("band_on".into()));
+    hover(&mut r, 50.0, 85.0, HelpKey::Slot(14 + 2)); // FREQ of band 1, set 1
+    hover(&mut r, 30.0, 40.0, HelpKey::Id("A".into()));
+    hover(&mut r, 720.0, 70.0, HelpKey::Id("readouts".into()));
+    r.click(538.0, 16.0);
+    assert!(!r.st.kit.help_on);
+    r.frame(vec![Event::PointerMoved(Rig::at(50.0, 85.0))]);
+    assert_eq!(r.st.kit.help_hit, None);
 }
