@@ -7,59 +7,8 @@ use satdiff_dsp::DiffParams;
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
-/// Highest UI slot number + 1.
-pub const SLOTS: usize = 64;
-
-/// (slot number, id, min, max, default) for every parameter.
-pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
-    (1, "shape", 0.0, 16.0, 0.0),
-    (2, "drive", 0.0, 100.0, 0.0),
-    (3, "bias", -100.0, 100.0, 0.0),
-    (4, "sat_hp", 20.0, 2000.0, 20.0),
-    (5, "sat_lp", 200.0, 20000.0, 20000.0),
-    (6, "tone", 1000.0, 20000.0, 20000.0),
-    (7, "os", 0.0, 3.0, 0.0),
-    (25, "sat_mix", 0.0, 100.0, 100.0),
-    (27, "in_gain", -24.0, 24.0, 0.0),
-    (22, "out_gain", -24.0, 12.0, 0.0),
-    (23, "gain_match", 0.0, 1.0, 0.0),
-    (24, "lim_on", 0.0, 1.0, 1.0),
-    (26, "bypass", 0.0, 1.0, 0.0),
-    (30, "phase", -180.0, 180.0, 0.0),
-    (31, "fx_on", 0.0, 1.0, 0.0),
-    (32, "fx_type", 0.0, 4.0, 0.0),
-    (33, "fx_pos", 0.0, 1.0, 0.0),
-    (34, "fx_freq", 20.0, 20000.0, 1000.0),
-    (35, "fx_q", 0.3, 8.0, 0.7),
-    (36, "fx_stages", 0.0, 100.0, 20.0),
-    (37, "fx_mix", 0.0, 100.0, 100.0),
-    (38, "tile", 0.0, 2.0, 0.0),
-    (39, "morph_dir", 0.0, 2.0, 2.0),
-    (40, "morph_depth", 0.0, 100.0, 0.0),
-    (41, "morph_speed", 0.0, 100.0, 50.0),
-    (42, "ab", 0.0, 1.0, 0.0),
-    (62, "asym", 0.0, 100.0, 100.0),
-    (63, "asym_b", 0.0, 100.0, 100.0),
-    (44, "shape_b", 0.0, 16.0, 0.0),
-    (45, "tile_b", 0.0, 2.0, 0.0),
-    (46, "fx_rate", 0.02, 20.0, 0.5),
-    (47, "fx_depth", 0.0, 100.0, 50.0),
-    (48, "fx_fb", -95.0, 95.0, 0.0),
-    (49, "fx_delay", 0.1, 10.0, 2.0),
-    (50, "fx_shape", 0.0, 3.0, 0.0),
-    (51, "drive_b", 0.0, 100.0, 0.0),
-    (52, "bias_b", -100.0, 100.0, 0.0),
-    (53, "sat_hp_b", 20.0, 2000.0, 20.0),
-    (54, "sat_lp_b", 200.0, 20000.0, 20000.0),
-    (55, "tone_b", 1000.0, 20000.0, 20000.0),
-    (56, "fx_shift", -1000.0, 1000.0, 0.0),
-    (57, "out_hp", 20.0, 2000.0, 20.0),
-    (58, "out_hp_m", 0.0, 1.0, 1.0),
-    (59, "out_hp_s", 0.0, 1.0, 1.0),
-    (60, "fx_hp", 20.0, 2000.0, 20.0),
-    (61, "fx_lp", 200.0, 20000.0, 20000.0),
-    (43, "fx_spread", 0.0, 100.0, 50.0),
-];
+/// The table lives in the shared parameter layer (satdiff-dsp/src/spec.rs); the editor and presets address it from here.
+pub use satdiff_dsp::spec::{SLOTS, TABLE};
 
 #[derive(Params)]
 pub struct SatDiffParams {
@@ -400,17 +349,61 @@ impl SatDiffParams {
         self.to_dsp_with(*last)
     }
 
-    fn to_dsp_with(&self, curves: [Curve; 2]) -> DiffParams {
-        DiffParams {
-            shape: self.shape.value(), curve: curves[0], curve_b: curves[1], shape_b: self.shape_b.value(), tile_b: self.tile_b.value(), asym: self.asym.value() as f64, asym_b: self.asym_b.value() as f64, drive_b: self.drive_b.value() as f64, bias_b: self.bias_b.value() as f64, sat_hp_b: self.sat_hp_b.value() as f64, sat_lp_b: self.sat_lp_b.value() as f64, tone_b: self.tone_b.value() as f64, drive: self.drive.value() as f64, bias: self.bias.value() as f64,
-            sat_hp: self.sat_hp.value() as f64, sat_lp: self.sat_lp.value() as f64, tone: self.tone.value() as f64,
-            sat_mix: self.sat_mix.value() as f64, in_gain: self.in_gain.value() as f64, os: self.os.value(),
-            out_gain: self.out_gain.value() as f64, gain_match: self.gain_match.value(), lim_on: self.lim_on.value(),
-            bypass: self.bypass.value(), ab: self.ab.value(), phase: self.phase.value() as f64, fx_on: self.fx_on.value(),
-            fx_type: self.fx_type.value(), fx_pos: self.fx_pos.value(), fx_freq: self.fx_freq.value() as f64, fx_q: self.fx_q.value() as f64,
-            fx_stages: satdiff_dsp::diffuse::stages_from_pct(self.fx_stages.value() as f64), fx_spread: self.fx_spread.value() as f64, fx_rate: self.fx_rate.value() as f64, fx_depth: self.fx_depth.value() as f64, fx_fb: self.fx_fb.value() as f64, fx_delay: self.fx_delay.value() as f64, fx_shape: self.fx_shape.value(), fx_shift: self.fx_shift.value() as f64, fx_hp: self.fx_hp.value() as f64, fx_lp: self.fx_lp.value() as f64, out_hp: self.out_hp.value() as f64, out_hp_m: self.out_hp_m.value(), out_hp_s: self.out_hp_s.value(), fx_mix: self.fx_mix.value() as f64, tile: self.tile.value(), morph_dir: self.morph_dir.value(),
-            morph_depth: self.morph_depth.value() as f64, morph_speed: self.morph_speed.value() as f64,
+    /// The parameters' current values in the shared parameter layer's plain form.
+    pub fn values(&self) -> satdiff_dsp::spec::Values {
+        satdiff_dsp::spec::Values {
+            shape: self.shape.value(),
+            drive: self.drive.value(),
+            bias: self.bias.value(),
+            sat_hp: self.sat_hp.value(),
+            sat_lp: self.sat_lp.value(),
+            tone: self.tone.value(),
+            os: self.os.value(),
+            sat_mix: self.sat_mix.value(),
+            in_gain: self.in_gain.value(),
+            out_gain: self.out_gain.value(),
+            gain_match: self.gain_match.value(),
+            lim_on: self.lim_on.value(),
+            bypass: self.bypass.value(),
+            phase: self.phase.value(),
+            fx_on: self.fx_on.value(),
+            fx_type: self.fx_type.value(),
+            fx_pos: self.fx_pos.value(),
+            fx_freq: self.fx_freq.value(),
+            fx_q: self.fx_q.value(),
+            fx_stages: self.fx_stages.value(),
+            fx_mix: self.fx_mix.value(),
+            tile: self.tile.value(),
+            morph_dir: self.morph_dir.value(),
+            morph_depth: self.morph_depth.value(),
+            morph_speed: self.morph_speed.value(),
+            ab: self.ab.value(),
+            asym: self.asym.value(),
+            asym_b: self.asym_b.value(),
+            shape_b: self.shape_b.value(),
+            tile_b: self.tile_b.value(),
+            fx_rate: self.fx_rate.value(),
+            fx_depth: self.fx_depth.value(),
+            fx_fb: self.fx_fb.value(),
+            fx_delay: self.fx_delay.value(),
+            fx_shape: self.fx_shape.value(),
+            drive_b: self.drive_b.value(),
+            bias_b: self.bias_b.value(),
+            sat_hp_b: self.sat_hp_b.value(),
+            sat_lp_b: self.sat_lp_b.value(),
+            tone_b: self.tone_b.value(),
+            fx_shift: self.fx_shift.value(),
+            out_hp: self.out_hp.value(),
+            out_hp_m: self.out_hp_m.value(),
+            out_hp_s: self.out_hp_s.value(),
+            fx_hp: self.fx_hp.value(),
+            fx_lp: self.fx_lp.value(),
+            fx_spread: self.fx_spread.value(),
         }
+    }
+
+    fn to_dsp_with(&self, curves: [Curve; 2]) -> DiffParams {
+        satdiff_dsp::spec::to_dsp(&self.values(), curves)
     }
 
     /// Parameter by slot number (UI addressing).

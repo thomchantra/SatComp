@@ -7,6 +7,8 @@ pub mod engine;
 pub mod filters;
 pub mod follower;
 pub mod params;
+pub mod preset;
+pub mod spec;
 pub mod phase;
 
 pub use engine::DiffEngine;
