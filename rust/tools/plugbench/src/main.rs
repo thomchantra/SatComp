@@ -14,6 +14,7 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::*;
 use clap_sys::ext::audio_ports::*;
+use clap_sys::ext::latency::{clap_plugin_latency, CLAP_EXT_LATENCY};
 use clap_sys::ext::params::*;
 use clap_sys::factory::plugin_factory::*;
 use clap_sys::host::clap_host;
@@ -80,6 +81,8 @@ trait Plug {
     fn latency(&self) -> u32 {
         0
     }
+    /// apply the queued settings before any audio, the way a host restores a project before it activates the plug-in
+    fn apply_now(&mut self) {}
 }
 
 // ---------------------------------------------------------------------------------------------------------------- CLAP
@@ -231,6 +234,31 @@ impl Plug for Clap {
     fn collect(&mut self, out: &mut [Vec<f32>; 2], n: usize) {
         out[0][..n].copy_from_slice(&self.bout[0][..n]);
         out[1][..n].copy_from_slice(&self.bout[1][..n]);
+    }
+    fn apply_now(&mut self) {
+        unsafe {
+            ((*self.plug).stop_processing.unwrap())(self.plug);
+            ((*self.plug).deactivate.unwrap())(self.plug);
+            let pe = ((*self.plug).get_extension.unwrap())(self.plug, CLAP_EXT_PARAMS.as_ptr()) as *const clap_plugin_params;
+            if !pe.is_null() {
+                let in_ev = clap_input_events { ctx: &*self.pending as *const Events as *mut c_void, size: Some(ev_size), get: Some(ev_get) };
+                let out_ev = clap_output_events { ctx: std::ptr::null_mut(), try_push: Some(ev_push) };
+                ((*pe).flush.unwrap())(self.plug, &in_ev, &out_ev);
+            }
+            self.pending.list.clear();
+            assert!(((*self.plug).activate.unwrap())(self.plug, self.sr, 1, self.bin[0].len() as u32));
+            assert!(((*self.plug).start_processing.unwrap())(self.plug));
+        }
+    }
+    /// the plug-in's reported latency (CLAP latency extension; `render` trims it, as the VST2 / VST3 hosts here already did)
+    fn latency(&self) -> u32 {
+        unsafe {
+            let ext = ((*self.plug).get_extension.unwrap())(self.plug, CLAP_EXT_LATENCY.as_ptr()) as *const clap_plugin_latency;
+            if ext.is_null() {
+                return 0;
+            }
+            ((*ext).get.unwrap())(self.plug)
+        }
     }
     fn run(&mut self, n: usize) {
         unsafe {
@@ -1162,14 +1190,16 @@ fn render(plug: &str, inp: &str, out: &str, sets: &[String]) {
             std::process::exit(2);
         }
     }
-    let lat = p.latency() as usize;
+    p.apply_now();
+    // the latency is read after the first block: the settings above reach the plug-in inside it, and a setting can change the
+    // latency (oversampling, lookahead); a host re-reads it when the plug-in reports the change
+    let mut lat = p.latency() as usize;
     let n = l.len();
-    let total = n + lat;
-    let (mut ol, mut or) = (Vec::with_capacity(total + block), Vec::with_capacity(total + block));
+    let (mut ol, mut or) = (Vec::with_capacity(n + 4 * block), Vec::with_capacity(n + 4 * block));
     let mut ib = [vec![0.0f32; block], vec![0.0f32; block]];
     let mut ob = [vec![0.0f32; block], vec![0.0f32; block]];
     let mut pos = 0;
-    while pos < total {
+    while pos == 0 || pos < n + lat {
         for i in 0..block {
             ib[0][i] = l.get(pos + i).copied().unwrap_or(0.0);
             ib[1][i] = r.get(pos + i).copied().unwrap_or(0.0);
@@ -1179,6 +1209,9 @@ fn render(plug: &str, inp: &str, out: &str, sets: &[String]) {
         p.collect(&mut ob, block);
         ol.extend_from_slice(&ob[0]);
         or.extend_from_slice(&ob[1]);
+        if pos == 0 {
+            lat = p.latency() as usize;
+        }
         pos += block;
     }
     write_wav(out, &ol[lat..lat + n], &or[lat..lat + n], sr);
