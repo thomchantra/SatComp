@@ -75,6 +75,10 @@ impl Rig {
         let (p, sh) = (self.params.clone(), self.shared.clone());
         let st = &mut self.st;
         let full = self.ctx.run(raw, |ctx| super::run_frame(ctx, &setter, st, &p, &sh));
+        if satcomp_ui::bench::timing() {
+            let _ = self.ctx.tessellate(full.shapes, full.pixels_per_point);
+            return;
+        }
         for b in format!("{:?}", full.shapes).bytes() {
             self.hash ^= b as u64;
             self.hash = self.hash.wrapping_mul(0x100000001b3);
@@ -749,4 +753,12 @@ fn help_mode_reports_what_is_under_the_pointer() {
     assert!(!r.st.kit.help_on);
     r.frame(vec![Event::PointerMoved(Rig::at(30.0, 239.0))]);
     assert_eq!(r.st.kit.help_hit, None);
+}
+
+/// Multi-instance audit: idle frame cost and memory of one more open editor (`cargo test -p <crate> editor_frame_cost --release
+/// -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn editor_frame_cost() {
+    satcomp_ui::bench::frame_cost("satxcomp", Rig::new, |r| r.frame(vec![]));
 }

@@ -143,6 +143,10 @@ impl Rig {
         let (params, shared) = (self.params.clone(), self.shared.clone());
         let st = &mut self.st;
         let full = self.ctx.run(raw, |ctx| super::run_frame(ctx, &setter, st, &params, &shared));
+        if satcomp_ui::bench::timing() {
+            let _ = self.ctx.tessellate(full.shapes, full.pixels_per_point);
+            return;
+        }
         let writes: Vec<String> = self.host.log.lock().drain(..).collect();
         self.writes.extend(writes.iter().cloned());
         self.out.push((label.to_string(), fnv(&format!("{:?}|{:?}", full.shapes, writes))));
@@ -514,4 +518,12 @@ fn the_comp_mode_switch_and_range_write_their_parameters() {
     r.drag("knee", 251.0, 249.0, 239.0, 5);
     r.drag("kshape", 251.0, 268.0, 258.0, 5);
     assert!(r.writes.iter().any(|w| w.starts_with("set Knee ")) && r.writes.iter().any(|w| w.starts_with("set Knee Shape")), "{:?}", r.writes);
+}
+
+/// Multi-instance audit: idle frame cost and memory of one more open editor (`cargo test -p satcomp editor_frame_cost --release
+/// -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn editor_frame_cost() {
+    satcomp_ui::bench::frame_cost("satcomp", || Rig::new(1.0), |r| r.frame("t", vec![], 0.03));
 }
