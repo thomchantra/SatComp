@@ -525,6 +525,9 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn about_paras(&self) -> &'static [&'static [&'static str]] {
         ABOUT_TEXT
     }
+    fn about_misc(&self) -> &'static [&'static str] {
+        ABOUT_MISC
+    }
     fn changelog(&self) -> &'static [(&'static str, &'static [&'static str])] {
         CHANGELOG
     }
@@ -559,14 +562,16 @@ impl<'a> DerefMut for Gui<'a> {
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
     &["A waveshaper saturator with phase coloration effects.", "Dedicated to sweet saturated sounds :>"],
-    &["Use tube with low drive for warm saturation, opt for destruction with tri-fold, or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode.", "[Click] the lower-right SAT value to auto-match the gain."],
-    &["Draw up to 30 points and drag the hollow handles to bend a segment. Pick LINEAR or CURVE, and mirror the curve odd or even with the tools at the top right of the plot. TILE folds or repeats the curve so BIAS walks through copies of it."],
-    &["A | B holds two complete saturators, each with its own shape, drive, bias, filters and tone. A>B (B>A) copies the scene you are editing over the other one, INIT A (INIT B) resets it. MORPH blends them: XFADE is a static crossfade, A>B and B>A let the input level move it, and SPEED sets how fast it follows."],
-    &["PHASE rotates the signal before the saturator. The colour slot adds a diffusor, phaser, flanger, ring mod or frequency shifter before (PRE-SAT) or after (POST-SAT) the saturator, and COLOR MIX sets how much of it you hear."],
-    &["LIMIT is a true-peak output limiter. GAIN MATCH trims the output back to the input level."],
-    &["Transient/GR meter: solid = limiter gain reduction."],
-    &["[Double-click] slider resets the parameter to its default value", "[Click] GR meter cycles its range", "[Click] clip meter resets the readout", "[Left/Right-click] top-left icon cycles the colour theme", "[Double-click] top-left icon switches between dark and light mode"],
+    &["Use [Tube] with low [DRIVE] for warm saturation, opt for destruction with [Tri Fold], or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
+    &["Draw up to 30 points and drag the hollow handles to bend a segment. Pick [LINEAR] or [CURVE], and mirror the curve with [ODD] or [EVEN] at the top right of the plot. [TILE] folds or repeats the curve so [BIAS] walks through copies of it."],
+    &["[A | B] holds two complete saturators, each with its own shape, drive, bias, filters and tone. [A>B] ([B>A]) copies the scene you are editing over the other one, [INIT A] ([INIT B]) resets it."],
+    &["[MORPH] blends them: [XFADE] is a static crossfade, the detect modes let the input level move it, and [SPEED] sets how fast it follows."],
+    &["[PHASE] rotates the signal before the saturator. The color slot adds a [DIFFUSOR], [PHASER], [FLANGER], [RINGMOD] or [FREQ SHIFT] before ([PRE-SAT]) or after ([POST-SAT]) the saturator, and [COLOR MIX] sets how much of it you hear."],
+    &["[LIMIT] is a true-peak output limiter, the box under it shows its gain reduction. The output [HPF] cleans up the low end, on the mid, the side or both."],
+    &["== Meters ==", "[IN] hatched, [OUT] solid"],
 ];
+/// Lines under the shared Misc Controls block on the About page.
+const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Right-click] the view under [MORPH] to switch between spectrum and scope"];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[

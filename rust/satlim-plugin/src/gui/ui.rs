@@ -420,6 +420,9 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn about_paras(&self) -> &'static [&'static [&'static str]] {
         ABOUT_TEXT
     }
+    fn about_misc(&self) -> &'static [&'static str] {
+        ABOUT_MISC
+    }
     fn changelog(&self) -> &'static [(&'static str, &'static [&'static str])] {
         CHANGELOG
     }
@@ -453,14 +456,16 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A 2-stage clipper/limiter with waveshaping saturator", "When you need to nuke it from orbit B)"],
-    &["Use tube with low drive for warm saturation, opt for destruction with tri-fold, or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode.", "[Click] the lower-right SAT value to auto-match the gain."],
-    &["Turn on lookahead for brickwall, true peak limiting. Lowering the threshold chews the input signal deeper. Clip exposes and bricks more transients in the mix."],
-    &["Balance threshold (limiter) and clip (clipper) to dial in the desired loudness and character."],
-    &["A shorter release gives a denser, punchier result while introducing distortion artifacts, a longer release is smoother with lower distortion."],
-    &["Transient/GR meter: solid = limiter gain reduction, striped = clipper gain reduction."],
-    &["[Double-click] slider resets the parameter to its default value", "[Click] GR meter cycles its range", "[Click] clip meter resets the readout", "[Left/Right-click] top-left icon cycles the colour theme", "[Double-click] top-left icon switches between dark and light mode"],
+    &["A 2-stage clipper/limiter with waveshaping saturator.", "When you need to nuke it from orbit B)"],
+    &["Use [Tube] with low [DRIVE] for warm saturation, opt for destruction with [Tri Fold], or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
+    &["[CLIP] and [LIMIT] switch each stage: the clipper alone, the limiter alone, or the clipper ahead of the limiter."],
+    &["With both on, the [CLIP] row sets the clip point against the ceiling: below 0 the clipper bricks more transients, above 0 the limiter takes them. [CLIP TYPE] picks the bite ([HARD CLIP], [SOFT CLIP], [2:1], [4:1]) and [KNEE] rounds the bend."],
+    &["Turn on [LOOKAHEAD] for brickwall, true peak limiting. Lowering [THRESH] chews the input signal deeper."],
+    &["A shorter [RELEASE] gives a denser, punchier result while introducing distortion artifacts, a longer one is smoother with lower distortion. [AUTO] lets the material decide."],
+    &["== Meters ==", "[SAT] / [GR] / [OUT]: saturator output, gain reduction, final output", "On [GR]: solid = limiter gain reduction, hatched = clipper gain reduction"],
 ];
+/// Lines under the shared Misc Controls block on the About page.
+const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range"];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[

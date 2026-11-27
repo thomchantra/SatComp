@@ -336,11 +336,13 @@ pub struct Gui<'a> {
 }
 
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A creative filter with a saturator in the loop: ladder, K35, SVF and warp cores plus dual and triple spreads, phaser, comb, ring mod, frequency shifter, crusher, formant and a tank reverb."],
-    &["Two scenes, A and B, each with its own filter, drawn waveshaper and cutoff LFO. Run them alone, in series either way, or side by side; each scene has its own filter wet."],
-    &["Drag the node for cutoff and resonance, the side brackets for slope (closed = steep, open = broad) and the top bracket for gain. The pencil on the saturator curve opens the draw view for a custom waveshape."],
-    &["[Click] the logo for the next colour scheme, double-click it for light / dark, right-click it for the list. [Click] the title to come back here."],
+    &["A creative filter with a saturator in the loop.", "Squelch responsibly ;)"],
+    &["[LADDER], [K35], [SVF] and [WARP] cores, plus [DUAL] and [TRIPLE] spreads, [ALLPASS], [COMB], [RINGMOD], [FSHIFT], [CRUSH], [FORMANT] and a [TANK] reverb."],
+    &["Two scenes, [A] and [B], each with its own filter, drawn waveshaper and cutoff LFO. Run them alone ([SINGLE]), in series either way ([SERIES]) or side by side ([PARALLEL]); each scene has its own filter wet."],
+    &["Put the saturator in the [LOOP] for a resonance that growls and compresses, or before ([PRE]) or after ([POST]) the filter. [LFO MOD] sweeps the cutoff, [FREE] or locked to the host ([SYNC]).", "[Drag] the node for cutoff and resonance", "[Drag] the side brackets for slope (closed = steep, open = broad)", "[Drag] the top bracket for gain", "[Click] the pencil on the saturator curve to open the draw view for a custom waveshape"],
 ];
+/// Lines under the shared Misc Controls block on the About page.
+const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range"];
 
 const CHANGELOG: &[(&str, &[&str])] = &[("v0.1.0", &[
     "First release: thirteen filter families, a saturator with seven stages, a drawable waveshape, a cutoff LFO with FREE and SYNC rates per scene.",
@@ -396,6 +398,9 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     }
     fn about_paras(&self) -> &'static [&'static [&'static str]] {
         ABOUT_TEXT
+    }
+    fn about_misc(&self) -> &'static [&'static str] {
+        ABOUT_MISC
     }
     fn changelog(&self) -> &'static [(&'static str, &'static [&'static str])] {
         CHANGELOG

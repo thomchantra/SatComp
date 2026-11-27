@@ -396,15 +396,18 @@ pub struct Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A 7-band EQ with a waveshaping saturator and dynamics in every band.", "Two sets at once, SUM and SIDE: each is shaped on its own :>"],
-    &["Pick a band along the bottom or in the viewport. Drag a node for frequency and gain, the brackets for Q, double-click to reset. Drag an HPF / LPF node up and down to step its slope."],
-    &["SATURATE adds harmonics made from the band. DELTA-H, DELTA and RESID keep the EQ clean and add only what the shaper makes of it, EXCITE keeps what lies above twice the band.", "[LMB] The hamburger icon opens the full page: ASYM, a custom drawn curve (pencil) and the stage."],
-    &["DYNAMIC lets a bell or shelf follow the level, downward, upward or both. Key it from the signal (INT) or the host's sidechain (EXT). GR DELTA lets you hear what the dynamics take away."],
-    &["TILT leans the whole set around PIVOT. GAIN MATCH holds the output at the input level from the EQ curve, so it never pumps. B.SOLO plays one band on its own."],
-    &["A | B holds two complete settings: A>B copies the one you edit over the other, RESET goes back to the loaded preset."],
-    &["Viewport: the spectrum of the output. Accent = the EQ took it away, inverted accent = the output is louder, hatched = the other set. RMS is a slow, smooth master view; SLOW, MED and FAST set how fast the picture moves."],
-    &["[Double-click] slider resets the parameter to its default value", "[Click] clip meter resets the readout", "[Left/Right-click] top-left icon cycles the colour theme", "[Double-click] top-left icon switches between dark and light mode", "[Right-click] the first set tab flips SUM / MID"],
+    &["A 7-band EQ, each with a saturator and dynamics module.", "For mixing, mastering, or mashing to mush B)"],
+    &["Pick a band along the bottom row or in the viewport.", "[Drag] a node for frequency and gain, an HPF / LPF node up and down to step its slope", "[Drag] the brackets for Q", "[Double-click] a node to reset it"],
+    &["[Right-click] on [SUM]/[MID] to switch EQ operating mode between summed stereo signal or isolated mid signal."],
+    &["[SATURATE] adds harmonics made from the band.", "[DELTA-H], [DELTA] and [RESID] keep the EQ clean and add only what the shaper makes of it.", "[EXCITE] keeps harmonics above twice the band's frequency."],
+    &["[Click] the hamburger icon for extended saturation/dynamics parameters: [ASYM], a custom drawn curve (pencil) and the stage"],
+    &["[DYNAMIC] lets a bell or shelf follow the key level, [DOWNWARD], [UPWARD] or [UP+DOWN]. Key it from the signal ([INT]) or the host's sidechain ([EXT]). [GR DELTA] lets you hear the difference between compressed and dry signal."],
+    &["[TILT] shifts high or low frequencies balance. [PIVOT] sets the tilting point. [GAIN MATCH] compensates output loudness depending on the EQ curve. [B.SOLO] lets you isolate and preview a particular band."],
+    &["[A | B] holds two complete settings: [A>B] copies the one you edit over the other, [RESET A] goes back to the loaded preset."],
+    &["== Viewport ==", "The spectrum of the output.", "Accent: gain reduction", "Inverted accent: gain lift", "Hatched: the other set", "[RMS] is a slow, smooth master view; [SLOW], [MED] and [FAST] set how fast the picture moves"],
 ];
+/// Lines under the shared Misc Controls block on the About page.
+const ABOUT_MISC: &[&str] = &["[Right-click] the first set tab to flip [SUM] / [MID]", "[Click] the output meter to reset its peak and clip readout"];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[("v0.1.0", &[
@@ -548,6 +551,9 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     }
     fn about_paras(&self) -> &'static [&'static [&'static str]] {
         ABOUT_TEXT
+    }
+    fn about_misc(&self) -> &'static [&'static str] {
+        ABOUT_MISC
     }
     fn changelog(&self) -> &'static [(&'static str, &'static [&'static str])] {
         CHANGELOG
