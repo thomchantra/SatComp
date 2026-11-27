@@ -396,6 +396,25 @@ impl ThemeEdit {
 }
 
 /// One line of the scrolling About / Changelog text. Head = version title (+ rule), takes the next Pad row too.
+/// The About page's shared Misc Controls block (every plug-in; its own `about_misc` lines follow).
+pub const MISC_CONTROLS: &[&str] = &[
+    "== Misc Controls ==",
+    "[Click] [?] at the end of the preset bar to toggle help, then point at any control to see what it does",
+    "[Double-click] a slider to reset it to its default value",
+    "[Click] the logo to cycle the color scheme",
+    "[Right-click] the logo for the color scheme list",
+    "[Double-click] the logo to switch between dark and light mode",
+    "[Shift+Click] the logo to roll a random color scheme and font",
+    "[Click] the title to open or close this page",
+];
+
+/// The About page's closing credits (the footer names the font in use and the author).
+pub const CREDITS: &[&str] = &[
+    "== Credits ==",
+    "GPL-3.0-or-later. Built with nih-plug and egui.",
+    "Typefaces under the SIL Open Font License 1.1.",
+];
+
 pub enum Row {
     Text(f32, String),
     Head(String),
@@ -599,8 +618,12 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         ["OUTLINE", "SOLID"]
     }
 
-    /// About page copy: paragraphs of source lines.
+    /// About page copy: paragraphs of source lines. A line `== Title ==` is a section heading.
     fn about_paras(&self) -> &'static [&'static [&'static str]];
+    /// The plug-in's own lines under the shared Misc Controls block (its meters).
+    fn about_misc(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Changelog, newest first.
     fn changelog(&self) -> &'static [(&'static str, &'static [&'static str])];
     /// The plug-in's manual: (file name, PDF bytes embedded in the binary). Shown as an OPEN MANUAL button on the About tab.
@@ -875,8 +898,15 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         };
         let (by, bh) = (by + off, bh - off);
         let mut rows = Vec::new();
-        for para in self.about_paras() {
-            for l in *para {
+        let misc: [&[&str]; 2] = [MISC_CONTROLS, self.about_misc()];
+        let tail: [&[&str]; 2] = [&misc.concat(), CREDITS];
+        for para in self.about_paras().iter().copied().chain(tail.iter().copied()) {
+            for l in para {
+                if let Some(h) = l.strip_prefix("== ").and_then(|l| l.strip_suffix(" ==")) {
+                    rows.push(Row::Head(h.to_string()));
+                    rows.push(Row::Pad);
+                    continue;
+                }
                 for t in self.wrap(l, r.w - 30.0) {
                     rows.push(Row::Text(0.0, t));
                 }
