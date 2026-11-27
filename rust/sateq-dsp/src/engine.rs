@@ -215,6 +215,9 @@ impl Engine {
             sat_pk: [[0.0; NB]; 2],
         };
         e.set_params(&p);
+        // the defaults only make the engine usable: the first real `set_params` still snaps (a host reset rebuilds the engine
+        // mid-playback; ramping every band from the defaults to the session's settings was an audible spike on each seek)
+        e.have_p = false;
         e
     }
 
@@ -828,6 +831,35 @@ mod tests {
             // the quiet input alone never reaches the threshold: only the loud sidechain makes the band cut it
             assert!(level_with(os, &silent).abs() < 1.0, "os {os} silent sc {}", level_with(os, &silent));
             assert!(level_with(os, &loud) < -6.0, "os {os} loud sc {}", level_with(os, &loud));
+        }
+    }
+
+    /// A host reset rebuilds the engine mid-playback (REAPER on a seek): the fresh engine must start at the session's settings,
+    /// saturated bands included, with no overshoot over the steady output (was up to +19 dB for ~4 ms at RESID, drive 70,
+    /// AMOUNT 12: SAT OUT latched 0 dB and the bands ramped from the defaults).
+    #[test]
+    fn a_fresh_engine_starts_without_a_spike() {
+        let n = (SR * 0.8) as usize;
+        let x: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f64 / SR;
+                (0.7 * (0.6 * (std::f64::consts::TAU * 150.0 * t).sin() + 0.4 * (std::f64::consts::TAU * 1300.0 * t).sin())) as f32
+            })
+            .collect();
+        for stage in [Stage::Resid, Stage::DeltaH, Stage::Delta, Stage::Excite] {
+            let mut p = EqParams::default();
+            for b in [1usize, 3] {
+                p.sets[0][b] = BandCfg { on: true, gain: 3.0, sat_on: true, drive: 70.0, amount: 12.0, stage, ..default_band(b) };
+            }
+            let mut e = Engine::new(SR);
+            e.set_params(&p);
+            let (mut l, mut r) = (x.clone(), x.clone());
+            for (cl, cr) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+                e.process(cl, cr);
+            }
+            let pk = |a: usize, b: usize| l[a..b].iter().fold(0f32, |m, v| m.max(v.abs()));
+            let excess = 20.0 * (pk(0, (SR * 0.15) as usize) / pk((SR * 0.4) as usize, n)).log10();
+            assert!(excess < 1.5, "{stage:?}: start {excess:+.1} dB over steady");
         }
     }
 }

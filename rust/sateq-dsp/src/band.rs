@@ -394,10 +394,12 @@ impl Band {
         self.hp = [eq_coef(0, hc, 0.0, HP_Q[0], sr), eq_coef(0, hc, 0.0, HP_Q[1], sr)];
         let drive = if cfg.sat_on { cfg.drive } else { 0.0 };
         let bias = if cfg.sat_on { cfg.bias } else { 0.0 };
-        let p = SatParams { shape: cfg.shape, curve: cfg.curve, drive, bias, os: cfg.os, steep: true, asym: Some(cfg.asym.clamp(0.0, 100.0)), ..SatParams::default() };
+        let out_db = if cfg.comp { -(drive * 0.01 * 36.0) } else { 0.0 };
+        let p = SatParams { shape: cfg.shape, curve: cfg.curve, drive, bias, os: cfg.os, steep: true, asym: Some(cfg.asym.clamp(0.0, 100.0)), out_db, ..SatParams::default() };
+        // a snap latches SAT OUT from `p` (it has to be the compensation: latching 0 dB under full drive started every fresh
+        // band up to +36 dB hot for ~20 ms, the spike after a host reset); otherwise only its target follows the parameter
         self.sat.derive(&p, sr, snap, !snap);
-        // Saturator::derive only latches SAT OUT on a snap; the target has to follow the parameter every time
-        self.sat.set_out_db(if cfg.comp { -(drive * 0.01 * 36.0) } else { 0.0 });
+        self.sat.set_out_db(out_db);
         self.lat = self.sat.latency();
         self.en_t = if cfg.on { 1.0 } else { 0.0 };
         self.en_c = satcomp_dsp::level::one_pole(sr, EN_S);

@@ -150,7 +150,8 @@ impl Plugin for SatEq {
     fn reset(&mut self) {
         let sr = self.engine.sample_rate();
         let mut engine = self.new_engine(sr);
-        engine.set_params(&self.params.to_dsp());
+        // the audio thread may call this: never wait on the curve lock
+        engine.set_params(&self.params.to_dsp_rt(&mut self.curves));
         self.engine = engine;
     }
 
