@@ -58,6 +58,24 @@ pub trait Unit {
     fn latency(&self) -> u32;
     /// one block in place (the plug-in's `process`)
     fn process(&mut self, l: &mut [f32], r: &mut [f32], sc: Option<(&[f32], &[f32])>, t: Transport);
+    /// after a block: take the engine's meter peaks (gain reduction in dB, positive) into `m` (highest so far) and reset
+    /// them, as the plug-in's shell does after each block
+    fn take_meters(&mut self, _m: &mut Meters) {}
+    /// the current settings as a preset file of this plug-in (its JSON text and file extension)
+    fn capture(&self, name: &str) -> (String, &'static str);
+}
+
+/// Meter peaks over a render, by name, in the order first seen.
+#[derive(Default, Clone, Debug)]
+pub struct Meters(pub Vec<(&'static str, f64)>);
+
+impl Meters {
+    pub fn max(&mut self, name: &'static str, v: f64) {
+        match self.0.iter_mut().find(|e| e.0 == name) {
+            Some(e) => e.1 = e.1.max(v),
+            None => self.0.push((name, v)),
+        }
+    }
 }
 
 /// The curve every plug-in starts with: its persisted default points, sanitised.
@@ -129,6 +147,10 @@ macro_rules! common {
             self.curves = p.drawn();
             Ok(p.name.clone())
         }
+        fn capture(&self, name: &str) -> (String, &'static str) {
+            let p = $dsp::preset::Preset::capture(name, |n| self.v.get(n).unwrap_or(0.0), &self.curves);
+            (p.to_json(), $dsp::preset::EXT)
+        }
         fn presets(&self) -> Vec<(String, &'static str)> {
             let mut v: Vec<(String, &'static str)> = $dsp::preset::factory()
                 .into_iter()
@@ -151,6 +173,13 @@ pub struct SatComp {
 }
 impl Unit for SatComp {
     common!(satcomp_dsp, "satcomp");
+    fn take_meters(&mut self, m: &mut Meters) {
+        let e = self.e.as_mut().expect("started");
+        m.max("comp_gr_db", e.gr_pk);
+        m.max("upward_lift_db", e.gl_pk);
+        m.max("limiter_gr_db", e.lim_gr_pk);
+        (e.gr_pk, e.gl_pk, e.lim_gr_pk) = (0.0, 0.0, 0.0);
+    }
     fn sc_switch(&self) -> Option<&'static str> {
         Some("sc_on")
     }
@@ -186,6 +215,17 @@ pub struct SatXComp {
 }
 impl Unit for SatXComp {
     common!(satxcomp_dsp, "satxcomp");
+    fn take_meters(&mut self, m: &mut Meters) {
+        const GR: [&str; 4] = ["lo_gr_db", "ml_gr_db", "mh_gr_db", "hi_gr_db"];
+        const GL: [&str; 4] = ["lo_lift_db", "ml_lift_db", "mh_lift_db", "hi_lift_db"];
+        let e = self.e.as_mut().expect("started");
+        for b in 0..satxcomp_dsp::NB {
+            m.max(GR[b], e.gr_pk[b]);
+            m.max(GL[b], e.gl_pk[b]);
+        }
+        m.max("limiter_gr_db", e.lim_gr_pk);
+        (e.gr_pk, e.gl_pk, e.lim_gr_pk) = ([0.0; satxcomp_dsp::NB], [0.0; satxcomp_dsp::NB], 0.0);
+    }
     fn sc_switch(&self) -> Option<&'static str> {
         Some("sc_on")
     }
@@ -221,6 +261,12 @@ pub struct SatLim {
 }
 impl Unit for SatLim {
     common!(satlim_dsp, "satlim");
+    fn take_meters(&mut self, m: &mut Meters) {
+        let e = self.e.as_mut().expect("started");
+        m.max("clipper_gr_db", e.clip_gr_pk);
+        m.max("limiter_gr_db", e.gr_pk);
+        (e.clip_gr_pk, e.gr_pk) = (0.0, 0.0);
+    }
     fn start(&mut self, sr: f64) {
         let mut e = satlim_dsp::LimEngine::new(sr);
         e.set_params(&satlim_dsp::spec::to_dsp(&self.v, self.curves));
@@ -249,6 +295,11 @@ pub struct SatDiff {
 }
 impl Unit for SatDiff {
     common!(satdiff_dsp, "satdiff");
+    fn take_meters(&mut self, m: &mut Meters) {
+        let e = self.e.as_mut().expect("started");
+        m.max("limiter_gr_db", e.gr_pk);
+        e.gr_pk = 0.0;
+    }
     fn start(&mut self, sr: f64) {
         let mut e = satdiff_dsp::DiffEngine::new(sr);
         e.set_params(&satdiff_dsp::spec::to_dsp(&self.v, self.curves));
@@ -278,6 +329,13 @@ pub struct SatEq {
 }
 impl Unit for SatEq {
     common!(sateq_dsp, "sateq");
+    fn take_meters(&mut self, m: &mut Meters) {
+        // the dynamic bands' gain move at the end of each block: the deepest cut and the highest lift over the render
+        let e = self.e.as_ref().expect("started");
+        let (cut, lift) = e.dyn_db.iter().flatten().fold((0.0f64, 0.0f64), |(c, l), &d| (c.max(-d as f64), l.max(d as f64)));
+        m.max("dynamics_cut_db", cut);
+        m.max("dynamics_lift_db", lift);
+    }
     fn has_sidechain(&self) -> bool {
         true
     }
@@ -483,6 +541,35 @@ mod tests {
             .unwrap_err()
             .contains("satcomp params satlim"));
         assert!(make("nope").is_none());
+    }
+
+    /// --save-preset then -p gives back exactly the same settings: every parameter of every plug-in, set off its default, is
+    /// saved and loaded into a fresh unit and must read back bit for bit.
+    #[test]
+    fn a_saved_preset_loads_back_to_the_same_settings() {
+        let dir = std::env::temp_dir().join(format!("satcomp-cli-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in NAMES {
+            let mut u = make(n).unwrap();
+            for s in u.specs() {
+                let v = s.min + (s.max - s.min) * 0.37;
+                u.set(s.slot, v);
+            }
+            let (text, ext) = u.capture("roundtrip");
+            let path = dir.join(format!("{n}.{ext}"));
+            std::fs::write(&path, &text).unwrap();
+            let mut w = make(n).unwrap();
+            w.load_preset(PresetRef::File(&path)).unwrap();
+            for s in u.specs() {
+                let (a, b) = (u.get(s.slot).unwrap(), w.get(s.slot).unwrap());
+                // parameters presets never store (performance switches) stay at the fresh unit's default
+                let stored = text.contains(&format!("\"{}\"", s.id));
+                if stored {
+                    assert_eq!(a.to_bits(), b.to_bits(), "{n}: {} saved {a}, loaded {b}", s.id);
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! satcomp: the family's command-line renderer (docs/CLI.md). Offline, headless, deterministic; written for agents and
-//! scripts. Exit codes: 0 done, 1 bad arguments or settings, 2 input / output error, 3 non-finite render.
+//! scripts. Exit codes: 0 done, 1 bad arguments or settings, 2 input / output error, 3 non-finite render, 4 `diff --max` exceeded.
 
+mod analysis;
 mod audio;
 mod fx;
 mod render;
@@ -17,6 +18,8 @@ enum Fail {
     Args(String),
     Io(String),
     NonFinite(String),
+    /// `diff --max`: the residual is above the limit
+    Diff(String),
 }
 
 impl Fail {
@@ -25,11 +28,12 @@ impl Fail {
             Fail::Args(_) => 1,
             Fail::Io(_) => 2,
             Fail::NonFinite(_) => 3,
+            Fail::Diff(_) => 4,
         }
     }
     fn msg(&self) -> &str {
         match self {
-            Fail::Args(m) | Fail::Io(m) | Fail::NonFinite(m) => m,
+            Fail::Args(m) | Fail::Io(m) | Fail::NonFinite(m) | Fail::Diff(m) => m,
         }
     }
 }
@@ -39,9 +43,10 @@ const USAGE: &str = "usage:
   satcomp list [--json]
   satcomp params PLUGIN [--json]
   satcomp presets PLUGIN [--json]
+  satcomp diff A B [--max DB] [--json]
   satcomp --version
 
-options: --block N (512)  --tail SECONDS (0)  --start T  --duration T  --format wav|flac  --bits 16|24|32f  --no-dither  --tempo BPM (120)  --check  -y  -v
+options: --block N (512)  --tail SECONDS (0)  --start T  --duration T  --format wav|flac  --bits 16|24|32f  --no-dither  --tempo BPM (120)  --check  --json  --log FILE  --save-preset DIR  -y  -v
 plug-ins: satcomp satxcomp satlim satdiff sateq satfilt   (values in real units: -1dB 2k 80ms 30% 4:1 x8 on off)
 see docs/CLI.md";
 
@@ -70,6 +75,12 @@ struct Opts {
     check: bool,
     overwrite: bool,
     verbose: bool,
+    /// the run summary as JSON on stdout
+    json: bool,
+    /// append the summary as one JSON line to this file
+    log: Option<String>,
+    /// write each unit's resolved settings as a preset file into this folder
+    save_preset: Option<String>,
 }
 
 fn parse_args(a: &[String]) -> Result<Opts, Fail> {
@@ -88,6 +99,9 @@ fn parse_args(a: &[String]) -> Result<Opts, Fail> {
         check: false,
         overwrite: false,
         verbose: false,
+        json: false,
+        log: None,
+        save_preset: None,
     };
     let mut i = 0;
     let next = |i: &mut usize, flag: &str| -> Result<String, Fail> {
@@ -185,6 +199,8 @@ fn parse_args(a: &[String]) -> Result<Opts, Fail> {
             "--check" => o.check = true,
             "-y" => o.overwrite = true,
             "-v" | "--verbose" => o.verbose = true,
+            "--log" => o.log = Some(next(&mut i, t)?),
+            "--save-preset" => o.save_preset = Some(next(&mut i, t)?),
             _ if t.contains('=') && !t.starts_with('-') => {
                 let f = o.chain.last_mut().ok_or_else(|| {
                     Fail::Args(format!(
@@ -324,12 +340,17 @@ fn read_key(path: &Path, sr: u32) -> Result<[Vec<f32>; 2], Fail> {
 
 fn run_render(o: Opts) -> Result<(), Fail> {
     let (mut units, presets) = build_chain(&o)?;
-    let input = o
-        .input
-        .as_deref()
-        .ok_or_else(|| Fail::Args(format!("no -i given\n{USAGE}")))?;
+    let saved = match &o.save_preset {
+        Some(dir) => save_presets(dir, &units, o.overwrite)?,
+        None => Vec::new(),
+    };
     if o.check {
-        // resolve everything, read nothing but the settings: report and stop
+        // resolve everything, read nothing but the settings: report and stop (no input needed)
+        if o.json {
+            let chain: Vec<_> = units.iter().zip(&presets).zip(&o.chain).map(|((u, p), f)| unit_json(&**u, p, f, None, None)).collect();
+            println!("{}", serde_json::to_string_pretty(&json!({"satcomp": env!("CARGO_PKG_VERSION"), "chain": chain, "saved_presets": saved})).unwrap());
+            return Ok(());
+        }
         for (u, p) in units.iter().zip(&presets) {
             println!(
                 "{} {}{}",
@@ -343,8 +364,12 @@ fn run_render(o: Opts) -> Result<(), Fail> {
                 println!("  {k} = {v}");
             }
         }
+        for path in &saved {
+            println!("saved {path}");
+        }
         return Ok(());
     }
+    let input = o.input.as_deref().ok_or_else(|| Fail::Args(format!("no -i given\n{USAGE}")))?;
     let output = o
         .output
         .as_deref()
@@ -360,6 +385,9 @@ fn run_render(o: Opts) -> Result<(), Fail> {
             )))
         }
     };
+    if output == "-" && o.json {
+        return Err(Fail::Args("--json prints to stdout, which -o - already uses for the audio: write a file, or use --log".into()));
+    }
     if format == "flac" && o.bits == Some(audio::Bits::F32) {
         return Err(Fail::Args("FLAC holds integer samples: --bits 16 or 24".into()));
     }
@@ -448,6 +476,39 @@ fn run_render(o: Opts) -> Result<(), Fail> {
     } else {
         std::fs::write(output, &bytes).map_err(|e| Fail::Io(format!("{output}: {e}")))?;
     }
+    let secs = t0.elapsed().as_secs_f64();
+    if o.json || o.log.is_some() {
+        let src: Vec<&[f32]> = if mono { vec![&l[..]] } else { vec![&l[..], &r[..]] };
+        let dst: Vec<&[f32]> = ch.iter().map(|c| &c[..]).collect();
+        let chain: Vec<_> = units
+            .iter()
+            .zip(&presets)
+            .zip(&o.chain)
+            .zip(&done.meters)
+            .map(|(((u, p), f), m)| unit_json(&**u, p, f, Some(u.latency()), Some(m)))
+            .collect();
+        let mut sum = json!({
+            "satcomp": env!("CARGO_PKG_VERSION"),
+            "input": json!({"path": input, "sr": a.sr, "channels": src.len(), "seconds": l.len() as f64 / a.sr as f64, "start": o.start}).as_object().unwrap().clone().into_iter().chain(levels(&src, a.sr)).collect::<serde_json::Map<_, _>>(),
+            "output": json!({"path": output, "format": format, "bits": bits.name(), "dither": dither, "seconds": ch[0].len() as f64 / a.sr as f64, "clipped_samples": clipped}).as_object().unwrap().clone().into_iter().chain(levels(&dst, a.sr)).collect::<serde_json::Map<_, _>>(),
+            "chain": chain,
+            "latency_trimmed": done.latency,
+            "block": o.block,
+            "tail_seconds": o.tail,
+            "tempo": o.tempo,
+            "render_seconds": (secs * 1000.0).round() / 1000.0,
+        });
+        if !saved.is_empty() {
+            sum["saved_presets"] = json!(saved);
+        }
+        if o.json {
+            println!("{}", serde_json::to_string_pretty(&sum).unwrap());
+        }
+        if let Some(log) = &o.log {
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log).map_err(|e| Fail::Io(format!("{log}: {e}")))?;
+            writeln!(f, "{}", serde_json::to_string(&sum).unwrap()).map_err(|e| Fail::Io(format!("{log}: {e}")))?;
+        }
+    }
     if o.verbose {
         eprintln!(
             "satcomp: wrote {output} ({} {}-bit{}, latency {} trimmed, {} clipped samples) in {:.2} s",
@@ -460,8 +521,112 @@ fn run_render(o: Opts) -> Result<(), Fail> {
             },
             done.latency,
             clipped,
-            t0.elapsed().as_secs_f64()
+            secs
         );
+    }
+    Ok(())
+}
+
+/// Levels of a signal for the summary: sample peak, true peak, RMS and integrated loudness (null where not measurable).
+fn levels(ch: &[&[f32]], sr: u32) -> Vec<(String, serde_json::Value)> {
+    // rounded to 0.01 dB; `+ 0.0` turns a rounded -0.0 into 0.0
+    let r = |v: f64| if v.is_finite() { json!((v * 100.0).round() / 100.0 + 0.0) } else { serde_json::Value::Null };
+    vec![
+        ("peak_dbfs".into(), r(analysis::peak_dbfs(ch))),
+        ("true_peak_dbtp".into(), r(analysis::true_peak_dbtp(ch, sr))),
+        ("rms_dbfs".into(), r(analysis::rms_dbfs(ch))),
+        ("lufs_i".into(), analysis::lufs_integrated(ch, sr).map(r).unwrap_or(serde_json::Value::Null)),
+    ]
+}
+
+/// One chain unit for the summary: the plug-in, its preset, what differs from its defaults (as displayed), its key, latency
+/// and meters.
+fn unit_json(u: &dyn Unit, preset: &Option<String>, f: &FxArg, latency: Option<u32>, meters: Option<&fx::Meters>) -> serde_json::Value {
+    let set: serde_json::Map<String, serde_json::Value> = changed(u).into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+    let mut v = json!({"plugin": u.id(), "version": u.version(), "preset": preset, "set": set});
+    if let Some(k) = &f.key {
+        v["sidechain"] = json!(k.to_string_lossy());
+    }
+    if let Some(l) = latency {
+        v["latency"] = json!(l);
+    }
+    if let Some(m) = meters {
+        for (name, val) in &m.0 {
+            v[*name] = json!((val * 100.0).round() / 100.0);
+        }
+    }
+    v
+}
+
+/// Write each unit's settings as a preset file (`DIR/01-satcomp.satcomp`, ...) that the plug-in loads; returns the paths.
+fn save_presets(dir: &str, units: &[Box<dyn Unit>], overwrite: bool) -> Result<Vec<String>, Fail> {
+    std::fs::create_dir_all(dir).map_err(|e| Fail::Io(format!("{dir}: {e}")))?;
+    let mut out = Vec::new();
+    for (i, u) in units.iter().enumerate() {
+        let stem = format!("{:02}-{}", i + 1, u.id());
+        let (text, ext) = u.capture(&stem);
+        let path = Path::new(dir).join(format!("{stem}.{ext}"));
+        if path.exists() && !overwrite {
+            return Err(Fail::Io(format!("{} exists (-y overwrites it)", path.display())));
+        }
+        std::fs::write(&path, text).map_err(|e| Fail::Io(format!("{}: {e}", path.display())))?;
+        out.push(path.to_string_lossy().into_owned());
+    }
+    Ok(out)
+}
+
+/// `satcomp diff A B [--max DB]`: the null test. Same rate and channel count required; the common length is compared.
+fn cmd_diff(a: &[String], json_out: bool) -> Result<(), Fail> {
+    let (pa, pb) = match (a.get(1), a.get(2)) {
+        (Some(x), Some(y)) => (x.clone(), y.clone()),
+        _ => return Err(Fail::Args("usage: satcomp diff A B [--max DB] [--json]".into())),
+    };
+    let max: Option<f64> = match a.iter().position(|x| x == "--max") {
+        Some(i) => Some(a.get(i + 1).and_then(|v| v.parse().ok()).ok_or_else(|| Fail::Args("--max takes a level in dBFS, e.g. --max -120".into()))?),
+        None => None,
+    };
+    let (x, y) = (read_input(&pa)?, read_input(&pb)?);
+    if x.sr != y.sr {
+        return Err(Fail::Args(format!("{pa} is at {} Hz, {pb} at {} Hz", x.sr, y.sr)));
+    }
+    if x.ch.len() != y.ch.len() {
+        return Err(Fail::Args(format!("{pa} has {} channels, {pb} {}", x.ch.len(), y.ch.len())));
+    }
+    let n = x.frames().min(y.frames());
+    let (mut peak, mut sum, mut worst) = (0.0f64, 0.0f64, (0usize, 0usize));
+    let mut identical = x.frames() == y.frames();
+    for c in 0..x.ch.len() {
+        for i in 0..n {
+            let d = x.ch[c][i] as f64 - y.ch[c][i] as f64;
+            identical &= x.ch[c][i].to_bits() == y.ch[c][i].to_bits();
+            sum += d * d;
+            if d.abs() > peak {
+                peak = d.abs();
+                worst = (i, c);
+            }
+        }
+    }
+    let r = |v: f64| if v > 0.0 { json!((20.0 * v.log10() * 100.0).round() / 100.0) } else { serde_json::Value::Null };
+    let rms = if n > 0 { (sum / (n * x.ch.len()) as f64).sqrt() } else { 0.0 };
+    let over = max.map(|m| peak > 0.0 && 20.0 * peak.log10() > m).unwrap_or(false);
+    if json_out {
+        let v = json!({"a": pa, "b": pb, "identical": identical, "frames": [x.frames(), y.frames()], "compared": n, "sr": x.sr,
+            "residual_peak_dbfs": r(peak), "residual_rms_dbfs": r(rms),
+            "worst": if peak > 0.0 { json!({"frame": worst.0, "seconds": worst.0 as f64 / x.sr as f64, "channel": worst.1}) } else { serde_json::Value::Null },
+            "max_dbfs": max, "over_max": over});
+        println!("{}", serde_json::to_string_pretty(&v).unwrap());
+    } else if identical {
+        println!("identical ({} frames)", n);
+    } else {
+        let len = if x.frames() != y.frames() { format!(", lengths {} / {} frames (compared {n})", x.frames(), y.frames()) } else { String::new() };
+        if peak > 0.0 {
+            println!("residual peak {:.2} dBFS, RMS {:.2} dBFS, worst at {:.4} s (frame {}, channel {}){len}", 20.0 * peak.log10(), 20.0 * rms.log10(), worst.0 as f64 / x.sr as f64, worst.0, worst.1);
+        } else {
+            println!("the common {n} frames are identical{len}");
+        }
+    }
+    if over {
+        return Err(Fail::Diff(format!("residual peak {:.2} dBFS is above --max {}", 20.0 * peak.log10(), max.unwrap())));
     }
     Ok(())
 }
@@ -586,7 +751,12 @@ fn run(a: Vec<String>) -> Result<(), Fail> {
         }
         Some("params") => cmd_params(&rest, json_out),
         Some("presets") => cmd_presets(&rest, json_out),
-        _ => run_render(parse_args(&rest)?),
+        Some("diff") => cmd_diff(&rest, json_out),
+        _ => {
+            let mut o = parse_args(&rest)?;
+            o.json = json_out;
+            run_render(o)
+        }
     }
 }
 

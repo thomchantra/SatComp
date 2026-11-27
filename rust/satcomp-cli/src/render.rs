@@ -1,7 +1,7 @@
 //! The offline render: the chain runs block by block like a host (full blocks from sample 0, the input zero-padded past its
 //! end), every unit in place on the same buffer, and the chain's latency (the sum of each unit's) is trimmed off the front.
 
-use crate::fx::{Transport, Unit};
+use crate::fx::{Meters, Transport, Unit};
 
 pub struct Job<'a> {
     pub units: &'a mut [Box<dyn Unit>],
@@ -19,6 +19,8 @@ pub struct Job<'a> {
 pub struct Rendered {
     pub out: [Vec<f32>; 2],
     pub latency: u32,
+    /// per unit: its meter peaks over the render (gain reduction, dB)
+    pub meters: Vec<Meters>,
 }
 
 /// Render stereo `input` through the chain. Fails on non-finite output (the file is then not written).
@@ -37,6 +39,7 @@ pub fn render(job: &mut Job, input: [&[f32]; 2]) -> Result<Rendered, String> {
     let mut key = [vec![0.0f32; b], vec![0.0f32; b]];
     let mut out = [Vec::with_capacity(total + b), Vec::with_capacity(total + b)];
     let mut pos = 0usize;
+    let mut meters = vec![Meters::default(); job.units.len()];
     while pos < total {
         for i in 0..b {
             l[i] = input[0].get(pos + i).copied().unwrap_or(0.0);
@@ -46,7 +49,7 @@ pub fn render(job: &mut Job, input: [&[f32]; 2]) -> Result<Rendered, String> {
             tempo: job.tempo,
             beats: (job.pos0 + pos) as f64 / sr * job.tempo / 60.0,
         };
-        for (u, k) in job.units.iter_mut().zip(&job.keys) {
+        for ((u, k), m) in job.units.iter_mut().zip(&job.keys).zip(meters.iter_mut()) {
             let sc = if !u.has_sidechain() {
                 None
             } else if let Some(kc) = k {
@@ -61,6 +64,7 @@ pub fn render(job: &mut Job, input: [&[f32]; 2]) -> Result<Rendered, String> {
                 Some((&silent[..], &silent[..]))
             };
             u.process(&mut l, &mut r, sc, t);
+            u.take_meters(m);
         }
         out[0].extend_from_slice(&l);
         out[1].extend_from_slice(&r);
@@ -76,7 +80,7 @@ pub fn render(job: &mut Job, input: [&[f32]; 2]) -> Result<Rendered, String> {
             "the render produced non-finite samples (NaN or infinity); nothing was written".into(),
         );
     }
-    Ok(Rendered { out, latency })
+    Ok(Rendered { out, latency, meters })
 }
 
 #[cfg(test)]
