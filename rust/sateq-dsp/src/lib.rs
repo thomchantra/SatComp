@@ -5,5 +5,7 @@
 pub mod analysis;
 pub mod band;
 pub mod engine;
+pub mod preset;
+pub mod spec;
 
 pub use engine::{curve_db, default_band, Engine, EqParams, NB};
