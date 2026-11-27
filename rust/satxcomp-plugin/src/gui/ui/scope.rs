@@ -204,6 +204,7 @@ impl<'a> Gui<'a> {
         for (lbl, names, shift, bits, w) in [("SRC", &SRC[..], 1u32, 3i32, cw), ("WAVE", &WAVE[..], 3, 1, cw)] {
             let n = names.len();
             let cur = self.sc_get(shift, bits).min(n - 1);
+            self.help_id(lbl, cx, y, w, h);
             if self.hit(cx, y, w, h) {
                 if self.kit.press && self.kit.act == 0 {
                     self.sc_set(shift, bits, (cur + 1) % n);
@@ -230,6 +231,7 @@ impl<'a> Gui<'a> {
         }
         // WIN and CEIL: horizontal drag sliders over their cell, stepped
         for (k, lbl, shift, bits, n, w) in [(0usize, "WIN", 4u32, 15i32, WIN_S.len(), cw), (1, "CEIL", 8, 31, CEIL_N, ceil_w)] {
+            self.help_id(lbl, cx, y, w, h);
             let act = ACT_SCOPE + 1 + k as i32;
             let cur = self.sc_get(shift, bits).min(n - 1);
             if self.hit(cx, y, w, h) {

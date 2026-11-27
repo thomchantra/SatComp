@@ -114,7 +114,11 @@ const ACT_THR: i32 = VIEW_ACT + 30;
 /// ASYM slider drag (one slider, follows the selected band)
 /// waveform scope: view drag, then the WIN and CEIL sliders (ACT_SCOPE + 1 / + 2)
 const ACT_SCOPE: i32 = VIEW_ACT + 50;
+mod help;
 mod scope;
+
+#[cfg(test)]
+pub(crate) use help::copy as help_copy;
 const MENU_ROWS: usize = 18;
 const MENU_ROW_H: f32 = 14.0;
 
@@ -1050,42 +1054,48 @@ impl<'a> Gui<'a> {
     /// Header preset bar (save icon | name | prev next) and the window-scale button.
     fn preset_bar(&mut self) {
         let (y, h) = (8.0, 16.0);
-        if self.btn(152.0, y, 26.0, h, "", 0) {
+        // the bar spans 152..350: save 16 | name 130 | prev 16 | next 16 | gap 4 | ? 16
+        let (sx, nx, nw, ax, qx) = (152.0, 168.0, 130.0, 298.0, 334.0);
+        if self.btn(sx, y, h, h, "", 0) {
             self.pending = 2;
         }
-        self.over_btn(152.0, y, 26.0, h, false);
-        self.cv.boxr(160.0, y + 3.0, 10.0, 10.0);
-        self.cv.fill(163.0, y + 3.0, 4.0, 3.0);
-        self.cv.boxr(162.0, y + 8.0, 6.0, 5.0);
+        self.help_area("save", sx, y, h, h);
+        self.over_btn(sx, y, h, h, false);
+        self.cv.boxr(sx + 3.0, y + 3.0, 10.0, 10.0);
+        self.cv.fill(sx + 6.0, y + 3.0, 4.0, 3.0);
+        self.cv.boxr(sx + 5.0, y + 8.0, 6.0, 5.0);
         // name -> dropdown
         let name = self.preset_name();
         let shown = if name.is_empty() || name == "INIT" { "-- INIT --".to_string() } else { name };
-        let hv = self.hit(178.0, y, 122.0, h);
+        let hv = self.hit(nx, y, nw, h);
         if hv && self.kit.press && self.kit.act == 0 {
-            self.open_preset_menu(178.0, y + h);
+            self.open_preset_menu(nx, y + h);
             self.kit.press = false;
         }
+        self.help_area("preset", nx, y, nw, h);
         self.setc(false);
-        self.cv.boxr(178.0, y, 122.0, h);
+        self.cv.boxr(nx, y, nw, h);
         self.cv.set_font(2);
         let modified = self.is_modified();
         self.shown_modified = modified;
         let mut t = shown;
-        while self.cv.text_w(&t) > if modified { 104.0 } else { 116.0 } && t.chars().count() > 3 {
+        while self.cv.text_w(&t) > if modified { nw - 18.0 } else { nw - 6.0 } && t.chars().count() > 3 {
             t.pop();
         }
         if modified {
             t = format!("*{t}*");
         }
-        self.cv.textc(178.0, y + ((h - 8.0) * 0.5).floor(), 122.0, &t);
+        self.cv.textc(nx, y + ((h - 8.0) * 0.5).floor(), nw, &t);
+        self.help_btn(qx, y, h);
         // prev / next
         for (i, dir) in [(0, -1), (1, 1)] {
-            let x = 300.0 + i as f32 * 25.0;
-            if self.btn(x, y, 25.0, h, "", 0) {
+            let x = ax + i as f32 * h;
+            if self.btn(x, y, h, h, "", 0) {
                 self.step_preset(dir);
             }
-            self.over_btn(x, y, 25.0, h, false);
-            let (cx, cy) = (x + 12.5, y + h * 0.5);
+            self.help_area("prev_next", x, y, h, h);
+            self.over_btn(x, y, h, h, false);
+            let (cx, cy) = (x + h * 0.5, y + h * 0.5);
             if dir < 0 {
                 self.cv.tri((cx + 2.0, cy - 3.0), (cx + 2.0, cy + 3.0), (cx - 2.0, cy));
             } else {
@@ -1097,6 +1107,7 @@ impl<'a> Gui<'a> {
         if self.btn(356.0, y, 42.0, h, &label, 0) {
             self.open_size_menu(356.0, y + h);
         }
+        self.help_area("ui_scale", 356.0, y, 42.0, h);
     }
 
     fn select_band(&mut self, b: usize) {
@@ -1649,6 +1660,7 @@ impl<'a> Gui<'a> {
     fn shape_selector(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
         let aw = 16.0;
         let cy = y + h * 0.5;
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let mut sel = (self.sget(n) + 0.5).floor() as i32;
         if hv && self.kit.wheel != 0 {
@@ -2305,6 +2317,7 @@ impl<'a> Gui<'a> {
         let cells = [(SC_GAIN, "SC", 160.0f32), (SC_HP, "HP", 135.0), (SC_LP, "LP", 135.0)];
         let mut cx = x;
         for (n, lbl, w) in cells {
+            self.help_slot(n, cx, y, w, h);
             let hv = self.hit(cx, y, w, h);
             if hv && self.kit.press && self.kit.act == 0 {
                 self.begin_drag(n);
@@ -2329,6 +2342,7 @@ impl<'a> Gui<'a> {
         if self.btn(cx, y, x + VW - cx, h, "SOLO", if solo { 2 } else { 0 }) {
             self.env.shared.sc_solo.store(!solo, Ordering::Relaxed);
         }
+        self.help_area("sc_solo", cx, y, x + VW - cx, h);
     }
 
     /// One crossover: its frequency as a slider cell with a small slope button at the right end (click = list of 12 / 24 / 48 / 96 dB per octave)
@@ -2341,6 +2355,7 @@ impl<'a> Gui<'a> {
             let items = [12, 24, 48, 96].iter().enumerate().map(|(i, v)| MItem { label: format!("{} dB/oct", v), kind: 0, id: i as i32 }).collect();
             self.menu = Some(Menu { kind: MenuKind::Slope(k), x: x + RW - bw - 36.0, y: y + 16.0, items, checked: cur, scroll: 0 });
         }
+        self.help_area("xov_slope", x + RW - bw, y, bw, 16.0);
     }
 
     /// back to the factory state of EQ band `b`: on / type / freq / Q / gain
@@ -2398,6 +2413,7 @@ impl<'a> Gui<'a> {
             if self.btn_sel(x, y, tw, 16.0, "", (b == sel) as u8) {
                 self.select_band(b);
             }
+            self.help_area("band_tab", x, y, tw, 16.0);
             // two-letter label left (after the on / off square), frequency range right, no unit
             let hot = b == sel || self.hit(x, y, tw, 16.0); // the selected band, or the pointer filling it
             if hot {
@@ -2419,6 +2435,8 @@ impl<'a> Gui<'a> {
         if self.btn(VX + VW - 48.0, y, 48.0, 16.0, "SOLO", if s { 2 } else { 0 }) {
             self.click_set(base + SOLO, if s { 0.0 } else { 1.0 });
         }
+        self.help_area("band_delta", VX + VW - 96.0, y, 48.0, 16.0);
+        self.help_area("band_solo", VX + VW - 48.0, y, 48.0, 16.0);
 
     }
 
@@ -2438,6 +2456,8 @@ impl<'a> Gui<'a> {
         self.cell1(o + DRIVE, VX, y0 + 19.0, drive_w, 19.0, "DRIVE");
         self.cell1(o + BIAS, VX + drive_w - 1.0, y0 + 19.0, sat_w - drive_w + 1.0, 19.0, "BIAS");
         self.draw_sat_plot(VX, y0 + CELL_P, sat_w, sat_w);
+        self.help_area(if self.curve_edit { "draw" } else { "plot" }, VX, y0 + CELL_P, sat_w, sat_w);
+        self.help_area("draw", VX + sat_w - 14.0, y0 + CELL_P + 2.0, 12.0, 12.0);
         // The theme editor's 4 x 3 grid starts right of the saturator's left half, so while editing the saturator's right
         // column (ASYM / TONE / HP / LP / SAT MIX / SAT GAIN), its band VU and the GR meter are hidden to give it the room.
         if !self.app.editing() {
@@ -2450,8 +2470,10 @@ impl<'a> Gui<'a> {
             self.cell_o(o + SAT_GAIN, sat_x, rows[3], CELL_W, CELL_H, "SAT GAIN");
             // band level after the saturator, in the gap between the saturator and compressor sections
             self.draw_vu(sat_x + CELL_W + 8.0, y0, 24.0, ph);
+            self.help_area("band_vu", sat_x + CELL_W + 8.0, y0, 24.0, ph);
             // gain reduction meter
             self.draw_gr_meter(meter_x, y0, 30.0, ph);
+            self.help_area("gr_meter", meter_x, y0, 30.0, ph);
         }
         if self.app.editing() {
             // theme editor: its cells take the compressor section (4 x 3 grid)
@@ -2529,6 +2551,7 @@ impl<'a> Gui<'a> {
         };
         self.cv.text(RX, y0 + 4.0, lbl);
         self.cv.textr(RX, y0 + 4.0, RW, &val);
+        self.help_area("gm_readout", RX, y0 + 1.0, RW, 13.0);
         let blink = ((self.kit.now * 4.0).floor() as i64) & 1 == 1;
         let lit = if gmatch { if meas && blink { 1 } else { 2 } } else { 0 };
         if self.btn(RX, y0 + 18.0, RW, 16.0, "GAIN MATCH", lit) {
@@ -2540,6 +2563,7 @@ impl<'a> Gui<'a> {
             }
         }
         self.diff_box(RX, y0 + CELL_P, RW, CELL_H);
+        self.help_area("in_out", RX, y0 + CELL_P, RW, CELL_H);
         self.cell(5, RX, y0 + 2.0 * CELL_P, RW, CELL_H, "MIX");
         self.cell_o(6, RX, y0 + 3.0 * CELL_P, RW, CELL_H, "OUT GAIN");
     }
@@ -2773,7 +2797,9 @@ impl<'a> Gui<'a> {
             let on = self.sget(eq_base(b)) > 0.5;
             let ty = (self.sget(eq_base(b) + 1) + 0.5).floor() as i32;
             let label = if on { KIND_NAMES[eq_kind(b, ty) as usize].to_string() } else { format!("EQ {}", b + 1) };
-            if self.btn(x, y, EQ_W, 16.0, &label, on as u8) {
+            let hit = self.btn(x, y, EQ_W, 16.0, &label, on as u8);
+            self.help_area("eq_band", x, y, EQ_W, 16.0);
+            if hit {
                 self.eq_sel = b;
                 if self.dbl(150 + b as i32) {
                     self.reset_eq_band(b);
@@ -2784,6 +2810,7 @@ impl<'a> Gui<'a> {
         }
         let d = self.rd_eq_diff;
         self.diff_row(VX + EQ_P * 5.0, y, EQ_PW, 16.0, "I>O", d);
+        self.help_area("eq_io", VX + EQ_P * 5.0, y, EQ_PW, 16.0);
     }
 
     fn eq_cells(&mut self, y0: f32) {
@@ -2798,6 +2825,7 @@ impl<'a> Gui<'a> {
             let ty = (self.sget(o + 1) + 0.5).floor() as i32;
             self.setc(false);
             self.cv.boxr(x, y0, EQ_W, CELL_H);
+            self.help_slot(o + 1, x, y0, EQ_W, CELL_H);
             for t in 0..6usize {
                 let gp = ((CELL_H - 2.0) * 0.5).floor();
                 let (gx, gy) = (x + 1.0 + (t % 3) as f32 * EQ_W / 3.0, y0 + 1.0 + (t / 3) as f32 * gp);
@@ -2931,6 +2959,8 @@ impl<'a> Gui<'a> {
         }
         // hovering highlights the lockup (a UI-coloured plate behind it, the text in the background colour): it opens About
         self.cv.header_title(34.0, 16.0, 20.0, "SATXCOMP", &ver, 114.0, over);
+        self.help_area("logo", 10.0, 6.0, 20.0, 20.0);
+        self.help_area("title", 31.0, 6.0, tw + 6.0, 20.0);
         self.setc(false);
         self.preset_bar();
         // sidechain key: white = on and the host gave a bus, red = on but no bus
@@ -2961,6 +2991,7 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             self.cv.text(501.0, 12.0, "EQ");
             self.setc(false);
+            self.help_area("EQ", 478.0, 8.0, 46.0, 16.0);
         }
         // LIM switch + output peak meter
         let lim_on = self.sget(LIM_ON) > 0.5;
@@ -2968,6 +2999,7 @@ impl<'a> Gui<'a> {
             self.click_set(LIM_ON, if lim_on { 0.0 } else { 1.0 });
         }
         self.out_meter(RX + 34.0, 8.0, RW - 34.0, 16.0);
+        self.help_area("out_meter", RX + 34.0, 8.0, RW - 34.0, 16.0);
 
         // ---------- viewport row; right column: delta / bypass, levels, then the parameter group on the bottom edge
         let delta = sh.delta_on.load(Ordering::Relaxed);
@@ -2984,6 +3016,7 @@ impl<'a> Gui<'a> {
             self.set_dk(if byp { 0.5 } else { 1.0 });
             self.draw_about(Rect::new(VX, VY + 22.0, VW, CELLS_Y + 3.0 * CELL_P + CELL_H - VY - 22.0), byp);
         } else if self.eq_page {
+            self.help_area("eq_graph", VX, VY, VW, VH);
             self.draw_eq(VX, VY, VW, VH);
         } else {
             // the sidechain controls and the scope settings take the bottom of the viewport while they are on
@@ -2991,6 +3024,7 @@ impl<'a> Gui<'a> {
             let (sc_h, sp_h) = (if sc_on { SC_ROW_H } else { 0.0 }, if scope_on { SC_ROW_H } else { 0.0 });
             let vh = VH - sc_h - sp_h;
             self.scope_icon(false);
+            self.help_area(if scope_on { "scope" } else { "spectrum" }, VX, VY, VW, vh);
             if self.s.scope_on() {
                 self.draw_scope(VX, VY, VW, vh);
             } else {
@@ -2999,6 +3033,7 @@ impl<'a> Gui<'a> {
                 self.draw_crossover(VX, VY, VW, vh);
             }
             self.scope_icon(true);
+            self.help_area("scope_icon", VX + VW - 16.0, VY + 3.0, 13.0, 12.0);
             self.set_dk(if byp { 0.5 } else { 1.0 });
             if sc_on {
                 self.sc_row(VX, VY + vh);
@@ -3024,6 +3059,7 @@ impl<'a> Gui<'a> {
         let s1 = if self.rd_rms > 0.000000001 { format!("{:+05.1}dB", 4.3429448 * self.rd_rms.ln()) } else { "-----dB".into() };
         self.cv.text(RX, VY + 46.0, "RMS");
         self.cv.textr(RX, VY + 46.0, RW, &s1);
+        self.help_area("readouts", RX, VY + 19.0, RW, 38.0);
         // parameter group, evenly spaced and aligned to the viewport's bottom edge: three crossovers, oversampling
         let os_y = VY + VH - 16.0;
         for k in 0..3 {
@@ -3055,7 +3091,9 @@ impl<'a> Gui<'a> {
         self.set_dk(1.0);
         self.cell1(4, RX, BAND_Y, RW, 16.0, "L.AHEAD");
         self.out_column(CELLS_Y);
+        self.help_area("ui_scale", crate::gui::W - 16.0, crate::gui::H - 16.0, 16.0, 16.0);
         self.menu_draw();
+        self.help_draw();
         self.poll_dialog();
         self.run_pending();
         if editing {
