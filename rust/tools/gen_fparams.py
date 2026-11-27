@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates satfilt-plugin/src/params.rs and satfilt-dsp/src/spec.rs (see tools/specgen.py) (SatFilt parameters). Run from rust/: python3 tools/gen_fparams.py
+"""Generates satfilt-plugin/src/params.rs and satfilt-dsp/src/spec.rs (SatFilt parameters; see tools/specgen.py). Run from rust/: python3 tools/gen_fparams.py
 
 Ids FROZEN 2026-11-25 (spec draft 3, section 17). Order is the UI slot number: append only, never reorder or rename. Family / stage / lfo_shape enum orders are frozen too. UI slot numbers are the table order below, from 1.
 """

@@ -109,7 +109,7 @@ cargo xtask bundle-universal satcomp --release  # macOS: arm64 + x86_64
 Bundles land in `rust/target/bundled/`. GitHub Actions builds the macOS universal and Windows bundles on every push (see `.github/workflows/build.yml`). A `v*` tag releases all the plug-ins together; `satxcomp-v*` and `satlim-v*` tags release one plug-in on its own.
 
 ## Repository
-- `rust/`: the production plug-ins. Shared crates: `satcomp-dsp` (saturator, compressor, EQ and limiter blocks) and `satcomp-ui` (egui toolkit, colour schemes, fonts). One DSP crate plus one nih-plug shell per plug-in (`satcomp-*`, `satxcomp-*`, `satlim-*`); factory presets are in each `*-plugin/presets/`.
+- `rust/`: the production plug-ins. Shared crates: `satcomp-dsp` (saturator, compressor, EQ and limiter blocks) and `satcomp-ui` (egui toolkit, colour schemes, fonts). One DSP crate plus one nih-plug shell per plug-in (`satcomp-*`, `satxcomp-*`, `satlim-*`, ...). Each DSP crate also holds its parameter layer (`src/spec.rs`, generated) and preset format (`src/preset.rs`), shared with the CLI; factory presets are in each `*-dsp/presets/`.
 - `SatComp.jsfx`: the original REAPER JSFX prototype. Archival, frozen at v0.3.
 - `docs/`: `FOUNDATION.md` (workflow and gotchas), `INVENTORY.md` (versions and milestones), `PARAMETERS.md` (parameter reference), `SATLIM.md`, `HANDOFF.md` (JSFX-era design decisions), `TEST_CHECKLIST.md`, and the release notes in `docs/releases/`.
 

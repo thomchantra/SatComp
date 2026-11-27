@@ -275,6 +275,6 @@ Linux builds are built on a laptop (or CI, ubuntu-22.04) from `rust/`: `cargo xt
   **the focus-regain click is unconfirmed**: retest, and if it persists look at the UI/host param traffic on focus.
 - Null test against JSFX renders (REAPER offline render of sweep / noise / drum loop at fixed settings, compare with
   `smoothing = false`).
-- Owner supplies hand-tuned presets for `rust/satcomp-plugin/presets/`.
+- Owner supplies hand-tuned presets for `rust/satcomp-dsp/presets/`.
 - **Resize grip is still broken** (drag causes a stutter/scaling loop; two fix attempts, last = `80cd756`). Use the size dropdown (right-click grip). Revisit: commit-on-release with a ghost outline is the fallback design. File dialogs still need an owner test in REAPER. `clap-validator`, GitHub repo + CI (mac + Windows), signing/notarization.
 - Not done: preset rename/delete. AU (clap-wrapper) is shelved indefinitely (owner decision 2026-11-10, no demand).
