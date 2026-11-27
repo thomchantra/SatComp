@@ -38,6 +38,10 @@ const MENU_ROW_H: f32 = 14.0;
 
 /// Window scale steps (percent of the 560x336 base size).
 const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+/// EQ view Q brackets: distance from the node at max Q, and the extra span down to min Q (pixels; SatEQ's 9 / 70 scaled to
+/// this smaller plot)
+const EQ_QB_MIN: f32 = 8.0;
+const EQ_QB_SPAN: f32 = 40.0;
 
 struct Menu {
     kind: MenuKind,
@@ -138,6 +142,8 @@ pub struct State {
     rd_lvl: f32,
     // EQ page
     eqv: usize,
+    /// per stage, the band whose node was clicked last (it shows the Q brackets); -1 = none yet
+    eq_sel: [i32; 2],
     eq_page: bool,
     ex0: f32,
     epw: f32,
@@ -310,6 +316,7 @@ impl State {
             rd_ghr: 0.0,
             rd_lvl: -100.0,
             eqv: 0,
+            eq_sel: [-1; 2],
             eq_page: false,
             ex0: 0.0,
             epw: 0.0,
@@ -1466,6 +1473,12 @@ impl<'a> Gui<'a> {
         (1.0 - (py - self.ey0) / ((self.eph - 2.0) * 0.5)) * 18.0
     }
 
+    /// Pixel distance from a node to its Q brackets for Q slot `n` (log Q: closed = max Q, open = min Q).
+    fn eq_qd(&self, n: usize) -> f32 {
+        let (qmin, qmax) = (self.meta[n].min, self.meta[n].max);
+        EQ_QB_MIN + EQ_QB_SPAN * ((qmax / self.sget(n).clamp(qmin, qmax)).ln() / (qmax / qmin).ln())
+    }
+
     fn eq_disp_prep(&mut self, st: usize) {
         let sr = self.env.shared.sample_rate.load(Ordering::Relaxed) as f64;
         let stage = self.env.dsp.eq[st];
@@ -1620,6 +1633,30 @@ impl<'a> Gui<'a> {
             }
         }
         let mut pvx = self.eq_fx(self.et_p);
+        // Q brackets of the band clicked last (SatEQ's): drag one sideways, closed = max Q, open = min Q
+        let sel = self.eq_sel[self.eqv];
+        if hv && sel >= 0 && self.press && self.act == 0 {
+            let b = sel as usize;
+            let d = self.eq_qd(sb + b * 4 + 3);
+            let vis = |bx: f32| bx >= x + 1.0 && bx <= x + w - 2.0;
+            let (nx, ny) = (self.enx[b], self.eny[b]);
+            // another band's node under the pointer wins (the plot is small: a bracket often lands on a neighbour)
+            let on_node = (0..3).any(|k| k != b && (self.mx - self.enx[k]).abs() <= 4.5 && (self.my - self.eny[k]).abs() <= 4.5);
+            let near = !on_node && (self.my - ny).abs() <= 8.0 && [nx - d, nx + d].iter().any(|&bx| vis(bx) && (self.mx - bx).abs() <= 3.0);
+            if near {
+                self.act = 112;
+                self.vt1 = sb + b * 4 + 3;
+                self.vt2 = 0;
+                self.press = false;
+            }
+        }
+        if self.act == 112 && self.down && sel >= 0 {
+            let n = sb + sel as usize * 4 + 3;
+            let (qmin, qmax) = (self.meta[n].min, self.meta[n].max);
+            let t = ((self.mx - self.enx[sel as usize]).abs() - EQ_QB_MIN) / EQ_QB_SPAN;
+            let q = qmax * (qmin / qmax).powf(t.clamp(0.0, 1.0));
+            self.setv(n, q);
+        }
         if hv && self.wheel != 0 && best >= 0 {
             self.wheel_adj(sb + best as usize * 4 + 3);
         }
@@ -1627,6 +1664,8 @@ impl<'a> Gui<'a> {
             if best >= 0 {
                 let bi = best as usize;
                 let n = sb + bi * 4;
+                let v = self.eqv;
+                self.eq_sel[v] = best;
                 if self.dbl(130 + best) {
                     let d = self.meta[n + 1].def;
                     self.sset(n + 1, d);
@@ -1714,6 +1753,30 @@ impl<'a> Gui<'a> {
             if self.act == 101 + b as i32 {
                 self.setc(true);
                 self.cv.fill(self.enx[b] - 1.0, self.eny[b] - 1.0, 3.0, 3.0);
+            }
+        }
+        let sel = self.eq_sel[self.eqv];
+        if sel >= 0 {
+            // a bracket outside the plot is not drawn (nor grabbable)
+            let b = sel as usize;
+            let d = self.eq_qd(sb + b * 4 + 3);
+            let (px, py) = (self.enx[b], self.eny[b].floor());
+            let (top, bot) = ((py - 7.0).max(y + 1.0), (py + 8.0).min(self.ey0 + self.eph - 2.0));
+            self.setc(self.act == 112);
+            for (bx, dir) in [(px - d, 1.0f32), (px + d, -1.0f32)] {
+                let bx = bx.floor();
+                if bx < x + 1.0 || bx > x + w - 2.0 {
+                    continue;
+                }
+                let tx = bx.min(bx + 2.0 * dir).max(x + 1.0);
+                let tw = 3.0f32.min(x + w - 1.0 - tx);
+                self.cv.fill(bx, top, 1.0, bot - top);
+                if py - 7.0 >= y + 1.0 {
+                    self.cv.fill(tx, top, tw, 1.0);
+                }
+                if py + 8.0 <= self.ey0 + self.eph - 2.0 {
+                    self.cv.fill(tx, bot - 1.0, tw, 1.0);
+                }
             }
         }
         self.setc(false);

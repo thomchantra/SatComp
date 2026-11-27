@@ -527,3 +527,48 @@ fn the_comp_mode_switch_and_range_write_their_parameters() {
 fn editor_frame_cost() {
     satcomp_ui::bench::frame_cost("satcomp", || Rig::new(1.0), |r| r.frame("t", vec![], 0.03));
 }
+
+/// The EQ view's Q brackets (SatEQ's): clicking a node selects it, then dragging its right bracket sideways writes its Q, and
+/// the closed bracket is the higher Q.
+#[test]
+fn the_eq_q_brackets_of_the_clicked_node_write_its_q() {
+    let mut r = Rig::new(1.0);
+    r.idle("boot", 3, 0.016);
+    r.click("eq_on", 387.0, 42.0);
+    r.idle("eq_idle", 3, 0.05);
+    // band 1 (80 Hz, 0 dB) sits at (206, 113); at the default Q 0.5 its brackets are 34 px out (the right one lands on band
+    // 2's node, which wins, so the left one is dragged)
+    r.click("node", 206.0, 113.0);
+    // the editor keeps its own copy of what it wrote, so the bracket follows the new Q between drags: read it back each time
+    let q_now = |r: &Rig| r.st.kit.pending(32).unwrap_or(0.5);
+    let mut drag = |r: &mut Rig, dx: f32| {
+        let d = 8.0 + 40.0 * ((10.0f32 / q_now(r)).ln() / 100f32.ln());
+        let bx = (205.78 - d).floor() + 0.5;
+        r.writes.clear();
+        r.mv("br/move", bx, 113.0);
+        r.button("br/down", PointerButton::Primary, true);
+        r.mv("br/drag", bx + dx, 113.0);
+        r.button("br/up", PointerButton::Primary, false);
+        assert!(r.writes.iter().any(|w| w.starts_with("set Pre B1 Q")), "no Q write: {:?}", r.writes);
+        q_now(r)
+    };
+    let q0 = q_now(&r);
+    let closed = drag(&mut r, 12.0);
+    assert!(closed > q0, "closing the bracket raises Q: {q0} -> {closed}");
+    let open = drag(&mut r, -20.0);
+    assert!(open < closed, "opening it lowers Q: {closed} -> {open}");
+}
+
+/// A bracket lying on another band's node does not steal that node: band 2's left bracket (Q 0.5) falls on band 1's node.
+#[test]
+fn a_node_under_a_bracket_is_still_grabbed() {
+    let mut r = Rig::new(1.0);
+    r.idle("boot", 3, 0.016);
+    r.click("eq_on", 387.0, 42.0);
+    r.idle("eq_idle", 3, 0.05);
+    r.click("node2", 241.0, 113.0);
+    r.writes.clear();
+    r.drag("node1", 206.0, 113.0, 100.0, 3);
+    assert!(r.writes.iter().any(|w| w.starts_with("set Pre B1 Gain")), "{:?}", r.writes);
+    assert!(!r.writes.iter().any(|w| w.starts_with("set Pre B2 Q")), "{:?}", r.writes);
+}

@@ -50,7 +50,10 @@ const EQ_TABS: Help = h(
     "PRE-COMP / POST-COMP",
     "Selects which EQ the page edits: before the compressor (shapes what it reacts to and what it saturates) or after it (final tone).\n[Click square] Bypasses that EQ",
 );
-const EQ_GRAPH: Help = h("EQ GRAPH", "Shows the response of the selected EQ, with the tilt amount in the corner.");
+const EQ_GRAPH: Help = h(
+    "EQ GRAPH",
+    "Shows the response of the selected EQ, with the tilt amount in the corner.\n[Drag node] Sets frequency and gain\n[Drag brackets] Sets the Q of the node clicked last (closed = narrow, open = broad)\n[Wheel] Sets the Q of the nearest node\n[Drag pivot line] Sets the pivot\n[Drag elsewhere] Sets the tilt\n[Double-click] Resets a node, the pivot or the tilt",
+);
 const EQ_TYPE: Help = h("BAND TYPE", "Selects the filter type of the band. Shelves and bells use [GAIN]; the cut filters ignore it.");
 const EQ_FREQ: Help = h("FREQ", "Sets the band frequency.");
 const EQ_GAIN: Help = h("GAIN", "Boosts or cuts the band. Shows --- on cut filters, which have no gain.");
