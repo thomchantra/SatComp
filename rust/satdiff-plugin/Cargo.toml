@@ -13,7 +13,7 @@ nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["v
 satcomp-dsp = { path = "../satcomp-dsp" }
 satdiff-dsp = { path = "../satdiff-dsp" }
 satcomp-ui = { path = "../satcomp-ui" }
-nih_plug_egui = { path = "../vendor/nih_plug_egui" }
+nih_plug_egui = { path = "../vendor/nih_plug_egui", default-features = false, features = ["opengl"] }
 parking_lot = "0.12"
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]

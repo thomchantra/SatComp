@@ -46,6 +46,10 @@ pub fn init_ctx(ctx: &egui::Context) {
     // help bubbles are always set in Fira Sans, whatever the UI font (owner's call: a proportional face reads easier in prose)
     // (the same data as the Fira Sans UI face, f17: embedded once)
     fonts.families.insert(help::help_family(), vec![format!("f{}", canvas::FONT_NAMES.len() - 1)]);
+    // egui's own default fonts are not built in (they were 1.4 MB per binary and nothing drew with them): its two built-in
+    // families point at ours, in case anything inside egui lays out text with them
+    fonts.families.insert(egui::FontFamily::Proportional, vec![format!("f{}", canvas::FONT_NAMES.len() - 1)]);
+    fonts.families.insert(egui::FontFamily::Monospace, vec!["f0".to_string()]);
     ctx.set_fonts(fonts);
     ctx.tessellation_options_mut(|o| o.feathering = false);
     ctx.style_mut(|s| s.animation_time = 0.0);
