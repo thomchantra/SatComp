@@ -571,6 +571,7 @@ const ABOUT_TEXT: &[&[&str]] = &[
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1.2", &["Two new shapers, Ratio 2:1 and Ratio 4:1, and an ASYM per band that evens out lopsided saturation.", "Level and frequency guides on the main view.", "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.", "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.", "The draw view shows the stretch of the curve the signal reaches."]),
     ("v0.1.1", &["The draw view takes 20 points (was 10) and gets an EVEN tool next to ODD: it mirrors the drawn half across the Y axis.", "Buttons and switches light up under the pointer, and the header has a redrawn icon with the version next to the name.", "CPU use at the default settings is about a third of before: faster oversampling filters in every band's saturator."]),
     ("v0.1", &[
     "First release: four bands (LO, ML, MH, HI) with three crossovers (12, 24, 48 or 96 dB), a waveshaper and compressor per band, sidechain with solo, a 5-band post EQ and presets.",

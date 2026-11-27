@@ -394,7 +394,9 @@ const ABOUT_TEXT: &[&[&str]] = &[
 const CHANGELOG: &[(&str, &[&str])] = &[("v0.1.0", &[
     "First release: seven bands in two sets (SUM + SIDE, or MID + SIDE), with HPF / LPF up to 48 dB/oct, shelves, bells, notch, band-pass and all-pass.",
     "A saturator per band with four stages, ASYM and a drawn curve, and dynamics per band (downward, upward or both) with an external sidechain.",
-    "TILT, GAIN MATCH, B.SOLO, GR DELTA, A | B scenes and presets, and a spectrum viewport with RMS / SLOW / MED / FAST speeds."])];
+    "TILT, GAIN MATCH, B.SOLO, GR DELTA, A | B scenes and presets, and a spectrum viewport with RMS / SLOW / MED / FAST speeds.",
+    "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.",
+    "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font."])];
 
 impl<'a> Gui<'a> {
     /// Push the active scheme's colours into the canvas.

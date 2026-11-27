@@ -331,9 +331,11 @@ const ABOUT_TEXT: &[&[&str]] = &[
     &["[Click] the logo for the next colour scheme, double-click it for light / dark, right-click it for the list. [Click] the title to come back here."],
 ];
 
-const CHANGELOG: &[(&str, &[&str])] = &[("v0.0.1", &[
-    "First build: thirteen filter families, a saturator with seven stages, a drawable waveshape, a cutoff LFO with FREE and SYNC rates per scene.",
+const CHANGELOG: &[(&str, &[&str])] = &[("v0.1.0", &[
+    "First release: thirteen filter families, a saturator with seven stages, a drawable waveshape, a cutoff LFO with FREE and SYNC rates per scene.",
     "Two scenes with routing (single, A > B, B > A, A || B), per-scene filter wet, presets, a limiter, and a spectrum viewport with the side channel as an underlay.",
+    "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.",
+    "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.",
 ])];
 
 impl<'a> AppearanceUi<'a> for Gui<'a> {

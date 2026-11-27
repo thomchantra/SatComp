@@ -1,6 +1,6 @@
 ---
 title: SatLim
-version: 0.1.1
+version: 0.2.0
 tagline: 2-stage clipper / limiter with waveshaping saturator
 screenshot: ../screenshots/satlim.png
 ---
