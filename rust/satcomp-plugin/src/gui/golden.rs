@@ -343,6 +343,16 @@ fn script() -> Vec<(String, u64)> {
     r.idle("scale_menu_idle", 2, 0.05);
     r.click("scale_menu_close", 300.0, 300.0);
 
+    // help overlay: ? on, bubbles over a cell, the plot, a button at the right edge (flips left), a cell at the bottom (flips
+    // up), then off again
+    r.click("help_on", 362.0, 16.0);
+    r.mv("help_drive", 41.0, 215.0);
+    r.mv("help_plot", 75.0, 120.0);
+    r.mv("help_bypass", 520.0, 42.0);
+    r.mv("help_out_gain", 507.0, 300.0);
+    r.click("help_off", 362.0, 16.0);
+    r.mv("help_after_off", 41.0, 215.0);
+
     let mut r2 = Rig::new(2.0);
     r2.size = Vec2::new(1400.0 / 2.0 * 2.0, 840.0);
     r2.k = 2.5;
@@ -382,6 +392,39 @@ fn ui_matches_golden_fixture() {
     } else if !bad.is_empty() {
         eprintln!("note: {} frames hash differently on this platform (not enforced off macOS); first: {}", bad.len(), bad.first().unwrap());
     }
+}
+
+/// Help mode: the `?` button toggles it, hovering then reports the control under the pointer (a cell by its slot, a button
+/// by its label, an area by its id), and nothing is reported while it is off. Every reported target has copy.
+#[test]
+fn help_mode_reports_what_is_under_the_pointer() {
+    use satcomp_ui::help::HelpKey;
+    let mut r = Rig::new(1.0);
+    r.idle("boot", 3, 0.016);
+    r.mv("off", 41.0, 215.0);
+    assert_eq!(r.st.kit.help_hit, None, "help is off by default");
+    r.click("on", 362.0, 16.0);
+    assert!(r.st.kit.help_on);
+    for (x, y, want) in [
+        (41.0, 215.0, HelpKey::Slot(2)),             // DRIVE
+        (109.0, 205.0, HelpKey::Slot(3)),            // BIAS (top half of its cell)
+        (109.0, 228.0, HelpKey::Slot(69)),           // ASYM (bottom half)
+        (520.0, 42.0, HelpKey::Id("BYPASS".into())), // a button by its label
+        (75.0, 120.0, HelpKey::Id("plot".into())),   // an area
+        (132.0, 64.0, HelpKey::Id("draw".into())),   // the pencil inside the plot wins over the plot
+        (362.0, 16.0, HelpKey::Id("?".into())),
+        (160.0, 16.0, HelpKey::Id("save".into())),
+        (240.0, 16.0, HelpKey::Id("preset".into())),
+        (342.0, 16.0, HelpKey::Id("prev_next".into())),
+    ] {
+        r.mv("hover", x, y);
+        assert_eq!(r.st.kit.help_hit.as_ref(), Some(&want), "at ({x}, {y})");
+        assert!(super::ui::help_copy(&want).is_some(), "{want:?} has no copy");
+    }
+    r.click("off", 362.0, 16.0);
+    assert!(!r.st.kit.help_on);
+    r.mv("after", 41.0, 215.0);
+    assert_eq!(r.st.kit.help_hit, None);
 }
 
 #[test]

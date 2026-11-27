@@ -57,7 +57,11 @@ pub enum Dlg {
 }
 
 mod ccurve;
+mod help;
 mod scope;
+
+#[cfg(test)]
+pub(crate) use help::copy as help_copy;
 
 pub struct State {
     /// widget interaction state (satcomp-ui); `State` derefs to it
@@ -690,6 +694,7 @@ impl<'a> Gui<'a> {
     fn selector(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
         let aw = 16.0;
         let cy = y + h * 0.5;
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let mut sel = (self.sget(n) + 0.5).floor() as i32;
         if hv && self.wheel != 0 {
@@ -1428,6 +1433,7 @@ impl<'a> Gui<'a> {
         let cells = [(64usize, "SC", 71.0f32), (65, "HP", 66.0), (66, "LP", 66.0)];
         let mut cx = x;
         for (n, lbl, w) in cells {
+            self.help_slot(n, cx, y, w, h);
             let hv = self.hit(cx, y, w, h);
             if hv && self.press && self.act == 0 {
                 self.begin_drag(n);
@@ -1560,6 +1566,8 @@ impl<'a> Gui<'a> {
         let sw = (w / 3.0).floor();
         let sel = ui_idx(b, self.sget(n) as f64);
         let def = if b == 1 { 2 } else { 1 };
+        self.help_slot(n, x, y, w, 17.0);
+        self.help_slot(nq, x, y + 18.0, w, h - 18.0);
         for i in 0..3usize {
             let sx = x + i as f32 * sw;
             if self.hit(sx, y, sw, 17.0) && self.press && self.act == 0 {
@@ -2149,45 +2157,55 @@ impl<'a> Gui<'a> {
         self.dlg = None;
     }
 
-    /// Header preset bar (save icon | name | prev next) and the window-scale button.
+    /// Header preset bar (save square | name | prev next | help `?`) and the window-scale button.
     fn preset_bar(&mut self) {
         let (y, h) = (8.0, 16.0);
+        // the bar spans 152..370: save 16 | name 150 | prev 16 | next 16 | gap 4 | ? 16
+        let (sx, nx, nw, ax, qx) = (152.0, 168.0, 150.0, 318.0, 354.0);
         // save icon
-        if self.btn(152.0, y, 26.0, h, "", 0) {
+        if self.btn(sx, y, h, h, "", 0) {
             self.pending = 2;
         }
-        self.over_btn(152.0, y, 26.0, h, false);
-        self.cv.boxr(160.0, y + 3.0, 10.0, 10.0);
-        self.cv.fill(163.0, y + 3.0, 4.0, 3.0);
-        self.cv.boxr(162.0, y + 8.0, 6.0, 5.0);
+        self.help_area("save", sx, y, h, h);
+        self.over_btn(sx, y, h, h, false);
+        self.cv.boxr(sx + 3.0, y + 3.0, 10.0, 10.0);
+        self.cv.fill(sx + 6.0, y + 3.0, 4.0, 3.0);
+        self.cv.boxr(sx + 5.0, y + 8.0, 6.0, 5.0);
         // name -> dropdown
         let name = self.preset_name();
         let shown = if name.is_empty() || name == "INIT" { "-- INIT --".to_string() } else { name };
-        let hv = self.hit(178.0, y, 142.0, h);
+        let hv = self.hit(nx, y, nw, h);
         if hv && self.press && self.act == 0 {
-            self.open_preset_menu(178.0, y + h);
+            self.open_preset_menu(nx, y + h);
             self.press = false;
         }
+        self.help_area("preset", nx, y, nw, h);
         self.setc(false);
-        self.cv.boxr(178.0, y, 142.0, h);
+        self.cv.boxr(nx, y, nw, h);
         self.cv.set_font(2);
         let modified = self.is_modified();
         let mut t = shown;
-        while self.cv.text_w(&t) > if modified { 124.0 } else { 136.0 } && t.chars().count() > 3 {
+        while self.cv.text_w(&t) > if modified { nw - 18.0 } else { nw - 6.0 } && t.chars().count() > 3 {
             t.pop();
         }
         if modified {
             t = format!("*{t}*");
         }
-        self.cv.textc(178.0, y + ((h - 8.0) * 0.5).floor(), 142.0, &t);
+        self.cv.textc(nx, y + ((h - 8.0) * 0.5).floor(), nw, &t);
+        // help mode toggle: lit while on (hovering a control then shows its bubble)
+        let help = self.kit.help_on;
+        if self.btn(qx, y, h, h, "?", help as u8) {
+            self.kit.help_on = !help;
+        }
         // prev / next
         for (i, dir) in [(0, -1), (1, 1)] {
-            let x = 320.0 + i as f32 * 25.0;
-            if self.btn(x, y, 25.0, h, "", 0) {
+            let x = ax + i as f32 * h;
+            if self.btn(x, y, h, h, "", 0) {
                 self.step_preset(dir);
             }
-            self.over_btn(x, y, 25.0, h, false);
-            let (cx, cy) = (x + 12.5, y + h * 0.5);
+            self.help_area("prev_next", x, y, h, h);
+            self.over_btn(x, y, h, h, false);
+            let (cx, cy) = (x + h * 0.5, y + h * 0.5);
             if dir < 0 {
                 self.cv.tri((cx + 2.0, cy - 3.0), (cx + 2.0, cy + 3.0), (cx - 2.0, cy));
             } else {
@@ -2201,6 +2219,7 @@ impl<'a> Gui<'a> {
             let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
             self.open_menu(MenuKind::Size, 376.0, y + h, items, cur);
         }
+        self.help_area("ui_scale", 376.0, y, 42.0, h);
     }
 
     // ------------------------------------------------------------------ about page
@@ -2418,6 +2437,8 @@ impl<'a> Gui<'a> {
         }
         // hovering highlights the lockup (a UI-coloured plate behind it, the text in the background colour): it opens About
         self.cv.header_title(34.0, 16.0, 20.0, "SATCOMP", &ver, 114.0, over);
+        self.help_area("logo", 10.0, 6.0, 20.0, 20.0);
+        self.help_area("title", 31.0, 6.0, tw + 6.0, 20.0);
         self.setc(false);
         self.preset_bar();
         // LIM switch + output peak meter
@@ -2426,6 +2447,7 @@ impl<'a> Gui<'a> {
             self.click_set(68, if on { 0.0 } else { 1.0 });
         }
         self.out_meter(464.0, 8.0, 86.0, 16.0);
+        self.help_area("out_meter", 464.0, 8.0, 86.0, 16.0);
 
         // ---------- tab row
         let ab = self.app.about > 0;
@@ -2473,28 +2495,36 @@ impl<'a> Gui<'a> {
         if !ab {
             self.set_dk(if byp { 0.5 } else { 1.0 });
             self.draw_plot(10.0, 56.0, 130.0, 128.0);
+            self.help_area(if self.curve_edit { "draw" } else { "plot" }, 10.0, 56.0, 130.0, 128.0);
+            self.help_area("draw", 126.0, 58.0, 12.0, 12.0);
             self.set_dk(if byp || (self.eq_page && eq_mod_byp) { 0.5 } else { 1.0 });
             if !self.eq_page {
                 self.scope_icon(false);
             }
             if self.eq_page {
+                self.help_area("eq_graph", 152.0, 56.0, 266.0, 114.0);
                 self.draw_eq(152.0, 56.0, 266.0, 128.0);
             } else if self.scope_on() {
+                self.help_area("scope", 152.0, 56.0, 266.0, 112.0);
                 self.draw_scope(152.0, 56.0, 266.0, 112.0);
                 self.scope_row(152.0, 167.0);
             } else if self.sget(63) > 0.5 {
                 // sidechain: shorter plot + a control row for the key (SC gain, HP, LP, solo)
+                self.help_area("ccurve", 152.0, 56.0, 266.0, 112.0);
                 self.draw_ccurve(152.0, 56.0, 266.0, 112.0);
                 self.sc_row(152.0, 167.0);
             } else {
+                self.help_area("ccurve", 152.0, 56.0, 266.0, 128.0);
                 self.draw_ccurve(152.0, 56.0, 266.0, 128.0);
             }
             if !self.eq_page {
                 self.scope_icon(true);
+                self.help_area("scope_icon", 402.0, 59.0, 13.0, 12.0);
             }
         }
         self.set_dk(1.0);
         self.draw_meter(430.0, 56.0, 28.0, 266.0);
+        self.help_area("gr_meter", 430.0, 56.0, 28.0, 266.0);
         self.set_dk(if byp { 0.5 } else { 1.0 });
 
         // ---------- SAT cells
@@ -2506,6 +2536,7 @@ impl<'a> Gui<'a> {
         self.cell(25, 10.0, 284.0, 62.0, 38.0, "SAT MIX");
         self.cell_o(27, 78.0, 284.0, 62.0, 38.0, "SAT GAIN");
         self.sat_vu(144.0, 196.0, 5.0, 126.0);
+        self.help_area("sat_vu", 142.0, 196.0, 9.0, 126.0);
 
         // ---------- COMP cells (or the EQ page's cells)
         if self.eq_page {
@@ -2570,6 +2601,8 @@ impl<'a> Gui<'a> {
         let s1 = if self.rd_rms > 0.000000001 { format!("{:+05.1}dB", 4.3429448 * self.rd_rms.ln()) } else { "-----dB".into() };
         self.cv.text(464.0, 100.0, "RMS");
         self.cv.textr(464.0, 100.0, 86.0, &s1);
+        self.help_area("readouts", 464.0, 55.0, 86.0, 57.0);
+        self.help_area("gm_readout", 464.0, 68.0, 86.0, 12.0);
         // GAIN MATCH: off -> click measures 3 s then locks a trim (red); click while measuring cancels; click while locked turns it off
         let gm_lit = if gmatch { if meas && blink(self.now) { 1 } else { 2 } } else { 0 };
         if self.btn(464.0, 128.0, 86.0, 14.0, "GAIN MATCH", gm_lit) {
@@ -2581,12 +2614,15 @@ impl<'a> Gui<'a> {
             }
         }
         self.diff_box(464.0, 146.0, 86.0, 38.0);
+        self.help_area("in_out", 464.0, 146.0, 86.0, 38.0);
         self.cell(20, 464.0, 196.0, 86.0, 38.0, "MAKEUP");
         self.cell(21, 464.0, 240.0, 86.0, 38.0, "MIX");
         self.cell_o(22, 464.0, 284.0, 86.0, 38.0, "OUT GAIN");
 
         self.resize_grip();
+        self.help_area("ui_scale", 544.0, 320.0, 16.0, 16.0);
         self.menu_draw();
+        self.help_draw();
         self.poll_dialog();
         self.run_pending();
         if editing {
