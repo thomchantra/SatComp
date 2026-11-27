@@ -178,6 +178,25 @@ mod tests {
         assert_eq!(value_for(&p, "out_mix", 7.0), Some(7.0));
     }
 
+    /// INIT's bands: low shelf, five bells, high shelf, the parameter table agreeing with the engine's own defaults.
+    #[test]
+    fn the_outer_bands_default_to_shelves_in_the_table_and_the_engine() {
+        let p = Preset::init();
+        for s in 1..=2 {
+            for b in 1..=sateq_dsp::NB {
+                let d = sateq_dsp::default_band(b - 1);
+                let want = match b {
+                    1 => 2.0,
+                    7 => 3.0,
+                    _ => 4.0,
+                };
+                assert_eq!(p.params[&format!("s{s}_b{b}_type")], want, "set {s} band {b} type");
+                assert_eq!(d.kind as f32, want, "engine band {b} kind");
+                assert!((p.params[&format!("s{s}_b{b}_q")] - d.q as f32).abs() < 1e-6, "set {s} band {b} Q");
+            }
+        }
+    }
+
     #[test]
     fn curves_roundtrip_and_old_presets_load_without_them() {
         let mut p = Preset::init();

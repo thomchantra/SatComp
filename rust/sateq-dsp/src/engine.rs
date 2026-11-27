@@ -45,12 +45,13 @@ pub struct EqParams {
 /// Factory band: band 1 HPF, bands 2-6 bells, band 7 LPF, all off, spread over the spectrum.
 pub fn default_band(b: usize) -> BandCfg {
     const F: [f64; NB] = [30.0, 120.0, 400.0, 1200.0, 3500.0, 8000.0, 16000.0];
+    // the outer bands are shelves (low, high), the five between them bells
     let kind = match b {
-        0 => 0,
-        6 => 1,
+        0 => 2,
+        6 => 3,
         _ => 4,
     };
-    BandCfg { on: false, kind, freq: F[b], gain: 0.0, q: if kind <= 1 { 0.707 } else { 1.0 }, sat_on: false, drive: 20.0, os: 0, ..BandCfg::default() }
+    BandCfg { on: false, kind, freq: F[b], gain: 0.0, q: if kind <= 3 { 0.707 } else { 1.0 }, sat_on: false, drive: 20.0, os: 0, ..BandCfg::default() }
 }
 
 impl Default for EqParams {
