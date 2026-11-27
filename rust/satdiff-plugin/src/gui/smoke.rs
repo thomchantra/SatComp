@@ -608,3 +608,40 @@ fn the_scope_wipe_restarts_promptly_on_dense_material() {
     assert!(sweeps >= 2, "the wipe should keep sweeping: {sweeps} restarts");
     assert!(longest <= 3, "held at the bottom for {longest} frames of 30 ms");
 }
+
+/// Help mode: the ? button toggles it; hovering then reports the control under the pointer (the edited scene's slot, an FX
+/// cell by its type and label) and every target has copy.
+#[test]
+fn help_mode_reports_what_is_under_the_pointer() {
+    use satcomp_ui::help::HelpKey;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(227.0, 41.0); // ?
+    assert!(r.st.kit.help_on);
+    let hover = |r: &mut Rig, x: f32, y: f32, want: HelpKey| {
+        r.frame(vec![Event::PointerMoved(Rig::at(x, y))]);
+        assert_eq!(r.st.kit.help_hit.as_ref(), Some(&want), "at ({x}, {y})");
+        assert!(super::ui::help_copy(&want).is_some(), "{want:?} has no copy");
+    };
+    hover(&mut r, 46.0, 349.0, HelpKey::Slot(2)); // DRIVE, scene A
+    hover(&mut r, 84.0, 381.0, HelpKey::Slot(3)); // BIAS (top half of the tile)
+    hover(&mut r, 84.0, 400.0, HelpKey::Slot(38)); // TILE (bottom half)
+    hover(&mut r, 200.0, 455.0, HelpKey::Id("fx:0:FREQ".into())); // diffusor FREQ, keyed by type + label
+    hover(&mut r, 275.0, 108.0, HelpKey::Id("morph".into()));
+    hover(&mut r, 275.0, 140.0, HelpKey::Slot(40)); // DEPTH / MIX
+    hover(&mut r, 120.0, 200.0, HelpKey::Id("plot".into()));
+    hover(&mut r, 275.0, 16.0, HelpKey::Id("BYPASS".into()));
+    hover(&mut r, 89.0, 63.0, HelpKey::Id("A>B".into()));
+    hover(&mut r, 19.0, 41.0, HelpKey::Id("save".into()));
+    hover(&mut r, 110.0, 41.0, HelpKey::Id("preset".into()));
+    hover(&mut r, 196.0, 41.0, HelpKey::Id("prev_next".into()));
+    hover(&mut r, 200.0, 545.0, HelpKey::Slot(57)); // output HPF (with its M / S switches)
+    r.click(45.0, 63.0); // edit scene B: the scene cells report B's slots
+    hover(&mut r, 46.0, 349.0, HelpKey::Slot(51));
+    r.click(227.0, 41.0);
+    assert!(!r.st.kit.help_on);
+    r.frame(vec![Event::PointerMoved(Rig::at(46.0, 349.0))]);
+    assert_eq!(r.st.kit.help_hit, None);
+}

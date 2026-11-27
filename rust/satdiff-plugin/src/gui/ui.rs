@@ -72,7 +72,11 @@ pub enum Dlg {
 }
 
 #[allow(dead_code)] // the horizontal transient scope is not part of the pass-1 layout; kept for later
+mod help;
 mod scope;
+
+#[cfg(test)]
+pub(crate) use help::copy as help_copy;
 
 pub struct State {
     /// widget interaction state (satcomp-ui); `State` derefs to it
@@ -733,6 +737,7 @@ impl<'a> Gui<'a> {
     fn selector(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
         let aw = 20.0;
         let cy = y + h * 0.5;
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let mut sel = (self.sget(n) + 0.5).floor() as i32;
         if hv && self.wheel != 0 {
@@ -1004,6 +1009,7 @@ impl<'a> Gui<'a> {
             self.setc(false);
         }
         self.cell1(57, x, y + hh - 1.0, w, h - hh + 1.0, "");
+        self.help_slot(57, x, y, w, h);
     }
 
     /// BIAS slider (top half) with the three tile icons under it (bottom half): OFF (diagonal), MIRROR (triangle), REPEAT
@@ -1011,6 +1017,9 @@ impl<'a> Gui<'a> {
     fn bias_tile(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let bs = self.sc(3);
         let hh = (h * 0.5).floor();
+        let ts = self.sc_tile();
+        self.help_slot(bs, x, y, w, hh);
+        self.help_slot(ts, x, y + hh, w, h - hh);
         let ha = self.hit(x, y, w, hh);
         if ha && self.press && self.act == 0 {
             self.begin_drag(bs);
@@ -1082,6 +1091,7 @@ impl<'a> Gui<'a> {
 
     /// Accent-filled cell (the MORPH block: DEPTH and SPEED); `on` false = outlined, background fill (depth 0).
     fn cell_acc(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str, on: bool, centred: bool) {
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         if hv && self.press && self.act == 0 {
             self.begin_drag(n);
@@ -1126,6 +1136,7 @@ impl<'a> Gui<'a> {
 
     /// `toggle`: false for a choice group's buttons (a lit one is the current choice: no hover recolour).
     fn hbtn_x(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8, toggle: bool) -> bool {
+        self.help_id(s, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let clicked = hv && self.press && self.act == 0;
         if lit > 0 || hv {
@@ -2581,22 +2592,24 @@ impl<'a> Gui<'a> {
 
     /// Preset bar: save icon | name dropdown | prev next (INIT lives in the preset list).
     fn preset_bar(&mut self, y: f32, h: f32) {
+        // the bar spans 10..236: save 18 | name 150 | prev 18 | next 18 | gap 4 | ? 18
+        let (sx, nx, nw, ax, qx) = (10.0, 28.0, 150.0, 178.0, 218.0);
         // save icon
-        if self.hbtn(10.0, y, 28.0, h, "", 0) {
+        if self.hbtn(sx, y, h, h, "", 0) {
             self.pending = 2;
         }
-        let hv = self.hit(10.0, y, 28.0, h);
+        self.help_area("save", sx, y, h, h);
+        let hv = self.hit(sx, y, h, h);
         if hv {
             self.cv.setbg();
         } else {
             self.setc(false);
         }
-        self.cv.boxr(18.0, y + 3.0, 11.0, 11.0);
-        self.cv.fill(21.0, y + 3.0, 5.0, 4.0);
-        self.cv.boxr(20.0, y + 8.0, 7.0, 6.0);
+        self.cv.boxr(sx + 4.0, y + 3.0, 11.0, 11.0);
+        self.cv.fill(sx + 7.0, y + 3.0, 5.0, 4.0);
+        self.cv.boxr(sx + 6.0, y + 8.0, 7.0, 6.0);
         self.setc(false);
         // name -> dropdown
-        let (nx, nw) = (38.0, 154.0);
         let name = self.preset_name();
         let shown = if name.is_empty() || name == "INIT" { "-- INIT --".to_string() } else { name };
         let hv = self.hit(nx, y, nw, h);
@@ -2604,6 +2617,7 @@ impl<'a> Gui<'a> {
             self.open_preset_menu(nx, y + h);
             self.press = false;
         }
+        self.help_area("preset", nx, y, nw, h);
         self.setc(false);
         self.cv.boxr(nx, y, nw, h);
         self.cv.set_font(2);
@@ -2616,18 +2630,20 @@ impl<'a> Gui<'a> {
             t = format!("*{t}*");
         }
         self.cv.textc(nx, y + ((h - 8.0) * 0.5).floor(), nw, &t);
+        self.help_btn(qx, y, h);
         // prev / next
         for (i, dir) in [(0, -1), (1, 1)] {
-            let (x, bw) = if i == 0 { (192.0, 22.0) } else { (214.0, 22.0) };
-            if self.hbtn(x, y, bw, h, "", 0) {
+            let x = ax + i as f32 * h;
+            if self.hbtn(x, y, h, h, "", 0) {
                 self.step_preset(dir);
             }
-            if self.hit(x, y, bw, h) {
+            self.help_area("prev_next", x, y, h, h);
+            if self.hit(x, y, h, h) {
                 self.cv.setbg();
             } else {
                 self.setc(false);
             }
-            let (cx, cy) = (x + bw * 0.5, y + h * 0.5);
+            let (cx, cy) = (x + h * 0.5, y + h * 0.5);
             if dir < 0 {
                 self.cv.tri((cx + 2.0, cy - 3.0), (cx + 2.0, cy + 3.0), (cx - 2.0, cy));
             } else {
@@ -2810,6 +2826,8 @@ impl<'a> Gui<'a> {
         }
         // hovering highlights the lockup (a UI-coloured plate behind it, the text in the background colour): it opens About
         self.cv.header_title(34.0, 16.0, 20.0, "SATDIFF", &ver, 152.0, over);
+        self.help_area("logo", 10.0, 6.0, 20.0, 20.0);
+        self.help_area("title", 31.0, 6.0, tw + 6.0, 20.0);
         self.setc(false);
         if self.hbtn(244.0, 6.0, 62.0, 20.0, "BYPASS", byp as u8) {
             self.click_set(26, if byp { 0.0 } else { 1.0 });
@@ -2827,6 +2845,7 @@ impl<'a> Gui<'a> {
                 let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
                 self.open_menu(MenuKind::Size, 244.0, 50.0, items, cur);
             }
+            self.help_area("ui_scale", 244.0, 32.0, 62.0, 18.0);
         }
         self.set_dk(if byp { 0.5 } else { 1.0 });
         if ab {
@@ -2842,6 +2861,7 @@ impl<'a> Gui<'a> {
                 self.click_set(42, i as f32);
                 self.press = false;
             }
+            self.help_area("ab", 10.0, 54.0, 44.0, 18.0);
             let (me, other) = if abi == 1 { ("B", "A") } else { ("A", "B") };
             if self.hbtn(59.0, 54.0, 60.0, 18.0, &format!("{me}>{other}"), 0) {
                 self.copy_scene(abi as i32);
@@ -2850,6 +2870,7 @@ impl<'a> Gui<'a> {
                 self.init_scene(abi as i32);
             }
             self.os_dropdown(189.0, 54.0, 47.0, 18.0);
+            self.help_area("os", 189.0, 54.0, 47.0, 18.0);
             if self.hbtn(244.0, 54.0, 62.0, 18.0, "LIMIT", lim_on as u8) {
                 self.click_set(24, if lim_on { 0.0 } else { 1.0 });
             }
@@ -2862,11 +2883,16 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             let t = if lim_on { format!("-{:.1}", self.rd_gr) } else { "---".into() };
             self.cv.textc(244.0, 81.0, 62.0, &t);
+            self.help_area("gr_box", 244.0, 76.0, 62.0, 18.0);
 
             // ---------- plot (the sat plot / draw view); right column: MORPH, then the viz down to the plot's bottom
             self.draw_plot(10.0, 98.0, 226.0, 226.0);
+            self.help_area(if self.curve_edit { "draw" } else { "plot" }, 10.0, 98.0, 226.0, 226.0);
+            self.help_area("draw", 217.0, 101.0, 16.0, 16.0);
             self.morph_block(244.0, 98.0, 62.0);
+            self.help_area("morph", 244.0, 98.0, 62.0, 36.0);
             self.vviz(244.0, 213.0, 62.0, 111.0);
+            self.help_area("viz", 244.0, 213.0, 62.0, 111.0);
 
             // ---------- sat cells: three columns of 72 (just wide enough for the longest label + value pair)
             if editing {
@@ -2883,9 +2909,11 @@ impl<'a> Gui<'a> {
             // ---------- colour section: fx row (enable box + type) with PHASE beside it, viewport + PRE-SAT / POST-SAT + COLOR #1, a row
             // of COLOR #2..#4, then (below a divider) COLOR MIX and SAT MIX. IN GAIN and OUT GAIN sit under the meters.
             self.fx_row(10.0, 414.0, 149.0, 18.0);
+            self.help_area("fx_type", 10.0, 414.0, 149.0, 18.0);
             let fx_on = self.sget(31) > 0.5;
             self.set_dk(if fx_on { bd } else { bd * 0.5 });
             self.fx_viz(10.0, 436.0, 72.0, 38.0);
+            self.help_area("fx_viz", 10.0, 436.0, 72.0, 38.0);
             self.fx_pos_btns(87.0, 436.0, 72.0, 38.0);
             self.set_dk(bd);
             if !editing {
@@ -2896,7 +2924,8 @@ impl<'a> Gui<'a> {
                 // DELAY | FDBK, WIDTH, HPF | LPF (the last two trim the wide-band wet signal)
                 let slots = [(164.0, 436.0), (10.0, 478.0), (87.0, 478.0), (164.0, 478.0)];
                 type C = (usize, &'static str, Option<(usize, &'static str)>);
-                let cells: &[C] = match (self.sget(32) + 0.5).floor() as i32 {
+                let fx_ty = (self.sget(32) + 0.5).floor() as i32;
+                let cells: &[C] = match fx_ty {
                     1 => &[(34, "FREQ", Some((46, "RATE"))), (47, "DEPTH", Some((36, "STAGES"))), (48, "FDBK", None), (43, "WIDTH", None)],
                     2 => &[(49, "DLY", Some((46, "RATE"))), (47, "DEPTH", None), (48, "FDBK", None), (43, "WIDTH", None)],
                     3 => &[(34, "FREQ", None), (50, "SHAPE", None), (47, "AMOUNT", None), (60, "HPF", Some((61, "LPF")))],
@@ -2906,8 +2935,15 @@ impl<'a> Gui<'a> {
                 for (i, c) in cells.iter().enumerate() {
                     let (x, y) = slots[i];
                     match c.2 {
-                        Some(b) => self.cell2(c.0, b.0, x, y, 72.0, 38.0, c.1, b.1),
-                        None => self.cell(c.0, x, y, 72.0, 38.0, c.1),
+                        Some(b) => {
+                            self.cell2(c.0, b.0, x, y, 72.0, 38.0, c.1, b.1);
+                            self.help_fx(fx_ty, c.1, x, y, 72.0, 19.0);
+                            self.help_fx(fx_ty, b.1, x, y + 19.0, 72.0, 19.0);
+                        }
+                        None => {
+                            self.cell(c.0, x, y, 72.0, 38.0, c.1);
+                            self.help_fx(fx_ty, c.1, x, y, 72.0, 38.0);
+                        }
                     }
                 }
                 // divider between the colour section and the mix / gain stage, with a little more air around it
@@ -2926,11 +2962,14 @@ impl<'a> Gui<'a> {
             // ---------- meters (input hatched, output solid) down the right column beside the cell rows
             self.in_vu(244.0, 330.0, 27.0, 144.0);
             self.out_vu(279.0, 330.0, 27.0, 144.0);
+            self.help_area("meters", 244.0, 330.0, 62.0, 144.0);
         }
         self.set_dk(1.0);
 
         self.resize_grip();
+        self.help_area("ui_scale", W - 16.0, H - 16.0, 16.0, 16.0);
         self.menu_draw();
+        self.help_draw();
         self.poll_dialog();
         self.run_pending();
         if editing {
