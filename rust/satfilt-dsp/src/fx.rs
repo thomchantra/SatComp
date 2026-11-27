@@ -392,6 +392,18 @@ impl Fx {
         self.t_olpa = if self.p4 < 0.005 { 1.0 } else { coef(20000.0 * 0.01f64.powf(self.p4), self.sr) };
     }
 
+    /// The shaper inside a feedback loop (ALLPASS, COMB, TANK): level-neutral, small-signal gain 1 whatever the drive, so the
+    /// loop gain stays the feedback gain (< 1) and every tail decays; the drive only sets how hard the shaper bites. (With the
+    /// drive as gain, feedback x drive passed 1 and a tail rang forever: TANK at RES 54 % and +3.7 dB held at -18 dB.)
+    #[inline]
+    fn fb_loop(sh: &Shaper, v: f64) -> f64 {
+        if sh.on {
+            sh.apply(v)
+        } else {
+            v
+        }
+    }
+
     #[inline]
     fn fb(sh: &Shaper, v: f64) -> f64 {
         if sh.on {
@@ -412,7 +424,7 @@ impl Fx {
                 o * self.tap_scale
             }
             Family::Allpass => {
-                let mut v = x + self.ap_fb * Self::fb(sh, self.last);
+                let mut v = x + self.ap_fb * Self::fb_loop(sh, self.last);
                 for i in 0..self.ap_n {
                     let (hp, bp, lp) = self.ap[i].tick(v, self.ap_g[i], 1.414);
                     v = hp + lp - 1.414 * bp;
@@ -428,7 +440,7 @@ impl Fx {
                 let fr = rd - rd.floor();
                 let d = self.buf[i0] * (1.0 - fr) + self.buf[(i0 + 1) % n] * fr;
                 let f = self.damp.lp(d, self.damp_a);
-                let y = x + self.comb_fb * Self::fb(sh, f);
+                let y = x + self.comb_fb * Self::fb_loop(sh, f);
                 self.buf[self.wi] = y;
                 self.wi = (self.wi + 1) % n;
                 y * (1.0 - 0.7 * self.comb_fb.abs())
@@ -519,7 +531,7 @@ impl Fx {
                     0.5 * (out[0] - out[1] - out[2] + out[3]),
                 ];
                 for k in 0..4 {
-                    let w = v * 0.5 + self.t_fb * Self::fb(sh, m[k]);
+                    let w = v * 0.5 + self.t_fb * Self::fb_loop(sh, m[k]);
                     self.tb[k * n + self.tw] = w;
                 }
                 self.tw = (self.tw + 1) % n;

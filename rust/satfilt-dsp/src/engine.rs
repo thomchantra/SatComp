@@ -477,6 +477,36 @@ mod tests {
         assert!((e.io_db + 6.0).abs() < 0.1, "{}", e.io_db);
     }
 
+    /// A saturator in the feedback loop never keeps a tail alive: TANK, ALLPASS and COMB at high RES and heavy LOOP drive keep
+    /// decaying after a short burst. (The drive used to raise the loop gain: TANK at RES 54 %, +3.7 dB rang at -18 dB forever.)
+    #[test]
+    fn loop_drive_never_sustains_a_tail() {
+        use crate::filter::{Family, Resp, Stage};
+        let sr = 48000.0;
+        for fam in [Family::Tank, Family::Allpass, Family::Comb] {
+            for (res, drive) in [(0.54, 3.7), (0.9, 12.0), (1.0, 24.0)] {
+                let mut f = FilterParams::new(fam, Resp::Lp, 5000.0, res);
+                f.stage = Stage::Loop;
+                f.sat_drive_db = drive;
+                f.os = 0;
+                let p = params(f);
+                let mut e = Engine::new(sr, p);
+                e.set_params(&p);
+                let n = (sr * 12.0) as usize;
+                let mut l: Vec<f32> = (0..n).map(|i| if i < 2400 { 0.5 * (i as f32 * 0.37).sin() } else { 0.0 }).collect();
+                let mut r = l.clone();
+                for (a, b) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+                    e.process(a, b);
+                }
+                // a long tail (RES 100 % is a reverb of several seconds) is fine as long as it keeps falling: a sustained one is flat
+                let pk = |a: f64, b: f64| l[(sr * a) as usize..(sr * b) as usize].iter().fold(1e-30f32, |m, v| m.max(v.abs()));
+                let (mid, end) = (pk(5.0, 6.0), pk(11.0, 12.0));
+                let db = |v: f32| 20.0 * v.log10();
+                assert!(end < 0.01 && (end < 1e-6 || end < mid * 0.3), "{fam:?} res {res} drive {drive}: {:.1} dB at 5 s, {:.1} dB at 11 s", db(mid), db(end));
+            }
+        }
+    }
+
     #[test]
     fn mix_zero_and_bypass_are_the_delay_matched_input_and_latency_is_reported() {
         let x: Vec<f32> = (0..4096).map(|i| ((i as f32) * 0.05).sin() * 0.5).collect();
