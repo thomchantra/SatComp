@@ -22,7 +22,7 @@ add(27, "sat_gain", "Sat Gain", "f", -24, 12, 0, 0.1, " dB")
 add(12, "lookahead", "Lookahead", "bool", 0, 1, 1)    # off = zero latency, sample peak, instant attack
 add(8, "ceiling", "Ceiling", "f", -24, 0, -0.3, 0.1, " dB")
 add(9, "threshold", "Threshold", "f", -30, 0, 0, 0.1, " dB")
-add(10, "release", "Release", "fs", 5, 500, 80, 1, " ms")  # fixed release (skewed range); AUTO ignores it
+add(10, "release", "Release", "f", 5, 500, 80, 1, " ms")  # fixed release; AUTO ignores it. Linear like every other parameter: the editor writes linearly normalised values (its log travel is its own), a skewed range made 80 ms land as 5 ms
 add(32, "rel_auto", "Release Auto", "bool", 0, 1, 1)  # on = program dependent (RELEASE is the slow end), off = fixed
 # TOPOLOGY + CLIP CURVE (0.2: replaces the old "clip" %, which also added up to +6 dB into the clipper)
 add(28, "clip_on", "Clipper", "bool", 0, 1, 1)

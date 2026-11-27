@@ -244,6 +244,28 @@ mod tests {
         }
     }
 
+    /// The editor writes a value as `(v - min) / (max - min)` and reads it back the same way (satcomp-ui kit), so every
+    /// parameter's range must be linear: the plug-in must hold the value the editor shows. (A skewed Release made 80 ms 5 ms.)
+    #[test]
+    fn every_parameter_holds_the_value_the_editor_writes() {
+        use nih_plug::prelude::Param;
+        let p = SatLimParams::default();
+        for &(n, id, mn, mx, _) in params::TABLE {
+            for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                let v = mn + (mx - mn) * t;
+                let norm = (v - mn) / (mx - mn);
+                let got = match p.ptr(n).unwrap() {
+                    ParamPtr::FloatParam(f) => unsafe { (*f).preview_plain(norm) },
+                    ParamPtr::IntParam(i) => unsafe { (*i).preview_plain(norm) as f32 },
+                    ParamPtr::BoolParam(b) => unsafe { (*b).preview_plain(norm) as i32 as f32 },
+                    _ => continue,
+                };
+                // floats snap to their step (0.1 or 1 here), ints and switches to whole numbers
+                assert!((got - v).abs() <= 0.51, "{id}: the editor writes {v}, the plug-in holds {got}");
+            }
+        }
+    }
+
     #[test]
     fn ids_are_unique_and_identity_is_thomchantra() {
         let mut ids = std::collections::HashSet::new();
