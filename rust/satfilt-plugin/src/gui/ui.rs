@@ -237,7 +237,7 @@ impl State {
             app,
             pal,
             light: params.light.load(Ordering::Relaxed),
-            face: (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1),
+            face: satcomp_ui::canvas::font_sanitize(params.font.load(Ordering::Relaxed)),
             spec: Spectrum::new(),
             spec_dry: Spectrum::new(),
             spec_s: Spectrum::new(),
@@ -289,7 +289,7 @@ impl State {
         let pal = params.palette_v2.load(Ordering::Relaxed).max(0) as usize;
         self.pal = self.app.restore_custom(pal, &params.custom_theme.lock().clone());
         self.light = params.light.load(Ordering::Relaxed);
-        self.face = (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1);
+        self.face = satcomp_ui::canvas::font_sanitize(params.font.load(Ordering::Relaxed));
     }
 
     /// The slot of a per-scene parameter in the scene being edited.
@@ -379,7 +379,7 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn commit_face(&mut self, face: usize) {
         self.s.face = face;
         self.env.params.font.store(face as i32, Ordering::Relaxed);
-        self.cv.face = face;
+        self.cv.set_face(face);
     }
     fn about_paras(&self) -> &'static [&'static [&'static str]] {
         ABOUT_TEXT
@@ -709,7 +709,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let ty = y + ((h - 8.0) * 0.5).floor();
         self.cv.text(x + 3.0, ty, lbl);
-        self.cv.textr(x, ty, w - 3.0, val);
+        self.cv.textr_n(x, ty, w - 3.0, val);
         self.set_dk(prev);
     }
 
@@ -973,12 +973,12 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.set_font(1);
         for (db, l) in [(12.0f32, "+12"), (0.0, "0"), (-12.0, "-12")] {
-            self.cv.text(x0 + 3.0, gy(db) - 10.0, l);
+            self.cv.text_n(x0 + 3.0, gy(db) - 10.0, l);
         }
         for (f, l) in [(20.0f32, "20"), (50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k"), (20000.0, "20k")] {
-            let tw = self.cv.text_w(l);
+            let tw = self.cv.text_w_n(l);
             let lx = (freq_to_x(f, x0, pw) - tw * 0.5).clamp(x0 + 2.0, x0 + pw - tw - 2.0);
-            self.cv.text(lx, y + h - 11.0, l);
+            self.cv.text_n(lx, y + h - 11.0, l);
         }
         self.set_dk(prev_dk);
         // the cutoff: a white dashed vertical line
@@ -1118,7 +1118,7 @@ impl<'a> Gui<'a> {
         self.cv.text(x + 3.0, y + 2.0, &line);
         let pk = if self.pk_hold > 0.00001 { format!("PK {:+05.1}dB", 8.6858896 * self.pk_hold.ln()) } else { "PK -----dB".into() };
         self.setc(self.clip_lat);
-        self.cv.text(x + 3.0, y + 12.0, &pk);
+        self.cv.text_n(x + 3.0, y + 12.0, &pk);
         self.setc(false);
     }
 
@@ -1541,7 +1541,7 @@ impl<'a> Gui<'a> {
         let _ = (hp, hs, he);
         let tool = if !sym { "FREE" } else if self.even { "EVEN" } else { "ODD" };
         self.cv.text(x + 3.0, y + h - 11.0, &format!("DRAW {tool}"));
-        self.cv.textr(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, DRAW_PTS));
+        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, DRAW_PTS));
     }
 
     // ------------------------------------------------------------------ saturation panel
@@ -1588,7 +1588,7 @@ impl<'a> Gui<'a> {
         }
         self.setc(false);
         self.cv.set_font(1);
-        self.cv.textr(x, y + h - 11.0, w - 3.0, &format!("DRIVE +{:.1}dB", drive_db));
+        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("DRIVE +{:.1}dB", drive_db));
     }
 
     // ------------------------------------------------------------------ small components (pass 3)
@@ -1920,7 +1920,7 @@ impl<'a> Gui<'a> {
         self.cv.boxr(SX, KY + ROW_P, SW, ROW_H);
         self.cv.set_font(1);
         let t = if on { format!("-{:.1}", self.gr_hold) } else { "---".into() };
-        self.cv.textc(SX, KY + ROW_P + 6.0, SW, &t);
+        self.cv.textc_n(SX, KY + ROW_P + 6.0, SW, &t);
         self.help_area("gr_box", SX, KY + ROW_P, SW, ROW_H);
         let out_y = LFY + ROW_P + ROW_H - 38.0;
         let mix_y = out_y - 42.0;
@@ -2044,7 +2044,7 @@ impl<'a> Gui<'a> {
             self.setc(false);
             self.cv.fill(x + w, ty, 3.0, 1.0);
             self.cv.setbg();
-            self.cv.text(x + 2.0, (ty - 4.0).min(by + bh - 11.0), &format!("{}", -db));
+            self.cv.text_n(x + 2.0, (ty - 4.0).min(by + bh - 11.0), &format!("{}", -db));
         }
         let clip = self.clip_lat;
         self.setc(clip);
@@ -2603,7 +2603,7 @@ impl<'a> Gui<'a> {
             self.cv.boxr(ox, oy, SW, ROW_H);
         }
         self.cv.set_font(2);
-        self.cv.textc(ox, oy + 6.0, SW, &format!("{}x{}", 1 << eff, if eff > os { "*" } else { "" }));
+        self.cv.textc_n(ox, oy + 6.0, SW, &format!("{}x{}", 1 << eff, if eff > os { "*" } else { "" }));
         self.setc(false);
         let ry = VY + 2.0 * ROW_P + 6.0;
         self.help_area("os", ox, oy, SW, ROW_H);

@@ -385,7 +385,7 @@ pub trait Widgets<'c> {
         cv.set_font(1);
         cv.text(x + 3.0, y + 3.0, lbl);
         cv.set_font(2);
-        cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &s);
+        cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &s);
         cv.fill(x + 2.0, y + h - 4.0, ((t * (w - 4.0)).floor()).max(1.0), 2.0);
     }
 
@@ -411,7 +411,7 @@ pub trait Widgets<'c> {
             cv.set_font(1);
             cv.text(x + 3.0, y + 3.0, lbl);
             cv.set_font(2);
-            cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &s);
+            cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &s);
             cv.fill(x + 2.0, y + h - 4.0, ((t * (w - 4.0)).floor()).max(1.0), 2.0);
         }
         self.setc(false);
@@ -437,7 +437,7 @@ pub trait Widgets<'c> {
         cv.set_font(1);
         let ty = y + ((h - 8.0) * 0.5).floor();
         cv.text(x + 3.0, ty, lbl);
-        cv.textr(x, ty, w - 3.0, &s);
+        cv.textr_n(x, ty, w - 3.0, &s);
         cv.fill(x + 2.0, y + h - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
         self.setc(false);
     }
@@ -474,7 +474,7 @@ pub trait Widgets<'c> {
         {
             let cv = self.cv();
             cv.text(x + 3.0, y + 3.0, la);
-            cv.textr(x, y + 3.0, w - 3.0, &s);
+            cv.textr_n(x, y + 3.0, w - 3.0, &s);
             cv.fill(x + 2.0, y + hh - 3.0, ((ta * (w - 4.0)).floor()).max(1.0), 1.0);
         }
         self.setc(act == nb as i32);
@@ -484,7 +484,7 @@ pub trait Widgets<'c> {
         {
             let cv = self.cv();
             cv.text(x + 3.0, y + hh + 3.0, lb);
-            cv.textr(x, y + hh + 3.0, w - 3.0, &s);
+            cv.textr_n(x, y + hh + 3.0, w - 3.0, &s);
             cv.fill(x + 2.0, y + h - 4.0, ((tb * (w - 4.0)).floor()).max(1.0), 2.0);
         }
         self.setc(false);

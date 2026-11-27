@@ -183,13 +183,13 @@ impl<'a> Gui<'a> {
         }
         if dragging {
             let t = format!("WIN {}  CEIL {}", WIN_L[win], fmt_db(ceil_db(ceil)));
-            let tw = self.cv.text_w(&t);
+            let tw = self.cv.text_w_n(&t);
             self.cv.setbg();
             self.cv.fill(x + 4.0, y + 4.0, tw + 8.0, 13.0);
             self.setc(false);
             self.cv.boxr(x + 4.0, y + 4.0, tw + 8.0, 13.0);
             self.cv.set_font(1);
-            self.cv.text(x + 8.0, y + 8.0, &t);
+            self.cv.text_n(x + 8.0, y + 8.0, &t);
         }
     }
 
@@ -253,7 +253,7 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             self.cv.text(cx + 4.0, y + 5.0, lbl);
             let val = if k == 0 { WIN_L[cur].to_string() } else { fmt_db(ceil_db(cur)) };
-            self.cv.textr(cx, y + 5.0, w - 4.0, &val);
+            self.cv.textr_n(cx, y + 5.0, w - 4.0, &val);
             let t = cur as f32 / (n - 1) as f32;
             self.cv.fill(cx + 2.0, y + h - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
             self.setc(false);

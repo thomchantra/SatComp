@@ -66,7 +66,7 @@ impl Canvas<'_> {
             y = my - 8.0 - bh;
         }
         let (x, y) = (x.clamp(4.0, (W - 4.0 - bw).max(4.0)).floor(), y.clamp(4.0, (H - 4.0 - bh).max(4.0)).floor());
-        let mut c = Canvas { p: self.p, ppp: self.ppp, ox: self.ox, oy: self.oy, s: self.s, bk: self.bk, fg: self.fg, ac: self.ac, dk: 1.0, col: bk, font: self.font, face: self.face };
+        let mut c = Canvas { p: self.p, ppp: self.ppp, ox: self.ox, oy: self.oy, s: self.s, bk: self.bk, fg: self.fg, ac: self.ac, dk: 1.0, col: bk, font: self.font, face: self.face, num_face: self.num_face };
         c.fill(x, y, bw, bh);
         c.col = fg;
         c.boxr(x, y, bw, bh);

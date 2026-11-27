@@ -359,7 +359,7 @@ impl State {
         let (pal, light) = initial_palette(params);
         self.pal = pal;
         self.light = light;
-        self.face = (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1);
+        self.face = satcomp_ui::canvas::font_sanitize(params.font.load(Ordering::Relaxed));
         self.scope_cfg = params.scope.load(Ordering::Relaxed);
         self.cc_cfg = params.ccurve.load(Ordering::Relaxed);
         self.restore_custom(params);
@@ -481,7 +481,7 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn commit_face(&mut self, face: usize) {
         self.s.face = face;
         self.env.params.font.store(face as i32, Ordering::Relaxed);
-        self.cv.face = face;
+        self.cv.set_face(face);
     }
     fn about_paras(&self) -> &'static [&'static [&'static str]] {
         ABOUT_TEXT
@@ -806,7 +806,7 @@ impl<'a> Gui<'a> {
         self.cv.text(x + 3.0, y + 3.0, "IN>OUT");
         self.cv.set_font(2);
         let s = format!("{:+.1}dB", self.rd_diff);
-        self.cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &s);
+        self.cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &s);
         let cx = x + (w * 0.5).floor();
         let d = self.mval(3).clamp(-12.0, 12.0) / 12.0;
         let bw = (d.abs() * (w * 0.5 - 3.0)).floor();
@@ -871,7 +871,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.fill(x + 1.0, y + 12.0, w - 2.0, 1.0);
         let gs = format!("{:.1}", self.rd_gr);
-        self.cv.textc(x, y + 3.0, w, &gs);
+        self.cv.textc_n(x, y + 3.0, w, &gs);
         let mj = if rg == 3.0 { 1.0 } else if rg == 6.0 { 2.0 } else if rg == 12.0 { 3.0 } else { 6.0 };
         let stp = if rg <= 6.0 { 0.5 } else { 1.0 };
         let cnt = (rg / stp) as i32;
@@ -882,7 +882,7 @@ impl<'a> Gui<'a> {
             if major {
                 self.cv.fill(x + w - 5.0, ty, 4.0, 1.0);
                 let s = format!("{}", v as i32);
-                self.cv.text(x + 2.0, (ty - 4.0).min(y + h - 11.0), &s);
+                self.cv.text_n(x + 2.0, (ty - 4.0).min(y + h - 11.0), &s);
             } else {
                 self.cv.fill(x + w - 3.0, ty, 2.0, 1.0);
             }
@@ -923,7 +923,7 @@ impl<'a> Gui<'a> {
         self.cv.fill(x + 1.0, y + 12.0, w - 2.0, 1.0);
         let gs = Self::lift_str(self.rd_gl);
         self.cv.setrgb(inv);
-        self.cv.textc(x, y + 3.0, w, &gs);
+        self.cv.textc_n(x, y + 3.0, w, &gs);
         self.setc(false);
         let mj = if rg == 3.0 { 1.0 } else if rg == 6.0 { 2.0 } else if rg == 12.0 { 3.0 } else { 6.0 };
         let stp = if rg <= 6.0 { 0.5 } else { 1.0 };
@@ -936,7 +936,7 @@ impl<'a> Gui<'a> {
             if v == v.floor() && (v.floor() % mj) == 0.0 {
                 self.cv.fill(x + w - 5.0, ty, 4.0, 1.0);
                 let s = format!("{}", v as i32);
-                self.cv.text(x + 2.0, (ty + 2.0).clamp(y + 14.0, y + h - 11.0), &s);
+                self.cv.text_n(x + 2.0, (ty + 2.0).clamp(y + 14.0, y + h - 11.0), &s);
             } else {
                 self.cv.fill(x + w - 3.0, ty, 2.0, 1.0);
             }
@@ -979,11 +979,11 @@ impl<'a> Gui<'a> {
         }
         let gs = Self::lift_str(self.rd_gl);
         self.cv.setrgb(inv);
-        self.cv.textc(x, y + 3.0, w, &gs);
+        self.cv.textc_n(x, y + 3.0, w, &gs);
         let r = self.rd_gr;
         let rs = if r > 0.04 { format!("-{:.1}", r) } else { "0.0".to_string() };
         self.setc(true);
-        self.cv.textc(x, y + h - 10.0, w, &rs);
+        self.cv.textc_n(x, y + h - 10.0, w, &rs);
         self.setc(false);
         let mj = if rg == 3.0 { 1.0 } else if rg == 6.0 { 2.0 } else if rg == 12.0 { 3.0 } else { 6.0 };
         let stp = if rg <= 6.0 { 0.5 } else { 1.0 };
@@ -997,7 +997,7 @@ impl<'a> Gui<'a> {
                 if v == v.floor() && (v.floor() % mj) == 0.0 {
                     self.cv.fill(x + w - 5.0, ty, 4.0, 1.0);
                     let s = format!("{}", v as i32);
-                    self.cv.text(x + 2.0, (ty - 4.0).clamp(y + 14.0, y + h - 24.0), &s);
+                    self.cv.text_n(x + 2.0, (ty - 4.0).clamp(y + 14.0, y + h - 24.0), &s);
                 } else {
                     self.cv.fill(x + w - 3.0, ty, 2.0, 1.0);
                 }
@@ -1201,14 +1201,14 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.set_font(1);
         let s = format!("OUT {:+.1}dB", tot);
-        self.cv.text(x + 3.0, y + 3.0, &s);
+        self.cv.text_n(x + 3.0, y + 3.0, &s);
         let s = if sh.sat_meas.load(Ordering::Relaxed) {
             self.setc(blink(self.now));
             format!("MEAS {:.1}s", sh.sat_mt.load(Ordering::Relaxed))
         } else {
             format!("SAT {:+.1}dB", self.rd_sat)
         };
-        self.cv.textr(x, y + h - 14.0, w - 3.0, &s);
+        self.cv.textr_n(x, y + h - 14.0, w - 3.0, &s);
         self.setc(false);
     }
 
@@ -1413,7 +1413,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let tool = if !sym { "FREE" } else if self.even { "EVEN" } else { "ODD" };
         self.cv.text(x + 3.0, y + 3.0, &format!("DRAW {tool}"));
-        self.cv.textr(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, MAX_PTS));
+        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, MAX_PTS));
     }
 
     // ------------------------------------------------------------------ comp plot
@@ -1439,7 +1439,7 @@ impl<'a> Gui<'a> {
             self.cv.text(cx + 4.0, y + 5.0, lbl);
             let v = self.sget(n);
             let t = self.fmt(n, v);
-            self.cv.textr(cx, y + 5.0, w - 4.0, &t);
+            self.cv.textr_n(cx, y + 5.0, w - 4.0, &t);
             let tn = self.n2t(n, v);
             self.cv.fill(cx + 2.0, y + h - 3.0, ((tn * (w - 4.0)).floor()).max(1.0), 1.0);
             self.setc(false);
@@ -1590,7 +1590,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         self.cv.text(x + 3.0, y + 22.0, "Q");
         let s = self.fmt(nq, self.sget(nq));
-        self.cv.textc(x + 8.0, y + 22.0, w - 8.0, &s);
+        self.cv.textc_n(x + 8.0, y + 22.0, w - 8.0, &s);
         self.cv.fill(x + 2.0, y + h - 4.0, ((t * (w - 4.0)).floor()).max(1.0), 2.0);
         self.setc(false);
     }
@@ -1718,7 +1718,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.set_font(1);
         let s = if self.et_t.abs() < 0.05 { "TILT 0.0dB".to_string() } else { format!("TILT {:+.1}dB", self.et_t) };
-        self.cv.text(x + 3.0, y + 2.0, &s);
+        self.cv.text_n(x + 3.0, y + 2.0, &s);
         // ---- stage tabs
         let sw = (w / 2.0).floor();
         let ey = y + self.eph;
@@ -1760,7 +1760,7 @@ impl<'a> Gui<'a> {
                 self.cv.set_font(1);
                 self.cv.text(x + 3.0, 287.0, "GAIN");
                 self.cv.set_font(2);
-                self.cv.textc(x, 300.0, 62.0, "---");
+                self.cv.textc_n(x, 300.0, 62.0, "---");
             } else {
                 self.cell(n + 2, x, 284.0, 62.0, 38.0, "GAIN");
             }
@@ -2340,9 +2340,9 @@ impl<'a> Gui<'a> {
             let ytop = cy - bh * 0.5 + 0.5;
             self.cv.fill(ccx, sy + sh_, 1.0, ytop - sy - sh_ - 3.0);
             self.cv.tri((ccx - 3.0, ytop - 4.0), (ccx + 4.0, ytop - 4.0), (ccx + 0.5, ytop));
-            self.cv.text(ccx + 8.0, sy + sh_ + 3.0, &s);
+            self.cv.text_n(ccx + 8.0, sy + sh_ + 3.0, &s);
         } else {
-            self.cv.textc(bx[3] - 10.0, cy - bh * 0.5 - 14.0, bw[3] + 20.0, &s);
+            self.cv.textc_n(bx[3] - 10.0, cy - bh * 0.5 - 14.0, bw[3] + 20.0, &s);
         }
         self.cv.text(x + 6.0, y + h - 15.0, if sig { "DOT SIZE = LEVEL. CLICK PRE EQ, POST EQ OR LIM TO SWITCH IT" } else { "CLICK PRE EQ, POST EQ OR LIM TO SWITCH IT" });
         let _ = byp;
@@ -2564,7 +2564,7 @@ impl<'a> Gui<'a> {
         self.setc(lim_on && self.rd_lim > 0.05);
         self.cv.text(464.0, 58.0, "LIM");
         let s = if lim_on { format!("{:04.1}dB", self.rd_lim) } else { "-----dB".to_string() };
-        self.cv.textr(464.0, 58.0, 86.0, &s);
+        self.cv.textr_n(464.0, 58.0, 86.0, &s);
         self.setc(false);
         let gmatch = self.sget(23) > 0.5;
         let meas = sh.out_meas.load(Ordering::Relaxed);
@@ -2580,15 +2580,15 @@ impl<'a> Gui<'a> {
             self.cv.text(464.0, 70.0, "TRIM");
             "-----dB".to_string()
         };
-        self.cv.textr(464.0, 70.0, 86.0, &s1);
+        self.cv.textr_n(464.0, 70.0, 86.0, &s1);
         let s1 = if self.rd_pk > 0.00001 { format!("{:+05.1}dB", 8.6858896 * self.rd_pk.ln()) } else { "-----dB".into() };
         self.setc(self.rd_pk > 0.9999);
         self.cv.text(464.0, 88.0, "PK");
-        self.cv.textr(464.0, 88.0, 86.0, &s1);
+        self.cv.textr_n(464.0, 88.0, 86.0, &s1);
         self.setc(false);
         let s1 = if self.rd_rms > 0.000000001 { format!("{:+05.1}dB", 4.3429448 * self.rd_rms.ln()) } else { "-----dB".into() };
         self.cv.text(464.0, 100.0, "RMS");
-        self.cv.textr(464.0, 100.0, 86.0, &s1);
+        self.cv.textr_n(464.0, 100.0, 86.0, &s1);
         self.help_area("readouts", 464.0, 55.0, 86.0, 57.0);
         self.help_area("gm_readout", 464.0, 68.0, 86.0, 12.0);
         // GAIN MATCH: off -> click measures 3 s then locks a trim (red); click while measuring cancels; click while locked turns it off

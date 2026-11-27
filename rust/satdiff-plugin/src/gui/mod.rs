@@ -9,7 +9,7 @@ use crate::Shared;
 use nih_plug::prelude::Editor;
 use nih_plug_egui::create_egui_editor;
 use nih_plug_egui::egui::{self, LayerId};
-use satcomp_ui::canvas::{Canvas, FONT_NAMES};
+use satcomp_ui::canvas::Canvas;
 use satcomp_ui::init_ctx;
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,7 +58,7 @@ pub(crate) fn run_frame(ctx: &egui::Context, setter: &nih_plug::prelude::ParamSe
 
 pub fn create(params: Arc<SatDiffParams>, shared: Arc<Shared>) -> Option<Box<dyn Editor>> {
     let (pal, light) = ui::initial_palette(&params);
-    let face = params.font.load(std::sync::atomic::Ordering::Relaxed).clamp(0, FONT_NAMES.len() as i32 - 1) as usize;
+    let face = satcomp_ui::canvas::font_sanitize(params.font.load(std::sync::atomic::Ordering::Relaxed));
     let state = State::new(pal, light, face, &params);
     let editor_state = params.editor_state.clone();
     let look_params = params.clone();

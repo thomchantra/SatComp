@@ -330,6 +330,9 @@ fn script() -> Vec<(String, u64)> {
     r.click("appearance_scheme_pick", 80.0, 100.0);
     r.click("appearance_font_pick", 330.0, 100.0);
     r.click("appearance_font_pick2", 330.0, 140.0);
+    // the sans mode (FONT MONO | SANS): the rest of the script draws with a sans UI face and its numerals face
+    r.click("appearance_sans", 133.0, 193.0);
+    r.idle("appearance_sans_idle", 2, 0.05);
     r.click("about_tab_changelog", 300.0, 42.0);
     r.idle("changelog_idle", 2, 0.05);
     r.wheel("changelog_scroll", 200.0, 200.0, 40.0);
@@ -425,6 +428,25 @@ fn help_mode_reports_what_is_under_the_pointer() {
     assert!(!r.st.kit.help_on);
     r.mv("after", 41.0, 215.0);
     assert_eq!(r.st.kit.help_hit, None);
+}
+
+/// FONT MONO | SANS on the Preferences page: SANS keeps the mono face for the numbers and picks Hanken Grotesk for the UI (one
+/// packed `ui-font` value), MONO goes back to that mono face alone.
+#[test]
+fn the_font_mode_switch_packs_the_ui_and_numerals_faces() {
+    use satcomp_ui::canvas::{font_pack, font_unpack, SANS_START};
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut r = Rig::new(1.0);
+    r.idle("boot", 3, 0.016);
+    r.click("about", 80.0, 15.0);
+    r.click("prefs", 180.0, 42.0);
+    r.idle("prefs_idle", 2, 0.05);
+    assert_eq!(r.params.font.load(Relaxed), 0, "Fira Code, mono");
+    r.click("sans", 133.0, 193.0);
+    assert_eq!(r.params.font.load(Relaxed) as usize, font_pack(SANS_START, 0));
+    assert_eq!(font_unpack(r.params.font.load(Relaxed) as i64), (SANS_START, 0), "Hanken Grotesk + Fira Code");
+    r.click("mono", 86.0, 193.0);
+    assert_eq!(r.params.font.load(Relaxed), 0, "back to Fira Code alone");
 }
 
 #[test]

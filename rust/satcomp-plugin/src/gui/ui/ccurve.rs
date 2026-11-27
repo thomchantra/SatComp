@@ -57,7 +57,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let ct = format!("CEIL {}", db_str(hi));
         let ft = format!("FLOOR {}", db_str(lo));
-        let (cw, fw) = (self.cv.text_w(&ct) + 8.0, self.cv.text_w(&ft) + 8.0);
+        let (cw, fw) = (self.cv.text_w_n(&ct) + 8.0, self.cv.text_w_n(&ft) + 8.0);
         let (by, bh) = (y + h - 15.0, 12.0);
         let fx = x + w - 3.0 - fw;
         let cx = fx - 3.0 - cw;
@@ -205,16 +205,16 @@ impl<'a> Gui<'a> {
         let mut db = (hi / 12.0).floor() * 12.0;
         while db > lo + 3.0 {
             let s = db_str(db);
-            let tw = self.cv.text_w(&s);
+            let tw = self.cv.text_w_n(&s);
             let (px, py) = (vx(db), vy(db));
             self.cv.fill(x + 1.0, py, 3.0, 1.0); // tick on the left edge
             if py + 2.0 >= y + 13.0 && py + 11.0 < y + h - 12.0 {
-                self.cv.text(x + 6.0, py + 2.0, &s);
+                self.cv.text_n(x + 6.0, py + 2.0, &s);
             }
             self.cv.fill(px, y + h - 4.0, 1.0, 3.0); // tick on the bottom edge
             let tx = (px - tw * 0.5).max(x + 3.0);
             if tx > x + 22.0 && tx + tw < cx - 3.0 {
-                self.cv.text(tx, y + h - 13.0, &s);
+                self.cv.text_n(tx, y + h - 13.0, &s);
             }
             db -= 12.0;
         }
@@ -270,7 +270,7 @@ impl<'a> Gui<'a> {
             self.setc(self.act == act);
             self.cv.boxr(bx, by, bw, bh);
             self.cv.set_font(1);
-            self.cv.text(bx + 4.0, by + 3.0, t);
+            self.cv.text_n(bx + 4.0, by + 3.0, t);
         }
         self.setc(false);
         self.cv.set_font(1);
@@ -294,6 +294,6 @@ impl<'a> Gui<'a> {
         } else {
             "LVL -----  OUT -----  GR 00.0dB".to_string()
         };
-        self.cv.text(x + 3.0, y + 2.0, &s);
+        self.cv.text_n(x + 3.0, y + 2.0, &s);
     }
 }

@@ -2,7 +2,7 @@
 //! `satcomp_ui::help::common`; the copy is drafted in docs/internal/helpcopy/sateq.md and common.md. The sidebar edits the
 //! selected band of the selected set, so every band's slots map to the same bubbles.
 
-use super::{bbase, Gui, FIELDS, NB};
+use super::{bbase, Gui};
 use crate::gui::{H, W};
 use satcomp_ui::help::{common as c, h, Help, HelpKey};
 use satcomp_ui::kit::Widgets;
@@ -174,6 +174,7 @@ impl Gui<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::{FIELDS, NB};
 
     #[test]
     fn every_param_on_screen_and_every_named_widget_has_copy() {

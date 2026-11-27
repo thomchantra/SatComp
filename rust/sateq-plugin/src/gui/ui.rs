@@ -290,7 +290,7 @@ impl State {
             app,
             pal,
             light: params.light.load(Ordering::Relaxed),
-            face: (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1),
+            face: satcomp_ui::canvas::font_sanitize(params.font.load(Ordering::Relaxed)),
             spec: Spectrum::new(),
             ovl: 0.0,
             ovr: 0.0,
@@ -358,7 +358,7 @@ impl State {
         self.pal = self.app.restore_custom(pal, &params.custom_theme.lock());
         params.palette_v2.store(self.pal as i32, Ordering::Relaxed);
         self.light = params.light.load(Ordering::Relaxed);
-        self.face = (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1);
+        self.face = satcomp_ui::canvas::font_sanitize(params.font.load(Ordering::Relaxed));
     }
 
     pub fn colors(&self) -> [f32; 9] {
@@ -526,7 +526,7 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn commit_face(&mut self, face: usize) {
         self.s.face = face;
         self.env.params.font.store(face as i32, Ordering::Relaxed);
-        self.cv.face = face;
+        self.cv.set_face(face);
     }
     fn about_paras(&self) -> &'static [&'static [&'static str]] {
         ABOUT_TEXT
@@ -942,12 +942,12 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.set_font(1);
         for (db, l) in [(12.0f32, "+12"), (0.0, "0"), (-12.0, "-12")] {
-            self.cv.text(x0 + 3.0, gy(db) - 10.0, l);
+            self.cv.text_n(x0 + 3.0, gy(db) - 10.0, l);
         }
         for (f, l) in [(20.0f32, "20"), (50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k"), (20000.0, "20k")] {
-            let tw = self.cv.text_w(l);
+            let tw = self.cv.text_w_n(l);
             let lx = (freq_to_x(f, x0, pw) - tw * 0.5).clamp(x0 + 2.0, x0 + pw - tw - 2.0);
-            self.cv.text(lx, y + h - 11.0, l);
+            self.cv.text_n(lx, y + h - 11.0, l);
         }
         self.set_dk(prev_dk);
         let ss = self.sel_set();
@@ -1136,7 +1136,7 @@ impl<'a> Gui<'a> {
                 self.cv.boxr(nx, ny, bw, bw);
             }
             self.cv.set_font(1);
-            self.cv.textc(nx, py.floor() - 4.0, bw, &format!("{}", b + 1));
+            self.cv.textc_n(nx, py.floor() - 4.0, bw, &format!("{}", b + 1));
         }
         self.setc(false);
         if sel_on {
@@ -1177,7 +1177,7 @@ impl<'a> Gui<'a> {
                 lines.push(format!("DYN {:+.1}dB", self.dyn_disp[ss * NB + sb]));
             }
             self.cv.set_font(1);
-            let tw = lines.iter().map(|l| self.cv.text_w(l)).fold(0.0, f32::max) + 8.0;
+            let tw = lines.iter().map(|l| self.cv.text_w_n(l)).fold(0.0, f32::max) + 8.0;
             let mut tx = px + d + 8.0;
             if tx + tw > x + w - 2.0 {
                 tx = px - d - 8.0 - tw;
@@ -1187,7 +1187,7 @@ impl<'a> Gui<'a> {
             self.cv.fill_bg_alpha(tx, ty, tw, th, 0.7);
             self.setc(false);
             for (i, l) in lines.iter().enumerate() {
-                self.cv.text(tx + 4.0, ty + 3.0 + 11.0 * i as f32, l);
+                self.cv.text_n(tx + 4.0, ty + 3.0 + 11.0 * i as f32, l);
             }
             }
         }
@@ -1413,8 +1413,8 @@ impl<'a> Gui<'a> {
         let ty = y + ((h - 8.0) * 0.5).floor();
         self.cv.text(x + 3.0, ty, lbl);
         let num = format!("{:.1}", v);
-        let nw = self.cv.text_w(&num);
-        self.cv.text(x + w - 3.0 - nw, ty, &num);
+        let nw = self.cv.text_w_n(&num);
+        self.cv.text_n(x + w - 3.0 - nw, ty, &num);
         if v > 0.0 {
             let sign = if dir < 0 { "-" } else { "+" };
             if dir < 0 {
@@ -1423,8 +1423,8 @@ impl<'a> Gui<'a> {
                 let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
                 self.cv.setrgb(inv);
             }
-            let sw = self.cv.text_w(sign);
-            self.cv.text(x + w - 3.0 - nw - sw, ty, sign);
+            let sw = self.cv.text_w_n(sign);
+            self.cv.text_n(x + w - 3.0 - nw - sw, ty, sign);
         }
         self.setc(false);
     }
@@ -2059,7 +2059,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let tool = if !sym { "FREE" } else if self.even { "EVEN" } else { "ODD" };
         self.cv.text(x + 3.0, y + 3.0, &format!("DRAW {tool}"));
-        self.cv.textr(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, MAX_PTS));
+        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, MAX_PTS));
     }
 
     /// Vertical gain-move meter of one band: gain cut (GR) fills from the bottom in the accent, gain lift (GL) from the top in
@@ -2163,15 +2163,15 @@ impl<'a> Gui<'a> {
         let pk = if self.rd_pk > 0.00001 { format!("{:+05.1}dB", 8.6858896 * self.rd_pk.ln()) } else { "-----dB".into() };
         self.setc(self.rd_pk > 0.9999);
         self.cv.text(RX, VY, "PK");
-        self.cv.textr(RX, VY, RW, &pk);
+        self.cv.textr_n(RX, VY, RW, &pk);
         self.setc(false);
         // RMS of the output and the crest factor (the held peak above it)
         let have = self.rd_rms > -100.0;
         self.cv.text(RX, VY + 12.0, "RMS");
-        self.cv.textr(RX, VY + 12.0, RW, &if have { format!("{:+05.1}dB", self.rd_rms) } else { "-----dB".into() });
+        self.cv.textr_n(RX, VY + 12.0, RW, &if have { format!("{:+05.1}dB", self.rd_rms) } else { "-----dB".into() });
         let peak_db = if self.rd_pk > 0.00001 { 8.6858896 * self.rd_pk.ln() } else { -120.0 };
         self.cv.text(RX, VY + 24.0, "CREST");
-        self.cv.textr(RX, VY + 24.0, RW, &if have && peak_db > -100.0 { format!("{:05.1}dB", (peak_db - self.rd_rms).max(0.0)) } else { "-----dB".into() });
+        self.cv.textr_n(RX, VY + 24.0, RW, &if have && peak_db > -100.0 { format!("{:05.1}dB", (peak_db - self.rd_rms).max(0.0)) } else { "-----dB".into() });
         self.setc(false);
         let lat = [0, 24, 28][(os_i.clamp(0, 2)) as usize];
         self.cv.text(RX, VY + 40.0, "LATENCY");
@@ -2192,7 +2192,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         self.cv.text(x + 3.0, y + 3.0, "IN>OUT");
         let io = self.io_disp;
-        self.cv.textr(x, y + 3.0, w - 3.0, &format!("{:+.1}dB", if io.abs() < 0.05 { 0.0 } else { io }));
+        self.cv.textr_n(x, y + 3.0, w - 3.0, &format!("{:+.1}dB", if io.abs() < 0.05 { 0.0 } else { io }));
         let cx = x + (w * 0.5).floor();
         let bl = ((io.clamp(-12.0, 12.0) / 12.0).abs() * (w * 0.5 - 3.0)).floor();
         if io >= 0.0 {

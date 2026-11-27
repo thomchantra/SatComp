@@ -343,7 +343,7 @@ impl State {
             logo_pend: -1.0,
             pal,
             light: params.light.load(Ordering::Relaxed),
-            face: (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1),
+            face: satcomp_ui::canvas::font_sanitize(params.font.load(Ordering::Relaxed)),
             spec_out: Spectrum::new(),
             spec_dry: Spectrum::new(),
             gr_disp: [0.0; NB],
@@ -457,7 +457,7 @@ impl State {
         self.pal = self.app.restore_custom(pal, &params.custom_theme.lock());
         params.palette_v2.store(self.pal as i32, Ordering::Relaxed);
         self.light = params.light.load(Ordering::Relaxed);
-        self.face = (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1);
+        self.face = satcomp_ui::canvas::font_sanitize(params.font.load(Ordering::Relaxed));
         self.scope_cfg = params.scope.load(Ordering::Relaxed);
     }
 
@@ -623,7 +623,7 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn commit_face(&mut self, face: usize) {
         self.s.face = face;
         self.env.params.font.store(face as i32, Ordering::Relaxed);
-        self.cv.face = face;
+        self.cv.set_face(face);
     }
     fn about_paras(&self) -> &'static [&'static [&'static str]] {
         ABOUT_TEXT
@@ -1306,7 +1306,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.fill(x + 1.0, y + 12.0, w - 2.0, 1.0);
         let gs = format!("{:.1}", self.gr_txt[b]);
-        self.cv.textc(x, y + 3.0, w, &gs);
+        self.cv.textc_n(x, y + 3.0, w, &gs);
         let mj = if rg == 3.0 { 1.0 } else if rg == 6.0 { 2.0 } else if rg == 12.0 { 3.0 } else { 6.0 };
         let stp = if rg <= 6.0 { 0.5 } else { 1.0 };
         for j in 1..=((rg / stp) as i32) {
@@ -1315,7 +1315,7 @@ impl<'a> Gui<'a> {
             if v == v.floor() && (v.floor() % mj) == 0.0 {
                 self.cv.fill(x + w - 5.0, ty, 4.0, 1.0);
                 let s = format!("{}", v as i32);
-                self.cv.text(x + 2.0, (ty - 4.0).min(y + h - 11.0), &s);
+                self.cv.text_n(x + 2.0, (ty - 4.0).min(y + h - 11.0), &s);
             } else {
                 self.cv.fill(x + w - 3.0, ty, 2.0, 1.0);
             }
@@ -1362,7 +1362,7 @@ impl<'a> Gui<'a> {
         let l = self.gl_txt[b];
         let gs = if l >= 9.95 { format!("+{:.0}", l) } else if l > 0.04 { format!("+{:.1}", l) } else { "0.0".to_string() };
         self.cv.setrgb(inv);
-        self.cv.textc(x, y + 3.0, w, &gs);
+        self.cv.textc_n(x, y + 3.0, w, &gs);
         self.setc(false);
         // UP/DWN also reduces: a second number window at the bottom, in the accent colour
         if both {
@@ -1373,7 +1373,7 @@ impl<'a> Gui<'a> {
             let r = self.gr_txt[b];
             let rs = if r > 0.04 { format!("-{:.1}", r) } else { "0.0".to_string() };
             self.setc(true);
-            self.cv.textc(x, y + h - 10.0, w, &rs);
+            self.cv.textc_n(x, y + h - 10.0, w, &rs);
             self.setc(false);
         }
         // scale: ticks and numbers mirrored around the centre
@@ -1389,7 +1389,7 @@ impl<'a> Gui<'a> {
                 if v == v.floor() && (v.floor() % mj) == 0.0 {
                     self.cv.fill(x + w - 5.0, ty, 4.0, 1.0);
                     let s = format!("{}", v as i32);
-                    self.cv.text(x + 2.0, (ty - 4.0).clamp(y + 14.0, y + h - if both { 24.0 } else { 11.0 }), &s);
+                    self.cv.text_n(x + 2.0, (ty - 4.0).clamp(y + 14.0, y + h - if both { 24.0 } else { 11.0 }), &s);
                 } else {
                     self.cv.fill(x + w - 3.0, ty, 2.0, 1.0);
                 }
@@ -1404,7 +1404,7 @@ impl<'a> Gui<'a> {
         self.cv.text(x + 3.0, y + 3.0, "IN>OUT");
         self.cv.set_font(2);
         let s = format!("{:+.1}dB", self.rd_diff);
-        self.cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &s);
+        self.cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &s);
         let cx = x + (w * 0.5).floor();
         let d = self.mval(NB).clamp(-12.0, 12.0) / 12.0;
         let bw = (d.abs() * (w * 0.5 - 3.0)).floor();
@@ -1487,12 +1487,12 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.set_font(1);
         for (db, l) in lines {
-            self.cv.text(x0 + 3.0, y_of(db) - 10.0, l);
+            self.cv.text_n(x0 + 3.0, y_of(db) - 10.0, l);
         }
         for (f, l) in [(20.0f32, "20"), (50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k"), (20000.0, "20k")] {
-            let tw = self.cv.text_w(l);
+            let tw = self.cv.text_w_n(l);
             let lx = (freq_to_x(f, x0, pw) - tw * 0.5).clamp(x0 + 2.0, x0 + pw - tw - 2.0);
-            self.cv.text(lx, y + h - 11.0, l);
+            self.cv.text_n(lx, y + h - 11.0, l);
         }
         self.set_dk(prev);
         self.setc(false);
@@ -2102,14 +2102,14 @@ impl<'a> Gui<'a> {
         }
         self.setc(false);
         self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + 3.0, &format!("OUT {:+.1}dB", tot));
+        self.cv.text_n(x + 3.0, y + 3.0, &format!("OUT {:+.1}dB", tot));
         let s = if sh.sat_meas[b].load(Ordering::Relaxed) {
             self.setc(appearance::blink(self.kit.now));
             format!("MEAS {:.1}s", sh.sat_mt[b].load(Ordering::Relaxed))
         } else {
             format!("SAT {:+.1}dB", self.rd_sat[b])
         };
-        self.cv.textr(x, y + h - 14.0, w - 3.0, &s);
+        self.cv.textr_n(x, y + h - 14.0, w - 3.0, &s);
         self.setc(false);
     }
 
@@ -2298,7 +2298,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let tool = if !sym { "FREE" } else if self.even { "EVEN" } else { "ODD" };
         self.cv.text(x + 3.0, y + 3.0, &format!("DRAW {tool}"));
-        self.cv.textr(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, MAX_PTS));
+        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, MAX_PTS));
     }
 
     /// Sidechain control row under the spectrum: SC gain | HP | LP | SOLO (solo = hear the key as the detectors see it,
@@ -2323,7 +2323,7 @@ impl<'a> Gui<'a> {
             self.cv.text(cx + 4.0, y + 5.0, lbl);
             let v = self.sget(n);
             let t = self.fmt(n, v);
-            self.cv.textr(cx, y + 5.0, w - 4.0, &t);
+            self.cv.textr_n(cx, y + 5.0, w - 4.0, &t);
             let tn = self.n2t(n, v);
             self.cv.fill(cx + 2.0, y + h - 3.0, ((tn * (w - 4.0)).floor()).max(1.0), 1.0);
             self.setc(false);
@@ -2365,7 +2365,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let ty = y + ((h - 8.0) * 0.5).floor();
         self.cv.text(x + 3.0, ty, lbl);
-        self.cv.textr(x, ty, w - 3.0, &format!("{:+.1}dB", db));
+        self.cv.textr_n(x, ty, w - 3.0, &format!("{:+.1}dB", db));
         let cx = x + (w * 0.5).floor();
         let d = db.clamp(-12.0, 12.0) / 12.0;
         let bw = (d.abs() * (w * 0.5 - 3.0)).floor();
@@ -2414,7 +2414,7 @@ impl<'a> Gui<'a> {
             }
             self.cv.set_font(1);
             self.cv.text(x + 20.0, y + 4.0, BAND_LETTERS[b]);
-            self.cv.textr(x, y + 4.0, tw - 5.0, &format!("{}-{}", short(ranges[b].0), short(ranges[b].1)));
+            self.cv.textr_n(x, y + 4.0, tw - 5.0, &format!("{}-{}", short(ranges[b].0), short(ranges[b].1)));
             self.setc(false);
             self.sqind(x + 7.0, y + 4.0, 8.0, on, hot, !on);
         }
@@ -2541,7 +2541,7 @@ impl<'a> Gui<'a> {
             ("TRIM", "-----dB".to_string())
         };
         self.cv.text(RX, y0 + 4.0, lbl);
-        self.cv.textr(RX, y0 + 4.0, RW, &val);
+        self.cv.textr_n(RX, y0 + 4.0, RW, &val);
         self.help_area("gm_readout", RX, y0 + 1.0, RW, 13.0);
         let blink = ((self.kit.now * 4.0).floor() as i64) & 1 == 1;
         let lit = if gmatch { if meas && blink { 1 } else { 2 } } else { 0 };
@@ -2772,13 +2772,13 @@ impl<'a> Gui<'a> {
                 self.setc(false);
             }
             self.cv.set_font(1);
-            self.cv.textc(px.floor() - 6.0, py.floor() - 4.0, bw, &format!("{}", b + 1));
+            self.cv.textc_n(px.floor() - 6.0, py.floor() - 4.0, bw, &format!("{}", b + 1));
         }
         self.setc(false);
         self.cv.set_font(1);
         let t = self.env.dsp.eq.tilt;
         let txt = if t.abs() < 0.05 { "TILT 0.0dB".to_string() } else { format!("TILT {:+.1}dB", t) };
-        self.cv.text(x + 3.0, y + 2.0, &txt);
+        self.cv.text_n(x + 3.0, y + 2.0, &txt);
     }
 
     /// the five EQ band toggles: type name while on, "EQ n" while off
@@ -2843,7 +2843,7 @@ impl<'a> Gui<'a> {
                 self.cv.set_font(1);
                 self.cv.text(x + 3.0, y0 + 3.0 * CELL_P + 3.0, "GAIN");
                 self.cv.set_font(2);
-                self.cv.textc(x, y0 + 3.0 * CELL_P + (CELL_H * 0.4 + 1.0).floor(), EQ_W, "---");
+                self.cv.textc_n(x, y0 + 3.0 * CELL_P + (CELL_H * 0.4 + 1.0).floor(), EQ_W, "---");
             }
         }
         self.set_dk(page_dk);
@@ -3041,15 +3041,15 @@ impl<'a> Gui<'a> {
         self.setc(lim_on && self.lim_txt > 0.05);
         self.cv.text(RX, VY + 22.0, "LIM");
         let s1 = if lim_on { format!("{:04.1}dB", self.lim_txt) } else { "-----dB".to_string() };
-        self.cv.textr(RX, VY + 22.0, RW, &s1);
+        self.cv.textr_n(RX, VY + 22.0, RW, &s1);
         let s1 = if self.rd_pk > 0.00001 { format!("{:+05.1}dB", 8.6858896 * self.rd_pk.ln()) } else { "-----dB".into() };
         self.setc(self.rd_pk > 0.9999);
         self.cv.text(RX, VY + 34.0, "PK");
-        self.cv.textr(RX, VY + 34.0, RW, &s1);
+        self.cv.textr_n(RX, VY + 34.0, RW, &s1);
         self.setc(false);
         let s1 = if self.rd_rms > 0.000000001 { format!("{:+05.1}dB", 4.3429448 * self.rd_rms.ln()) } else { "-----dB".into() };
         self.cv.text(RX, VY + 46.0, "RMS");
-        self.cv.textr(RX, VY + 46.0, RW, &s1);
+        self.cv.textr_n(RX, VY + 46.0, RW, &s1);
         self.help_area("readouts", RX, VY + 19.0, RW, 38.0);
         // parameter group, evenly spaced and aligned to the viewport's bottom edge: three crossovers, oversampling
         let os_y = VY + VH - 16.0;

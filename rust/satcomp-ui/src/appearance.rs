@@ -8,7 +8,26 @@
 //!
 //! Themes live in one file (`SatComp/themes.json` beside the preset folders), so a theme made in one plug-in shows in all.
 
-use crate::canvas::{FONT_NAMES, PALETTES};
+use crate::canvas::{font_pack, font_unpack, is_sans, num_faces, FONT_NAMES, PALETTES, SANS_START};
+
+/// Row height of the font lists.
+const FONT_ROW_H: f32 = 15.0;
+
+/// The rows of a font list as (face, label); `None` = a group header. Mono mode: the mono faces. Sans mode: list 1 = the sans UI
+/// faces, list 2 = the faces that can set numbers, grouped.
+fn font_list_items(sans: bool, list: u8) -> Vec<(Option<usize>, &'static str)> {
+    if !sans {
+        return (0..SANS_START).map(|f| (Some(f), FONT_NAMES[f])).collect();
+    }
+    if list != 2 {
+        return (SANS_START..FONT_NAMES.len()).map(|f| (Some(f), FONT_NAMES[f])).collect();
+    }
+    let mut v = vec![(None, "SANS-SERIF")];
+    v.extend(crate::canvas::NUM_SANS.iter().map(|&f| (Some(f), FONT_NAMES[f])));
+    v.push((None, "MONOSPACE"));
+    v.extend((0..SANS_START).map(|f| (Some(f), FONT_NAMES[f])));
+    v
+}
 use crate::kit::Widgets;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -73,8 +92,9 @@ impl Defaults {
         self.pal.clamp(0, PALETTES.len() as i32)
     }
 
+    /// The persisted font value (UI face, and the numerals face in the sans mode), made valid.
     pub fn face_index(&self) -> i32 {
-        self.face.clamp(0, FONT_NAMES.len() as i32 - 1)
+        crate::canvas::font_sanitize(self.face) as i32
     }
 }
 
@@ -419,8 +439,10 @@ pub struct AppState {
     del_arm: f64,
     /// feedback line on the Preferences page: (time it was set, text)
     pub note: (f64, &'static str),
-    /// the font dropdown on the Preferences page is open
+    /// a font dropdown on the Preferences page is open
     pub font_open: bool,
+    /// which one: 1 = the font (mono mode) or the UI font (sans mode), 2 = the numerals font
+    pub font_list: u8,
     /// the little menu under a chevron on the Preferences page: 0 closed, 1 SET AS GLOBAL DEFAULT, 2 RESET GLOBAL DEFAULT
     pub def_menu: u8,
     /// a global default exists (cached: read when the page opens and after a save / reset; labels the reset button)
@@ -451,7 +473,7 @@ impl AppState {
     }
 
     pub fn new() -> Self {
-        Self { about: 0, about_last: 1, about_scroll: 0, ap_scroll: 0, del_arm: -10.0, note: (-10.0, ""), font_open: false, def_menu: 0, has_global: load_defaults().is_some(), start_scale: load_start_scale(), themes: load_themes().into_iter().filter(|t| builtin_by_name(&t.name).is_none()).collect(), edit: None, real_in: (false, false, false, 0, -1000.0, -1000.0) }
+        Self { about: 0, about_last: 1, about_scroll: 0, ap_scroll: 0, del_arm: -10.0, note: (-10.0, ""), font_open: false, font_list: 1, def_menu: 0, has_global: load_defaults().is_some(), start_scale: load_start_scale(), themes: load_themes().into_iter().filter(|t| builtin_by_name(&t.name).is_none()).collect(), edit: None, real_in: (false, false, false, 0, -1000.0, -1000.0) }
     }
 
     /// The egui clock restarted (editor reopened): re-base stored timestamps.
@@ -606,13 +628,21 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
     fn roll_dice(&mut self) {
         self.roll_colour();
         let now = self.kit_ref().now;
-        let (nf, face) = (FONT_NAMES.len(), self.face());
-        if nf > 1 {
-            let mut k = (rand_u32(now + 1.7) as usize) % (nf - 1);
-            if k >= face {
-                k += 1;
+        let cur = self.face();
+        // the mode is part of the roll: mono (one face) or sans (a sans UI face with a face for the numbers); never the same font
+        for t in 0..8 {
+            let r = |k: f64| rand_u32(now + 1.7 + k + t as f64 * 0.37) as usize;
+            let packed = if r(0.0) % 2 == 0 {
+                let f = r(0.1) % SANS_START;
+                font_pack(f, f)
+            } else {
+                let nf = num_faces();
+                font_pack(SANS_START + r(0.2) % (FONT_NAMES.len() - SANS_START), nf[r(0.3) % nf.len()])
+            };
+            if packed != cur {
+                self.commit_face(packed);
+                break;
             }
-            self.commit_face(k);
         }
     }
 
@@ -849,8 +879,9 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         }
         self.scroll_rows(Rect::new(r.x, by, r.w, bh - 17.0), &rows);
         self.setc(false);
-        let face = self.face();
-        self.cv().text(r.x + 6.0, r.y + r.h - 17.0, &format!("Font: {} (SIL OFL 1.1)", FONT_NAMES[face]));
+        let (ui, num) = font_unpack(self.face() as i64);
+        let names = if ui == num { FONT_NAMES[ui].to_string() } else { format!("{} + {}", FONT_NAMES[ui], FONT_NAMES[num]) };
+        self.cv().text(r.x + 6.0, r.y + r.h - 17.0, &format!("Font: {names} (SIL OFL 1.1)"));
         self.cv().textr(r.x, r.y + r.h - 17.0, r.w - 6.0, "thomchantra");
     }
 
@@ -863,19 +894,39 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         // START SCALE shares the font row on a wide page; a narrow one gives it a row of its own under the font
         let wide = r.w >= 460.0;
         let sx_row = if wide { 0.0 } else { 22.0 };
-        let rows = ((r.h - 232.0 - hx - sx_row) / RH).floor().max(0.0) as usize + 5;
-        let extra = (rows - 5) as f32 * RH;
+        // the font takes two rows (FONT MONO | SANS, then its dropdown or the UI | NUM pair)
+        // the scheme list takes what the rest leaves (at least 3 rows: a short page such as SatEQ's scrolls a shorter list)
+        let rows = ((r.h - 154.0 - hx - sx_row) / RH).floor().max(3.0) as usize;
+        let extra = rows as f32 * RH - 100.0;
         let (lx, ly, lw) = (r.x + 8.0, r.y + 42.0 + hx, r.w - 16.0);
-        // Font dropdown: its list opens upwards over the page. The press is taken here, before anything under the list sees
+        // Font dropdowns: their list opens upwards over the page. The press is taken here, before anything under the list sees
         // it, and the list itself is drawn last (end of this function).
-        const FH: f32 = 15.0;
         let fy = r.y + 152.0 + extra + hx;
-        let n_fonts = FONT_NAMES.len();
-        let (dx, dw) = (lx + 44.0, if wide { (lw * 0.5).floor() - 48.0 } else { lw - 44.0 });
-        let list_h = n_fonts as f32 * FH + 2.0;
-        let list_y = (fy - 4.0 - list_h).max(r.y + 2.0);
+        let fy2 = fy + 22.0;
+        let (ui_face, num_face) = font_unpack(self.face() as i64);
+        let sans = is_sans(ui_face);
+        let dx = lx + 44.0;
+        let right = lx + lw;
+        // the dropdowns of row 2: one (mono) or UI | NUM (sans)
+        let half = ((right - dx - 34.0) * 0.5).floor();
+        let dd = |k: u8| -> Rect {
+            match (sans, k) {
+                (false, _) => Rect::new(dx, fy2 - 4.0, right - dx, 18.0),
+                (true, 1) => Rect::new(dx, fy2 - 4.0, half, 18.0),
+                _ => Rect::new(dx + half + 34.0, fy2 - 4.0, right - dx - half - 34.0, 18.0),
+            }
+        };
+        let list_kind = self.app_ref().font_list;
+        let items = font_list_items(sans, list_kind);
+        let list_r = {
+            let d = dd(list_kind.max(1));
+            let h = items.len() as f32 * FONT_ROW_H + 2.0;
+            let w = d.w.max(124.0).min(right - lx);
+            let x = d.x.min(right - w);
+            Rect::new(x, (d.y - h).max(r.y + 2.0), w, h)
+        };
         let bw = ((lw - 8.0) * 0.5).floor();
-        let by = fy + 20.0 + sx_row;
+        let by = fy + 42.0 + sx_row;
         let menu = self.app_ref().def_menu;
         // the chevron menu's single item sits right under its button (over the OPEN row)
         let item = Rect::new(if menu == 2 { lx + bw + 8.0 } else { lx }, by + 14.0, bw, 15.0);
@@ -886,9 +937,16 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         };
         if was_open {
             if real.0 && self.kit_ref().act == 0 {
-                if real.4 >= dx && real.4 < dx + dw && real.5 >= list_y && real.5 < list_y + list_h {
-                    let i = (((real.5 - list_y - 1.0) / FH).floor().max(0.0) as usize).min(n_fonts - 1);
-                    self.commit_face(i);
+                if real.4 >= list_r.x && real.4 < list_r.x + list_r.w && real.5 >= list_r.y && real.5 < list_r.y + list_r.h {
+                    let i = (((real.5 - list_r.y - 1.0) / FONT_ROW_H).floor().max(0.0) as usize).min(items.len() - 1);
+                    if let Some(f) = items[i].0 {
+                        let packed = match (sans, list_kind) {
+                            (false, _) => font_pack(f, f),
+                            (true, 1) => font_pack(f, num_face),
+                            _ => font_pack(ui_face, f),
+                        };
+                        self.commit_face(packed);
+                    }
                 }
                 self.app().font_open = false;
             }
@@ -1036,32 +1094,61 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.cv().fill(tx + 1.0, top.floor(), 5.0, thumb);
         self.setc(false);
 
-        // ---- font (dropdown) and the buttons under it
+        // ---- font: the mode (MONO = one face for everything, SANS = a sans UI face with a face for numbers), then its dropdowns
         self.setc(false);
         self.cv().text(lx, fy, "FONT");
-        let face = self.face();
-        if !was_open && menu == 0 && self.hit(dx, fy - 4.0, dw, 18.0) && self.kit_ref().press && self.kit_ref().act == 0 {
-            self.app().font_open = true;
-            self.kit().press = false;
+        for (k, l) in ["MONO", "SANS"].iter().enumerate() {
+            let on = sans == (k == 1);
+            if self.btn_sel(dx + k as f32 * 47.0, fy - 4.0, 48.0, 18.0, l, on as u8) && !on {
+                let packed = if k == 1 {
+                    // into the sans mode: Hanken Grotesk for the UI, the mono face for the numbers
+                    font_pack(SANS_START, ui_face)
+                } else {
+                    // back to the mono mode: the numbers' face if it is a mono one
+                    let f = if is_sans(num_face) { 0 } else { num_face };
+                    font_pack(f, f)
+                };
+                self.commit_face(packed);
+            }
         }
-        self.setc(false);
-        self.cv().boxr(dx, fy - 4.0, dw, 18.0);
-        let keep = self.cv().face;
-        self.cv().face = face; // the name is drawn in its own typeface
-        self.cv().text(dx + 6.0, fy, FONT_NAMES[face]);
-        self.cv().face = keep;
-        let (ax, ay) = (dx + dw - 10.0, fy + 3.0);
-        self.cv().line(ax - 3.0, ay - 1.0, ax, ay + 2.0);
-        self.cv().line(ax, ay + 2.0, ax + 3.0, ay - 1.0);
+        let (ui_face, num_face) = font_unpack(self.face() as i64);
+        let sans = is_sans(ui_face);
+        if sans {
+            self.setc(false);
+            self.cv().text(lx, fy2, "UI");
+            self.cv().text(dd(2).x - 28.0, fy2, "NUM");
+        }
+        for k in if sans { 1u8..=2 } else { 1u8..=1 } {
+            let d = dd(k);
+            if !was_open && menu == 0 && self.hit(d.x, d.y, d.w, d.h) && self.kit_ref().press && self.kit_ref().act == 0 {
+                let a = self.app();
+                a.font_open = true;
+                a.font_list = k;
+                self.kit().press = false;
+            }
+            let f = if k == 2 { num_face } else { ui_face };
+            self.setc(false);
+            self.cv().boxr(d.x, d.y, d.w, d.h);
+            let keep = self.cv().face;
+            self.cv().face = f; // the name is drawn in its own typeface
+            let mut name = FONT_NAMES[f].to_string();
+            while self.cv().text_w(&name) > d.w - 20.0 && name.chars().count() > 3 {
+                name.pop();
+            }
+            self.cv().text(d.x + 6.0, fy2, &name);
+            self.cv().face = keep;
+            let (ax, ay) = (d.x + d.w - 10.0, fy2 + 3.0);
+            self.cv().line(ax - 3.0, ay - 1.0, ax, ay + 2.0);
+            self.cv().line(ax, ay + 2.0, ax + 3.0, ay - 1.0);
+        }
 
         // START SCALE: the window scale every new instance of every plug-in opens at (prefs.json). Click the lit step again to
         // clear it (each plug-in back to its factory size). Open instances and saved projects keep their own size.
         {
-            let (sx0, sy0) = if wide { (lx + (lw * 0.5).floor() + 4.0, fy) } else { (lx, fy + 22.0) };
+            let (sx0, sy0) = if wide { (lx + (lw * 0.5).floor() + 4.0, fy) } else { (lx, fy + 44.0) };
             self.setc(false);
             self.cv().text(sx0, sy0, "START SCALE");
             let bx0 = sx0 + self.cv().text_w("START SCALE") + 8.0;
-            let right = lx + lw;
             let n = START_SCALES.len();
             let cur = self.app_ref().start_scale;
             for (i, &st) in START_SCALES.iter().enumerate() {
@@ -1129,23 +1216,32 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             k.mx = real.4;
             k.my = real.5;
             self.cv().setbg();
-            self.cv().fill(dx, list_y, dw, list_h);
+            self.cv().fill(list_r.x, list_r.y, list_r.w, list_r.h);
             self.setc(false);
-            self.cv().boxr(dx, list_y, dw, list_h);
-            for (i, name) in FONT_NAMES.iter().enumerate() {
-                let y = list_y + 1.0 + i as f32 * FH;
-                let hov = real.4 >= dx && real.4 < dx + dw && real.5 >= y && real.5 < y + FH;
+            self.cv().boxr(list_r.x, list_r.y, list_r.w, list_r.h);
+            let cur = if sans && list_kind == 2 { num_face } else { ui_face };
+            for (i, (f, label)) in items.iter().enumerate() {
+                let y = list_r.y + 1.0 + i as f32 * FONT_ROW_H;
+                let Some(f) = *f else {
+                    // a group header (the numerals list): dim, not selectable
+                    let dk = self.kit_ref().dk;
+                    self.set_dk(dk * 0.5);
+                    self.setc(false);
+                    self.cv().text(list_r.x + 6.0, y + 4.0, label);
+                    self.set_dk(dk);
+                    continue;
+                };
+                let hov = real.4 >= list_r.x && real.4 < list_r.x + list_r.w && real.5 >= y && real.5 < y + FONT_ROW_H;
                 self.setc(false);
-                let on = i == face;
-                if on {
-                    self.cv().fill(dx + 1.0, y, dw - 2.0, FH);
+                if f == cur {
+                    self.cv().fill(list_r.x + 1.0, y, list_r.w - 2.0, FONT_ROW_H);
                     self.cv().setbg();
                 } else if hov {
-                    self.cv().boxr(dx + 2.0, y + 1.0, dw - 4.0, FH - 2.0);
+                    self.cv().boxr(list_r.x + 2.0, y + 1.0, list_r.w - 4.0, FONT_ROW_H - 2.0);
                 }
                 let keep = self.cv().face;
-                self.cv().face = i;
-                self.cv().text(dx + 6.0, y + 4.0, name);
+                self.cv().face = f;
+                self.cv().text(list_r.x + 6.0, y + 4.0, label);
                 self.cv().face = keep;
             }
             self.setc(false);
@@ -1325,7 +1421,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.cv().set_font(1);
         self.cv().text(x + 3.0, y + 3.0, lbl);
         self.cv().set_font(2);
-        self.cv().textc(x, y + (h * 0.4 + 1.0).floor(), w, val);
+        self.cv().textc_n(x, y + (h * 0.4 + 1.0).floor(), w, val);
         self.setc(false);
         clicked
     }
@@ -1369,7 +1465,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.cv().setrgb(col);
         self.cv().fill(x + 4.0, y + 16.0, w - 8.0, h - 20.0);
         self.cv().setrgb(contrast(col));
-        self.cv().textc(x + 3.0, y + 20.0, w - 6.0, &format!("#{}", hex6(col)));
+        self.cv().textc_n(x + 3.0, y + 20.0, w - 6.0, &format!("#{}", hex6(col)));
         self.setc(false);
         if clicked {
             self.kit().press = false;
@@ -1608,7 +1704,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.cv().text(rx + 4.0, sy + 46.0, &format!("#{hexshow}  EDIT"));
         self.setc(false);
         let b = |v: f32| (v * 255.0 + 0.5) as u8;
-        self.cv().text(rx, sy + 66.0, &format!("R{:03} G{:03} B{:03}", b(cur[0]), b(cur[1]), b(cur[2])));
+        self.cv().text_n(rx, sy + 66.0, &format!("R{:03} G{:03} B{:03}", b(cur[0]), b(cur[1]), b(cur[2])));
         let ok = self.btn(rx, sy + 84.0, 50.0, 16.0, "OK", 1);
         let cn = self.btn(rx + 56.0, sy + 84.0, 50.0, 16.0, "CANCEL", 0);
         if ask_hex {

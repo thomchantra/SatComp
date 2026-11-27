@@ -272,7 +272,7 @@ impl State {
         let (pal, light) = initial_palette(params);
         self.pal = pal;
         self.light = light;
-        self.face = (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1);
+        self.face = satcomp_ui::canvas::font_sanitize(params.font.load(Ordering::Relaxed));
         self.scope_cfg = params.scope.load(Ordering::Relaxed);
         self.restore_custom(params);
     }
@@ -406,7 +406,7 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn commit_face(&mut self, face: usize) {
         self.s.face = face;
         self.env.params.font.store(face as i32, Ordering::Relaxed);
-        self.cv.face = face;
+        self.cv.set_face(face);
     }
     fn fft_solid(&self) -> Option<bool> {
         Some(self.env.params.fft_solid.load(Ordering::Relaxed))
@@ -578,7 +578,7 @@ impl<'a> Gui<'a> {
         let s = self.fmt_slot(31, v);
         let t = self.n2t(31, v);
         self.cv.text(x + 3.0, y + hh + 3.0, "KNEE");
-        self.cv.textr(x, y + hh + 3.0, w - 3.0, &s);
+        self.cv.textr_n(x, y + hh + 3.0, w - 3.0, &s);
         self.cv.fill(x + 2.0, y + h - 4.0, ((t * (w - 4.0)).floor()).max(1.0), 2.0);
         self.set_dk(dk);
         self.setc(false);
@@ -737,7 +737,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.fill(x + 1.0, y + 12.0, w - 2.0, 1.0);
         let gs = format!("{:.1}", self.rd_gr + self.rd_clip);
-        self.cv.textc(x, y + 3.0, w, &gs);
+        self.cv.textc_n(x, y + 3.0, w, &gs);
         let mj = if rg == 3.0 { 1.0 } else if rg == 6.0 { 2.0 } else if rg == 12.0 { 3.0 } else { 6.0 };
         let stp = if rg <= 6.0 { 0.5 } else { 1.0 };
         let cnt = (rg / stp) as i32;
@@ -748,7 +748,7 @@ impl<'a> Gui<'a> {
             if major {
                 self.cv.fill(x + w - 5.0, ty, 4.0, 1.0);
                 let s = format!("{}", v as i32);
-                self.cv.text(x + 2.0, (ty - 4.0).min(y + h - 11.0), &s);
+                self.cv.text_n(x + 2.0, (ty - 4.0).min(y + h - 11.0), &s);
             } else {
                 self.cv.fill(x + w - 3.0, ty, 2.0, 1.0);
             }
@@ -847,7 +847,7 @@ impl<'a> Gui<'a> {
             self.setc(false);
             self.cv.fill(x + w, ty, 3.0, 1.0);
             self.cv.setbg();
-            self.cv.text(x + 2.0, (ty - 4.0).min(by + bh - 11.0), &format!("{}", -db));
+            self.cv.text_n(x + 2.0, (ty - 4.0).min(by + bh - 11.0), &format!("{}", -db));
         }
         let clip = self.clip_lat;
         self.setc(clip);
@@ -962,14 +962,14 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.set_font(1);
         let s = format!("OUT {:+.1}dB", tot);
-        self.cv.text(x + 3.0, y + 3.0, &s);
+        self.cv.text_n(x + 3.0, y + 3.0, &s);
         let s = if self.env.shared.sat_meas.load(Ordering::Relaxed) {
             self.setc(appearance::blink(self.now));
             format!("MEAS {:.1}s", self.env.shared.sat_mt.load(Ordering::Relaxed))
         } else {
             format!("SAT {:+.1}dB", self.rd_sat)
         };
-        self.cv.textr(x, y + h - 14.0, w - 3.0, &s);
+        self.cv.textr_n(x, y + h - 14.0, w - 3.0, &s);
         self.setc(false);
     }
 
@@ -1175,7 +1175,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let tool = if !sym { "FREE" } else if self.even { "EVEN" } else { "ODD" };
         self.cv.text(x + 3.0, y + 3.0, &format!("DRAW {tool}"));
-        self.cv.textr(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, MAX_PTS));
+        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, MAX_PTS));
     }
 
     // ------------------------------------------------------------------ comp plot
@@ -1692,7 +1692,7 @@ impl<'a> Gui<'a> {
         }
         self.set_dk(prev);
         let s = format!("GR {:.1}", gr);
-        self.cv.textc(bx[3] - 10.0, cy - bh * 0.5 - 14.0, bw[3] + 20.0, &s);
+        self.cv.textc_n(bx[3] - 10.0, cy - bh * 0.5 - 14.0, bw[3] + 20.0, &s);
         self.cv.text(x + 6.0, y + h - 15.0, if sig { "DOT SIZE = LEVEL" } else { "PLAY AUDIO TO SEE THE FLOW" });
         let _ = byp;
     }
@@ -1857,21 +1857,21 @@ impl<'a> Gui<'a> {
             self.setc(false);
             self.cv.text(cx, 214.0, "GR");
             let s1 = if byp { "-----dB".to_string() } else { format!("{:04.1}dB", self.rd_gr) };
-            self.cv.textr(cx, 214.0, cw, &s1);
+            self.cv.textr_n(cx, 214.0, cw, &s1);
             self.set_dk(if clip_on { 1.0 } else { 0.5 });
             self.setc(false);
             self.cv.text(cx, 225.0, "CLIP");
             let s1 = if byp { "-----dB".to_string() } else { format!("{:04.1}dB", self.rd_clip) };
-            self.cv.textr(cx, 225.0, cw, &s1);
+            self.cv.textr_n(cx, 225.0, cw, &s1);
             self.set_dk(1.0);
             self.setc(self.rd_pk > 1.0);
             self.cv.text(cx, 236.0, "TRU.PK");
             let s1 = if self.rd_pk > 0.00001 { format!("{:+05.1}dB", 8.6858896 * self.rd_pk.ln()) } else { "-----dB".into() };
-            self.cv.textr(cx, 236.0, cw, &s1);
+            self.cv.textr_n(cx, 236.0, cw, &s1);
             self.setc(false);
             self.cv.text(cx, 247.0, "RMS");
             let s1 = if self.rd_rms > 0.000000001 { format!("{:+05.1}dB", 4.3429448 * self.rd_rms.ln()) } else { "-----dB".into() };
-            self.cv.textr(cx, 247.0, cw, &s1);
+            self.cv.textr_n(cx, 247.0, cw, &s1);
             self.help_area("readouts", cx, 211.0, cw, 47.0);
 
             // every control of a stage that is switched off is dimmed (still editable, so it can be set up before switching on)

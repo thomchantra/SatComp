@@ -379,7 +379,7 @@ impl State {
         let (pal, light) = initial_palette(params);
         self.pal = pal;
         self.light = light;
-        self.face = (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1);
+        self.face = satcomp_ui::canvas::font_sanitize(params.font.load(Ordering::Relaxed));
         self.scope_cfg = params.scope.load(Ordering::Relaxed);
         self.restore_custom(params);
     }
@@ -511,7 +511,7 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn commit_face(&mut self, face: usize) {
         self.s.face = face;
         self.env.params.font.store(face as i32, Ordering::Relaxed);
-        self.cv.face = face;
+        self.cv.set_face(face);
     }
     fn fft_solid(&self) -> Option<bool> {
         Some(self.env.params.fft_solid.load(Ordering::Relaxed))
@@ -954,7 +954,7 @@ impl<'a> Gui<'a> {
             self.setc(false);
             self.cv.fill(x + w, ty, 3.0, 1.0);
             self.cv.setbg();
-            self.cv.text(x + 2.0, (ty - 4.0).min(by + bh - 11.0), &format!("{}", -db));
+            self.cv.text_n(x + 2.0, (ty - 4.0).min(by + bh - 11.0), &format!("{}", -db));
         }
         let clip = self.clip_lat;
         self.setc(clip);
@@ -1029,7 +1029,7 @@ impl<'a> Gui<'a> {
         let sb = self.fmt(bs, vb);
         let tb = self.n2t(bs, vb);
         self.cv.text(x + 3.0, y + 3.0, "BIAS");
-        self.cv.textr(x, y + 3.0, w - 3.0, &sb);
+        self.cv.textr_n(x, y + 3.0, w - 3.0, &sb);
         self.cv.fill(x + 2.0, y + hh - 3.0, ((tb * (w - 4.0)).floor()).max(1.0), 1.0);
         self.setc(false);
         // tile segments: dimmed and inert on the periodic shapers (Tri Fold, Sine Fold, Wrap, Asym Fold already tile themselves)
@@ -1105,7 +1105,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         self.cv.text(x + 3.0, y + 3.0, lbl);
         self.cv.set_font(2);
-        self.cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &s);
+        self.cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &s);
         if centred {
             // centre-tapped: the bar grows from the middle (left = scene A, right = scene B) and a notch marks the centre
             let (cx, half) = (x + 2.0 + ((w - 4.0) * 0.5).floor(), (w - 4.0) * 0.5);
@@ -1627,7 +1627,7 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             self.cv.textc(x, y + 2.0, w, &l1);
             if let Some(l2) = l2 {
-                self.cv.textc(x, y + 12.0, w, &l2);
+                self.cv.textc_n(x, y + 12.0, w, &l2);
             }
         }
         self.setc(false);
@@ -1795,14 +1795,14 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.set_font(1);
         let s = format!("IN {:+.1}dB", tot);
-        self.cv.text(x + 3.0, y + 3.0, &s);
+        self.cv.text_n(x + 3.0, y + 3.0, &s);
         let s = if self.env.shared.sat_meas.load(Ordering::Relaxed) {
             self.setc(appearance::blink(self.now));
             format!("MEAS {:.1}s", self.env.shared.sat_mt.load(Ordering::Relaxed))
         } else {
             format!("SAT {:+.1}dB", self.rd_sat)
         };
-        self.cv.textr(x, y + h - 14.0, w - 3.0, &s);
+        self.cv.textr_n(x, y + h - 14.0, w - 3.0, &s);
         self.setc(false);
     }
 
@@ -2184,7 +2184,7 @@ impl<'a> Gui<'a> {
         let _ = (hp, hs, he);
         let tool = if !sym { "FREE" } else if self.even { "EVEN" } else { "ODD" };
         self.cv.text(x + 3.0, y + h - 11.0, &format!("DRAW {tool}"));
-        self.cv.textr(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, DRAW_PTS));
+        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, DRAW_PTS));
     }
 
     fn cur_scale(&self) -> f32 {
@@ -2668,7 +2668,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(2);
         // TILE on the drawn curve runs at x4 at least: show what is actually running
         let forced = self.env.dsp.tile_active();
-        self.cv.textc(x, y + ((h - 8.0) * 0.5).floor(), w, &format!("{}x{}", 1 << if forced { os.max(2) } else { os }, if forced && os < 2 { "*" } else { "" }));
+        self.cv.textc_n(x, y + ((h - 8.0) * 0.5).floor(), w, &format!("{}x{}", 1 << if forced { os.max(2) } else { os }, if forced && os < 2 { "*" } else { "" }));
         self.setc(false);
     }
 
@@ -2739,7 +2739,7 @@ impl<'a> Gui<'a> {
         }
         self.set_dk(prev);
         let s = format!("GR {:.1}", gr);
-        self.cv.textc(bx[3] - 10.0, cy - bh * 0.5 - 14.0, bw[3] + 20.0, &s);
+        self.cv.textc_n(bx[3] - 10.0, cy - bh * 0.5 - 14.0, bw[3] + 20.0, &s);
         self.cv.text(x + 6.0, y + h - 15.0, if sig { "DOT SIZE = LEVEL" } else { "PLAY AUDIO TO SEE THE FLOW" });
         let _ = byp;
     }
@@ -2873,7 +2873,7 @@ impl<'a> Gui<'a> {
             self.cv.boxr(244.0, 76.0, 62.0, 18.0);
             self.cv.set_font(1);
             let t = if lim_on { format!("-{:.1}", self.rd_gr) } else { "---".into() };
-            self.cv.textc(244.0, 81.0, 62.0, &t);
+            self.cv.textc_n(244.0, 81.0, 62.0, &t);
             self.help_area("gr_box", 244.0, 76.0, 62.0, 18.0);
 
             // ---------- plot (the sat plot / draw view); right column: MORPH, then the viz down to the plot's bottom
