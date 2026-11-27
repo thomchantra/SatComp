@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
 /// The table lives in the shared parameter layer (sateq-dsp/src/spec.rs); the editor and presets address it from here.
-pub use sateq_dsp::spec::{stage_of, SLOTS, TABLE};
+pub use sateq_dsp::spec::{SLOTS, TABLE};
 
 #[derive(Params)]
 pub struct SatEqParams {

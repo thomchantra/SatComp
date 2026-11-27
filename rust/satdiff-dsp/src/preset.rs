@@ -3,6 +3,7 @@
 //! `user_dir()`: the plug-in lists them, the CLI loads them by name.
 
 use crate::spec::TABLE;
+use satcomp_dsp::shapers::Curve;
 use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -41,6 +42,22 @@ pub struct Preset {
 }
 
 impl Preset {
+    /// What loading this preset writes, as (slot, plain value) per parameter it sets (clamped to the range; a parameter it
+    /// leaves alone is absent). The editor sends each one like a click; the CLI stores them with `spec::Values::set`.
+    pub fn writes(&self) -> Vec<(usize, f32)> {
+        TABLE
+            .iter()
+            .filter(|e| !EXCLUDED.contains(&e.1))
+            .map(|&(n, id, mn, mx, df)| (n, self.params.get(id).copied().unwrap_or(df).clamp(mn, mx)))
+            .collect()
+    }
+
+    /// The drawn curves a load stores (the editor keeps their points; the engine gets these).
+    pub fn drawn(&self) -> [Curve; 2] {
+        // absent curve = linear (a load never keeps the previous preset's curves)
+        [Curve::from_parts(&self.curve, &self.curve_ext), Curve::from_parts(&self.curve_b, &self.curve_ext_b)]
+    }
+
     pub fn new(name: &str, params: BTreeMap<String, f32>) -> Self {
         Self { format: "satdiff-preset".into(), version: 1, name: name.into(), params, curve: Vec::new(), curve_ext: Vec::new(), curve_ext_b: Vec::new(), curve_b: Vec::new(), asym: Vec::new(), asym_b: Vec::new() }
     }

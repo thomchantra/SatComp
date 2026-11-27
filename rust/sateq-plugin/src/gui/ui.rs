@@ -2271,12 +2271,11 @@ impl<'a> Gui<'a> {
     /// Write every stored parameter of `p` (missing ids -> default) and the drawn curves (missing = linear, so a preset never keeps
     /// the previous one's curve).
     fn apply_preset(&mut self, p: &Preset) {
-        for &(n, id, mn, mx, df) in TABLE {
-            let Some(v) = presets::value_for(p, id, df) else { continue };
-            self.click_set(n, v.clamp(mn, mx));
+        // the shared layer decides what a load writes (the CLI applies the same list)
+        for (n, v) in p.writes() {
+            self.click_set(n, v);
         }
-        let pts: Vec<Vec<(f32, f32)>> = (0..2 * NB).map(|i| Curve::from_points(p.curve(i)).pts().to_vec()).collect();
-        *self.env.params.custom_curves.lock() = pts;
+        *self.env.params.custom_curves.lock() = p.drawn().iter().map(|c| c.pts().to_vec()).collect();
         self.set_preset_name(&p.name);
         self.base = None;
         self.hold_until = self.kit.now + 0.6;

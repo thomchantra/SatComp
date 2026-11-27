@@ -3,6 +3,7 @@
 //! `user_dir()`: the plug-in lists them, the CLI loads them by name.
 
 use crate::spec::TABLE;
+use satcomp_dsp::shapers::Curve;
 
 /// Drawn waveshapes in a preset: scene A and scene B.
 const NB_CURVES: usize = 2;
@@ -40,6 +41,17 @@ pub struct Preset {
 }
 
 impl Preset {
+    /// What loading this preset writes, as (slot, plain value) per parameter it sets (clamped to the range; a parameter it
+    /// leaves alone is absent). The editor sends each one like a click; the CLI stores them with `spec::Values::set`.
+    pub fn writes(&self) -> Vec<(usize, f32)> {
+        TABLE.iter().filter_map(|&(n, id, mn, mx, df)| value_for(self, id, df).map(|v| (n, v.clamp(mn, mx)))).collect()
+    }
+
+    /// The drawn curves a load stores (the editor keeps their points; the engine gets these).
+    pub fn drawn(&self) -> [Curve; 2] {
+        std::array::from_fn(|sc| Curve::from_parts(self.curve(sc), self.curve_ext(sc)))
+    }
+
     pub fn new(name: &str, params: BTreeMap<String, f32>) -> Self {
         Self { format: "satfilt-preset".into(), version: 1, name: name.into(), params, curves: Vec::new(), curve_ext: Vec::new() }
     }

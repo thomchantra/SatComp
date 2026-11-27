@@ -830,12 +830,11 @@ impl<'a> Gui<'a> {
     /// keeps the previous one's curve). Bypass / Gain Match are left alone, and so is the sidechain switch unless the preset
     /// carries it (`presets::value_for`).
     fn apply_preset(&mut self, p: &Preset) {
-        for &(n, id, mn, mx, df) in TABLE {
-            let Some(v) = presets::value_for(p, id, df) else { continue };
-            self.click_set(n, v.clamp(mn, mx));
+        // the shared layer decides what a load writes (the CLI applies the same list)
+        for (n, v) in p.writes() {
+            self.click_set(n, v);
         }
-        for b in 0..NB {
-            let c = Curve::from_points(p.curve(b));
+        for (b, c) in p.drawn().iter().enumerate() {
             self.curve_cell(b).lock().clone_from(&c.pts().to_vec());
         }
         self.set_preset_name(&p.name);

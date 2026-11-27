@@ -1949,16 +1949,11 @@ impl<'a> Gui<'a> {
 
     /// Write every stored parameter of `p` (missing ids -> default). Bypass / Gain Match are left alone.
     fn apply_preset(&mut self, p: &Preset) {
-        for &(n, id, mn, mx, df) in TABLE {
-            if presets::EXCLUDED.contains(&id) {
-                continue;
-            }
-            let v = p.params.get(id).copied().unwrap_or(df).clamp(mn, mx);
+        // the shared layer decides what a load writes (the CLI applies the same list)
+        for (n, v) in p.writes() {
             self.click_set(n, v);
         }
-        // absent curve = linear (deterministic: loading a preset never keeps the previous preset's curve)
-        let c = Curve::from_points(&p.curve);
-        *self.env.params.custom_curve.lock() = c.pts().to_vec();
+        *self.env.params.custom_curve.lock() = p.drawn().pts().to_vec();
         self.set_preset_name(&p.name);
         self.base = None;
         self.hold_until = self.now + 0.6;

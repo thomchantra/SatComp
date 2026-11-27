@@ -2293,12 +2293,12 @@ impl<'a> Gui<'a> {
     /// Write every stored parameter of `p` (missing ids -> default) and both scenes' drawn waveshapes (missing = linear, so a preset
     /// never keeps the previous one's curve).
     fn apply_preset(&mut self, p: &Preset) {
-        for &(n, id, mn, mx, df) in TABLE {
-            let Some(v) = presets::value_for(p, id, df) else { continue };
-            self.click_set(n, v.clamp(mn, mx));
+        // the shared layer decides what a load writes (the CLI applies the same list)
+        for (n, v) in p.writes() {
+            self.click_set(n, v);
         }
-        for sc in 0..2 {
-            self.env.params.store_curve(sc, &Curve::from_parts(p.curve(sc), p.curve_ext(sc)));
+        for (sc, c) in p.drawn().iter().enumerate() {
+            self.env.params.store_curve(sc, c);
         }
         self.set_preset_name(&p.name);
         self.base = None;
