@@ -16,3 +16,6 @@ pub use params::DiffParams;
 
 /// samples between two steps of the shaper crossfade (the shared `satcomp_dsp::shapers::FADE_EVERY`)
 pub const MORPH_EVERY: u32 = satcomp_dsp::shapers::FADE_EVERY;
+
+/// This crate's version, the same as the plug-in's (reported by the CLI).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

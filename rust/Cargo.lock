@@ -2287,6 +2287,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "satcomp-cli"
+version = "0.5.4"
+dependencies = [
+ "satcomp-dsp",
+ "satdiff-dsp",
+ "sateq-dsp",
+ "satfilt-dsp",
+ "satlim-dsp",
+ "satxcomp-dsp",
+ "serde_json",
+]
+
+[[package]]
 name = "satcomp-dsp"
 version = "0.5.4"
 dependencies = [

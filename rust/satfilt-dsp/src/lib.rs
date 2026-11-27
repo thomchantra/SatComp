@@ -12,3 +12,6 @@ pub mod spec;
 pub use engine::{response, Engine, EngineParams, ROUTE_A, ROUTE_AB, ROUTE_BA, ROUTE_PAR};
 pub use lfo::{Lfo, LfoParams, Transport};
 pub use filter::{flavor, Family, Filter, FilterParams, Flavor, Resp, Stage};
+
+/// This crate's version, the same as the plug-in's (reported by the CLI).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

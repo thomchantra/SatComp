@@ -31,3 +31,6 @@ pub fn db_to_gain(db: f64) -> f64 {
 
 /// Tiny offset the JSFX adds to recursive stages to avoid denormals.
 pub const DENORM: f64 = 1e-30;
+
+/// This crate's version, the same as the plug-in's (reported by the CLI).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

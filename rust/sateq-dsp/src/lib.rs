@@ -9,3 +9,6 @@ pub mod preset;
 pub mod spec;
 
 pub use engine::{curve_db, default_band, Engine, EqParams, NB};
+
+/// This crate's version, the same as the plug-in's (reported by the CLI).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

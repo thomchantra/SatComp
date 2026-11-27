@@ -1,0 +1,19 @@
+[package]
+name = "satcomp-cli"
+version = "0.5.4"
+edition = "2021"
+publish = false
+description = "satcomp: the family's command-line renderer (docs/CLI.md)"
+
+[[bin]]
+name = "satcomp"
+path = "src/main.rs"
+
+[dependencies]
+satcomp-dsp = { path = "../satcomp-dsp" }
+satxcomp-dsp = { path = "../satxcomp-dsp" }
+satlim-dsp = { path = "../satlim-dsp" }
+satdiff-dsp = { path = "../satdiff-dsp" }
+sateq-dsp = { path = "../sateq-dsp" }
+satfilt-dsp = { path = "../satfilt-dsp" }
+serde_json = "1"
