@@ -67,6 +67,8 @@ const CEIL: f64 = 1.0;
 
 /// The cutoff and the smoothed gains move in chunks of this many samples.
 const CHUNK: usize = 32;
+/// IN>OUT level followers' time constant, seconds (as SatEQ's).
+const IO_S: f64 = 0.4;
 /// Bypass cross-fade time constant, seconds.
 const BYP_S: f64 = 0.01;
 
@@ -185,6 +187,11 @@ pub struct Engine {
     pub opk: [f64; 2],
     /// deepest gain reduction (dB, positive) of the limiter since the owner last reset it
     pub gr_max: f64,
+    /// output level against input level, dB (slow power followers on the aligned input and the output), for IN>OUT
+    pub io_db: f32,
+    pin: f64,
+    pout: f64,
+    io_c: f64,
     lim_g: f64,
     lim_rel: f64,
     tr: Transport,
@@ -214,6 +221,10 @@ impl Engine {
             lfo_now_b: [0.0; 2],
             opk: [0.0; 2],
             gr_max: 0.0,
+            io_db: 0.0,
+            pin: 0.0,
+            pout: 0.0,
+            io_c: 1.0 - (-1.0 / (IO_S * sr)).exp(),
             lim_g: 1.0,
             lim_rel: (-1.0 / (0.08 * sr)).exp(),
             tr: Transport::default(),
@@ -365,6 +376,8 @@ impl Engine {
                 for c in 0..2 {
                     self.opk[c] = self.opk[c].max(o[c].abs());
                 }
+                self.pin += ((d[0] * d[0] + d[1] * d[1]) * 0.5 - self.pin) * self.io_c;
+                self.pout += ((o[0] * o[0] + o[1] * o[1]) * 0.5 - self.pout) * self.io_c;
                 if self.tap_on {
                     self.tap_out.push(((o[0] + o[1]) * 0.5) as f32);
                     self.tap_dry.push(((d[0] + d[1]) * 0.5) as f32);
@@ -376,6 +389,7 @@ impl Engine {
             }
             i += m;
         }
+        self.io_db = if self.pin > 1e-10 && self.pout > 1e-14 { (10.0 * (self.pout / self.pin).log10()).clamp(-48.0, 48.0) as f32 } else { 0.0 };
     }
 }
 
@@ -443,6 +457,24 @@ mod tests {
             let around = step(&l[half - 64..half + 4800]);
             assert!(around <= tone * 1.05, "bypass {start} -> {}: step {around} vs the tone's {tone}", !start);
         }
+    }
+
+    /// IN>OUT reads the output level against the input level: OUT GAIN -6 dB on a tone the filter passes reads -6.
+    #[test]
+    fn in_out_reads_the_level_difference() {
+        let sr = 48000.0;
+        let mut f = FilterParams::new(crate::filter::Family::Svf, crate::filter::Resp::Lp, 18000.0, 0.0);
+        f.os = 0;
+        let mut p = params(f);
+        p.out_gain_db = -6.0;
+        let mut e = Engine::new(sr, p);
+        e.set_params(&p);
+        let x: Vec<f32> = (0..96000).map(|i| (0.3 * (std::f64::consts::TAU * 200.0 * i as f64 / sr).sin()) as f32).collect();
+        let (mut l, mut r) = (x.clone(), x);
+        for (cl, cr) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+            e.process(cl, cr);
+        }
+        assert!((e.io_db + 6.0).abs() < 0.1, "{}", e.io_db);
     }
 
     #[test]
