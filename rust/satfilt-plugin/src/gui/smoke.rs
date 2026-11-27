@@ -368,3 +368,38 @@ fn a_fresh_instance_opens_at_125_percent_and_the_ui_fills_it() {
     assert_eq!(s1, 1.25, "a host one pixel short still gets the step");
     assert!(p.limit_on.value(), "the safety limiter is on by default");
 }
+
+/// Help mode: the ? button toggles it; hovering then reports the control under the pointer (the edited scene's slot, the
+/// shape group by family) and every target has copy.
+#[test]
+fn help_mode_reports_what_is_under_the_pointer() {
+    use satcomp_ui::help::HelpKey;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(402.0, 16.0); // ?
+    assert!(r.st.kit.help_on);
+    let hover = |r: &mut Rig, x: f32, y: f32, want: HelpKey| {
+        r.frame(vec![Event::PointerMoved(Rig::at(x, y))]);
+        assert_eq!(r.st.kit.help_hit.as_ref(), Some(&want), "at ({x}, {y})");
+        assert!(super::ui::help_copy(&want).is_some(), "{want:?} has no copy");
+    };
+    hover(&mut r, 160.0, 16.0, HelpKey::Id("save".into()));
+    hover(&mut r, 260.0, 16.0, HelpKey::Id("preset".into()));
+    hover(&mut r, 366.0, 16.0, HelpKey::Id("prev_next".into()));
+    hover(&mut r, 402.0, 16.0, HelpKey::Id("?".into()));
+    hover(&mut r, 40.0, 230.0, HelpKey::Slot(10)); // CUTOFF, scene A
+    hover(&mut r, 150.0, 120.0, HelpKey::Id("view".into()));
+    hover(&mut r, 20.0, 40.0, HelpKey::Id("A".into()));
+    hover(&mut r, 30.0, 270.0, HelpKey::Id("mode:0".into())); // LADDER's shape group
+    hover(&mut r, 60.0, 350.0, HelpKey::Id("plot".into()));
+    hover(&mut r, 379.0, 224.0, HelpKey::Id("LIMIT".into()));
+    hover(&mut r, 379.0, 79.0, HelpKey::Id("os".into()));
+    r.click(41.0, 40.0); // edit scene B: the scene cells report B's slots
+    hover(&mut r, 40.0, 230.0, HelpKey::Slot(38));
+    r.click(402.0, 16.0);
+    assert!(!r.st.kit.help_on);
+    r.frame(vec![Event::PointerMoved(Rig::at(40.0, 230.0))]);
+    assert_eq!(r.st.kit.help_hit, None);
+}

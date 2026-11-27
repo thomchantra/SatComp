@@ -18,6 +18,10 @@ use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+mod help;
+#[cfg(test)]
+pub(crate) use help::copy as help_copy;
+
 // ---- layout (logical units): the pass-2 frame. Left column LW wide, right strip SW wide.
 const X0: f32 = 10.0;
 const LW: f32 = 330.0;
@@ -720,6 +724,7 @@ impl<'a> Gui<'a> {
 
     /// `< NAME >` selector over a choice slot: arrows step, the middle opens the list, wheel steps, right-click opens the list.
     fn cycle_row(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: &[&str], inv: bool) {
+        self.help_slot(n, x, y, w, h);
         let aw = 14.0;
         let cy = y + h * 0.5;
         let max = names.len() as i32 - 1;
@@ -1653,6 +1658,7 @@ impl<'a> Gui<'a> {
     /// last): the dropdown lists that order, and the value row drags / wheels through it instead of the stored values.
     #[allow(clippy::too_many_arguments)]
     fn combo_ord(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, label: &str, names: &[&str], order: &[i32]) {
+        self.help_slot(n, x, y, w, h);
         let hh = (h * 0.5).floor();
         let last = order.len() as i32 - 1;
         let sel = self.ival(n).clamp(0, names.len() as i32 - 1);
@@ -1794,6 +1800,8 @@ impl<'a> Gui<'a> {
             self.kit.press = false;
         }
         self.tool_btn(pbx, pby, if self.curve_edit { 3 } else { 0 }, false);
+        self.help_area(if self.curve_edit { "draw" } else { "plot" }, X0, SY, SATW, 4.0 * ROW_P + ROW_H);
+        self.help_area("draw", pbx, pby, 16.0, 16.0);
         let y1 = SY + ROW_P;
         self.combo(self.sl(S_STAGE), rx, y1, cw, ROW_P + ROW_H, "STAGE", &STAGE_NAMES);
         self.combo_ord(self.sl(S_SHAPE), rx + cw + 4.0, y1, cw, ROW_P + ROW_H, "SHAPE", &SHAPER_NAMES, &satcomp_dsp::shapers::MENU_ORDER);
@@ -1833,6 +1841,7 @@ impl<'a> Gui<'a> {
             }
         } else if let Some(i) = plabels.iter().position(|l| !l.is_empty()) {
             self.cell([self.sl(S_P1), self.sl(S_P2), self.sl(S_P3)][i], colx(3), KY, kw, KH, plabels[i]);
+            self.help_fam(fam, plabels[i], colx(3), KY, kw, KH);
             slot4_p = Some(i);
         } else {
             self.x_cell(colx(3), KY, kw, KH);
@@ -1860,6 +1869,7 @@ impl<'a> Gui<'a> {
             if btns.is_empty() {
                 // a plain mode slider (ALLPASS stages, TANK low cut): one cell on the left
                 self.cell(self.sl(S_MODE), X0, R3Y, kw, R3H, mlabel);
+                self.help_fam(fam, "mode", X0, R3Y, kw, R3H);
             } else {
                 self.cell1(self.sl(S_MODE), X0, R3Y, shw, ROW_H, mlabel);
                 let n = btns.len();
@@ -1882,6 +1892,7 @@ impl<'a> Gui<'a> {
                         }
                     }
                 }
+                self.help_fam(fam, "mode", X0, R3Y, shw, ROW_P + ROW_H);
             }
         } else {
             self.x_cell(X0, R3Y, kw, R3H);
@@ -1891,7 +1902,10 @@ impl<'a> Gui<'a> {
         for e in &extras {
             let ex = colx(col);
             match e {
-                Some(i) => self.cell([self.sl(S_P1), self.sl(S_P2), self.sl(S_P3), self.sl(S_P4)][*i], ex, R3Y, kw, R3H, plabels[*i]),
+                Some(i) => {
+                    self.cell([self.sl(S_P1), self.sl(S_P2), self.sl(S_P3), self.sl(S_P4)][*i], ex, R3Y, kw, R3H, plabels[*i]);
+                    self.help_fam(fam, plabels[*i], ex, R3Y, kw, R3H);
+                }
                 None => self.combo(self.sl(S_FBTAP), ex, R3Y, kw, R3H, "FB TAP", &TAP_NAMES),
             }
             col += 1;
@@ -1916,12 +1930,14 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let t = if on { format!("-{:.1}", self.gr_hold) } else { "---".into() };
         self.cv.textc(SX, KY + ROW_P + 6.0, SW, &t);
+        self.help_area("gr_box", SX, KY + ROW_P, SW, ROW_H);
         let out_y = LFY + ROW_P + ROW_H - 38.0;
         let mix_y = out_y - 42.0;
         let my = KY + 2.0 * ROW_P + 2.0;
         let mh = mix_y - 4.0 - my;
         self.in_vu(SX, my, 29.0, mh);
         self.out_vu(SX + 33.0, my, 29.0, mh);
+        self.help_area("meters", SX, my, SW, mh);
         self.cell(S_MIX, SX, mix_y, SW, 38.0, "MIX");
         self.cell(S_OUT_GAIN, SX, out_y, SW, 38.0, "OUT GAIN");
     }
@@ -2070,6 +2086,7 @@ impl<'a> Gui<'a> {
         if let Some(i) = self.glyph_group(X0 + 70.0, LFY, 66.0, ROW_P + ROW_H, 3, &tiles, Some(shape as usize)) {
             self.click_set(self.sl(S_LFO_SHAPE), i as f32);
         }
+        self.help_area("lfo_shape", X0 + 70.0, LFY, 66.0, ROW_P + ROW_H);
         let (c1, cw) = (X0 + 140.0, 93.0);
         self.cell1(self.sl(S_LFO_DEPTH), c1, LFY, cw, ROW_H, "DEPTH");
         if sync {
@@ -2231,10 +2248,12 @@ impl<'a> Gui<'a> {
         }
         // hovering highlights the lockup (a UI-coloured plate behind it, the text in the background colour): it opens About
         self.cv.header_title(34.0, 16.0, 20.0, "SATFILT", &ver, 110.0, over);
+        self.help_area("logo", 10.0, 6.0, 20.0, 20.0);
+        self.help_area("title", 31.0, 6.0, tw + 6.0, 20.0);
         self.setc(false);
         // preset bar: save icon | name (dropdown, *name* once edited) | previous next. INIT is the first entry of the menu.
         // its name field starts where the family selector below does
-        self.preset_bar(FAM_X - 26.0, SX + SW - (FAM_X - 26.0));
+        self.preset_bar(FAM_X - 16.0, SX + SW - (FAM_X - 16.0));
         // row 2: the A | B scenes (A>B copies the edited scene over the other, INIT resets it), the family selector (drawn
         // inverted while scene B is edited), BYPASS at the head of the right column
         let route = self.ival(S_ROUTE);
@@ -2461,14 +2480,17 @@ impl<'a> Gui<'a> {
     /// Header preset bar: save icon | name (dropdown) | prev next, from `x` to `x + w`.
     fn preset_bar(&mut self, x: f32, w: f32) {
         let (y, h) = (HY, 16.0);
-        if self.btn(x, y, 27.0, h, "", 0) {
+        // save 16 | name | prev 16 | next 16 | gap 4 | ? 16, over the bar's span
+        let (nx, nw) = (x + h, w - 4.0 * h - 4.0);
+        let (ax, qx) = (nx + nw, x + w - h);
+        if self.btn(x, y, h, h, "", 0) {
             self.pending = 2;
         }
-        self.over_btn(x, y, 27.0, h, false);
-        self.cv.boxr(x + 8.0, y + 3.0, 10.0, 10.0);
-        self.cv.fill(x + 11.0, y + 3.0, 4.0, 3.0);
-        self.cv.boxr(x + 10.0, y + 8.0, 6.0, 5.0);
-        let (nx, nw) = (x + 26.0, w - 26.0 - 2.0 * 25.0);
+        self.help_area("save", x, y, h, h);
+        self.over_btn(x, y, h, h, false);
+        self.cv.boxr(x + 3.0, y + 3.0, 10.0, 10.0);
+        self.cv.fill(x + 6.0, y + 3.0, 4.0, 3.0);
+        self.cv.boxr(x + 5.0, y + 8.0, 6.0, 5.0);
         let name = self.preset_name();
         let shown = if name.is_empty() || name == "INIT" { "-- INIT --".to_string() } else { name };
         let hv = self.hit(nx, y, nw, h);
@@ -2476,6 +2498,7 @@ impl<'a> Gui<'a> {
             self.open_preset_menu(nx, y + h);
             self.kit.press = false;
         }
+        self.help_area("preset", nx, y, nw, h);
         self.setc(false);
         self.cv.boxr(nx, y, nw, h);
         self.cv.set_font(1);
@@ -2489,13 +2512,15 @@ impl<'a> Gui<'a> {
             t = format!("*{t}*");
         }
         self.cv.textc(nx, y + ((h - 8.0) * 0.5).floor(), nw, &t);
+        self.help_btn(qx, y, h);
         for (i, dir) in [(0, -1), (1, 1)] {
-            let bx = nx + nw - 1.0 + i as f32 * 25.0;
-            if self.btn(bx, y, 26.0, h, "", 0) {
+            let bx = ax + i as f32 * h;
+            if self.btn(bx, y, h, h, "", 0) {
                 self.step_preset(dir);
             }
-            self.over_btn(bx, y, 26.0, h, false);
-            let (cx, cy) = (bx + 13.0, y + h * 0.5);
+            self.help_area("prev_next", bx, y, h, h);
+            self.over_btn(bx, y, h, h, false);
+            let (cx, cy) = (bx + h * 0.5, y + h * 0.5);
             if dir < 0 {
                 self.cv.tri((cx + 2.0, cy - 3.0), (cx + 2.0, cy + 3.0), (cx - 2.0, cy));
             } else {
@@ -2566,6 +2591,7 @@ impl<'a> Gui<'a> {
         if self.btn(SX, VY, SW, ROW_H, &label, 0) {
             self.open_size_menu(SX - 30.0, VY + ROW_H);
         }
+        self.help_area("ui_scale", SX, VY, SW, ROW_H);
         let os = self.ival(S_OS).clamp(0, 3);
         let eff = self.snapshot().f.eff_os().max(if self.ival(S_ROUTE) != ROUTE_A as i32 { self.snapshot().fb.eff_os() } else { 0 });
         let (ox, oy) = (SX, VY + ROW_P);
@@ -2589,7 +2615,9 @@ impl<'a> Gui<'a> {
         self.cv.textc(ox, oy + 6.0, SW, &format!("{}x{}", 1 << eff, if eff > os { "*" } else { "" }));
         self.setc(false);
         let ry = VY + 2.0 * ROW_P + 6.0;
+        self.help_area("os", ox, oy, SW, ROW_H);
         self.route_cell(SX, ry, SW, 40.0);
+        self.help_area("route", SX, ry, SW, 40.0);
         let prev = self.kit.dk;
         self.cell1(S_A_WET, SX, ry + 40.0 + 3.0, SW, ROW_H, "A");
         self.set_dk(prev * if self.ival(S_ROUTE) == ROUTE_A as i32 { 0.4 } else { 1.0 });
@@ -2648,7 +2676,10 @@ impl<'a> Gui<'a> {
             self.set_dk(1.0);
             self.theme_cells(CellGrid { x0: X0, y0: VY + 14.0, cw: 78.0, ch: 38.0, px: 84.0, py: 42.0 });
         } else {
+            self.help_area("view", X0, VY, LW, VH);
             self.draw_view(X0, VY, LW, VH);
+            self.help_area("icon_side", X0 + LW - 28.0, VY + 4.0, 10.0, 10.0);
+            self.help_area("icon_diff", X0 + LW - 16.0, VY + 4.0, 10.0, 10.0);
         }
         self.set_dk(if byp { 0.5 } else { 1.0 });
         self.route_column();
@@ -2670,7 +2701,9 @@ impl<'a> Gui<'a> {
         }
         self.set_dk(1.0);
         self.resize_grip();
+        self.help_area("ui_scale", crate::gui::W - 16.0, crate::gui::H - 16.0, 16.0, 16.0);
         self.menu_draw();
+        self.help_draw();
         self.run_pending();
         if editing {
             // the colour picker / on-screen keyboard sit over the viewport, live on top of the masked page
