@@ -19,7 +19,7 @@ const SETS: Help = h(
     "Selects which set of bands is edited. [SUM] processes the stereo signal as a whole; switch it to [MID] to treat the center and the sides ([SIDE]) separately.\n[Right-click first tab] Switches between [SUM] and [MID]",
 );
 const SOLO: Help = h("B.SOLO", "Plays the selected band on its own, to hear exactly what it affects. Follows the band selection.");
-const EQ_GRAPH: Help = h("EQ GRAPH", "Shows the EQ response of both sets over the spectrum.");
+const EQ_GRAPH: Help = h("EQ GRAPH", "Shows the EQ response of both sets over the spectrum.\n[Drag the curve] Brings in the nearest unused band of 2-6 at the pointer");
 const BAND_ON: Help = h("BAND", "Turns the band on or off.");
 const BAND_TAB: Help = h("BAND", "Selects the band to edit in the sidebar. A mark in its corner means the band is saturating.\n[Double-click] Resets the band");
 const TYPE_GRID: Help = h("BAND TYPE", "Selects the band's filter type. All eight types are also in the sidebar's type list.");

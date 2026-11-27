@@ -26,7 +26,7 @@ Two sets run side by side: **SUM** (the mono part, or **MID** if you prefer) and
 
 ## 3. The filter
 
-Drag a node for frequency and gain. Drag the brackets beside the selected node for Q (closed = high Q). Double-click a node to reset the band. HPF and LPF nodes sit on their curve; drag them up and down to step the slope (6, 12, 24 or 48 dB/oct).
+Drag a node for frequency and gain. Drag the brackets beside the selected node for Q (closed = high Q). Double-click a node to reset the band. Press on the curve away from any node to bring in the nearest unused band of 2 to 6: it switches on at the pointer and follows the drag. HPF and LPF nodes sit on their curve; drag them up and down to step the slope (6, 12, 24 or 48 dB/oct).
 
 | Kind | Controls |
 |---|---|

@@ -174,6 +174,28 @@ fn a_scene_switch_keeps_each_scene_and_a_copy_overwrites_the_other() {
     assert_eq!(r.params.scene_vals.lock()[1][on1], 1.0, "A>B copied the live scene over B");
 }
 
+/// A press on the response curve away from every node grabs the nearest band of 2-6 that is off, switches it on and drags it;
+/// a press off the curve does nothing. Viewport: x0 127, 528 wide (20 Hz .. 20 kHz log), the 0 dB line at y 151.
+#[test]
+fn a_press_on_the_curve_grabs_the_nearest_free_band() {
+    let mut r = Rig::new();
+    for _ in 0..4 {
+        r.frame(vec![]);
+    }
+    let x_2k = 127.0 + (100.0f32).ln() / 6.9077553 * 528.0;
+    r.click(x_2k, 110.0); // well above the flat curve: nothing
+    assert!(!r.log().iter().any(|l| l.contains(" On ")), "an off-curve press switched a band on: {:?}", r.log());
+    // all bands off, the curve is flat at 0 dB: a press at 2 kHz on it picks band 4 (1.2 kHz) over band 5 (3.5 kHz)
+    r.drag(x_2k, 151.0, x_2k + 10.0, 120.0);
+    let log = r.log();
+    assert!(log.iter().any(|l| l == "Sum B4 On 1.000"), "band 4 should switch on: {log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("Sum B5 On") || l.starts_with("Sum B3 On")));
+    let gain = log.iter().rev().find(|l| l.starts_with("Sum B4 Gain")).expect("the drag sets the gain");
+    let g: f32 = gain.rsplit(' ').next().unwrap().parse().unwrap();
+    assert!(g > 0.6, "dragged up = a boost (normalised {g})");
+    assert_eq!(r.params.sel_band.load(Ordering::Relaxed), 3, "the grabbed band is selected");
+}
+
 /// Help mode: the ? button toggles it; hovering then reports the control under the pointer (the selected band's slot in the
 /// sidebar) and every target has copy.
 #[test]

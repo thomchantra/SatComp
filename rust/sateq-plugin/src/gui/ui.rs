@@ -57,6 +57,22 @@ const ACT_CURVE: i32 = 1200;
 const SLOPE_STEP_PX: f32 = 14.0;
 /// pixel span of a Q bracket between closed (max Q) and open (min Q)
 const BR_SPAN: f32 = 70.0;
+/// vertical pixels either side of the response curve where a press grabs a free band
+const CURVE_GRAB_PX: f32 = 8.0;
+
+/// Level in dB of a filter list (as `filters` builds it) at `f` Hz: the curve the viewport draws.
+fn curve_db_at(filt: &[(Coef, bool, bool)], f: f32, sr: f64) -> f32 {
+    let w = 2.0 * std::f64::consts::PI * (f as f64).min(sr * 0.49) / sr;
+    filt.iter().filter(|c| c.1).map(|c| mag_db(&c.0, w)).sum::<f64>() as f32
+}
+
+/// Of the middle bands (2-6, indices 1..=5) that are off, the one whose frequency is nearest `f` on a log scale.
+fn nearest_free_band(f: f32, on: impl Fn(usize) -> bool, freq: impl Fn(usize) -> f32) -> Option<usize> {
+    (1..NB - 1).filter(|&b| !on(b)).min_by(|&a, &b| {
+        let d = |k: usize| (freq(k).max(1.0) / f.max(1.0)).ln().abs();
+        d(a).total_cmp(&d(b))
+    })
+}
 
 // ---- slots (see tools/gen_eparams.py)
 const OS: usize = 1;
@@ -1088,6 +1104,27 @@ impl<'a> Gui<'a> {
         if self.kit.act == ACT_PIVOT && self.kit.down {
             let f = x_to_freq(self.kit.mx, x0, pw);
             self.setv(PIVOT[ss], f);
+        }
+        // a press on the response curve away from any node: the nearest band of 2-6 that is off (by frequency) switches on,
+        // jumps to the pointer and is dragged from there
+        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() && self.kit.mx >= x0 && self.kit.mx <= x0 + pw {
+            let f = x_to_freq(self.kit.mx, x0, pw);
+            if (self.kit.my - gy(curve_db_at(&mine, f, self.env.shared.sample_rate.load(Ordering::Relaxed) as f64))).abs() <= CURVE_GRAB_PX {
+                if let Some(b) = nearest_free_band(f, |b| self.sget(bbase(ss, b) + ON) > 0.5, |b| self.sget(bbase(ss, b) + FREQ)) {
+                    let o = bbase(ss, b);
+                    self.select(ss, b);
+                    self.click_set(o + ON, 1.0);
+                    self.setv(o + FREQ, f);
+                    if has_gain(self.kind_of(ss, b)) {
+                        self.setv(o + GAIN, ((cy - self.kit.my) / span * 18.0).clamp(-18.0, 18.0));
+                    }
+                    self.kit.act = ACT_NODE + b as i32;
+                    self.sl_y0 = self.kit.my;
+                    self.sl_s0 = (self.sget(o + SLOPE) + 0.5).floor() as i32;
+                    self.wet0 = self.sget(o + WET);
+                    self.kit.press = false;
+                }
+            }
         }
         // dynamics: a marker at each band's current gain, joined to its node (accent = cut, inverse accent = lift)
         let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
