@@ -308,6 +308,33 @@ fn the_eq_tab_the_saturate_rows_and_the_tab_squares_write_their_slots() {
     assert!(wrote(&r, n0, "B Color On"), "{:?}", &r.log()[n0..]);
 }
 
+/// Stage 3: the COLOR tab writes the colour slots of the edited scene, its cells follow the type, and the view runs.
+#[test]
+fn the_color_tab_writes_the_colour_slots() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    let wrote = |r: &Rig, from: usize, name: &str| r.log()[from..].iter().any(|l| l.starts_with(name));
+    r.click(300.0, 345.0); // COLOR tab
+    assert_eq!(r.st.tab_open(), 2);
+    let n0 = r.log().len();
+    r.click(238.0, 345.0); // its square: on
+    r.click(50.0, 437.0); // POST-FILT
+    r.drag(50.0, 470.0, 50.0, 455.0); // slot 0 (DIFFUSOR: FREQ)
+    r.drag(130.0, 517.0, 130.0, 502.0); // slot 3 (SPREAD)
+    r.drag(300.0, 450.0, 300.0, 440.0); // HP
+    r.drag(300.0, 515.0, 300.0, 530.0); // COLOR MIX (down)
+    for name in ["Color On", "Color Pre/Post 1.000", "Color Freq", "Color Spread", "Color HPF", "Color Mix"] {
+        assert!(wrote(&r, n0, name), "no write to {name}: {:?}", &r.log()[n0..]);
+    }
+    // scene B edits B's colour
+    r.click(42.0, 40.0);
+    let n0 = r.log().len();
+    r.drag(300.0, 515.0, 300.0, 530.0); // down (it starts at 100 %)
+    assert!(wrote(&r, n0, "B Color Mix"), "{:?}", &r.log()[n0..]);
+}
+
 /// Hammer the draw view with a long pseudo-random mix of clicks, double clicks and drags in every tool: it must never panic.
 #[test]
 fn the_draw_view_survives_a_storm_of_clicks_and_drags() {

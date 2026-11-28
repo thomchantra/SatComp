@@ -40,6 +40,11 @@ pub struct Shared {
     pub io_db: AtomicF32,
     /// last time (ms since epoch + 1000) the spectrum view drew; the audio thread only feeds the tap while this is fresh
     pub spec_vis_ms: AtomicU64,
+    /// the COLOR tab's view: the edited scene's colour output as mid / side, fed while `fx_vis_ms` is fresh, from scene `fx_sc`
+    pub tap_fx_m: Arc<TapRing>,
+    pub tap_fx_s: Arc<TapRing>,
+    pub fx_vis_ms: AtomicU64,
+    pub fx_sc: AtomicU64,
 }
 
 impl Shared {
@@ -60,6 +65,10 @@ impl Shared {
             gr: AtomicF32::new(0.0),
             io_db: AtomicF32::new(0.0),
             spec_vis_ms: AtomicU64::new(0),
+            tap_fx_m: Arc::new(TapRing::new()),
+            tap_fx_s: Arc::new(TapRing::new()),
+            fx_vis_ms: AtomicU64::new(0),
+            fx_sc: AtomicU64::new(0),
         }
     }
     pub fn now_ms(&self) -> u64 {
@@ -89,6 +98,8 @@ impl SatFilt {
         e.tap_dry = self.shared.tap_dry.clone();
         e.tap_out_s = self.shared.tap_out_s.clone();
         e.tap_dry_s = self.shared.tap_dry_s.clone();
+        e.tap_fx_m = self.shared.tap_fx_m.clone();
+        e.tap_fx_s = self.shared.tap_fx_s.clone();
         e
     }
 }
@@ -102,6 +113,8 @@ impl Default for SatFilt {
         engine.tap_dry = shared.tap_dry.clone();
         engine.tap_out_s = shared.tap_out_s.clone();
         engine.tap_dry_s = shared.tap_dry_s.clone();
+        engine.tap_fx_m = shared.tap_fx_m.clone();
+        engine.tap_fx_s = shared.tap_fx_s.clone();
         Self { params, shared, engine, last_latency: u32::MAX, last_curve: [satcomp_dsp::shapers::Curve::linear(); 2] }
     }
 }
@@ -155,6 +168,8 @@ impl Plugin for SatFilt {
             context.set_latency_samples(lat);
         }
         self.engine.tap_on = sh.now_ms().saturating_sub(sh.spec_vis_ms.load(Ordering::Relaxed)) < 300;
+        self.engine.fx_tap_on = sh.now_ms().saturating_sub(sh.fx_vis_ms.load(Ordering::Relaxed)) < 300;
+        self.engine.fx_tap_sc = sh.fx_sc.load(Ordering::Relaxed) as usize;
         if let [l, r] = buffer.as_slice() {
             self.engine.process(l, r);
         }

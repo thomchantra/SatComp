@@ -81,6 +81,18 @@ const SAT_HP: Help = h("HP", "High-passes the saturated signal, to take out low 
 const SAT_LP: Help = h("LP", "Low-passes the saturated signal, to tame harsh top end. In [LOOP] it filters the filter's output.");
 const SAT_MIX: Help = h("SAT MIX", "Blends the saturated signal with the clean one. In [DELTA], [DELTA-H] and [RESID] it sets how much of the added harmonics you hear.");
 const ROT: Help = h("PHASE", "Rotates the phase of the signal going into the filter and saturator. Peaks change shape, so the same drive clips differently.");
+const FX_TYPE: Help = h(
+    "COLOR FX",
+    "Selects the color effect. [DIFFUSOR] smears the phase for a softer, wider sound. [PHASER] and [FLANGER] add sweeping movement. [RINGMOD] adds metallic, bell-like tones. [FREQ SHIFT] shifts every frequency by the same amount, for detuned, inharmonic effects. The tab's square turns it on.",
+);
+const FX_VIEW: Help = h("COLOR VIEW", "Shows the current effect at a glance, over the spectrum of the effect's output (the side signal in the accent color).");
+const FX_POS: Help = h(
+    "PRE-FILT / POST-FILT",
+    "Places the color effect before the filter (the filter shapes what the effect makes) or after it (the effect colors the filtered sound).",
+);
+const FX_HP: Help = h("HP", "High-passes the effect signal, before [COLOR MIX]. Fully open = off.");
+const FX_LP: Help = h("LP", "Low-passes the effect signal, before [COLOR MIX]. Fully open = off.");
+const COLOR_MIX: Help = h("COLOR MIX", "Blends the color effect with the dry signal.");
 const WRAP: Help = h("WRAP", "Sets what happens past the shaper's edge: a plain clip, a mirror fold, or a repeat. Fold and repeat add hard, bright harmonics and run at least 4x oversampled. Shapers that already fold ignore it.");
 
 /// The shape group's bubble for family `fam` (0 LADDER, 1 SVF, 2 WARP, 3 K35, 4 DUAL, 5 TRIPLE, 6 ALLPASS, 7 COMB, 8 RINGMOD,
@@ -114,6 +126,27 @@ fn fam_cell(fam: u8, label: &str) -> Option<Help> {
         (_, "SIZE") => h("SIZE", "Sets the reverb size."),
         (_, "DIFFUSION") => h("DIFFUSION", "Sets how dense and smeared the reverb is."),
         (_, "WIDTH") => h("WIDTH", "Sets the stereo width of the reverb."),
+        _ => return None,
+    })
+}
+
+/// The colour FX cell `label` of FX type `ty` (0 diffusor, 1 phaser, 2 flanger, 3 ringmod, 4 freq shift): SatDiff's copy.
+fn fx(ty: u8, label: &str) -> Option<Help> {
+    Some(match (ty, label) {
+        (0, "FREQ") => h("FREQ", "Sets the center frequency of the diffusion."),
+        (0, "Q") => h("Q", "Sets how focused the diffusion is around [FREQ]."),
+        (_, "STAGES") => h("STAGES", "Sets the number of allpass stages. More stages give a stronger smear (diffusor) or more notches (phaser)."),
+        (0, "SPREAD") => h("SPREAD", "Sets how far the stages fan out around [FREQ]."),
+        (1, "FREQ") => h("FREQ", "Sets the center of the phaser sweep."),
+        (_, "RATE") => h("RATE", "Sets the speed of the sweep."),
+        (_, "DEPTH") => h("DEPTH", "Sets how far the sweep travels."),
+        (_, "FDBK") => h("FDBK", "Feeds the effect back into itself for a stronger, more resonant sound. Negative values give a hollower color."),
+        (_, "WIDTH") => h("WIDTH", "Offsets the left and right channels for a wider stereo image."),
+        (_, "DLY") => h("DLY", "Sets the delay time. Short delays flange, longer ones sound more like chorus or echo."),
+        (3, "FREQ") => h("FREQ", "Sets the frequency of the carrier the signal is multiplied with."),
+        (_, "SHAPE") => h("SHAPE", "Selects the carrier waveform. [SINE] is the smoothest; the others add more harmonics."),
+        (_, "AMOUNT") => h("AMOUNT", "Sets the strength of the ring modulation."),
+        (_, "SHIFT") => h("SHIFT", "Shifts every frequency up or down by this amount. Small values give a slow, phasey movement; large values sound detuned."),
         _ => return None,
     })
 }
@@ -167,6 +200,10 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             S_SAT_MIX => SAT_MIX,
             S_ROT => ROT,
             S_TILE => WRAP,
+            S_FX_TYPE => FX_TYPE,
+            S_FX_HP => FX_HP,
+            S_FX_LP => FX_LP,
+            S_FX_MIX => COLOR_MIX,
             n => return eq_slot(n),
         },
         HelpKey::Id(id) => match id.as_str() {
@@ -202,7 +239,14 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "tab_mod" => TAB_MOD,
             "tab_color" => TAB_COLOR,
             "wrap" => WRAP,
+            "fx_pos" => FX_POS,
+            "fx_view" => FX_VIEW,
             s => {
+                if let Some(rest) = s.strip_prefix("fx:") {
+                    let mut it = rest.splitn(2, ':');
+                    let ty = it.next()?.parse().ok()?;
+                    return fx(ty, it.next()?);
+                }
                 if let Some(f) = s.strip_prefix("mode:") {
                     return mode(f.parse().ok()?);
                 }
@@ -251,9 +295,24 @@ mod tests {
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "A", "B", "A>B", "B>A", "INIT A", "INIT B", "os", "route",
             "view", "icon_side", "icon_diff", "SATURATE", "plot", "draw", "LFO MOD", "FREE", "SYNC", "lfo_shape", "LIMIT", "gr_box", "meters", "in_out",
-            "eq_tab", "eq_view", "eq_stage", "tab_sat", "tab_mod", "tab_color", "wrap",
+            "eq_tab", "eq_view", "eq_stage", "tab_sat", "tab_mod", "tab_color", "wrap", "fx_pos", "fx_view",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
+        }
+        let cells: [&[&str]; 5] = [
+            &["FREQ", "Q", "STAGES", "SPREAD"],
+            &["FREQ", "RATE", "DEPTH", "STAGES", "FDBK", "WIDTH"],
+            &["DLY", "RATE", "DEPTH", "FDBK", "WIDTH"],
+            &["FREQ", "SHAPE", "AMOUNT"],
+            &["SHIFT", "DLY", "FDBK", "WIDTH"],
+        ];
+        for (ty, ls) in cells.iter().enumerate() {
+            for l in ls.iter() {
+                assert!(copy(&HelpKey::Id(format!("fx:{ty}:{l}"))).is_some(), "fx {ty} {l}");
+            }
+        }
+        for n in [S_FX_TYPE, S_FX_HP, S_FX_LP, S_FX_MIX] {
+            assert!(copy(&HelpKey::Slot(n)).is_some() && copy(&HelpKey::Slot(bslot(n))).is_some(), "slot {n}");
         }
         for n in S_PRE_B1_TYPE..S_PRE_B1_TYPE + 30 {
             assert!(copy(&HelpKey::Slot(n)).is_some(), "EQ slot {n}");

@@ -12,6 +12,7 @@ crate-type = ["cdylib", "lib"]
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["vst3"] }
 satcomp-dsp = { path = "../satcomp-dsp" }
 satfilt-dsp = { path = "../satfilt-dsp" }
+satdiff-dsp = { path = "../satdiff-dsp" }
 satcomp-ui = { path = "../satcomp-ui" }
 nih_plug_egui = { path = "../vendor/nih_plug_egui", default-features = false, features = ["opengl"] }
 parking_lot = "0.12"

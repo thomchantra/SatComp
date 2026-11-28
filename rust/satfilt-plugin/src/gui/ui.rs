@@ -63,6 +63,9 @@ const EQ_QB_MIN: f32 = 8.0;
 const EQ_QB_SPAN: f32 = 40.0;
 /// tab row labels
 const TAB_NAMES: [&str; 3] = ["SATURATE", "MODULATE", "COLOR"];
+/// colour FX types (SatDiff's order) and the ring modulator's carrier shapes
+const FX_NAMES: [&str; 5] = ["DIFFUSOR", "PHASER", "FLANGER", "RINGMOD", "FREQ SHIFT"];
+const FX_SHAPE_NAMES: [&str; 4] = ["SINE", "TRI", "SQUARE", "SAW"];
 /// scene routing names: (first line, second line) per route
 const ROUTE_NAMES: [(&str, &str); 4] = [("SINGLE", "A"), ("SERIES", "A>B"), ("SERIES", "A<B"), ("PARALLEL", "A||B")];
 const ROUTE_MENU: [&str; 4] = ["SINGLE  A ONLY", "SERIES  A > B", "SERIES  A < B", "PARALLEL  A || B"];
@@ -163,6 +166,9 @@ pub struct State {
     spec: Spectrum,
     spec_dry: Spectrum,
     spec_s: Spectrum,
+    /// the COLOR tab's view: the colour output's mid and side spectra
+    spec_fx: Spectrum,
+    spec_fx_s: Spectrum,
     /// the editor shows (and edits) scene B instead of scene A
     pub eb: bool,
     /// time of a logo click waiting out the double-click window (then it cycles the colour scheme)
@@ -294,6 +300,18 @@ impl State {
         sp(S_SAT_LP, 1, 1.0);
         sp(S_SAT_MIX, 0, 1.0);
         sp(S_ROT, 0, 1.0);
+        sp(S_FX_FREQ, 1, 1.0);
+        sp(S_FX_Q, 1, 0.01);
+        sp(S_FX_STAGES, 0, 1.0);
+        sp(S_FX_SPREAD, 0, 1.0);
+        sp(S_FX_MIX, 0, 1.0);
+        sp(S_FX_RATE, 1, 0.01);
+        sp(S_FX_DEPTH, 0, 1.0);
+        sp(S_FX_FB, 0, 1.0);
+        sp(S_FX_DELAY, 1, 0.01);
+        sp(S_FX_SHIFT, 0, 0.1);
+        sp(S_FX_HP, 1, 1.0);
+        sp(S_FX_LP, 1, 1.0);
         let mut app = AppState::new();
         let pal = params.palette_v2.load(Ordering::Relaxed).max(0) as usize;
         let pal = app.restore_custom(pal, &params.custom_theme.lock().clone());
@@ -306,6 +324,8 @@ impl State {
             spec: Spectrum::new(),
             spec_dry: Spectrum::new(),
             spec_s: Spectrum::new(),
+            spec_fx: Spectrum::new(),
+            spec_fx_s: Spectrum::new(),
             eb: false,
             logo_pend: -1.0,
             factory: presets::factory(),
@@ -355,6 +375,8 @@ impl State {
             self.spec.rebase(now);
             self.spec_dry.rebase(now);
             self.spec_s.rebase(now);
+            self.spec_fx.rebase(now);
+            self.spec_fx_s.rebase(now);
         }
     }
 
@@ -520,6 +542,8 @@ impl<'a> Widgets<'a> for Gui<'a> {
                 }
                 _ => format!("{:.0}%", v),
             },
+            // the phaser builds its own (even) stage count from the shared STAGES percentage
+            S_FX_STAGES if self.ival(self.sl(S_FX_TYPE)) == 1 => format!("{} st", satdiff_dsp::color::phaser_stages(satdiff_dsp::diffuse::stages_from_pct(v as f64))),
             _ => fmt_slot(aslot(n), v),
         }
     }
@@ -579,7 +603,14 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_OUT_GAIN => format!("{:+.1}dB", v),
         S_BIAS => format!("{:+.0}%", v),
         S_SAT_ASYM | S_SAT_MIX => format!("{:.0}%", v),
-        S_SAT_HP | S_SAT_LP => hz(v),
+        S_SAT_HP | S_SAT_LP | S_FX_FREQ | S_FX_HP | S_FX_LP => hz(v),
+        S_FX_Q => format!("{:.2}", v),
+        S_FX_STAGES => format!("{} st", satdiff_dsp::diffuse::stages_from_pct(v as f64)),
+        S_FX_SPREAD | S_FX_MIX | S_FX_DEPTH => format!("{:.0}%", v),
+        S_FX_FB => format!("{:+.0}%", v),
+        S_FX_RATE => format!("{:.2}Hz", v),
+        S_FX_DELAY => format!("{:.2}ms", v),
+        S_FX_SHIFT => format!("{:+.1}Hz", v),
         S_ROT => format!("{:+.0}°", v),
         n if (S_PRE_B1_TYPE..S_PRE_B1_TYPE + 30).contains(&n) => {
             let k = (n - S_PRE_B1_TYPE) % 15;
@@ -1956,12 +1987,218 @@ impl<'a> Gui<'a> {
         }
     }
 
-    /// COLOR tab until the colour FX lands (stage 3).
-    fn color_placeholder(&mut self) {
+    /// The COLOR tab (pass 5): SatDiff's colour FX per scene. Column 0: the type and PRE-FILT / POST-FILT; columns 1-3: the view
+    /// over four rows; under it six full cells for the type's parameter space (column-major, an X where the type has fewer),
+    /// HP / LP and COLOR MIX in column 3. The tab's square switches it; the section dims while it is off.
+    fn color_panel(&mut self) {
+        let row = |k: f32| TY + k * ROW_P;
+        let tall = ROW_P + ROW_H;
+        let on = self.sget(self.sl(S_FX_ON)) > 0.5;
         let prev = self.kit.dk;
-        self.set_dk(prev * 0.4);
-        self.x_cell(X0, TY, LW, BOT - TY);
+        self.set_dk(prev * if on { 1.0 } else { 0.4 });
+        let ty = self.ival(self.sl(S_FX_TYPE)).clamp(0, 4);
+        self.combo(self.sl(S_FX_TYPE), colx(0), row(0.0), KW, tall, "COLOR FX", &FX_NAMES);
+        let pos = self.ival(self.sl(S_FX_POS)).clamp(0, 1);
+        for (i, l) in ["PRE-FILT", "POST-FILT"].iter().enumerate() {
+            if self.btn_sel(colx(0), row(2.0 + i as f32), KW, ROW_H, l, (pos == i as i32) as u8) {
+                self.click_set(self.sl(S_FX_POS), i as f32);
+            }
+        }
+        self.help_area("fx_pos", colx(0), row(2.0), KW, tall);
+        let (vx, vw) = (colx(1), X0 + LW - colx(1));
+        self.fx_view(ty, on, vx, row(0.0), vw, row(4.0) - 3.0 - row(0.0));
+        self.help_area("fx_view", vx, row(0.0), vw, row(4.0) - 3.0 - row(0.0));
+        // the type's parameter space: SatDiff's cells, flattened (its dual cells become two)
+        let cells: &[(usize, &str)] = match ty {
+            1 => &[(S_FX_FREQ, "FREQ"), (S_FX_RATE, "RATE"), (S_FX_DEPTH, "DEPTH"), (S_FX_STAGES, "STAGES"), (S_FX_FB, "FDBK"), (S_FX_SPREAD, "WIDTH")],
+            2 => &[(S_FX_DELAY, "DLY"), (S_FX_RATE, "RATE"), (S_FX_DEPTH, "DEPTH"), (S_FX_FB, "FDBK"), (S_FX_SPREAD, "WIDTH")],
+            3 => &[(S_FX_FREQ, "FREQ"), (S_FX_SHAPE, "SHAPE"), (S_FX_DEPTH, "AMOUNT")],
+            4 => &[(S_FX_SHIFT, "SHIFT"), (S_FX_DELAY, "DLY"), (S_FX_FB, "FDBK"), (S_FX_SPREAD, "WIDTH")],
+            _ => &[(S_FX_FREQ, "FREQ"), (S_FX_Q, "Q"), (S_FX_STAGES, "STAGES"), (S_FX_SPREAD, "SPREAD")],
+        };
+        for k in 0..6usize {
+            let (c, r) = (k / 2, 4.0 + 2.0 * (k % 2) as f32);
+            let (x, y) = (colx(c), row(r));
+            match cells.get(k) {
+                Some(&(n, l)) if n == S_FX_SHAPE => {
+                    self.combo(self.sl(n), x, y, KW, tall, l, &FX_SHAPE_NAMES);
+                    self.help_area(&format!("fx:{ty}:{l}"), x, y, KW, tall);
+                }
+                Some(&(n, l)) => {
+                    self.cell(self.sl(n), x, y, KW, tall, l);
+                    self.help_area(&format!("fx:{ty}:{l}"), x, y, KW, tall);
+                }
+                // an unused slot; a column with both slots unused is one tall X
+                None if k % 2 == 0 && cells.get(k + 1).is_none() => self.x_cell(x, y, KW, row(8.0) - 3.0 - y),
+                None if k % 2 == 1 && cells.get(k - 1).is_none() => {}
+                None => self.x_cell(x, y, KW, tall),
+            }
+        }
+        self.cell1(self.sl(S_FX_HP), colx(3), row(4.0), KW, ROW_H, "HP");
+        self.cell1(self.sl(S_FX_LP), colx(3), row(5.0), KW, ROW_H, "LP");
+        self.cell(self.sl(S_FX_MIX), colx(3), row(6.0), KW, tall, "COLOR MIX");
         self.set_dk(prev);
+    }
+
+    /// The colour view (SatDiff's): the colour output's mid (UI colour) and side (accent) spectra, translucent, behind the type's
+    /// curve. DIFFUSOR: the group delay of the stage cascade, a tick per stage centre, a dot at FREQ. PHASER: dry + wet at the
+    /// centre of the sweep, the sweep range along the bottom. FLANGER: the comb at the centre delay. RINGMOD: the carrier as it
+    /// modulates. FREQ SHIFT: a harmonic comb and its shifted copies.
+    fn fx_view(&mut self, ty: i32, on: bool, x: f32, y: f32, w: f32, h: f32) {
+        let sh = self.env.shared;
+        sh.fx_vis_ms.store(sh.now_ms(), Ordering::Relaxed);
+        sh.fx_sc.store(self.eb as u64, Ordering::Relaxed);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let sr = sh.sample_rate.load(Ordering::Relaxed).max(8000.0);
+        let cols = (w - 2.0) as usize;
+        let prev = self.kit.dk;
+        let now = self.kit.now;
+        let (dm, ds) = {
+            let st = &mut *self.s;
+            let (tm, ts) = (&sh.tap_fx_m, &sh.tap_fx_s);
+            st.spec_fx.update(now, tm.w.load(Ordering::Acquire), |i| tm.get(i));
+            st.spec_fx_s.update(now, ts.w.load(Ordering::Acquire), |i| ts.get(i));
+            (st.spec_fx.columns(cols, sr), st.spec_fx_s.columns(cols, sr))
+        };
+        for (db, accent) in [(dm, false), (ds, true)] {
+            self.set_dk(prev * 0.3);
+            self.setc(accent);
+            for (i, v) in db.iter().enumerate() {
+                let bar = (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 3.0)).floor();
+                if bar > 0.0 {
+                    self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
+                }
+            }
+        }
+        self.set_dk(prev * if on { 1.0 } else { 0.5 });
+        self.setc(false);
+        let srd = sr as f64;
+        let g = |s: &Self, n: usize| s.sget(s.sl(n)) as f64;
+        let mix = (g(self, S_FX_MIX) * 0.01).clamp(0.0, 1.0);
+        let amp = h - 9.0;
+        let fcol = |i: usize| 20.0 * (i as f64 / cols as f64 * 6.9077553).exp();
+        let xi = |f: f64| (((f.max(20.0) / 20.0).ln() / 6.9077553 * cols as f64) as f32).clamp(0.0, cols as f32 - 1.0);
+        let mut vals: Vec<f64> = Vec::with_capacity(cols);
+        match ty {
+            0 => {
+                let (f0, q) = (g(self, S_FX_FREQ), g(self, S_FX_Q).clamp(0.3, 8.0));
+                let (pct, spread) = (g(self, S_FX_STAGES), g(self, S_FX_SPREAD));
+                let n = satdiff_dsp::diffuse::stages_from_pct(pct) as usize;
+                let stage_gd = |fc: f64, om: f64| -> f64 {
+                    let w0 = 2.0 * std::f64::consts::PI * fc / srd;
+                    let alpha = w0.sin() / (2.0 * q);
+                    let a0 = 1.0 + alpha;
+                    let (a1, a2) = (-2.0 * w0.cos() / a0, (1.0 - alpha) / a0);
+                    let phase = |om: f64| -> f64 {
+                        let (c1, s1, c2, s2) = (om.cos(), om.sin(), (2.0 * om).cos(), (2.0 * om).sin());
+                        let (nr, ni) = (a2 + a1 * c1 + c2, -(a1 * s1 + s2));
+                        let (dr, di) = (1.0 + a1 * c1 + a2 * c2, -(a1 * s1 + a2 * s2));
+                        ni.atan2(nr) - di.atan2(dr)
+                    };
+                    let d = om * 0.002;
+                    let mut dp = phase(om + d) - phase(om - d);
+                    while dp > std::f64::consts::PI {
+                        dp -= 2.0 * std::f64::consts::PI;
+                    }
+                    while dp < -std::f64::consts::PI {
+                        dp += 2.0 * std::f64::consts::PI;
+                    }
+                    (-dp / (2.0 * d)).max(0.0)
+                };
+                let centres: Vec<f64> = (0..n).map(|k| satdiff_dsp::diffuse::stage_freq(f0, spread, k, n)).collect();
+                let stacked = spread < 0.01 || n == 1;
+                for i in 0..cols {
+                    let om = 2.0 * std::f64::consts::PI * fcol(i) / srd;
+                    vals.push(if stacked { stage_gd(centres[0], om) * n as f64 } else { centres.iter().map(|&fc| stage_gd(fc, om)).sum() });
+                }
+                let top = vals.iter().cloned().fold(1.0, f64::max);
+                vals.iter_mut().for_each(|v| *v /= top);
+                for fc in &centres {
+                    self.cv.fill(x + 1.0 + xi(*fc).floor(), y + h - 3.0, 1.0, 2.0);
+                    if stacked {
+                        break;
+                    }
+                }
+                let fi = (xi(f0) as usize).min(cols - 1);
+                let my = y + h - 4.0 - (amp * vals[fi] as f32).floor();
+                self.setc(on);
+                self.cv.fill(x + 1.0 + fi as f32 - 1.0, my - 1.0, 3.0, 3.0);
+                self.setc(false);
+            }
+            1 => {
+                let n = satdiff_dsp::color::phaser_stages(satdiff_dsp::diffuse::stages_from_pct(g(self, S_FX_STAGES)));
+                let (fc, depth) = (g(self, S_FX_FREQ), g(self, S_FX_DEPTH) * 0.01 * 4.0);
+                for i in 0..cols {
+                    let ph = -(n as f64) * 2.0 * (fcol(i) / fc).atan();
+                    let (re, im) = ((1.0 - mix) + mix * ph.cos(), mix * ph.sin());
+                    vals.push((re * re + im * im).sqrt());
+                }
+                let (lo, hi) = (xi(fc / 2f64.powf(depth)), xi(fc * 2f64.powf(depth)));
+                self.cv.fill(x + 1.0 + lo, y + h - 3.0, (hi - lo).max(1.0), 2.0);
+            }
+            2 => {
+                let tau = g(self, S_FX_DELAY) * 0.001;
+                let fb = (g(self, S_FX_FB) * 0.01).clamp(-0.95, 0.95);
+                for i in 0..cols {
+                    let w = std::f64::consts::TAU * fcol(i) * tau;
+                    let (dr, di) = (1.0 - fb * w.cos(), fb * w.sin());
+                    let den = dr * dr + di * di;
+                    let (wr, wi) = ((w.cos() * dr + (-w.sin()) * di) / den, ((-w.sin()) * dr - w.cos() * di) / den);
+                    let (re, im) = ((1.0 - mix) + mix * wr, mix * wi);
+                    vals.push((re * re + im * im).sqrt());
+                }
+                let top = vals.iter().cloned().fold(1.0, f64::max);
+                vals.iter_mut().for_each(|v| *v /= top);
+            }
+            4 => {
+                let (shift, fb) = (g(self, S_FX_SHIFT), (g(self, S_FX_FB) * 0.01).abs());
+                let fill = |s: &mut Self, f: f64, a: f64| {
+                    if f >= 20.0 && f < 20000.0 && a > 0.02 {
+                        let bar = (amp as f64 * a.clamp(0.0, 1.0)).floor() as f32;
+                        s.cv.fill(x + 1.0 + xi(f).floor(), y + h - 4.0 - bar, 1.0, bar.max(1.0));
+                    }
+                };
+                for k in 1..=8 {
+                    let f = 300.0 * k as f64;
+                    self.set_dk(prev * if on { 0.35 } else { 0.2 });
+                    fill(self, f, (1.0 - mix).max(0.25));
+                    self.set_dk(prev * if on { 1.0 } else { 0.5 });
+                    for n in 0..4 {
+                        fill(self, f + shift * (n + 1) as f64, mix * fb.powi(n));
+                    }
+                }
+            }
+            _ => {
+                let (shape, a) = (self.ival(self.sl(S_FX_SHAPE)), (g(self, S_FX_DEPTH) * 0.01).clamp(0.0, 1.0));
+                for i in 0..cols {
+                    let p = (i as f64 / cols as f64 * 1.5).rem_euclid(1.0);
+                    let c = match shape {
+                        1 => 4.0 * (p - 0.5).abs() - 1.0,
+                        2 => {
+                            if p < 0.5 {
+                                1.0
+                            } else {
+                                -1.0
+                            }
+                        }
+                        3 => 2.0 * p - 1.0,
+                        _ => (std::f64::consts::TAU * p).sin(),
+                    };
+                    vals.push(0.5 + 0.5 * ((1.0 - a) + a * c).clamp(-1.0, 1.0));
+                }
+            }
+        }
+        let mut last: Option<(f32, f32)> = None;
+        for (i, v) in vals.iter().enumerate() {
+            let (px, py) = (x + 1.0 + i as f32, y + h - 4.0 - (amp * v.clamp(0.0, 1.0) as f32).floor());
+            if let Some((lx, ly)) = last {
+                self.cv.line(lx, ly, px, py);
+            }
+            last = Some((px, py));
+        }
+        self.set_dk(prev);
+        self.setc(false);
     }
 
     // ------------------------------------------------------------------ EQ (SatComp's two stages, global)
@@ -3191,7 +3428,7 @@ impl<'a> Gui<'a> {
             match self.tab {
                 0 => self.sat_panel(),
                 1 => self.lfo_panel(),
-                _ => self.color_placeholder(),
+                _ => self.color_panel(),
             }
         }
         self.strip();
