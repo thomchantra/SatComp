@@ -5,7 +5,7 @@ tagline: A/B waveshaper saturator with morph and phase colouring
 screenshot: ../../screenshots/v054/satdiff.png
 ---
 
-# SatDiff 0.1.0
+# SatDiff 0.1.1
 
 A waveshaper saturator with phase colouring effects. Dedicated to sweet saturated sounds :>
 

@@ -8,6 +8,8 @@ tagline: Creative filter with a saturator in the loop, two scenes and four modul
 
 A creative filter with a saturator that can sit inside the filter's feedback. Thirteen filter families, two complete scenes, a color effect and four modulators per scene, wrapped in a pre / post EQ.
 
+<!--hero:satfilt-->
+
 ## 1. The idea
 
 SatFilt is a filter first: pick a family, drag the node in the viewport for cutoff and resonance. The **saturator** can sit before the filter, after it, inside its feedback loop (**LOOP**, where the resonance growls and compresses) or on only what the filter changes. A **color effect** (diffusor, phaser, flanger, ring modulator, frequency shifter) colors the sound before or after the filter, and **four modulators** move any of nine targets from an LFO, MIDI notes or a sidechain.
@@ -137,5 +139,4 @@ Found a bug or have an idea? Open an issue on GitHub. Thank you for using SatFil
 ## Notes to check (delete before the PDF)
 
 - Recipe values are suggestions, not yet tried by ear.
-- No hero screenshot (no docs/screenshots/satfilt.png); the flow figure is built.
 - Sidechain routing line (channels 3/4) assumes REAPER's default pin mapping for the aux input.

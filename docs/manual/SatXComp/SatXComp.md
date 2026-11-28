@@ -5,7 +5,7 @@ tagline: 4-band compressor with a waveshaping saturator on every band
 screenshot: ../../screenshots/v054/satxcomp.png
 ---
 
-# SatXComp 0.1.1
+# SatXComp 0.1.2
 
 A 4-band compressor with a waveshaping saturator on every band and a 5-band EQ. Split the signal, drive each band to taste, then squash it. For surgical baking.
 

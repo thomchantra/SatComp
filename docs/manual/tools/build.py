@@ -57,6 +57,8 @@ def split_front(text):
 def build(md_path):
     meta, body = split_front(md_path.read_text())
     body = re.split(r"\n## Notes to check", body)[0]
+    # the heading always carries the front-matter version (the one the PDF is named after)
+    body = re.sub(r"^# %s [0-9.]+$" % re.escape(meta["title"]), "# %s %s" % (meta["title"], meta["version"]), body, count=1, flags=re.M)
     html = markdown.markdown(body, extensions=["tables", "fenced_code"])
     html = figures.expand(html)
     # the tagline goes right under the first heading

@@ -8,6 +8,8 @@ tagline: 7-band EQ with saturation and dynamics in every band
 
 A 7-band EQ where every band can saturate and compress on its own, in two sets at once: SUM and SIDE.
 
+<!--hero:sateq-->
+
 ## 1. The idea
 
 SatEQ is an equaliser first. Each band is a filter you place and shape in the viewport; on top of it a band can **saturate** (add harmonics made from the part of the signal the band is working on) and **follow the level** (a dynamic bell or shelf). Both are optional, per band, and leave the EQ curve alone unless you ask otherwise.
@@ -116,4 +118,4 @@ Found a bug or have an idea? Open an issue on GitHub. Thank you for using SatEQ.
 
 - Plug-in version (0.1.0). Six factory presets ship (5k Tamer, Bass Hump, Beat Pump, Hammed Radio, Kick Sidechain, Mud Kontrol).
 - Recipe values are suggestions, not yet tried by ear.
-- The viewport hero screenshot and the signal-flow figure are not built (no SatEQ entry in figure_specs.py).
+- The hero screenshot is built (v054); there is no signal-flow figure.
