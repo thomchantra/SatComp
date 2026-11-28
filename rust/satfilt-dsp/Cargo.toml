@@ -6,6 +6,8 @@ publish = false
 
 [dependencies]
 satcomp-dsp = { path = "../satcomp-dsp" }
+# the phase rotator (and, from stage 3, the colour FX): used as they are so they stay identical to SatDiff
+satdiff-dsp = { path = "../satdiff-dsp" }
 # analysis helpers only (FFT, test signals): move into the shared crate when the plug-in shell starts
 sateq-dsp = { path = "../sateq-dsp" }
 # the preset format (preset.rs), shared with the plug-in and the CLI

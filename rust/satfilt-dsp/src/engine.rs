@@ -6,6 +6,9 @@ use crate::filter::{Filter, FilterParams, Stage};
 use crate::lfo::{Lfo, LfoParams, Transport};
 use sateq_dsp::analysis::fft;
 use satcomp_dsp::delay::StereoDelay;
+use satcomp_dsp::eq::EqSection;
+use satcomp_dsp::params::EqStageParams;
+use satdiff_dsp::phase::Rotator;
 use satcomp_dsp::halfband::latency as os_latency;
 use satcomp_dsp::TapRing;
 use std::sync::Arc;
@@ -36,12 +39,15 @@ pub struct EngineParams {
     pub bypass: bool,
     /// zero-latency safety limiter on the output (a buffer safety net, not a mastering limiter)
     pub limit: bool,
+    /// SatComp's EQ stages around the scene pair: [pre, post], and whether each runs (its own switch and the module's)
+    pub eq: [EqStageParams; 2],
+    pub eq_en: [bool; 2],
 }
 
 impl EngineParams {
     /// Scene A only, everything else at its default (B parked, 100 % wet, unity).
     pub fn single(f: FilterParams) -> Self {
-        Self { f, lfo: LfoParams::default(), fb: f, lfo_b: LfoParams::default(), route: ROUTE_A, wet_a: 100.0, wet_b: 100.0, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false }
+        Self { f, lfo: LfoParams::default(), fb: f, lfo_b: LfoParams::default(), route: ROUTE_A, wet_a: 100.0, wet_b: 100.0, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false, eq: [EqStageParams::default(); 2], eq_en: [false; 2] }
     }
 
     /// Does the route run scene B?
@@ -93,11 +99,17 @@ struct Scene {
     run: bool,
     /// peak of what was fed to the scene since the editor last took it (the saturator view's signal marker)
     pk: f64,
+    /// phase rotator on the filter's input (SatDiff's; an exact bypass at 0 degrees)
+    rot: Rotator,
 }
 
 impl Scene {
     fn new(sr: f64, p: &FilterParams, wet: f64) -> Self {
-        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: Lfo::new(sr), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true, pk: 0.0 }
+        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: Lfo::new(sr), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true, pk: 0.0, rot: {
+            let mut r = Rotator::new(sr);
+            r.set(p.rot, true);
+            r
+        } }
     }
 
     fn reset_filters(&mut self) {
@@ -115,6 +127,7 @@ impl Scene {
     /// Start of a chunk of `m` samples: ramp the cutoff, step the LFO, hand the filters their parameters, smooth the wet.
     fn chunk(&mut self, sr: f64, f: &FilterParams, lfo: &LfoParams, wet_target: f64, m: usize) {
         self.cut *= (f.cutoff / self.cut).powf((m as f64 / (sr * 0.004)).min(1.0));
+        self.rot.set(f.rot, false);
         let lv = if lfo.on { self.lfo.step(lfo, m) } else { [0.0; 2] };
         self.lfo_now = lv;
         let top = (sr * 0.45).min(20000.0);
@@ -143,7 +156,12 @@ impl Scene {
         self.dly.advance();
         self.dly.put(x);
         let d = self.dly.tap(lat);
-        let y = if self.run { [self.filt[0].tick(x[0]), self.filt[1].tick(x[1])] } else { d };
+        let y = if self.run {
+            let u = self.rot.tick(x);
+            [self.filt[0].tick(u[0]), self.filt[1].tick(u[1])]
+        } else {
+            d
+        };
         (y, d)
     }
 
@@ -164,6 +182,10 @@ pub struct Engine {
     b: Scene,
     /// the input, for the global dry / wet (aligned at the chain's latency)
     dly: StereoDelay<256>,
+    /// the pre-EQ'd input, aligned the same way: the dry share of the parallel route
+    dly_e: StereoDelay<256>,
+    /// SatComp's EQ stages: [pre (ahead of the scenes), post (after them)]
+    eq: [EqSection; 2],
     p: EngineParams,
     gain: f64,
     mixv: f64,
@@ -204,6 +226,8 @@ impl Engine {
             a: Scene::new(sr, &p.f, p.wet_a),
             b: Scene::new(sr, &p.fb, p.wet_b),
             dly: StereoDelay::new(),
+            dly_e: StereoDelay::new(),
+            eq: [EqSection::default(), EqSection::default()],
             p,
             gain: 10f64.powf(p.out_gain_db / 20.0),
             mixv: p.mix * 0.01,
@@ -267,6 +291,9 @@ impl Engine {
             }
         }
         self.b_was = p.b_in_route();
+        for st in 0..2 {
+            self.eq[st].derive(&p.eq[st], p.eq_en[st], self.sr, self.first);
+        }
         if self.first {
             self.a.cut = p.f.cutoff;
             self.b.cut = p.fb.cutoff;
@@ -289,6 +316,8 @@ impl Engine {
         let bt = if p.bypass { 1.0 } else { 0.0 };
         self.a.lfo.begin_block(&self.tr);
         self.b.lfo.begin_block(&self.tr);
+        self.eq[0].begin_block(n);
+        self.eq[1].begin_block(n);
         let use_b = p.b_in_route();
         let mut i = 0;
         while i < n {
@@ -309,6 +338,10 @@ impl Engine {
                 self.dly.advance();
                 self.dly.put(x);
                 let d = self.dly.tap(lat);
+                // pre EQ: what the scenes get (the global dry / wet keeps the untouched input)
+                let x = self.eq[0].tick(x);
+                self.dly_e.advance();
+                self.dly_e.put(x);
                 let z = match p.route {
                     ROUTE_A => {
                         let (y, dd) = self.a.tick(x, la);
@@ -338,9 +371,12 @@ impl Engine {
                         let (ya, yb) = (self.a.out.tap(lat - la), self.b.out.tap(lat - lb));
                         let (wa, wb) = (self.a.wet, self.b.wet);
                         let rest = (1.0 - wa - wb).max(0.0);
-                        [ya[0] * wa + yb[0] * wb + d[0] * rest, ya[1] * wa + yb[1] * wb + d[1] * rest]
+                        let de = self.dly_e.tap(lat);
+                        [ya[0] * wa + yb[0] * wb + de[0] * rest, ya[1] * wa + yb[1] * wb + de[1] * rest]
                     }
                 };
+                // post EQ, before the global dry / wet, OUT GAIN and the limiter
+                let z = self.eq[1].tick(z);
                 // the processed path (mix, gain, limiter) keeps running under the bypass, so both ways cross-fade from a
                 // settled state instead of switching (the switch clicked)
                 let mut o = [0.0; 2];
@@ -505,6 +541,181 @@ mod tests {
                 assert!(end < 0.01 && (end < 1e-6 || end < mid * 0.3), "{fam:?} res {res} drive {drive}: {:.1} dB at 5 s, {:.1} dB at 11 s", db(mid), db(end));
             }
         }
+    }
+
+    /// Renders a stereo test signal (a decaying chirp-ish tone plus noise, different per side) through `p`, 512-sample blocks.
+    fn render2(p: &EngineParams, n: usize) -> (Vec<f32>, Vec<f32>) {
+        let mut e = Engine::new(48000.0, *p);
+        e.set_params(p);
+        let mut seed = 1u32;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / 16777216.0 - 0.5
+        };
+        let mut l: Vec<f32> = (0..n).map(|i| 0.4 * ((i as f32) * (0.01 + i as f32 * 2e-6)).sin() + 0.1 * rnd()).collect();
+        let mut r: Vec<f32> = (0..n).map(|i| 0.3 * ((i as f32) * 0.033).sin() + 0.1 * rnd()).collect();
+        for (a, b) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+            e.process(a, b);
+        }
+        (l, r)
+    }
+
+    const ALL_STAGES: [Stage; 6] = [Stage::Pre, Stage::Post, Stage::Loop, Stage::Delta, Stage::DeltaH, Stage::Resid];
+
+    /// Draft 4 defaults are neutral: sat out open, SAT MIX 100 %, rotator 0 and the EQ off render bit for bit what the chain
+    /// rendered without them (the explicit defaults against `FilterParams::new`, in every stage, on a looped and a plain family).
+    #[test]
+    fn draft4_defaults_are_bit_exact() {
+        for fam in [Family::Ladder, Family::Svf, Family::Comb, Family::Formant] {
+            for st in ALL_STAGES {
+                let mut f = FilterParams::new(fam, Resp::Lp, 900.0, 0.6).stage(st).drive(6.0);
+                f.sat_drive_db = 12.0;
+                let base = render2(&params(f), 8192);
+                f.sat_hp = 20.0;
+                f.sat_lp = 20000.0;
+                f.sat_mix = 1.0;
+                f.rot = 0.0;
+                let mut p = params(f);
+                p.eq_en = [true, true]; // enabled but flat: passes untouched
+                assert!(render2(&p, 8192) == base, "{fam:?} {st:?}");
+            }
+        }
+    }
+
+    /// The pre / post EQ is SatComp's `EqSection` sample for sample (pre ahead of the scenes, post after them; a scene at
+    /// wet 0 passes its input, so the chain is the two EQs back to back).
+    #[test]
+    fn eq_matches_satcomp_eq_section() {
+        use satcomp_dsp::params::EqBandParams;
+        let mut p = params(FilterParams::new(Family::Svf, Resp::Lp, 1000.0, 0.3));
+        p.wet_a = 0.0;
+        p.eq[0].bands[1] = EqBandParams { ty: 0.0, freq: 900.0, gain: 6.0, q: 1.2 };
+        p.eq[0].tilt = 3.0;
+        p.eq[1].bands[2] = EqBandParams { ty: 0.0, freq: 5000.0, gain: -4.5, q: 0.7 };
+        p.eq[1].out_gain = -2.0;
+        p.eq_en = [true, true];
+        let (l, r) = render2(&p, 8192);
+        let (x0l, x0r) = {
+            let mut q = p;
+            q.mix = 0.0; // the delay-matched input
+            q.eq_en = [false, false];
+            render2(&q, 8192)
+        };
+        let mut eq = [EqSection::default(), EqSection::default()];
+        for st in 0..2 {
+            eq[st].derive(&p.eq[st], true, 48000.0, true);
+        }
+        let (mut wl, mut wr) = (Vec::new(), Vec::new());
+        for blk in 0..8192 / 512 {
+            eq[0].begin_block(512);
+            eq[1].begin_block(512);
+            for j in blk * 512..(blk + 1) * 512 {
+                let u = eq[0].tick([x0l[j] as f64, x0r[j] as f64]);
+                let v = eq[1].tick(u);
+                wl.push(v[0] as f32);
+                wr.push(v[1] as f32);
+            }
+        }
+        assert!(l == wl && r == wr, "max diff {}", l.iter().zip(&wl).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max));
+        assert!(l.iter().zip(&x0l).any(|(a, b)| a != b), "the EQ did something");
+    }
+
+    /// Sat out acts per stage: a closed HPF takes the lows out of what the stage adds or shapes, SAT MIX 0 is the unshaped path.
+    #[test]
+    fn sat_out_filters_and_mix_act_in_every_stage() {
+        let lo = |v: &[f32]| {
+            // energy below ~300 Hz: a one-pole low-pass at 48 kHz
+            let (mut y, mut e) = (0.0f32, 0.0f32);
+            for &x in &v[4096..] {
+                y += (x - y) * 0.04;
+                e += y * y;
+            }
+            e
+        };
+        for st in ALL_STAGES {
+            let mut f = FilterParams::new(Family::Svf, Resp::Lp, 3000.0, 0.3).stage(st);
+            f.sat_drive_db = 18.0;
+            let base = render2(&params(f), 16384);
+            let mut g = f;
+            g.sat_hp = 1500.0;
+            let hp = render2(&params(g), 16384);
+            assert!(hp.0 != base.0, "{st:?}: HPF did nothing");
+            if matches!(st, Stage::Pre | Stage::Post | Stage::Loop) {
+                assert!(lo(&hp.0) < lo(&base.0) * 0.5, "{st:?}: HPF left the lows ({} vs {})", lo(&hp.0), lo(&base.0));
+            }
+            let mut m = f;
+            m.sat_mix = 0.0;
+            let dry = render2(&params(m), 16384);
+            assert!(dry.0 != base.0, "{st:?}: SAT MIX did nothing");
+            if matches!(st, Stage::Delta | Stage::DeltaH | Stage::Resid) {
+                // nothing added: the plain filter, aligned
+                let mut off = f;
+                off.stage = Stage::Off;
+                let o = render2(&params(off), 16384);
+                let d = dry.0.iter().zip(&o.0).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+                assert!(d < 1e-5, "{st:?}: SAT MIX 0 is the filter alone (diff {d})");
+            }
+        }
+    }
+
+    /// LOOP with the sat-out filters and SAT MIX in play still never sustains a tail (the loop stays level-neutral).
+    #[test]
+    fn loop_with_sat_out_never_sustains_a_tail() {
+        let sr = 48000.0;
+        for fam in [Family::Tank, Family::Comb, Family::Ladder, Family::Svf] {
+            for (hp, lp, mix) in [(400.0, 3000.0, 1.0), (20.0, 20000.0, 0.5), (1000.0, 20000.0, 0.2)] {
+                let mut f = FilterParams::new(fam, Resp::Lp, 2000.0, 0.9);
+                f.stage = Stage::Loop;
+                f.sat_drive_db = 18.0;
+                (f.sat_hp, f.sat_lp, f.sat_mix) = (hp, lp, mix);
+                let p = params(f);
+                let mut e = Engine::new(sr, p);
+                e.set_params(&p);
+                let n = (sr * 8.0) as usize;
+                let mut l: Vec<f32> = (0..n).map(|i| if i < 2400 { 0.5 * (i as f32 * 0.37).sin() } else { 0.0 }).collect();
+                let mut r = l.clone();
+                for (a, b) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+                    e.process(a, b);
+                }
+                let pk = |a: f64, b: f64| l[(sr * a) as usize..(sr * b) as usize].iter().fold(1e-30f32, |m, v| m.max(v.abs()));
+                let (mid, end) = (pk(3.0, 4.0), pk(7.0, 8.0));
+                assert!(end < 0.01 && (end < 1e-6 || end < mid * 0.3), "{fam:?} {hp}/{lp}/{mix}: {mid} at 3 s, {end} at 7 s");
+            }
+        }
+    }
+
+    /// WRAP forces x4 while the saturator runs and the shaper does not wrap itself; PDC follows.
+    #[test]
+    fn wrap_forces_x4_and_the_latency_follows() {
+        let x4 = os_latency(2);
+        let mut f = FilterParams::new(Family::Svf, Resp::Lp, 1000.0, 0.3).stage(Stage::Post);
+        f.shape = 1;
+        assert_eq!(params(f).latency(), os_latency(0));
+        f.curve.tile = 1;
+        assert_eq!(params(f).latency(), x4);
+        f.stage = Stage::Off;
+        assert_eq!(params(f).latency(), os_latency(0), "sat off: no wrap, no oversampling");
+        f.stage = Stage::Post;
+        let (a, _) = render2(&params(f), 8192);
+        f.curve.tile = 0;
+        let (b, _) = render2(&params(f), 8192);
+        assert!(a != b, "the wrap changes the sound");
+    }
+
+    /// The rotator turns the phase of what the filter gets (a non-zero angle changes the output, the dry path stays put).
+    #[test]
+    fn rotator_changes_the_filter_input() {
+        let mut f = FilterParams::new(Family::Svf, Resp::Lp, 2000.0, 0.3).stage(Stage::Post);
+        f.sat_drive_db = 18.0;
+        let (a, _) = render2(&params(f), 8192);
+        f.rot = 90.0;
+        let (b, _) = render2(&params(f), 8192);
+        assert!(a != b);
+        let mut p = params(f);
+        p.mix = 0.0;
+        let mut q = p;
+        q.f.rot = 0.0;
+        assert!(render2(&p, 4096) == render2(&q, 4096), "global dry untouched");
     }
 
     #[test]

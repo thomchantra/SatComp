@@ -75,20 +75,25 @@ pub struct Shaper {
     ct_wait: u32,
     /// 1 / slope0 (the in-loop element multiplies by it: one division less per conductance)
     inv_s0: f64,
+    /// wrap mode the table was baked with (0 off, 1 mirror, 2 repeat; the drawn curve carries its own)
+    tile: u8,
+    /// SAT MIX inside the loop: the in-loop element blends the shaped with the linear path (1 = shaped only)
+    mix: f64,
 }
 
 impl Shaper {
     pub fn new() -> Self {
-        let mut s = Self { lut: ShaperLut::new(1), sel: 1, curve: Curve::linear(), bias: 0.0, f0: 0.0, f0a: 0.0, r: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false, ct: vec![1.0; CT_LEN], ct_ok: false, ct_wait: 0, inv_s0: 1.0 };
+        let mut s = Self { lut: ShaperLut::new(1), sel: 1, curve: Curve::linear(), bias: 0.0, f0: 0.0, f0a: 0.0, r: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false, ct: vec![1.0; CT_LEN], ct_ok: false, ct_wait: 0, inv_s0: 1.0, tile: 0, mix: 1.0 };
         s.set(1, 0.0, &Curve::linear());
         s
     }
 
     /// `curve` is the drawn waveshape, used when `sel` is CUSTOM (the comparison is skipped for every other shaper: this runs
     /// every chunk).
+    /// `curve.tile` is the wrap mode for every shaper (the caller sets it to 0 where wrapping does not apply).
     pub fn set(&mut self, sel: i32, bias: f64, curve: &Curve) {
         let custom = sel == CUSTOM;
-        if sel == self.sel && bias == self.bias && self.keyed && !(custom && self.curve != *curve) {
+        if sel == self.sel && bias == self.bias && self.keyed && curve.tile == self.tile && !(custom && self.curve != *curve) {
             // settled: the in-loop element gets its conductance table once nothing has moved for a few chunks
             if self.on && !self.ct_ok && table_safe(self.sel) {
                 self.ct_wait += 1;
@@ -104,10 +109,11 @@ impl Shaper {
             self.lut.build_custom(curve);
             self.curve = *curve;
             self.sel = sel;
-        } else if sel != self.sel {
-            self.lut.build(sel);
+        } else if sel != self.sel || curve.tile != self.tile {
+            self.lut.build_tiled(sel, curve.tile);
             self.sel = sel;
         }
+        self.tile = curve.tile;
         self.bias = bias;
         self.f0 = self.lut.eval(bias);
         self.f0a = self.f0 * (1.0 - 2.0 * self.r);
@@ -174,6 +180,33 @@ impl Shaper {
         (self.s_asym(x * self.g + self.bias) - self.f0a) / self.slope0
     }
 
+    /// SAT MIX for the in-loop element, 0..1 (1 = the shaper alone). The loop stays level-neutral at any value.
+    pub fn set_mix(&mut self, m: f64) {
+        self.mix = m.clamp(0.0, 1.0);
+    }
+
+    /// The level-neutral shaper blended by SAT MIX: the in-loop form of the feedback families (ALLPASS, COMB, TANK).
+    #[inline]
+    pub fn apply_mixed(&self, x: f64) -> f64 {
+        let y = self.apply(x);
+        if self.mix < 1.0 {
+            x + (y - x) * self.mix
+        } else {
+            y
+        }
+    }
+
+    /// The saturator form blended by SAT MIX: FORMANT's per-band shaper in LOOP.
+    #[inline]
+    pub fn bleed_mixed(&self, x: f64) -> f64 {
+        let y = self.apply_bleed(x);
+        if self.mix < 1.0 {
+            x + (y - x) * self.mix
+        } else {
+            y
+        }
+    }
+
     /// Pre-gain (linear) of the saturation drive.
     #[inline]
     pub fn gain(&self) -> f64 {
@@ -194,10 +227,12 @@ impl Shaper {
         if !self.on || x.abs() < 1e-7 {
             return 1.0;
         }
-        if self.ct_ok && x.abs() < 7.99 {
-            return ShaperLut::eval_table(&self.ct, false, x);
+        let t = if self.ct_ok && x.abs() < 7.99 { ShaperLut::eval_table(&self.ct, false, x) } else { self.tr_exact(x) };
+        if self.mix < 1.0 {
+            1.0 + (t - 1.0) * self.mix
+        } else {
+            t
         }
-        self.tr_exact(x)
     }
 
     #[inline]

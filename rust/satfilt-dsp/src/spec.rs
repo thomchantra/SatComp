@@ -7,6 +7,7 @@
 use satcomp_dsp::paramspec::{Kind, ParamSpec};
 use crate::filter::{Family, Resp, Stage};
 use crate::{EngineParams, FilterParams, LfoParams};
+use satcomp_dsp::params::{EqBandParams, EqStageParams};
 use satcomp_dsp::shapers::Curve;
 
 /// Highest UI slot number + 1.
@@ -2118,6 +2119,13 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterPa
     f.p3 = g(S_P3) as f64 * 0.01;
     f.p4 = g(S_P4) as f64 * 0.01;
     f.qmax = 10.0; // SVF Q range capped (audit 2026-11-25)
+    // draft 4 saturation additions: "sat out" filters and mix, the wrap mode (where it applies: the periodic shapers wrap
+    // themselves), the phase rotator
+    f.sat_hp = g(S_SAT_HP) as f64;
+    f.sat_lp = g(S_SAT_LP) as f64;
+    f.sat_mix = g(S_SAT_MIX) as f64 * 0.01;
+    f.curve.tile = if satcomp_dsp::shapers::tile_applies(f.shape) { i(S_TILE).clamp(0, 2) as u8 } else { 0 };
+    f.rot = g(S_ROT) as f64;
     let lfo = LfoParams {
         on: g(S_LFO_ON) > 0.5,
         sync: g(S_LFO_SYNC) > 0.5,
@@ -2142,5 +2150,18 @@ pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
 pub fn engine_params_with(get: impl Fn(usize) -> f32, curves: [Curve; 2]) -> EngineParams {
     let (f, lfo) = scene_params(&get, false, curves[0]);
     let (fb, lfo_b) = scene_params(&get, true, curves[1]);
-    EngineParams { f, lfo, fb, lfo_b, route: ((get(S_ROUTE) + 0.5).floor() as i32).clamp(0, 3) as u8, wet_a: get(S_A_WET) as f64, wet_b: get(S_B_WET) as f64, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
+    let stage = |base: usize| {
+        let mut st = EqStageParams::default();
+        for b in 0..3 {
+            let n = base + b * 4;
+            st.bands[b] = EqBandParams { ty: get(n) as f64, freq: get(n + 1) as f64, gain: get(n + 2) as f64, q: get(n + 3) as f64 };
+        }
+        st.tilt = get(base + 12) as f64;
+        st.pivot = get(base + 13) as f64;
+        st.out_gain = get(base + 14) as f64;
+        st
+    };
+    let module = get(S_EQ_MODULE_BYPASS) < 0.5;
+    let eq_en = [module && get(S_EQ_PRE_BYPASS) < 0.5, module && get(S_EQ_POST_BYPASS) < 0.5];
+    EngineParams { f, lfo, fb, lfo_b, eq: [stage(S_PRE_B1_TYPE), stage(S_POST_B1_TYPE)], eq_en, route: ((get(S_ROUTE) + 0.5).floor() as i32).clamp(0, 3) as u8, wet_a: get(S_A_WET) as f64, wet_b: get(S_B_WET) as f64, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
 }

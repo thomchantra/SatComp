@@ -149,6 +149,13 @@ pub struct FilterParams {
     pub p3: f64,
     /// fourth family control (the TANK's output low-pass)
     pub p4: f64,
+    /// "sat out" (draft 4, spec 18.4): high-pass / low-pass on the shaped signal (Hz; 20 / 20000 = open, skipped) and the
+    /// shaped / unshaped blend 0..1 (1 = shaped only, skipped). Where they act depends on the stage, see `Filter::tick`.
+    pub sat_hp: f64,
+    pub sat_lp: f64,
+    pub sat_mix: f64,
+    /// phase rotator at the scene input, degrees (0 = through); the scene runs it, not the filter
+    pub rot: f64,
     /// channel (0 L, 1 R): the TANK offsets its delays between the two
     pub ch: u8,
 }
@@ -157,7 +164,7 @@ impl FilterParams {
     pub fn new(family: Family, resp: Resp, cutoff: f64, res: f64) -> Self {
         let (shape, bias, coupling, fbtap, rescomp) = flavor(Flavor::Moog);
         let (fbtap, coupling, rescomp, bias, shape) = if family == Family::K35 { (2, 0.0, 0.0, 0.05, 0) } else { (fbtap, coupling, rescomp, bias, shape) };
-        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, asym: 100.0, curve: Curve::linear(), os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0, p1: 0.5, p2: 0.5, p3: 0.5, p4: 0.0, ch: 0 }
+        Self { family, resp, mode: -1.0, slope: if family == Family::Svf || family == Family::Warp { 12 } else { 24 }, cutoff, res, drive_db: 0.0, sat_drive_db: 0.0, stage: Stage::Off, shape, bias, asym: 100.0, curve: Curve::linear(), os: 0, coupling, fbtap, rescomp, osc_pct: 5.0, qmax: 20.0, p1: 0.5, p2: 0.5, p3: 0.5, p4: 0.0, sat_hp: 20.0, sat_lp: 20000.0, sat_mix: 1.0, rot: 0.0, ch: 0 }
     }
 
     pub fn with_flavor(mut self, f: Flavor) -> Self {
@@ -191,11 +198,71 @@ impl FilterParams {
             return 0; // the aliasing is the effect
         }
         let forced = matches!(self.family, Family::Ladder | Family::K35 | Family::Warp) as i32;
-        self.os.clamp(0, 3).max(forced)
+        // a wrapped (tiled) shaper folds hard: x4 at least while the saturator runs (SatDiff's rule)
+        let tiled = if self.curve.tile != 0 && self.stage != Stage::Off { 2 } else { 0 };
+        self.os.clamp(0, 3).max(forced).max(tiled)
     }
 }
 
 const RING: usize = 256;
+
+/// "Sat out" filter: a 2-pole TPT state-variable filter (Butterworth Q), high-pass or low-pass. Cheap and safe to move every
+/// chunk (the modulators will). `on` false = an exact bypass.
+#[derive(Clone, Copy)]
+struct SatOut {
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    ic1: f64,
+    ic2: f64,
+    hp: bool,
+    on: bool,
+}
+
+impl SatOut {
+    const K: f64 = std::f64::consts::SQRT_2;
+
+    fn new(hp: bool) -> Self {
+        Self { a1: 0.0, a2: 0.0, a3: 0.0, ic1: 0.0, ic2: 0.0, hp, on: false }
+    }
+
+    fn set(&mut self, fc: f64, sr: f64, on: bool) {
+        if !on {
+            if self.on {
+                self.reset();
+            }
+            self.on = false;
+            return;
+        }
+        let g = (PI * fc.clamp(10.0, sr * 0.45) / sr).tan();
+        self.a1 = 1.0 / (1.0 + g * (g + Self::K));
+        self.a2 = g * self.a1;
+        self.a3 = g * self.a2;
+        self.on = true;
+    }
+
+    fn reset(&mut self) {
+        self.ic1 = 0.0;
+        self.ic2 = 0.0;
+    }
+
+    #[inline]
+    fn tick(&mut self, v0: f64) -> f64 {
+        if !self.on {
+            return v0;
+        }
+        let v3 = v0 - self.ic2;
+        let v1 = self.a1 * self.ic1 + self.a2 * v3;
+        let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;
+        self.ic1 = 2.0 * v1 - self.ic1;
+        self.ic2 = 2.0 * v2 - self.ic2;
+        if self.hp {
+            v0 - Self::K * v1 - v2
+        } else {
+            v2
+        }
+    }
+}
 
 struct Dcb {
     x1: f64,
@@ -227,6 +294,10 @@ pub struct Filter {
     d_f: Delay<RING>,
     d_k: Delay<RING>,
     dcb: Dcb,
+    /// "sat out" high-pass / low-pass (base rate) and the blend (1 = shaped only)
+    so_hp: SatOut,
+    so_lp: SatOut,
+    mix: f64,
     hp: [Coef; 2],
     hps: [[f64; 2]; 2],
     num: f64,
@@ -251,6 +322,9 @@ impl Filter {
             d_f: Delay::new(),
             d_k: Delay::new(),
             dcb: Dcb { x1: 0.0, y1: 0.0, r: 1.0 - 2.0 * PI * 8.0 / sr },
+            so_hp: SatOut::new(true),
+            so_lp: SatOut::new(false),
+            mix: 1.0,
             hp: [[1.0, 0.0, 0.0, 0.0, 0.0]; 2],
             hps: [[0.0; 2]; 2],
             num: 0.0,
@@ -278,6 +352,13 @@ impl Filter {
         let in_loop = self.st == Stage::Loop;
         self.sh.on = in_loop;
         self.sh.set_asym(if in_loop { 100.0 } else { p.asym });
+        // "sat out": the filters run at the base rate on the shaped signal (LOOP: on the filter output, never in the loop);
+        // SAT MIX blends shaped / unshaped (LOOP: inside the loop, on the shaper, which stays level-neutral)
+        let sat = self.st != Stage::Off;
+        self.so_hp.set(p.sat_hp, self.sr, sat && p.sat_hp > 20.5);
+        self.so_lp.set(p.sat_lp, self.sr, sat && p.sat_lp < 19999.5);
+        self.mix = if sat { p.sat_mix.clamp(0.0, 1.0) } else { 1.0 };
+        self.sh.set_mix(if in_loop { self.mix } else { 1.0 });
         // LP-BP-HP morph: the structure (pole count parity, ladder BP needs two poles) follows the position
         let morph = if p.mode >= 0.0 && p.resp != Resp::Notch { Some(p.mode.clamp(0.0, 1.0)) } else { None };
         let structure = match morph {
@@ -310,6 +391,8 @@ impl Filter {
         self.svf.reset();
         self.fx.reset();
         self.ov.clear();
+        self.so_hp.reset();
+        self.so_lp.reset();
         self.hps = [[0.0; 2]; 2];
         self.dcb.x1 = 0.0;
         self.dcb.y1 = 0.0;
@@ -339,6 +422,13 @@ impl Filter {
         self.ov.process_fn(&self.taps, self.os, v, |u| sh.apply(u))
     }
 
+    /// The "sat out" high-pass then low-pass (each an exact bypass while open).
+    #[inline]
+    fn sat_out(&mut self, v: f64) -> f64 {
+        let v = self.so_hp.tick(v);
+        self.so_lp.tick(v)
+    }
+
     #[inline]
     fn harm(&mut self, s: f64, r: f64) -> (f64, f64) {
         self.num += (s * r - self.num) * self.tc;
@@ -365,12 +455,31 @@ impl Filter {
             Stage::Pre => {
                 let s = self.sat_bleed(xg);
                 let s = self.dcb.run(s);
+                let s = self.sat_out(s);
+                // the unshaped input, at the oversampler's latency, for SAT MIX
+                self.d_k.advance();
+                self.d_k.put(xg);
+                let s = if self.mix < 1.0 {
+                    let u = self.d_k.tap(l);
+                    u + (s - u) * self.mix
+                } else {
+                    s
+                };
                 self.core(s)
             }
             Stage::Post => {
                 let f = self.core(xg);
                 let s = self.sat_bleed(f);
-                self.dcb.run(s)
+                let s = self.dcb.run(s);
+                let s = self.sat_out(s);
+                self.d_f.advance();
+                self.d_f.put(f);
+                if self.mix < 1.0 {
+                    let u = self.d_f.tap(l);
+                    u + (s - u) * self.mix
+                } else {
+                    s
+                }
             }
             Stage::Loop => {
                 let sh = &self.sh;
@@ -391,7 +500,8 @@ impl Filter {
                     }
                 };
                 // an asymmetric shaper in the loop moves the operating point and leaves DC at the output
-                self.dcb.run(y)
+                let y = self.dcb.run(y);
+                self.sat_out(y)
             }
             Stage::Delta | Stage::DeltaH | Stage::Resid => {
                 let f = self.core(xg);
@@ -403,7 +513,12 @@ impl Filter {
                 let s = self.sat(key);
                 let (fd, kd) = (self.d_f.tap(l), self.d_k.tap(l));
                 let (h, g) = self.harm(s, kd);
-                if self.st == Stage::Delta {
+                // "sat out" filters the added harmonics; SAT MIX scales what the stage adds
+                let h = self.sat_out(h);
+                if self.mix < 1.0 {
+                    let add = if self.st == Stage::Delta { (g - 1.0) * kd + h } else { h };
+                    fd + add * self.mix
+                } else if self.st == Stage::Delta {
                     fd + (g - 1.0) * kd + h
                 } else {
                     fd + h

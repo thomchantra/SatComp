@@ -398,7 +398,7 @@ impl Fx {
     #[inline]
     fn fb_loop(sh: &Shaper, v: f64) -> f64 {
         if sh.on {
-            sh.apply(v)
+            sh.apply_mixed(v)
         } else {
             v
         }
@@ -407,7 +407,7 @@ impl Fx {
     #[inline]
     fn fb(sh: &Shaper, v: f64) -> f64 {
         if sh.on {
-            sh.apply_bleed(v)
+            sh.bleed_mixed(v)
         } else {
             v
         }

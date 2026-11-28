@@ -2530,6 +2530,7 @@ version = "0.1.0"
 dependencies = [
  "include_dir",
  "satcomp-dsp",
+ "satdiff-dsp",
  "sateq-dsp",
  "serde",
  "serde_json",
