@@ -77,6 +77,31 @@ fn main() {
             }
         }
     }
+
+    // draft 4 stage 3: the colour FX per type, both scenes (A>B, LADDER 1x LOOP), PRE-FILT, HP / LP set (filter-all mode)
+    println!();
+    println!("| colour FX in both scenes (A>B, LADDER 1x) | us/block | vs off |");
+    println!("|---|---|---|");
+    let base = {
+        let mut p = EngineParams::single(FilterParams::new(Family::Ladder, Resp::Lp, 1200.0, 0.5).stage(Stage::Loop).drive(6.0));
+        p.route = ROUTE_AB;
+        p
+    };
+    let t0 = bench(&base, &x);
+    println!("| off | {:.0} ({:.2} %) | +0 % |", t0, t0 / 116.1);
+    for (name, ty, stages) in [("DIFFUSOR 20 %", 0, 20), ("DIFFUSOR 100 % (100 stages)", 0, 100), ("PHASER", 1, 100), ("FLANGER", 2, 0), ("RINGMOD", 3, 0), ("FREQ SHIFT", 4, 0)] {
+        let mut p = base;
+        for sc in 0..2 {
+            p.fx[sc] = satfilt_dsp::DiffParams { fx_on: true, fx_type: ty, fx_stages: satdiff_stages(stages), fx_hp: 100.0, fx_lp: 9000.0, fx_mix: 70.0, fx_depth: 60.0, ..Default::default() };
+        }
+        let t = bench(&p, &x);
+        println!("| {name} | {:.0} ({:.2} %) | {:+.0} % |", t, t / 116.1, (t / t0 - 1.0) * 100.0);
+    }
+}
+
+/// SatDiff's stage count for a STAGES percentage (1..100).
+fn satdiff_stages(pct: i32) -> i32 {
+    (1.0 + pct.clamp(0, 100) as f64 * 0.01 * 99.0).round() as i32
 }
 
 /// Median time per 512-sample block (us) of a warmed-up engine.

@@ -2521,6 +2521,7 @@ dependencies = [
  "rfd",
  "satcomp-dsp",
  "satcomp-ui",
+ "satdiff-dsp",
  "satfilt-dsp",
 ]
 

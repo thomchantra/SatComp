@@ -321,6 +321,31 @@ pub fn aslot(n: usize) -> usize {
     }
 }
 
+/// One scene's colour FX (SatDiff's parameter struct, only its `fx_*` fields set; the same mapping as SatDiff's).
+fn scene_fx(get: &impl Fn(usize) -> f32, b: bool) -> DiffParams {
+    let g = |n: usize| get(if b { bslot(n) } else { n });
+    let i = |n: usize| (g(n) + 0.5).floor() as i32;
+    DiffParams {
+        fx_on: g(S_FX_ON) > 0.5,
+        fx_type: i(S_FX_TYPE).clamp(0, 4),
+        fx_pos: i(S_FX_POS).clamp(0, 1),
+        fx_freq: g(S_FX_FREQ) as f64,
+        fx_q: g(S_FX_Q) as f64,
+        fx_stages: satdiff_dsp::diffuse::stages_from_pct(g(S_FX_STAGES) as f64),
+        fx_spread: g(S_FX_SPREAD) as f64,
+        fx_rate: g(S_FX_RATE) as f64,
+        fx_depth: g(S_FX_DEPTH) as f64,
+        fx_fb: g(S_FX_FB) as f64,
+        fx_delay: g(S_FX_DELAY) as f64,
+        fx_shape: i(S_FX_SHAPE).clamp(0, 3),
+        fx_shift: g(S_FX_SHIFT) as f64,
+        fx_hp: g(S_FX_HP) as f64,
+        fx_lp: g(S_FX_LP) as f64,
+        fx_mix: g(S_FX_MIX) as f64,
+        ..DiffParams::default()
+    }
+}
+
 /// One scene's filter and LFO from the slot values (`b`: read scene B's slots).
 fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterParams, LfoParams) {
     let g = |n: usize| get(if b { bslot(n) } else { n });
@@ -389,7 +414,7 @@ pub fn engine_params_with(get: impl Fn(usize) -> f32, curves: [Curve; 2]) -> Eng
     };
     let module = get(S_EQ_MODULE_BYPASS) < 0.5;
     let eq_en = [module && get(S_EQ_PRE_BYPASS) < 0.5, module && get(S_EQ_POST_BYPASS) < 0.5];
-    EngineParams { f, lfo, fb, lfo_b, eq: [stage(S_PRE_B1_TYPE), stage(S_POST_B1_TYPE)], eq_en, route: ((get(S_ROUTE) + 0.5).floor() as i32).clamp(0, 3) as u8, wet_a: get(S_A_WET) as f64, wet_b: get(S_B_WET) as f64, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
+    EngineParams { f, lfo, fb, lfo_b, eq: [stage(S_PRE_B1_TYPE), stage(S_POST_B1_TYPE)], eq_en, fx: [scene_fx(&get, false), scene_fx(&get, true)], route: ((get(S_ROUTE) + 0.5).floor() as i32).clamp(0, 3) as u8, wet_a: get(S_A_WET) as f64, wet_b: get(S_B_WET) as f64, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
 }""".replace("%BMAP%", "\n".join(f"        {a} => {b}," for a, b in BMAP.items())).replace("%AMAP%", "\n".join(f"        {b} => {a}," for a, b in BMAP.items())).replace("%SCENE%", ", ".join(str(a) for a in BMAP)))
 path = os.path.join("satfilt-plugin", "src", "params.rs")
 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -403,7 +428,7 @@ for _n in (1, 2, 3, 4):
     if _n > 1:
         BASE_CH.update({f"m{_n}_cycle": "&crate::lfo::CYCLE_NAMES", f"m{_n}_shape": "&crate::lfo::SHAPE_NAMES", f"m{_n}_div": "&crate::lfo::DIV_NAMES"})
 CH = {pid: BASE_CH[pid[2:] if pid.startswith("b_") else pid] for (pid, *_r) in P if (pid[2:] if pid.startswith("b_") else pid) in BASE_CH}
-specgen.write_spec("satfilt-dsp/src/spec.rs", "gen_fparams.py", P2, ["use crate::filter::{Family, Resp, Stage};", "use crate::{EngineParams, FilterParams, LfoParams};", "use satcomp_dsp::params::{EqBandParams, EqStageParams};", "use satcomp_dsp::shapers::Curve;"], "EngineParams", "curves: [Curve; 2]",
+specgen.write_spec("satfilt-dsp/src/spec.rs", "gen_fparams.py", P2, ["use crate::filter::{Family, Resp, Stage};", "use crate::{DiffParams, EngineParams, FilterParams, LfoParams};", "use satcomp_dsp::params::{EqBandParams, EqStageParams};", "use satcomp_dsp::shapers::Curve;"], "EngineParams", "curves: [Curve; 2]",
                    ["    engine_params_with(|n| v.get(n).unwrap_or(0.0), curves)"], choices=CH)
 consts = "\n".join(f"pub const S_{p[0].upper()}: usize = {i + 1};" for i, p in enumerate(P))
 spec = open("satfilt-dsp/src/spec.rs").read()

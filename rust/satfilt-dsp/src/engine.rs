@@ -8,7 +8,9 @@ use sateq_dsp::analysis::fft;
 use satcomp_dsp::delay::StereoDelay;
 use satcomp_dsp::eq::EqSection;
 use satcomp_dsp::params::EqStageParams;
+use satdiff_dsp::color::ColorFx;
 use satdiff_dsp::phase::Rotator;
+pub use satdiff_dsp::DiffParams;
 use satcomp_dsp::halfband::latency as os_latency;
 use satcomp_dsp::TapRing;
 use std::sync::Arc;
@@ -42,12 +44,14 @@ pub struct EngineParams {
     /// SatComp's EQ stages around the scene pair: [pre, post], and whether each runs (its own switch and the module's)
     pub eq: [EqStageParams; 2],
     pub eq_en: [bool; 2],
+    /// each scene's colour FX (SatDiff's; only its `fx_*` fields are read): [A, B]
+    pub fx: [DiffParams; 2],
 }
 
 impl EngineParams {
     /// Scene A only, everything else at its default (B parked, 100 % wet, unity).
     pub fn single(f: FilterParams) -> Self {
-        Self { f, lfo: LfoParams::default(), fb: f, lfo_b: LfoParams::default(), route: ROUTE_A, wet_a: 100.0, wet_b: 100.0, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false, eq: [EqStageParams::default(); 2], eq_en: [false; 2] }
+        Self { f, lfo: LfoParams::default(), fb: f, lfo_b: LfoParams::default(), route: ROUTE_A, wet_a: 100.0, wet_b: 100.0, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false, eq: [EqStageParams::default(); 2], eq_en: [false; 2], fx: [DiffParams::default(); 2] }
     }
 
     /// Does the route run scene B?
@@ -101,6 +105,11 @@ struct Scene {
     pk: f64,
     /// phase rotator on the filter's input (SatDiff's; an exact bypass at 0 degrees)
     rot: Rotator,
+    /// colour FX (SatDiff's, every type's wet through HPF / LPF) before (pos 0) or after (pos 1) the filter; its last output
+    /// (the colour view's tap)
+    fx: ColorFx,
+    fx_pos: i32,
+    fx_out: [f64; 2],
 }
 
 impl Scene {
@@ -109,7 +118,11 @@ impl Scene {
             let mut r = Rotator::new(sr);
             r.set(p.rot, true);
             r
-        } }
+        }, fx: {
+            let mut c = ColorFx::new(sr);
+            c.set_filter_all(true);
+            c
+        }, fx_pos: 0, fx_out: [0.0; 2] }
     }
 
     fn reset_filters(&mut self) {
@@ -120,8 +133,19 @@ impl Scene {
 
     fn reset(&mut self) {
         self.reset_filters();
+        self.fx.reset();
         self.dly.clear();
         self.out.clear();
+    }
+
+    /// The colour FX's settings (once per block). Moving between PRE and POST starts its state clean (SatDiff's rule).
+    fn set_fx(&mut self, p: &DiffParams, snap: bool) {
+        self.fx.set(p, snap);
+        let pos = p.fx_pos.clamp(0, 1);
+        if pos != self.fx_pos {
+            self.fx_pos = pos;
+            self.fx.reset();
+        }
     }
 
     /// Start of a chunk of `m` samples: ramp the cutoff, step the LFO, hand the filters their parameters, smooth the wet.
@@ -157,8 +181,17 @@ impl Scene {
         self.dly.put(x);
         let d = self.dly.tap(lat);
         let y = if self.run {
-            let u = self.rot.tick(x);
-            [self.filt[0].tick(u[0]), self.filt[1].tick(u[1])]
+            let mut u = self.rot.tick(x);
+            if self.fx_pos == 0 {
+                u = self.fx.tick(u);
+                self.fx_out = u;
+            }
+            let mut y = [self.filt[0].tick(u[0]), self.filt[1].tick(u[1])];
+            if self.fx_pos == 1 {
+                y = self.fx.tick(y);
+                self.fx_out = y;
+            }
+            y
         } else {
             d
         };
@@ -186,6 +219,11 @@ pub struct Engine {
     dly_e: StereoDelay<256>,
     /// SatComp's EQ stages: [pre (ahead of the scenes), post (after them)]
     eq: [EqSection; 2],
+    /// the colour FX output of scene `fx_tap_sc` as mid / side, for the COLOR tab's view (fed while `fx_tap_on`)
+    pub tap_fx_m: Arc<TapRing>,
+    pub tap_fx_s: Arc<TapRing>,
+    pub fx_tap_on: bool,
+    pub fx_tap_sc: usize,
     p: EngineParams,
     gain: f64,
     mixv: f64,
@@ -228,6 +266,10 @@ impl Engine {
             dly: StereoDelay::new(),
             dly_e: StereoDelay::new(),
             eq: [EqSection::default(), EqSection::default()],
+            tap_fx_m: Arc::new(TapRing::new()),
+            tap_fx_s: Arc::new(TapRing::new()),
+            fx_tap_on: false,
+            fx_tap_sc: 0,
             p,
             gain: 10f64.powf(p.out_gain_db / 20.0),
             mixv: p.mix * 0.01,
@@ -294,6 +336,8 @@ impl Engine {
         for st in 0..2 {
             self.eq[st].derive(&p.eq[st], p.eq_en[st], self.sr, self.first);
         }
+        self.a.set_fx(&p.fx[0], self.first);
+        self.b.set_fx(&p.fx[1], self.first);
         if self.first {
             self.a.cut = p.f.cutoff;
             self.b.cut = p.fb.cutoff;
@@ -377,6 +421,11 @@ impl Engine {
                 };
                 // post EQ, before the global dry / wet, OUT GAIN and the limiter
                 let z = self.eq[1].tick(z);
+                if self.fx_tap_on {
+                    let f = if self.fx_tap_sc == 1 { self.b.fx_out } else { self.a.fx_out };
+                    self.tap_fx_m.push(((f[0] + f[1]) * 0.5) as f32);
+                    self.tap_fx_s.push(((f[0] - f[1]) * 0.5) as f32);
+                }
                 // the processed path (mix, gain, limiter) keeps running under the bypass, so both ways cross-fade from a
                 // settled state instead of switching (the switch clicked)
                 let mut o = [0.0; 2];
@@ -716,6 +765,36 @@ mod tests {
         let mut q = p;
         q.f.rot = 0.0;
         assert!(render2(&p, 4096) == render2(&q, 4096), "global dry untouched");
+    }
+
+    /// Stage 3: the colour FX runs per scene before (PRE-FILT) or after (POST-FILT) the filter, off is bit-exact, scene B's is
+    /// its own, and the view's tap carries the edited scene's colour output.
+    #[test]
+    fn colour_fx_sits_before_or_after_the_filter() {
+        let f = FilterParams::new(Family::Svf, Resp::Lp, 800.0, 0.6).stage(Stage::Post);
+        let base = render2(&params(f), 8192);
+        let mut p = params(f);
+        p.fx[0] = DiffParams { fx_on: true, fx_type: 3, fx_freq: 1200.0, fx_depth: 100.0, fx_mix: 100.0, ..DiffParams::default() };
+        let pre = render2(&p, 8192);
+        p.fx[0].fx_pos = 1;
+        let post = render2(&p, 8192);
+        assert!(pre != base && post != base && pre != post, "ringmod PRE vs POST");
+        // scene B's colour does nothing to scene A alone
+        let mut q = params(f);
+        q.fx[1] = p.fx[0];
+        assert!(render2(&q, 8192) == base);
+        // off = bit-exact whatever the other settings
+        let mut r = p;
+        r.fx[0].fx_on = false;
+        assert!(render2(&r, 8192) == base);
+        // the tap
+        let mut e = Engine::new(48000.0, p);
+        e.set_params(&p);
+        e.fx_tap_on = true;
+        let (mut l, mut rr) = (vec![0.3f32; 1024], vec![0.1f32; 1024]);
+        let w0 = e.tap_fx_m.w.load(std::sync::atomic::Ordering::Relaxed);
+        e.process(&mut l, &mut rr);
+        assert_eq!(e.tap_fx_m.w.load(std::sync::atomic::Ordering::Relaxed).wrapping_sub(w0), 1024);
     }
 
     #[test]

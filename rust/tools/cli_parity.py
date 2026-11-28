@@ -35,6 +35,8 @@ SUITE = [
     ["satfilt", "family=1", "cutoff=800", "res=55", "slope=2", "sat_on=1", "sat_drive=12", "os=2", "lfo_on=1", "lfo_hz=2.5", "lfo_depth=40", "route=1", "b_family=4", "b_cutoff=2400"],
     # draft 4 stage 2: EQ, sat out, SAT MIX, phase rotator, wrap
     ["satfilt", "eq_module_bypass=0", "pre_b2_gain=4.5", "pre_tilt=2", "post_b3_gain=-3", "stage=1", "sat_drive=12", "sat_hp=150", "sat_lp=8000", "sat_mix=70", "rot=45", "tile=1"],
+    # draft 4 stage 3: colour FX per scene (diffusor before A's filter, ringmod after B's), HP / LP on every type
+    ["satfilt", "fx_on=1", "fx_stages=40", "fx_hp=200", "fx_lp=7000", "fx_mix=80", "route=1", "b_fx_on=1", "b_fx_type=3", "b_fx_pos=1", "b_fx_freq=440", "b_fx_depth=70"],
 ]
 
 
