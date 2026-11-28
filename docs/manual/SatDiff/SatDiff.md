@@ -30,7 +30,7 @@ Use Tube with low drive for warm saturation, Tri Fold for destruction, or a cust
 | Vertical meter | scope or spectrum of the output |
 | Saturator cells | DRIVE, ASYM, HPF, LPF, BIAS (with the tile buttons), TONE |
 | Colour effects | on / off, type, PRE-SAT / POST-SAT, the effect's own controls, PHASE |
-| Output | COLOR MIX, SAT MIX, OUT HPF (M / S), IN and OUT meters, IN GAIN, OUT GAIN |
+| Output | COLOR MIX, SAT MIX, OUT HPF (M / S), IN and OUT meters, I>O, IN GAIN, OUT GAIN |
 
 ## 3. Saturator scenes
 
@@ -89,7 +89,7 @@ The LFOs run freely in Hz; there is no tempo sync. Changing the type fades betwe
 | 1x / 2x / 4x / 8x | oversampling of the saturators |
 | BYPASS | plain bypass at the plug-in's latency |
 
-The **IN** and **OUT** meters carry clip lamps. The vertical meter beside the morph module is a scope; **left-click** it to cycle the timing windows and **right-click** to switch to the spectrum.
+The **IN** and **OUT** meters carry clip lamps. **I>O** under them reads the output level against the input (slow, in dB), with a bar either side of the centre. The vertical meter beside the morph module is a scope; **left-click** it to cycle the timing windows and **right-click** to switch to the spectrum.
 
 ## 7. Recipes
 
