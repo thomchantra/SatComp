@@ -306,6 +306,7 @@ h.right("A/B morph module\nLMB cycles the mode, RMB lists it\nXFADE: blends the 
 h.right("depth: interpolation\nintensity", 600, (810, 522), 400, xe=44)
 h.right("speed: attack / release\nof the detector", 680, (810, 615), 400, xe=30)
 h.right("vertical meter: LMB cycles\nthe timing windows,\nRMB the spectrum", 810, (810, 810), 400)
+h.right("I>O: output level\nagainst the input", 1290, (810, 1292), 400)
 _sd = h.spec()
 
 # ---- SatEQ (v054: 2068 x 1008; window x 46-2022, y 32-948)
