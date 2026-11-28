@@ -369,7 +369,7 @@ fn the_modulate_tab_edits_its_slot_and_marks_the_target() {
     r.drag(133.0, 529.0, 133.0, 515.0); // PHASE
     r.drag(216.0, 506.0, 216.0, 490.0); // ROUND
     r.drag(216.0, 529.0, 216.0, 515.0); // WIDTH
-    r.click(300.0, 438.0); // PINGPONG
+    r.click(310.0, 365.0); // PINGPONG (top right)
     r.drag(216.0, 482.0, 216.0, 432.0); // MOD CYCLE (last: SYNC turns RATE into the division)
     for name in ["Mod 2 Source", "Mod 2 Target", "Mod 2 On", "Mod 2 Shape", "Mod 2 Cycle", "Mod 2 Pingpong", "Mod 2 Depth", "Mod 2 Direction", "Mod 2 Rate", "Mod 2 Phase", "Mod 2 Round", "Mod 2 Width"] {
         assert!(wrote(&r, n0, name), "no write to {name}: {:?}", &r.log()[n0..]);
@@ -433,8 +433,8 @@ fn the_cycle_editor_edits_the_slots_curve() {
     }
     r.click(175.0, 345.0); // MODULATE
     assert_eq!(r.params.mod_curves_snapshot()[0][0].base, -1, "nothing drawn yet");
-    // the sine's top point (phase 0.25, value 1) sits at (155, 370): drag it down
-    r.drag(155.0, 370.0, 155.0, 388.0);
+    // the sine's top point (phase 0.25, value 1) sits at (155, 376): drag it down
+    r.drag(155.0, 376.0, 155.0, 394.0);
     let m = r.params.mod_curves_snapshot()[0][0];
     assert_eq!(m.base, 0, "the sine now plays its edit");
     assert!(m.curve.p[1].1 < 0.8 && m.curve.n == 5, "{:?}", &m.curve.p[..m.curve.n]);
@@ -450,6 +450,16 @@ fn the_cycle_editor_edits_the_slots_curve() {
     r.click(290.0, 395.0);
     r.click(290.0, 395.0);
     assert_eq!(r.params.mod_curves_snapshot()[0][0].curve.n, 5, "and removed");
+    // the bottom of the plot is live too (it used to sit under the buttons): a point there
+    r.click(250.0, 440.0);
+    assert_eq!(r.params.mod_curves_snapshot()[0][0].curve.n, 6, "a point at the bottom");
+    // a handle dragged far above the plot stays inside it
+    let c = r.params.mod_curves_snapshot()[0][0].curve;
+    let (hx, hy) = c.handle_base(0);
+    let (sx, sy) = (94.5 + (hx + 1.0) * 0.5 * 243.5, 409.0 - (hy + c.bend[0]) * 33.0);
+    r.drag(sx, sy, sx, 300.0);
+    let c = r.params.mod_curves_snapshot()[0][0].curve;
+    assert!(c.handle_base(0).1 + c.bend[0] <= 1.0 + 1e-6, "{} + {}", c.handle_base(0).1, c.bend[0]);
     // scene copy takes the cycles along
     r.click(70.0, 40.0); // A>B
     assert_eq!(r.params.mod_curves_snapshot()[1][0], r.params.mod_curves_snapshot()[0][0]);
@@ -473,7 +483,7 @@ fn the_cycle_editor_survives_a_storm() {
         if k % 40 == 0 {
             r.click(160.0, 482.0); // the pencil (CUSTOM shows for a while: the fake host does not echo)
         }
-        let (x0, y0) = (rnd(94.0, 340.0), rnd(370.0, 444.0));
+        let (x0, y0) = (rnd(94.0, 340.0), rnd(373.0, 446.0));
         match k % 4 {
             0 => r.click(x0, y0),
             1 => {
@@ -481,7 +491,7 @@ fn the_cycle_editor_survives_a_storm() {
                 r.click(x0, y0);
             }
             2 => r.drag(x0, y0, rnd(80.0, 350.0), rnd(350.0, 460.0)),
-            _ => r.click(rnd(270.0, 340.0), 438.0), // CRV / PINGPONG
+            _ => r.click(rnd(240.0, 340.0), 365.0), // CRV / PINGPONG (top right)
         }
     }
     for sc in r.params.mod_curves_snapshot() {

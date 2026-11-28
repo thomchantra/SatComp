@@ -3177,59 +3177,113 @@ impl<'a> Gui<'a> {
         let prev = self.kit.dk;
         let id = |s: &Self, f: usize| s.msl(sc, k, f);
         let shape = self.ival(id(self, MF_SHAPE)).clamp(0, 8);
-        let dir = self.ival(id(self, MF_DIR)).clamp(0, 2);
         let pingpong = self.sget(id(self, MF_PP)) > 0.5;
         let round = self.sget(id(self, MF_ROUND)) as f64 * 0.01;
         let src = self.ival(id(self, MF_SRC)).clamp(0, 3);
         let cycle = self.ival(id(self, MF_CYCLE)).clamp(0, 2);
-        if src >= 2 && cycle == 0 {
-            // a sidechain in FREE: the detector's output is the modulation (no shape): its live value as a level line
-            let (cy, amp) = (y + (h * 0.5).floor() + 4.0, h * 0.5 - 9.0);
-            let v = self.env.shared.mod_val[sc][k].load(Ordering::Relaxed) as f64;
-            let dv = match dir {
-                2 => (v + 1.0) * 0.5,
-                0 => -(v + 1.0) * 0.5,
-                _ => v,
-            };
-            self.set_dk(prev * 0.3);
-            let mut xx = x + 1.0;
-            while xx < x + w - 1.0 {
-                self.cv.fill(xx, cy, 2.0, 1.0);
+        let random = matches!(shape, 5 | 7 | 8);
+        let follower = src >= 2 && cycle == 0;
+        // the top row (label left, the buttons right) sits above the plot; the plot keeps a small margin for its points
+        let top = 14.0;
+        let (pt, pb) = (y + top + 1.0, y + h - 2.0);
+        let cy = ((pt + pb) * 0.5).floor();
+        let amp = ((pb - pt) * 0.5 - 3.0).floor();
+        let (x0, iw) = (x + 1.0, w - 2.0);
+        // the grid: 4 x 4, dashed; the centre lines full, the inner ones dimmed
+        for (v, centre) in [(0.5f32, false), (-0.5, false), (0.0, true)] {
+            self.set_dk(prev * if centre { 1.0 } else { 0.3 });
+            self.setc(false);
+            let yy = cy - v * amp;
+            let mut xx = x0;
+            while xx < x0 + iw {
+                self.cv.fill(xx, yy, 2.0, 1.0);
                 xx += 4.0;
             }
-            self.set_dk(prev * if plays { 1.0 } else { 0.5 });
-            self.setc(plays);
-            self.cv.fill(x + 1.0, cy - (dv as f32 * amp).round(), w - 2.0, 1.0);
-            self.setc(false);
-            self.cv.set_font(1);
-            self.cv.text(x + 3.0, y + 3.0, &format!("{} SIDECHAIN FOLLOWER", ["A", "B", "C", "D"][k]));
-            self.set_dk(prev);
-            return;
         }
-        let (iw, cy, amp) = (w - 2.0, y + (h * 0.5).floor() + 4.0, h * 0.5 - 9.0);
-        // the centre line
-        self.set_dk(prev * 0.3);
-        let mut xx = x + 1.0;
-        while xx < x + w - 1.0 {
-            self.cv.fill(xx, cy, 2.0, 1.0);
-            xx += 4.0;
+        for (t, centre) in [(0.25f32, false), (0.75, false), (0.5, true)] {
+            self.set_dk(prev * if centre { 1.0 } else { 0.3 });
+            self.setc(false);
+            let xx = (x0 + t * (iw - 1.0)).floor();
+            let mut yy = pt;
+            while yy < pb {
+                self.cv.fill(xx, yy, 1.0, 2.0);
+                yy += 4.0;
+            }
         }
         self.set_dk(prev * if plays { 1.0 } else { 0.5 });
-        let n = iw as usize;
-        // the random shapes show a window of four cycles of the very values that play (their values come from the cycle index):
-        // the playhead crosses it and the window moves on by four cycles; the others show one output cycle
-        let random = matches!(shape, 5 | 7 | 8);
-        let pos = f64::from_bits(self.env.shared.mod_pos[sc][k].load(Ordering::Relaxed));
-        let start = if random && plays { (pos / 4.0).floor() * 4.0 } else { 0.0 };
+        // the right-hand buttons of the top row: the random kinds or CRV, then PINGPONG (none for the follower)
+        let (bh, by) = (12.0, y + 1.0);
+        let ppw = 56.0;
+        let mut gx = x + w - 2.0;
+        if !follower {
+            gx -= ppw;
+            if self.btn(gx, by, ppw, bh, "PINGPONG", pingpong as u8) {
+                self.click_set(id(self, MF_PP), if pingpong { 0.0 } else { 1.0 });
+            }
+            self.help_area("mod_pp", gx, by, ppw, bh);
+        }
         let mcs = self.env.params.mod_curves_snapshot();
         let mc = mcs[sc][k];
         let owns = !random && mc.plays_for(shape);
         let curve = if owns { mc.curve } else { satfilt_dsp::lfo::template(shape) };
+        if random && !follower {
+            // SINE is the eased random (the shape list calls it SMOOTH, kept distinct from the SINE shape)
+            let bw = 34.0;
+            for (i, (l, v)) in [("STEP", 5), ("SINE", 7), ("DRIFT", 8)].iter().enumerate().rev() {
+                let bx = gx - (3 - i) as f32 * (bw - 1.0) - 1.0;
+                if self.btn_sel(bx, by, bw, bh, l, (shape == *v) as u8) {
+                    self.click_set(id(self, MF_SHAPE), *v as f32);
+                }
+            }
+            gx -= 3.0 * (bw - 1.0) + 1.0;
+            self.help_area("mod_rand", gx, by, 3.0 * bw, bh);
+        } else if !follower {
+            let cw2 = 32.0;
+            gx -= cw2 + 1.0;
+            if self.btn(gx, by, cw2, bh, "CRV", (!curve.linear) as u8) {
+                let mut m = self.env.params.mod_curves_snapshot();
+                let mut c = curve;
+                c.linear = !c.linear;
+                m[sc][k] = satfilt_dsp::ModCurve { curve: c, base: if shape == 6 { 6 } else { shape } };
+                self.env.params.store_mod_curves(&m);
+            }
+            self.help_area("mod_crv", gx, by, cw2, bh);
+        }
+        // the label, cut to the room the buttons leave
+        self.set_dk(prev);
+        self.setc(false);
+        self.cv.set_font(1);
+        let src_n = SRC_NAMES[src as usize];
+        let dest = DEST_NAMES[self.ival(id(self, MF_DEST)).clamp(0, 8) as usize];
+        let mut label = if follower { format!("{} SC FOLLOWER > {}", ["A", "B", "C", "D"][k], dest) } else { format!("{} {} > {}", ["A", "B", "C", "D"][k], src_n, dest) };
+        while label.chars().count() > 3 && self.cv.text_w(&label) > gx - x - 7.0 {
+            label.pop();
+        }
+        self.cv.text(x + 3.0, y + 3.0, &label);
+        self.set_dk(prev * if plays { 1.0 } else { 0.5 });
+        if follower {
+            // a sidechain in FREE: the detector's output is the modulation (no shape): its live value as a level line
+            let v = self.env.shared.mod_val[sc][k].load(Ordering::Relaxed) as f64;
+            let dv = match self.ival(id(self, MF_DIR)).clamp(0, 2) {
+                2 => (v + 1.0) * 0.5,
+                0 => -(v + 1.0) * 0.5,
+                _ => v,
+            };
+            self.setc(plays);
+            self.cv.fill(x0, cy - (dv as f32 * amp).round(), iw, 1.0);
+            self.setc(false);
+            self.set_dk(prev);
+            return;
+        }
+        let n = iw as usize;
+        // the random shapes show a window of four cycles of the very values that play (their values come from the cycle index):
+        // the playhead crosses it and the window moves on by four cycles; the others show one cycle as it is read
+        let pos = f64::from_bits(self.env.shared.mod_pos[sc][k].load(Ordering::Relaxed));
+        let start = if random && plays { (pos / 4.0).floor() * 4.0 } else { 0.0 };
         let raw = |t: f64| {
             if random {
                 return satfilt_dsp::lfo::shape_value(shape, start + t * 4.0, 0);
             }
-            // one cycle as it is read (PINGPONG reads it there and back: the playhead shows where)
             let t = t.min(1.0 - 1e-9);
             if owns {
                 curve.eval(2.0 * t - 1.0)
@@ -3237,7 +3291,6 @@ impl<'a> Gui<'a> {
                 satfilt_dsp::lfo::shape_value(shape, t, 0)
             }
         };
-        let _ = pingpong;
         // ROUND as heard: run the slew over three passes, draw the last
         let cycles = if random { 4.0 } else { 1.0 };
         let tau = round * round * 0.25 / cycles;
@@ -3252,14 +3305,12 @@ impl<'a> Gui<'a> {
                 }
             }
         }
-        // the editor (every stock shape and CUSTOM): drag the points and the bend handles; CUSTOM adds a point on a click and
-        // removes one on a double-click. The first edit of a stock shape gives the slot its own copy of it.
+        // the editor (every stock shape and CUSTOM), over the whole plot
         if !random {
-            self.mod_curve_edit(sc, k, shape, curve, owns, x, y, w, h, cy, amp);
+            self.mod_curve_edit(sc, k, shape, curve, owns, x, pt, w, pb - pt + 1.0, cy, amp);
         }
         // the cycle is drawn as read (centre line = 0); DIR and DEPTH show on the slot's bar and the target's mark
-        let _ = dir;
-        let py = |v: f64| cy - (v as f32 * amp).round();
+        let py = |v: f64| cy - (v.clamp(-1.0, 1.0) as f32 * amp).round();
         self.setc(false);
         for i in 1..n {
             self.cv.line(x + i as f32, py(pts[i - 1]), x + 1.0 + i as f32, py(pts[i]));
@@ -3267,65 +3318,30 @@ impl<'a> Gui<'a> {
         // the start phase: a dotted line
         if !random {
             let p0 = self.sget(id(self, MF_PHASE)) / 360.0;
-            let px = x + 1.0 + (p0 * (iw - 1.0)).floor();
+            let px = x0 + (p0 * (iw - 1.0)).floor();
             self.set_dk(prev * 0.5);
             self.setc(false);
-            let mut yy = y + 14.0;
-            while yy < y + h - 2.0 {
+            let mut yy = pt;
+            while yy < pb {
                 self.cv.fill(px, yy, 1.0, 1.0);
                 yy += 3.0;
             }
             self.set_dk(prev * if plays { 1.0 } else { 0.5 });
         }
+        if src == 0 && cycle == 2 {
+            self.cv.text(x + 3.0, pt + 2.0, "ENVELOPE: PICK MIDI OR SC");
+        }
         if plays {
             let sh = self.env.shared;
             let ph = if random { ((pos - start) / 4.0).clamp(0.0, 1.0) as f32 } else { (pos - pos.floor()) as f32 };
             let v = sh.mod_val[sc][k].load(Ordering::Relaxed) as f64;
-            let px = x + 1.0 + (ph * (iw - 1.0)).floor();
+            let px = x0 + (ph * (iw - 1.0)).floor();
             self.setc(true);
-            self.cv.fill(px, y + 1.0, 1.0, h - 2.0);
+            self.cv.fill(px, pt, 1.0, pb - pt);
             self.cv.fill(px - 2.0, py(v) - 2.0, 5.0, 5.0);
             self.setc(false);
         }
         self.set_dk(prev);
-        self.cv.set_font(1);
-        let src_n = SRC_NAMES[src as usize];
-        let dest = DEST_NAMES[self.ival(id(self, MF_DEST)).clamp(0, 8) as usize];
-        self.cv.text(x + 3.0, y + 3.0, &format!("{} {} > {}", ["A", "B", "C", "D"][k], src_n, dest));
-        if src == 0 && cycle == 2 {
-            self.cv.text(x + 3.0, y + 13.0, "ENVELOPE: PICK MIDI OR SC");
-        }
-        if matches!(shape, 5 | 7 | 8) {
-            // SINE is the eased random (the shape list calls it SMOOTH, kept distinct from the SINE shape)
-            let labels = [("STEP", 5), ("SINE", 7), ("DRIFT", 8)];
-            let bw = 40.0;
-            for (i, (l, v)) in labels.iter().enumerate() {
-                let bx = x + w - 3.0 - (3 - i) as f32 * (bw - 1.0) - 1.0;
-                if self.btn_sel(bx, y + 2.0, bw, 12.0, l, (shape == *v) as u8) {
-                    self.click_set(id(self, MF_SHAPE), *v as f32);
-                }
-            }
-            self.help_area("mod_rand", x + w - 3.0 - 3.0 * (bw - 1.0), y + 2.0, 3.0 * bw, 12.0);
-        }
-        // PINGPONG: its own switch (works with FREE, SYNC and ENVELOPE)
-        let (pw, ph) = (60.0, 12.0);
-        let (px, py) = (x + w - 3.0 - pw, y + h - 3.0 - ph);
-        if self.btn(px, py, pw, ph, "PINGPONG", pingpong as u8) {
-            self.click_set(id(self, MF_PP), if pingpong { 0.0 } else { 1.0 });
-        }
-        self.help_area("mod_pp", px, py, pw, ph);
-        // CRV: smooth segments (lit) or straight ones, for the drawn cycle
-        if !random {
-            let (cx2, cw2) = (px - 33.0, 32.0);
-            if self.btn(cx2, py, cw2, ph, "CRV", (!curve.linear) as u8) {
-                let mut m = self.env.params.mod_curves_snapshot();
-                let mut c = curve;
-                c.linear = !c.linear;
-                m[sc][k] = satfilt_dsp::ModCurve { curve: c, base: if shape == 6 { 6 } else { shape } };
-                self.env.params.store_mod_curves(&m);
-            }
-            self.help_area("mod_crv", cx2, py, cw2, ph);
-        }
     }
 
     /// The cycle editor inside the MODULATE view: points (filled) and bend handles (open) of the slot's cycle. Drag a point (the
@@ -3340,13 +3356,14 @@ impl<'a> Gui<'a> {
         let yv = |my: f32| ((cy - my) / amp).clamp(-1.0, 1.0);
         let custom = shape == 6;
         let (mx, my) = (self.kit.mx, self.kit.my);
-        // the plot minus its label row and the button row
-        let inside = self.hit(x, y + 12.0, w, h - 28.0) && self.menu.is_none();
+        // the whole plot (its top row with the buttons is outside it)
+        let inside = self.hit(x, y, w, h) && self.menu.is_none();
         let n = curve.n;
         let near_pt = (0..n).find(|&i| (mx - px(curve.p[i].0)).abs() <= 4.0 && (my - py(curve.p[i].1)).abs() <= 4.0);
+        // a handle sits on the curve at its segment's middle, kept inside the plot
         let handle = |i: usize| {
             let (hx, hy) = curve.handle_base(i);
-            (px(hx), py(hy + curve.bend[i]))
+            (px(hx), py((hy + curve.bend[i]).clamp(-1.0, 1.0)))
         };
         let near_h = if near_pt.is_none() { (0..n - 1).find(|&i| (mx - handle(i).0).abs() <= 4.0 && (my - handle(i).1).abs() <= 4.0) } else { None };
         let own = |c: Curve| satfilt_dsp::ModCurve { curve: c, base: if custom { 6 } else { shape } };
@@ -3417,8 +3434,9 @@ impl<'a> Gui<'a> {
                 };
                 c.p[i] = (nx, yv(my));
             } else if i + 1 < c.n {
+                // the handle follows the pointer inside the plot: base + bend stays within -1..1
                 let base = c.handle_base(i).1;
-                c.bend[i] = ((cy - my) / amp - base).clamp(-MAX_BEND, MAX_BEND);
+                c.bend[i] = (yv(my) - base).clamp(-MAX_BEND, MAX_BEND);
             }
             store(self, c);
         }
