@@ -531,6 +531,10 @@ impl<'a> Widgets<'a> for Gui<'a> {
             S_FBTAP => TAP_NAMES[i.min(5)].to_string(),
             S_STAGE => STAGE_NAMES[i.min(5)].to_string(),
             S_SHAPE => satcomp_dsp::shapers::shaper_name(i as i32).to_string(),
+            S_FX_TYPE => FX_NAMES[i.min(4)].to_string(),
+            S_FX_SHAPE => FX_SHAPE_NAMES[i.min(3)].to_string(),
+            S_FX_POS => ["PRE-FILT", "POST-FILT"][i.min(1)].to_string(),
+            S_TILE => ["OFF", "MIRROR", "REPEAT"][i.min(2)].to_string(),
             S_MODE => match self.ival(self.sl(S_FAMILY)) {
                 6 => format!("{} stg", 1 + (v * 0.11).round() as i32),
                 12 => {
@@ -2931,7 +2935,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         // preset bar: save icon | name (dropdown, *name* once edited) | previous next. INIT is the first entry of the menu.
         // its name field starts where the family selector below does
-        self.preset_bar(FAM_X - 16.0, SX + SW - (FAM_X - 16.0));
+        self.preset_bar(FAM_X - 15.0, SX + SW - (FAM_X - 15.0));
         // row 2: the A | B scenes (A>B copies the edited scene over the other, INIT resets it), the family selector (drawn
         // inverted while scene B is edited), BYPASS at the head of the right column
         let route = self.ival(S_ROUTE);
@@ -3164,8 +3168,9 @@ impl<'a> Gui<'a> {
     /// Header preset bar: save icon | name (dropdown) | prev next, from `x` to `x + w`.
     fn preset_bar(&mut self, x: f32, w: f32) {
         let (y, h) = (HY, 16.0);
-        // save 16 | name | prev 16 | next 16 | gap 4 | ? 16, over the bar's span
-        let (nx, nw) = (x + h, w - 4.0 * h - 4.0);
+        // save 16 | name | prev 16 | next 16 | gap 3 | ? 16, over the bar's span. The save box and the name box share one border,
+        // at FAM_X: the name field's edge lines up with the family selector's (two adjacent borders read one unit to the left)
+        let (nx, nw) = (x + h - 1.0, w - 4.0 * h - 3.0);
         let (ax, qx) = (nx + nw, x + w - h);
         if self.btn(x, y, h, h, "", 0) {
             self.pending = 2;
