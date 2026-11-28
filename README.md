@@ -115,6 +115,8 @@ Download from the [Releases](../../releases) page: `SatComp-Suite-<version>-<pla
 | VST3 | `~/Library/Audio/Plug-Ins/VST3/` | `C:\Program Files\Common Files\VST3\` |
 | CLAP | `~/Library/Audio/Plug-Ins/CLAP/` | `C:\Program Files\Common Files\CLAP\` |
 
+**Windows:** unzip and double-click `install.cmd` (it asks for administrator permission and copies both formats into `Common Files`; `install.cmd -User` installs for you only, without admin; `uninstall.cmd` removes them). The script is not signed, so Windows may ask before running it.
+
 **Linux (experimental):** unzip and run `bash install.sh`, which copies both formats into the hidden `~/.vst3` and `~/.clap` folders (`--system` for all users). It needs an X11 session. Known issue: the meters and the scope can stutter on some systems. Bug reports are welcome.
 
 Then rescan plug-ins in your DAW.
