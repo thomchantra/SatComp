@@ -132,6 +132,11 @@ struct Prefs {
 /// The choices of the START SCALE row (the same steps as the window scale menus).
 pub const START_SCALES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
+/// `act` of the About page's and the theme list's scrollbar drags. Every plug-in reads an `act` below its VIEW_ACT (100 or
+/// 1000) as a slot number, and SatEQ / SatXComp / SatFilt have more than 140 slots, so these sit above any slot count.
+pub const ACT_ABOUT_SCROLL: i32 = 9140;
+pub const ACT_THEME_SCROLL: i32 = 9141;
+
 fn read_prefs() -> Prefs {
     prefs_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
@@ -1091,10 +1096,10 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let thumb = (th * rows as f32 / n as f32).floor().max(14.0).min(th);
         if self.hit(tx - 3.0, ty, 11.0, th) && self.kit_ref().press && self.kit_ref().act == 0 {
             let k = self.kit();
-            k.act = 141;
+            k.act = ACT_THEME_SCROLL;
             k.press = false;
         }
-        if self.kit_ref().act == 141 && self.kit_ref().down {
+        if self.kit_ref().act == ACT_THEME_SCROLL && self.kit_ref().down {
             let f = ((self.kit_ref().my - ty - thumb * 0.5) / (th - thumb).max(1.0)).clamp(0.0, 1.0);
             self.app().ap_scroll = (f * max as f32 + 0.5).floor() as usize;
         }
@@ -1137,7 +1142,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.setc(false);
         self.cv().fill(tx + 3.0, ty, 1.0, th); // track
         let top = ty + (th - thumb) * scroll as f32 / max.max(1) as f32;
-        let act141 = self.kit_ref().act == 141;
+        let act141 = self.kit_ref().act == ACT_THEME_SCROLL;
         self.setc(act141);
         self.cv().fill(tx + 1.0, top.floor(), 5.0, thumb);
         self.setc(false);
@@ -1342,11 +1347,11 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         if max > 0 {
             if self.hit(tx - 3.0, ty, 10.0, th) && self.kit_ref().press && self.kit_ref().act == 0 {
                 let k = self.kit();
-                k.act = 140;
+                k.act = ACT_ABOUT_SCROLL;
                 k.press = false;
                 self.about_scroll_drag_start();
             }
-            if self.kit_ref().act == 140 && self.kit_ref().down {
+            if self.kit_ref().act == ACT_ABOUT_SCROLL && self.kit_ref().down {
                 let f = ((self.kit_ref().my - ty - thumb * 0.5) / (th - thumb).max(1.0)).clamp(0.0, 1.0);
                 self.app().about_scroll = (f * max as f32 + 0.5).floor() as usize;
             }
@@ -1371,7 +1376,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         if max > 0 {
             self.cv().fill(tx + 3.0, ty, 1.0, th); // track
             let top = ty + (th - thumb) * scroll as f32 / max as f32;
-            let act140 = self.kit_ref().act == 140;
+            let act140 = self.kit_ref().act == ACT_ABOUT_SCROLL;
             self.setc(act140);
             self.cv().fill(tx + 1.0, top.floor(), 5.0, thumb);
             self.setc(false);

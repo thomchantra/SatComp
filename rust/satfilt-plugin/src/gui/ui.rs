@@ -48,8 +48,8 @@ const LFY: f32 = SY + 4.0 * ROW_P + ROW_H + 9.0;
 const ROUTE_NAMES: [(&str, &str); 4] = [("SINGLE", "A"), ("SERIES", "A>B"), ("SERIES", "A<B"), ("PARALLEL", "A||B")];
 const ROUTE_MENU: [&str; 4] = ["SINGLE  A ONLY", "SERIES  A > B", "SERIES  A < B", "PARALLEL  A || B"];
 
-/// act values below this are slot numbers (a vertical cell drag); at or above it view drags (the shared pages use 140 / 141)
-const VIEW_ACT: i32 = 100;
+/// act values below this are slot numbers (a vertical cell drag); at or above it view drags (the shared pages use `ACT_ABOUT_SCROLL` / `ACT_THEME_SCROLL`, 9140 / 9141). Double-click ids (`dbl`) share the namespace with slots too: keep them >= 9000
+const VIEW_ACT: i32 = 1000;
 const ACT_NODE: i32 = 1100;
 const ACT_SLOPE: i32 = 1101;
 const ACT_GAIN: i32 = 1102;
@@ -1080,7 +1080,7 @@ impl<'a> Gui<'a> {
         }
         if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             if near_g {
-                if self.dbl(141) {
+                if self.dbl(9141) {
                     self.click_set(self.sl(S_GAIN), 0.0);
                 } else {
                     self.kit.act = ACT_GAIN;
@@ -1091,7 +1091,7 @@ impl<'a> Gui<'a> {
                 self.kit.act = ACT_SLOPE;
                 self.kit.press = false;
             } else if near {
-                if self.dbl(140) {
+                if self.dbl(9140) {
                     let (dc, dr) = (self.kit.meta[self.sl(S_CUTOFF)].def, self.kit.meta[self.sl(S_RES)].def);
                     self.click_set(self.sl(S_CUTOFF), dc);
                     self.click_set(self.sl(S_RES), dr);
@@ -1351,7 +1351,7 @@ impl<'a> Gui<'a> {
         if in_box && self.press && self.act == 0 {
             let n = hv.len();
             if let Some(i) = pick(self, &hv) {
-                if self.dbl(200 + i as i32) && interior(i, n) {
+                if self.dbl(9200 + i as i32) && interior(i, n) {
                     // removing a point merges its two segments (the merged one is straight again)
                     hv.remove(i);
                     if sym {
@@ -1368,7 +1368,7 @@ impl<'a> Gui<'a> {
                 }
             } else if let Some((hi, ghost)) = pick_hand(self, &hands) {
                 let idx = hands[hi].0;
-                if self.dbl(300 + idx as i32) {
+                if self.dbl(9300 + idx as i32) {
                     hb[idx] = 0.0; // double click = straighten the segment
                     self.last_clk_n = 0;
                 } else {

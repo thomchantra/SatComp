@@ -1546,7 +1546,7 @@ impl<'a> Gui<'a> {
             let by = cyy - 6.0;
             if self.hit(bx, by, bw, 12.0) && self.kit.press && self.kit.act == 0 {
                 self.select_band(b);
-                if self.dbl(160 + b as i32) {
+                if self.dbl(9160 + b as i32) {
                     let d = self.kit.meta[o + THRESH].def;
                     self.click_set(o + THRESH, d);
                 } else {
@@ -2695,7 +2695,7 @@ impl<'a> Gui<'a> {
         if hv && self.kit.press && self.kit.act == 0 {
             if let Some(b) = best {
                 self.eq_sel = b;
-                if self.dbl(140 + b as i32) {
+                if self.dbl(9140 + b as i32) {
                     self.reset_eq_band(b);
                 } else {
                     if self.sget(eq_base(b)) < 0.5 {
@@ -2704,14 +2704,14 @@ impl<'a> Gui<'a> {
                     self.kit.act = ACT_NODE + b as i32;
                 }
             } else if (self.kit.mx - pvx).abs() <= 3.0 {
-                if self.dbl(145) {
+                if self.dbl(9145) {
                     let d = self.kit.meta[EQ_PIVOT].def;
                     self.click_set(EQ_PIVOT, d);
                 } else {
                     self.kit.act = ACT_PIVOT;
                     self.gdx = pvx - self.kit.mx;
                 }
-            } else if self.dbl(146) {
+            } else if self.dbl(9146) {
                 self.click_set(EQ_TILT, 0.0);
             } else {
                 self.kit.act = ACT_TILT;
@@ -2788,7 +2788,7 @@ impl<'a> Gui<'a> {
             self.help_area("eq_band", x, y, EQ_W, 16.0);
             if hit {
                 self.eq_sel = b;
-                if self.dbl(150 + b as i32) {
+                if self.dbl(9150 + b as i32) {
                     self.reset_eq_band(b);
                 } else {
                     self.click_set(eq_base(b), if on { 0.0 } else { 1.0 });

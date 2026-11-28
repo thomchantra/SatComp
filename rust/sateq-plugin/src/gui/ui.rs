@@ -1066,7 +1066,7 @@ impl<'a> Gui<'a> {
         if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             if let Some(b) = best {
                 self.select(ss, b);
-                if self.dbl(140 + b as i32) {
+                if self.dbl(9140 + b as i32) {
                     self.reset_band(ss, b);
                 } else {
                     if self.sget(bbase(ss, b) + ON) < 0.5 {
@@ -1693,7 +1693,7 @@ impl<'a> Gui<'a> {
             let label = KIND_SHORT[(self.kind_of(ss, b)).clamp(0, 7) as usize];
             if self.sel_tab(x + 17.0, BAND_Y, bw - 17.0, 18.0, label, b == sb) {
                 self.select(ss, b);
-                if self.dbl(150 + b as i32) {
+                if self.dbl(9150 + b as i32) {
                     self.reset_band(ss, b);
                 }
             }
