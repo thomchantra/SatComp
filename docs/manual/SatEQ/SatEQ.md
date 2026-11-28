@@ -114,6 +114,6 @@ Found a bug or have an idea? Open an issue on GitHub. Thank you for using SatEQ.
 
 ## Notes to check (delete before the PDF)
 
-- Plug-in version (0.1.0), and the claim that the factory bank is empty so far (no factory presets ship yet).
+- Plug-in version (0.1.0). Six factory presets ship (5k Tamer, Bass Hump, Beat Pump, Hammed Radio, Kick Sidechain, Mud Kontrol).
 - Recipe values are suggestions, not yet tried by ear.
 - The viewport hero screenshot and the signal-flow figure are not built (no SatEQ entry in figure_specs.py).

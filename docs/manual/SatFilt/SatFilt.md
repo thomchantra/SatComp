@@ -137,6 +137,5 @@ Found a bug or have an idea? Open an issue on GitHub. Thank you for using SatFil
 ## Notes to check (delete before the PDF)
 
 - Recipe values are suggestions, not yet tried by ear.
-- Factory presets: none ship yet (the owner's 8 are user presets).
 - No hero screenshot (no docs/screenshots/satfilt.png); the flow figure is built.
 - Sidechain routing line (channels 3/4) assumes REAPER's default pin mapping for the aux input.
