@@ -200,16 +200,67 @@ impl<'a> Gui<'a> {
             self.set_dk(keep);
             self.setc(false);
         }
+        self.scope_guides(x, w, base, span, zoom, full);
         if dragging {
             let t = format!("WIN {}  CEIL {}", WIN_L[win], fmt_db(ceil_db(ceil)));
-            let tw = self.cv.text_w(&t);
+            let tw = self.cv.text_w_n(&t);
             self.cv.setbg();
             self.cv.fill(x + 4.0, y + 4.0, tw + 8.0, 13.0);
             self.setc(false);
             self.cv.boxr(x + 4.0, y + 4.0, tw + 8.0, 13.0);
             self.cv.set_font(1);
-            self.cv.text(x + 8.0, y + 8.0, &t);
+            self.cv.text_n(x + 8.0, y + 8.0, &t);
         }
+    }
+
+    /// Dashed guide lines over the scope, at the levels the stages work at (everything the scope shows is after the THRESHOLD lift
+    /// and OUT GAIN, so THRESHOLD itself lands on the ceiling line): CEIL = the ceiling the output is held under (UI colour);
+    /// CLIP = the clip point, drawn when CLIP LEVEL moves it off the ceiling, above or below (accent); KNEE = where SOFT / 2:1 / 4:1 start
+    /// to bend (faint). Lines above the scope's own ceiling are left out.
+    fn scope_guides(&mut self, x: f32, w: f32, base: f32, span: f32, zoom: f32, full: bool) {
+        let d = self.env.dsp;
+        let db = |v: f64| 10f64.powf(v / 20.0) as f32;
+        let og = db(d.out_gain);
+        let ceil = db(d.ceiling);
+        let clip = if d.lim_on { ceil * db(d.clip_level.clamp(-6.0, 6.0)) } else { ceil };
+        let mut lines: Vec<(f32, &str, bool, f32)> = Vec::new(); // (level, label, accent, faint dim factor or 0)
+        if d.clip_on || d.lim_on {
+            lines.push((ceil * og, "CEIL", false, 0.0));
+        }
+        if d.clip_on && d.lim_on && d.clip_level.abs() > 0.05 {
+            lines.push((clip * og, "CLIP", true, 0.0));
+        }
+        if d.clip_on && d.clip_type != 0 && d.knee < -0.05 {
+            lines.push((clip * db(d.knee.clamp(-24.0, 0.0)) * og, "KNEE", false, 0.5));
+        }
+        let keep = self.dk;
+        self.cv.set_font(1);
+        for (i, &(lvl, lbl, accent, faint)) in lines.iter().enumerate() {
+            if lvl * zoom >= 1.0 || lvl <= 0.0 {
+                continue;
+            }
+            let off = (lvl * zoom * span).floor();
+            self.set_dk(if faint > 0.0 { keep * faint } else { keep });
+            self.setc(accent);
+            let mut sx = x + 1.0;
+            while sx < x + w - 1.0 {
+                let sw = 3.0f32.min(x + w - 1.0 - sx);
+                self.cv.fill(sx, base - off, sw, 1.0);
+                if full {
+                    self.cv.fill(sx, base + off, sw, 1.0);
+                }
+                sx += 6.0;
+            }
+            // labels: CEIL at the right, CLIP at the left, KNEE in between, above the line (below it when there is no room)
+            let ly = if off + 10.0 < span { base - off - 9.0 } else { base - off + 3.0 };
+            match i {
+                0 => self.cv.textr(x, ly, w - 4.0, lbl),
+                _ if lbl == "CLIP" => self.cv.text(x + 4.0, ly, lbl),
+                _ => self.cv.text(x + (w * 0.4).floor(), ly, lbl),
+            }
+        }
+        self.set_dk(keep);
+        self.setc(false);
     }
 
     /// Settings under the scope: source and wave type cycle on click; window and ceiling are drag sliders (stepped).
@@ -221,6 +272,7 @@ impl<'a> Gui<'a> {
         for (lbl, names, shift, bits, w) in [("SRC", &SRC[..], 1u32, 3i32, 74.0f32), ("WAVE", &WAVE[..], 3, 1, 64.0)] {
             let n = names.len();
             let cur = self.sc_get(shift, bits).min(n - 1);
+            self.help_id(lbl, cx, y, w, h);
             if self.hit(cx, y, w, h) {
                 if self.press && self.act == 0 {
                     self.sc_set(shift, bits, (cur + 1) % n);
@@ -249,6 +301,7 @@ impl<'a> Gui<'a> {
         for (k, lbl, shift, bits, n, w) in [(0usize, "WIN", 4u32, 15i32, WIN_S.len(), 62.0f32), (1, "CEIL", 8, 31, CEIL_N, ceil_w)] {
             let act = 142 + k as i32;
             let cur = self.sc_get(shift, bits).min(n - 1);
+            self.help_id(lbl, cx, y, w, h);
             if self.hit(cx, y, w, h) {
                 if self.press && self.act == 0 {
                     self.act = act;
@@ -270,7 +323,7 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             self.cv.text(cx + 4.0, y + 5.0, lbl);
             let val = if k == 0 { WIN_L[cur].to_string() } else { fmt_db(ceil_db(cur)) };
-            self.cv.textr(cx, y + 5.0, w - 4.0, &val);
+            self.cv.textr_n(cx, y + 5.0, w - 4.0, &val);
             let t = cur as f32 / (n - 1) as f32;
             self.cv.fill(cx + 2.0, y + h - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
             self.setc(false);

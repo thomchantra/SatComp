@@ -3,165 +3,12 @@
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use satcomp_dsp::shapers::Curve;
-use satxcomp_dsp::params::SHAPER_COUNT;
-use satxcomp_dsp::{BandParams, EqBandParams, EqParams, XParams};
+use satxcomp_dsp::XParams;
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
-/// Highest UI slot number + 1.
-pub const SLOTS: usize = 164;
-
-/// (slot number, id, min, max, default) for every parameter.
-pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
-    (1, "x1", 20.0, 2000.0, 150.0),
-    (2, "x2", 200.0, 20000.0, 800.0),
-    (9, "x3", 200.0, 20000.0, 3500.0),
-    (3, "os", 0.0, 2.0, 0.0),
-    (4, "lookahead", 0.0, 10.0, 0.0),
-    (5, "mix", 0.0, 100.0, 100.0),
-    (6, "out_gain", -24.0, 12.0, 0.0),
-    (7, "gain_match", 0.0, 1.0, 0.0),
-    (8, "bypass", 0.0, 1.0, 0.0),
-    (106, "x1_slope", 0.0, 3.0, 1.0),
-    (107, "x2_slope", 0.0, 3.0, 1.0),
-    (108, "x3_slope", 0.0, 3.0, 1.0),
-    (110, "sc_on", 0.0, 1.0, 0.0),
-    (111, "sc_gain", -24.0, 24.0, 0.0),
-    (112, "sc_hp", 20.0, 2000.0, 20.0),
-    (113, "sc_lp", 200.0, 20000.0, 20000.0),
-    (114, "sc_mix", 0.0, 100.0, 100.0),
-    (10, "lo_on", 0.0, 1.0, 1.0),
-    (11, "lo_solo", 0.0, 1.0, 0.0),
-    (12, "lo_delta", 0.0, 1.0, 0.0),
-    (13, "lo_shape", 0.0, 14.0, 0.0),
-    (14, "lo_drive", 0.0, 100.0, 0.0),
-    (15, "lo_bias", -100.0, 100.0, 0.0),
-    (16, "lo_tone", 1000.0, 20000.0, 20000.0),
-    (17, "lo_sat_mix", 0.0, 100.0, 100.0),
-    (18, "lo_sat_gain", -24.0, 12.0, 0.0),
-    (19, "lo_thresh", -40.0, 0.0, 0.0),
-    (20, "lo_ratio", 1.0, 20.0, 4.0),
-    (21, "lo_attack", 0.05, 100.0, 10.0),
-    (22, "lo_release", 5.0, 2000.0, 150.0),
-    (23, "lo_speed", 0.0, 100.0, 50.0),
-    (24, "lo_knee", 0.0, 24.0, 6.0),
-    (25, "lo_knee_shape", 0.0, 100.0, 0.0),
-    (26, "lo_detector", 0.0, 100.0, 30.0),
-    (27, "lo_ff_fb", 0.0, 100.0, 0.0),
-    (28, "lo_gr_dist", 0.0, 100.0, 0.0),
-    (29, "lo_comp_mix", 0.0, 100.0, 100.0),
-    (30, "lo_comp_gain", -12.0, 24.0, 0.0),
-    (31, "lo_hp", 20.0, 2000.0, 20.0),
-    (32, "lo_lp", 200.0, 20000.0, 20000.0),
-    (33, "lo_up", 0.0, 2.0, 0.0),
-    (160, "lo_up_range", 0.0, 24.0, 12.0),
-    (34, "mid_on", 0.0, 1.0, 1.0),
-    (35, "mid_solo", 0.0, 1.0, 0.0),
-    (36, "mid_delta", 0.0, 1.0, 0.0),
-    (37, "mid_shape", 0.0, 14.0, 0.0),
-    (38, "mid_drive", 0.0, 100.0, 0.0),
-    (39, "mid_bias", -100.0, 100.0, 0.0),
-    (40, "mid_tone", 1000.0, 20000.0, 20000.0),
-    (41, "mid_sat_mix", 0.0, 100.0, 100.0),
-    (42, "mid_sat_gain", -24.0, 12.0, 0.0),
-    (43, "mid_thresh", -40.0, 0.0, 0.0),
-    (44, "mid_ratio", 1.0, 20.0, 4.0),
-    (45, "mid_attack", 0.05, 100.0, 10.0),
-    (46, "mid_release", 5.0, 2000.0, 150.0),
-    (47, "mid_speed", 0.0, 100.0, 50.0),
-    (48, "mid_knee", 0.0, 24.0, 6.0),
-    (49, "mid_knee_shape", 0.0, 100.0, 0.0),
-    (50, "mid_detector", 0.0, 100.0, 30.0),
-    (51, "mid_ff_fb", 0.0, 100.0, 0.0),
-    (52, "mid_gr_dist", 0.0, 100.0, 0.0),
-    (53, "mid_comp_mix", 0.0, 100.0, 100.0),
-    (54, "mid_comp_gain", -12.0, 24.0, 0.0),
-    (55, "mid_hp", 20.0, 2000.0, 20.0),
-    (56, "mid_lp", 200.0, 20000.0, 20000.0),
-    (57, "mid_up", 0.0, 2.0, 0.0),
-    (161, "mid_up_range", 0.0, 24.0, 12.0),
-    (58, "mh_on", 0.0, 1.0, 1.0),
-    (59, "mh_solo", 0.0, 1.0, 0.0),
-    (60, "mh_delta", 0.0, 1.0, 0.0),
-    (61, "mh_shape", 0.0, 14.0, 0.0),
-    (62, "mh_drive", 0.0, 100.0, 0.0),
-    (63, "mh_bias", -100.0, 100.0, 0.0),
-    (64, "mh_tone", 1000.0, 20000.0, 20000.0),
-    (65, "mh_sat_mix", 0.0, 100.0, 100.0),
-    (66, "mh_sat_gain", -24.0, 12.0, 0.0),
-    (67, "mh_thresh", -40.0, 0.0, 0.0),
-    (68, "mh_ratio", 1.0, 20.0, 4.0),
-    (69, "mh_attack", 0.05, 100.0, 10.0),
-    (70, "mh_release", 5.0, 2000.0, 150.0),
-    (71, "mh_speed", 0.0, 100.0, 50.0),
-    (72, "mh_knee", 0.0, 24.0, 6.0),
-    (73, "mh_knee_shape", 0.0, 100.0, 0.0),
-    (74, "mh_detector", 0.0, 100.0, 30.0),
-    (75, "mh_ff_fb", 0.0, 100.0, 0.0),
-    (76, "mh_gr_dist", 0.0, 100.0, 0.0),
-    (77, "mh_comp_mix", 0.0, 100.0, 100.0),
-    (78, "mh_comp_gain", -12.0, 24.0, 0.0),
-    (79, "mh_hp", 20.0, 2000.0, 20.0),
-    (80, "mh_lp", 200.0, 20000.0, 20000.0),
-    (81, "mh_up", 0.0, 2.0, 0.0),
-    (162, "mh_up_range", 0.0, 24.0, 12.0),
-    (82, "hi_on", 0.0, 1.0, 1.0),
-    (83, "hi_solo", 0.0, 1.0, 0.0),
-    (84, "hi_delta", 0.0, 1.0, 0.0),
-    (85, "hi_shape", 0.0, 14.0, 0.0),
-    (86, "hi_drive", 0.0, 100.0, 0.0),
-    (87, "hi_bias", -100.0, 100.0, 0.0),
-    (88, "hi_tone", 1000.0, 20000.0, 20000.0),
-    (89, "hi_sat_mix", 0.0, 100.0, 100.0),
-    (90, "hi_sat_gain", -24.0, 12.0, 0.0),
-    (91, "hi_thresh", -40.0, 0.0, 0.0),
-    (92, "hi_ratio", 1.0, 20.0, 4.0),
-    (93, "hi_attack", 0.05, 100.0, 10.0),
-    (94, "hi_release", 5.0, 2000.0, 150.0),
-    (95, "hi_speed", 0.0, 100.0, 50.0),
-    (96, "hi_knee", 0.0, 24.0, 6.0),
-    (97, "hi_knee_shape", 0.0, 100.0, 0.0),
-    (98, "hi_detector", 0.0, 100.0, 30.0),
-    (99, "hi_ff_fb", 0.0, 100.0, 0.0),
-    (100, "hi_gr_dist", 0.0, 100.0, 0.0),
-    (101, "hi_comp_mix", 0.0, 100.0, 100.0),
-    (102, "hi_comp_gain", -12.0, 24.0, 0.0),
-    (103, "hi_hp", 20.0, 2000.0, 20.0),
-    (104, "hi_lp", 200.0, 20000.0, 20000.0),
-    (105, "hi_up", 0.0, 2.0, 0.0),
-    (163, "hi_up_range", 0.0, 24.0, 12.0),
-    (120, "eq1_on", 0.0, 1.0, 1.0),
-    (121, "eq1_type", 0.0, 5.0, 1.0),
-    (122, "eq1_freq", 20.0, 20000.0, 80.0),
-    (123, "eq1_q", 0.1, 10.0, 0.71),
-    (124, "eq1_gain", -18.0, 18.0, 0.0),
-    (125, "eq2_on", 0.0, 1.0, 1.0),
-    (126, "eq2_type", 0.0, 5.0, 2.0),
-    (127, "eq2_freq", 20.0, 20000.0, 200.0),
-    (128, "eq2_q", 0.1, 10.0, 0.71),
-    (129, "eq2_gain", -18.0, 18.0, 0.0),
-    (130, "eq3_on", 0.0, 1.0, 0.0),
-    (131, "eq3_type", 0.0, 5.0, 2.0),
-    (132, "eq3_freq", 20.0, 20000.0, 1000.0),
-    (133, "eq3_q", 0.1, 10.0, 0.71),
-    (134, "eq3_gain", -18.0, 18.0, 0.0),
-    (135, "eq4_on", 0.0, 1.0, 0.0),
-    (136, "eq4_type", 0.0, 5.0, 2.0),
-    (137, "eq4_freq", 20.0, 20000.0, 5000.0),
-    (138, "eq4_q", 0.1, 10.0, 0.71),
-    (139, "eq4_gain", -18.0, 18.0, 0.0),
-    (140, "eq5_on", 0.0, 1.0, 1.0),
-    (141, "eq5_type", 0.0, 5.0, 1.0),
-    (142, "eq5_freq", 20.0, 20000.0, 10000.0),
-    (143, "eq5_q", 0.1, 10.0, 0.71),
-    (144, "eq5_gain", -18.0, 18.0, 0.0),
-    (145, "eq_tilt", -12.0, 12.0, 0.0),
-    (146, "eq_pivot", 20.0, 20000.0, 600.0),
-    (147, "eq_mix", 0.0, 100.0, 100.0),
-    (148, "eq_gain", -12.0, 12.0, 0.0),
-    (149, "eq_bypass", 0.0, 1.0, 0.0),
-    (150, "lim_on", 0.0, 1.0, 1.0),
-];
+/// The table lives in the shared parameter layer (satxcomp-dsp/src/spec.rs); the editor and presets address it from here.
+pub use satxcomp_dsp::spec::{SLOTS, TABLE};
 
 #[derive(Params)]
 pub struct SatXCompParams {
@@ -198,18 +45,6 @@ pub struct SatXCompParams {
     /// User-drawn waveshaper curve of the hi band (shaper 14); saved with the project and presets.
     #[persist = "custom-curve-hi"]
     pub curve_hi: Arc<parking_lot::Mutex<Vec<(f32, f32)>>>,
-    /// ASYM of the lo band, one value (0..100 %) per waveshaper; saved with the project and presets (absent = all 100 %).
-    #[persist = "asym-lo"]
-    pub asym_lo: Arc<parking_lot::Mutex<Vec<f32>>>,
-    /// ASYM of the mid band, one value (0..100 %) per waveshaper; saved with the project and presets (absent = all 100 %).
-    #[persist = "asym-mid"]
-    pub asym_mid: Arc<parking_lot::Mutex<Vec<f32>>>,
-    /// ASYM of the mh band, one value (0..100 %) per waveshaper; saved with the project and presets (absent = all 100 %).
-    #[persist = "asym-mh"]
-    pub asym_mh: Arc<parking_lot::Mutex<Vec<f32>>>,
-    /// ASYM of the hi band, one value (0..100 %) per waveshaper; saved with the project and presets (absent = all 100 %).
-    #[persist = "asym-hi"]
-    pub asym_hi: Arc<parking_lot::Mutex<Vec<f32>>>,
     /// Packed waveform-scope view settings (see gui/ui/scope.rs); UI-only, saved with the project.
     #[persist = "scope-v3"]
     pub scope: Arc<AtomicI32>,
@@ -299,6 +134,8 @@ pub struct SatXCompParams {
     pub lo_up: IntParam,
     #[id = "lo_up_range"]
     pub lo_up_range: FloatParam,
+    #[id = "lo_asym"]
+    pub lo_asym: FloatParam,
     #[id = "mid_on"]
     pub mid_on: BoolParam,
     #[id = "mid_solo"]
@@ -349,6 +186,8 @@ pub struct SatXCompParams {
     pub mid_up: IntParam,
     #[id = "mid_up_range"]
     pub mid_up_range: FloatParam,
+    #[id = "mid_asym"]
+    pub mid_asym: FloatParam,
     #[id = "mh_on"]
     pub mh_on: BoolParam,
     #[id = "mh_solo"]
@@ -399,6 +238,8 @@ pub struct SatXCompParams {
     pub mh_up: IntParam,
     #[id = "mh_up_range"]
     pub mh_up_range: FloatParam,
+    #[id = "mh_asym"]
+    pub mh_asym: FloatParam,
     #[id = "hi_on"]
     pub hi_on: BoolParam,
     #[id = "hi_solo"]
@@ -449,6 +290,8 @@ pub struct SatXCompParams {
     pub hi_up: IntParam,
     #[id = "hi_up_range"]
     pub hi_up_range: FloatParam,
+    #[id = "hi_asym"]
+    pub hi_asym: FloatParam,
     #[id = "eq1_on"]
     pub eq1_on: BoolParam,
     #[id = "eq1_type"]
@@ -524,7 +367,7 @@ impl SatXCompParams {
     pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((664.0, 400.0))).unwrap_or((830, 500));
+                let (w, h) = satcomp_ui::appearance::start_size((664.0, 400.0), 1.25);
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),
@@ -538,10 +381,6 @@ impl SatXCompParams {
             curve_mid: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
             curve_mh: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
             curve_hi: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            asym_lo: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            asym_mid: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            asym_mh: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            asym_hi: Arc::new(parking_lot::Mutex::new(Vec::new())),
             scope: Arc::new(AtomicI32::new((5 << 4) | (2 << 8))),
             match_trim: Arc::new(AtomicF32::new(0.0)),
             x1: FloatParam::new("X-Over 1", 150.0, FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -564,7 +403,7 @@ impl SatXCompParams {
             lo_on: BoolParam::new("Lo On", true),
             lo_solo: BoolParam::new("Lo Solo", false),
             lo_delta: BoolParam::new("Lo Delta", false),
-            lo_shape: IntParam::new("Lo Shape", 0, IntRange::Linear { min: 0, max: 14 }),
+            lo_shape: IntParam::new("Lo Shape", 0, IntRange::Linear { min: 0, max: 16 }),
             lo_drive: FloatParam::new("Lo Drive", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             lo_bias: FloatParam::new("Lo Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             lo_tone: FloatParam::new("Lo Tone", 20000.0, FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -586,10 +425,11 @@ impl SatXCompParams {
             lo_lp: FloatParam::new("Lo LP", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             lo_up: IntParam::new("Lo Comp Mode", 0, IntRange::Linear { min: 0, max: 2 }),
             lo_up_range: FloatParam::new("Lo Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            lo_asym: FloatParam::new("Lo Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             mid_on: BoolParam::new("ML On", true),
             mid_solo: BoolParam::new("ML Solo", false),
             mid_delta: BoolParam::new("ML Delta", false),
-            mid_shape: IntParam::new("ML Shape", 0, IntRange::Linear { min: 0, max: 14 }),
+            mid_shape: IntParam::new("ML Shape", 0, IntRange::Linear { min: 0, max: 16 }),
             mid_drive: FloatParam::new("ML Drive", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             mid_bias: FloatParam::new("ML Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             mid_tone: FloatParam::new("ML Tone", 20000.0, FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -611,10 +451,11 @@ impl SatXCompParams {
             mid_lp: FloatParam::new("ML LP", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             mid_up: IntParam::new("ML Comp Mode", 0, IntRange::Linear { min: 0, max: 2 }),
             mid_up_range: FloatParam::new("ML Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            mid_asym: FloatParam::new("ML Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             mh_on: BoolParam::new("MH On", true),
             mh_solo: BoolParam::new("MH Solo", false),
             mh_delta: BoolParam::new("MH Delta", false),
-            mh_shape: IntParam::new("MH Shape", 0, IntRange::Linear { min: 0, max: 14 }),
+            mh_shape: IntParam::new("MH Shape", 0, IntRange::Linear { min: 0, max: 16 }),
             mh_drive: FloatParam::new("MH Drive", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             mh_bias: FloatParam::new("MH Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             mh_tone: FloatParam::new("MH Tone", 20000.0, FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -636,10 +477,11 @@ impl SatXCompParams {
             mh_lp: FloatParam::new("MH LP", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             mh_up: IntParam::new("MH Comp Mode", 0, IntRange::Linear { min: 0, max: 2 }),
             mh_up_range: FloatParam::new("MH Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            mh_asym: FloatParam::new("MH Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             hi_on: BoolParam::new("Hi On", true),
             hi_solo: BoolParam::new("Hi Solo", false),
             hi_delta: BoolParam::new("Hi Delta", false),
-            hi_shape: IntParam::new("Hi Shape", 0, IntRange::Linear { min: 0, max: 14 }),
+            hi_shape: IntParam::new("Hi Shape", 0, IntRange::Linear { min: 0, max: 16 }),
             hi_drive: FloatParam::new("Hi Drive", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             hi_bias: FloatParam::new("Hi Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             hi_tone: FloatParam::new("Hi Tone", 20000.0, FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -661,6 +503,7 @@ impl SatXCompParams {
             hi_lp: FloatParam::new("Hi LP", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             hi_up: IntParam::new("Hi Comp Mode", 0, IntRange::Linear { min: 0, max: 2 }),
             hi_up_range: FloatParam::new("Hi Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            hi_asym: FloatParam::new("Hi Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             eq1_on: BoolParam::new("EQ1 On", true),
             eq1_type: IntParam::new("EQ1 Type", 1, IntRange::Linear { min: 0, max: 5 }),
             eq1_freq: FloatParam::new("EQ1 Freq", 80.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -703,19 +546,9 @@ impl SatXCompParams {
         Curve::from_points(&m.lock())
     }
 
-    pub fn asym_cell(&self, band: usize) -> &Arc<parking_lot::Mutex<Vec<f32>>> {
-        [&self.asym_lo, &self.asym_mid, &self.asym_mh, &self.asym_hi][band.min(3)]
-    }
-
-    /// ASYM per shaper of a band, sanitised (short / missing = 100 %).
-    pub fn asym_snapshot(&self, band: usize) -> [f64; SHAPER_COUNT] {
-        asym_from(&self.asym_cell(band).lock())
-    }
-
     /// Snapshot for the DSP engine (UI side: may wait briefly for the curve locks).
     pub fn to_dsp(&self) -> XParams {
-        let a = [self.asym_snapshot(0), self.asym_snapshot(1), self.asym_snapshot(2), self.asym_snapshot(3)];
-        self.to_dsp_with([self.curve_snapshot(0), self.curve_snapshot(1), self.curve_snapshot(2), self.curve_snapshot(3)], a)
+        self.to_dsp_with([self.curve_snapshot(0), self.curve_snapshot(1), self.curve_snapshot(2), self.curve_snapshot(3)])
     }
 
     // --- shadow (generated by tools/gen_shadow.py, do not edit) ---
@@ -724,7 +557,7 @@ impl SatXCompParams {
         let d: Option<satcomp_ui::appearance::Defaults> = None;
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((664.0, 400.0))).unwrap_or((830, 500));
+                let (w, h) = satcomp_ui::appearance::start_size((664.0, 400.0), 1.25);
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(0))),
@@ -738,10 +571,6 @@ impl SatXCompParams {
             curve_mid: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
             curve_mh: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
             curve_hi: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            asym_lo: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            asym_mid: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            asym_mh: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            asym_hi: Arc::new(parking_lot::Mutex::new(Vec::new())),
             scope: Arc::new(AtomicI32::new((5 << 4) | (2 << 8))),
             match_trim: Arc::new(AtomicF32::new(0.0)),
             x1: FloatParam::new("X-Over 1", over(1).unwrap_or(self.x1.value()), FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -764,7 +593,7 @@ impl SatXCompParams {
             lo_on: BoolParam::new("Lo On", over(10).map(|v| v > 0.5).unwrap_or(self.lo_on.value())),
             lo_solo: BoolParam::new("Lo Solo", over(11).map(|v| v > 0.5).unwrap_or(self.lo_solo.value())),
             lo_delta: BoolParam::new("Lo Delta", over(12).map(|v| v > 0.5).unwrap_or(self.lo_delta.value())),
-            lo_shape: IntParam::new("Lo Shape", over(13).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.lo_shape.value()), IntRange::Linear { min: 0, max: 14 }),
+            lo_shape: IntParam::new("Lo Shape", over(13).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.lo_shape.value()), IntRange::Linear { min: 0, max: 16 }),
             lo_drive: FloatParam::new("Lo Drive", over(14).unwrap_or(self.lo_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             lo_bias: FloatParam::new("Lo Bias", over(15).unwrap_or(self.lo_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             lo_tone: FloatParam::new("Lo Tone", over(16).unwrap_or(self.lo_tone.value()), FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -786,10 +615,11 @@ impl SatXCompParams {
             lo_lp: FloatParam::new("Lo LP", over(32).unwrap_or(self.lo_lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             lo_up: IntParam::new("Lo Comp Mode", over(33).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.lo_up.value()), IntRange::Linear { min: 0, max: 2 }),
             lo_up_range: FloatParam::new("Lo Range", over(160).unwrap_or(self.lo_up_range.value()), FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            lo_asym: FloatParam::new("Lo Asym", over(164).unwrap_or(self.lo_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             mid_on: BoolParam::new("ML On", over(34).map(|v| v > 0.5).unwrap_or(self.mid_on.value())),
             mid_solo: BoolParam::new("ML Solo", over(35).map(|v| v > 0.5).unwrap_or(self.mid_solo.value())),
             mid_delta: BoolParam::new("ML Delta", over(36).map(|v| v > 0.5).unwrap_or(self.mid_delta.value())),
-            mid_shape: IntParam::new("ML Shape", over(37).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.mid_shape.value()), IntRange::Linear { min: 0, max: 14 }),
+            mid_shape: IntParam::new("ML Shape", over(37).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.mid_shape.value()), IntRange::Linear { min: 0, max: 16 }),
             mid_drive: FloatParam::new("ML Drive", over(38).unwrap_or(self.mid_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             mid_bias: FloatParam::new("ML Bias", over(39).unwrap_or(self.mid_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             mid_tone: FloatParam::new("ML Tone", over(40).unwrap_or(self.mid_tone.value()), FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -811,10 +641,11 @@ impl SatXCompParams {
             mid_lp: FloatParam::new("ML LP", over(56).unwrap_or(self.mid_lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             mid_up: IntParam::new("ML Comp Mode", over(57).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.mid_up.value()), IntRange::Linear { min: 0, max: 2 }),
             mid_up_range: FloatParam::new("ML Range", over(161).unwrap_or(self.mid_up_range.value()), FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            mid_asym: FloatParam::new("ML Asym", over(165).unwrap_or(self.mid_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             mh_on: BoolParam::new("MH On", over(58).map(|v| v > 0.5).unwrap_or(self.mh_on.value())),
             mh_solo: BoolParam::new("MH Solo", over(59).map(|v| v > 0.5).unwrap_or(self.mh_solo.value())),
             mh_delta: BoolParam::new("MH Delta", over(60).map(|v| v > 0.5).unwrap_or(self.mh_delta.value())),
-            mh_shape: IntParam::new("MH Shape", over(61).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.mh_shape.value()), IntRange::Linear { min: 0, max: 14 }),
+            mh_shape: IntParam::new("MH Shape", over(61).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.mh_shape.value()), IntRange::Linear { min: 0, max: 16 }),
             mh_drive: FloatParam::new("MH Drive", over(62).unwrap_or(self.mh_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             mh_bias: FloatParam::new("MH Bias", over(63).unwrap_or(self.mh_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             mh_tone: FloatParam::new("MH Tone", over(64).unwrap_or(self.mh_tone.value()), FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -836,10 +667,11 @@ impl SatXCompParams {
             mh_lp: FloatParam::new("MH LP", over(80).unwrap_or(self.mh_lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             mh_up: IntParam::new("MH Comp Mode", over(81).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.mh_up.value()), IntRange::Linear { min: 0, max: 2 }),
             mh_up_range: FloatParam::new("MH Range", over(162).unwrap_or(self.mh_up_range.value()), FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            mh_asym: FloatParam::new("MH Asym", over(166).unwrap_or(self.mh_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             hi_on: BoolParam::new("Hi On", over(82).map(|v| v > 0.5).unwrap_or(self.hi_on.value())),
             hi_solo: BoolParam::new("Hi Solo", over(83).map(|v| v > 0.5).unwrap_or(self.hi_solo.value())),
             hi_delta: BoolParam::new("Hi Delta", over(84).map(|v| v > 0.5).unwrap_or(self.hi_delta.value())),
-            hi_shape: IntParam::new("Hi Shape", over(85).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hi_shape.value()), IntRange::Linear { min: 0, max: 14 }),
+            hi_shape: IntParam::new("Hi Shape", over(85).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hi_shape.value()), IntRange::Linear { min: 0, max: 16 }),
             hi_drive: FloatParam::new("Hi Drive", over(86).unwrap_or(self.hi_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             hi_bias: FloatParam::new("Hi Bias", over(87).unwrap_or(self.hi_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             hi_tone: FloatParam::new("Hi Tone", over(88).unwrap_or(self.hi_tone.value()), FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -861,6 +693,7 @@ impl SatXCompParams {
             hi_lp: FloatParam::new("Hi LP", over(104).unwrap_or(self.hi_lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             hi_up: IntParam::new("Hi Comp Mode", over(105).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hi_up.value()), IntRange::Linear { min: 0, max: 2 }),
             hi_up_range: FloatParam::new("Hi Range", over(163).unwrap_or(self.hi_up_range.value()), FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            hi_asym: FloatParam::new("Hi Asym", over(167).unwrap_or(self.hi_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             eq1_on: BoolParam::new("EQ1 On", over(120).map(|v| v > 0.5).unwrap_or(self.eq1_on.value())),
             eq1_type: IntParam::new("EQ1 Type", over(121).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.eq1_type.value()), IntRange::Linear { min: 0, max: 5 }),
             eq1_freq: FloatParam::new("EQ1 Freq", over(122).unwrap_or(self.eq1_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -899,38 +732,180 @@ impl SatXCompParams {
     /// follow the mouse and not the host's later answer. Costs a rebuilt parameter set, so use it only while a write is pending.
     pub fn to_dsp_over(&self, over: &dyn Fn(usize) -> Option<f32>) -> XParams {
         let shadow = self.from_values(over);
-        let a = [self.asym_snapshot(0), self.asym_snapshot(1), self.asym_snapshot(2), self.asym_snapshot(3)];
-        shadow.to_dsp_with([self.curve_snapshot(0), self.curve_snapshot(1), self.curve_snapshot(2), self.curve_snapshot(3)], a)
+        shadow.to_dsp_with([self.curve_snapshot(0), self.curve_snapshot(1), self.curve_snapshot(2), self.curve_snapshot(3)])
     }
     // --- end shadow ---
 
     /// Audio-thread snapshot: never blocks on a curve lock (the previous curve is reused while the UI holds it).
-    pub fn to_dsp_rt(&self, last: &mut [Curve; 4], last_asym: &mut [[f64; SHAPER_COUNT]; 4]) -> XParams {
-        for b in 0..4 {
-            if let Some(g) = self.asym_cell(b).try_lock() {
-                last_asym[b] = asym_from(&g);
-            }
-        }
+    pub fn to_dsp_rt(&self, last: &mut [Curve; 4]) -> XParams {
         for (b, m) in [&self.curve_lo, &self.curve_mid, &self.curve_mh, &self.curve_hi].into_iter().enumerate() {
             if let Some(g) = m.try_lock() {
                 last[b] = Curve::from_points(&g);
             }
         }
-        self.to_dsp_with(*last, *last_asym)
+        self.to_dsp_with(*last)
     }
 
-    fn to_dsp_with(&self, curves: [Curve; 4], asyms: [[f64; SHAPER_COUNT]; 4]) -> XParams {
-        let lo = BandParams { curve: curves[0], asym: asyms[0], on: self.lo_on.value(), solo: self.lo_solo.value(), delta: self.lo_delta.value(), shape: self.lo_shape.value(), drive: self.lo_drive.value() as f64, bias: self.lo_bias.value() as f64, tone: self.lo_tone.value() as f64, sat_mix: self.lo_sat_mix.value() as f64, sat_gain: self.lo_sat_gain.value() as f64, thresh: self.lo_thresh.value() as f64, ratio: self.lo_ratio.value() as f64, attack: self.lo_attack.value() as f64, release: self.lo_release.value() as f64, speed: self.lo_speed.value() as f64, knee: self.lo_knee.value() as f64, knee_shape: self.lo_knee_shape.value() as f64, detector: self.lo_detector.value() as f64, ff_fb: self.lo_ff_fb.value() as f64, gr_dist: self.lo_gr_dist.value() as f64, comp_mix: self.lo_comp_mix.value() as f64, comp_gain: self.lo_comp_gain.value() as f64, hp: self.lo_hp.value() as f64, lp: self.lo_lp.value() as f64, up: self.lo_up.value(), up_range: self.lo_up_range.value() as f64 };
-        let mid = BandParams { curve: curves[1], asym: asyms[1], on: self.mid_on.value(), solo: self.mid_solo.value(), delta: self.mid_delta.value(), shape: self.mid_shape.value(), drive: self.mid_drive.value() as f64, bias: self.mid_bias.value() as f64, tone: self.mid_tone.value() as f64, sat_mix: self.mid_sat_mix.value() as f64, sat_gain: self.mid_sat_gain.value() as f64, thresh: self.mid_thresh.value() as f64, ratio: self.mid_ratio.value() as f64, attack: self.mid_attack.value() as f64, release: self.mid_release.value() as f64, speed: self.mid_speed.value() as f64, knee: self.mid_knee.value() as f64, knee_shape: self.mid_knee_shape.value() as f64, detector: self.mid_detector.value() as f64, ff_fb: self.mid_ff_fb.value() as f64, gr_dist: self.mid_gr_dist.value() as f64, comp_mix: self.mid_comp_mix.value() as f64, comp_gain: self.mid_comp_gain.value() as f64, hp: self.mid_hp.value() as f64, lp: self.mid_lp.value() as f64, up: self.mid_up.value(), up_range: self.mid_up_range.value() as f64 };
-        let mh = BandParams { curve: curves[2], asym: asyms[2], on: self.mh_on.value(), solo: self.mh_solo.value(), delta: self.mh_delta.value(), shape: self.mh_shape.value(), drive: self.mh_drive.value() as f64, bias: self.mh_bias.value() as f64, tone: self.mh_tone.value() as f64, sat_mix: self.mh_sat_mix.value() as f64, sat_gain: self.mh_sat_gain.value() as f64, thresh: self.mh_thresh.value() as f64, ratio: self.mh_ratio.value() as f64, attack: self.mh_attack.value() as f64, release: self.mh_release.value() as f64, speed: self.mh_speed.value() as f64, knee: self.mh_knee.value() as f64, knee_shape: self.mh_knee_shape.value() as f64, detector: self.mh_detector.value() as f64, ff_fb: self.mh_ff_fb.value() as f64, gr_dist: self.mh_gr_dist.value() as f64, comp_mix: self.mh_comp_mix.value() as f64, comp_gain: self.mh_comp_gain.value() as f64, hp: self.mh_hp.value() as f64, lp: self.mh_lp.value() as f64, up: self.mh_up.value(), up_range: self.mh_up_range.value() as f64 };
-        let hi = BandParams { curve: curves[3], asym: asyms[3], on: self.hi_on.value(), solo: self.hi_solo.value(), delta: self.hi_delta.value(), shape: self.hi_shape.value(), drive: self.hi_drive.value() as f64, bias: self.hi_bias.value() as f64, tone: self.hi_tone.value() as f64, sat_mix: self.hi_sat_mix.value() as f64, sat_gain: self.hi_sat_gain.value() as f64, thresh: self.hi_thresh.value() as f64, ratio: self.hi_ratio.value() as f64, attack: self.hi_attack.value() as f64, release: self.hi_release.value() as f64, speed: self.hi_speed.value() as f64, knee: self.hi_knee.value() as f64, knee_shape: self.hi_knee_shape.value() as f64, detector: self.hi_detector.value() as f64, ff_fb: self.hi_ff_fb.value() as f64, gr_dist: self.hi_gr_dist.value() as f64, comp_mix: self.hi_comp_mix.value() as f64, comp_gain: self.hi_comp_gain.value() as f64, hp: self.hi_hp.value() as f64, lp: self.hi_lp.value() as f64, up: self.hi_up.value(), up_range: self.hi_up_range.value() as f64 };
-        let eq = EqParams { bands: [EqBandParams { on: self.eq1_on.value(), ty: self.eq1_type.value(), freq: self.eq1_freq.value() as f64, q: self.eq1_q.value() as f64, gain: self.eq1_gain.value() as f64 }, EqBandParams { on: self.eq2_on.value(), ty: self.eq2_type.value(), freq: self.eq2_freq.value() as f64, q: self.eq2_q.value() as f64, gain: self.eq2_gain.value() as f64 }, EqBandParams { on: self.eq3_on.value(), ty: self.eq3_type.value(), freq: self.eq3_freq.value() as f64, q: self.eq3_q.value() as f64, gain: self.eq3_gain.value() as f64 }, EqBandParams { on: self.eq4_on.value(), ty: self.eq4_type.value(), freq: self.eq4_freq.value() as f64, q: self.eq4_q.value() as f64, gain: self.eq4_gain.value() as f64 }, EqBandParams { on: self.eq5_on.value(), ty: self.eq5_type.value(), freq: self.eq5_freq.value() as f64, q: self.eq5_q.value() as f64, gain: self.eq5_gain.value() as f64 }], tilt: self.eq_tilt.value() as f64, pivot: self.eq_pivot.value() as f64, mix: self.eq_mix.value() as f64, gain: self.eq_gain.value() as f64, bypass: self.eq_bypass.value() };
-        XParams {
-            x1: self.x1.value() as f64, x2: self.x2.value() as f64, x3: self.x3.value() as f64, x1_slope: self.x1_slope.value(), x2_slope: self.x2_slope.value(), x3_slope: self.x3_slope.value(), os: self.os.value(), lookahead_ms: self.lookahead.value() as f64,
-            sc_on: self.sc_on.value(), sc_gain: self.sc_gain.value() as f64, sc_hp: self.sc_hp.value() as f64, sc_lp: self.sc_lp.value() as f64, key_mix: self.sc_mix.value() as f64,
-            bands: [lo, mid, mh, hi], eq, mix: self.mix.value() as f64, out_gain: self.out_gain.value() as f64,
-            gain_match: self.gain_match.value(), bypass: self.bypass.value(), lim_on: self.lim_on.value(),
+    /// The parameters' current values in the shared parameter layer's plain form.
+    pub fn values(&self) -> satxcomp_dsp::spec::Values {
+        satxcomp_dsp::spec::Values {
+            x1: self.x1.value(),
+            x2: self.x2.value(),
+            x3: self.x3.value(),
+            os: self.os.value(),
+            lookahead: self.lookahead.value(),
+            mix: self.mix.value(),
+            out_gain: self.out_gain.value(),
+            gain_match: self.gain_match.value(),
+            bypass: self.bypass.value(),
+            x1_slope: self.x1_slope.value(),
+            x2_slope: self.x2_slope.value(),
+            x3_slope: self.x3_slope.value(),
+            sc_on: self.sc_on.value(),
+            sc_gain: self.sc_gain.value(),
+            sc_hp: self.sc_hp.value(),
+            sc_lp: self.sc_lp.value(),
+            sc_mix: self.sc_mix.value(),
+            lo_on: self.lo_on.value(),
+            lo_solo: self.lo_solo.value(),
+            lo_delta: self.lo_delta.value(),
+            lo_shape: self.lo_shape.value(),
+            lo_drive: self.lo_drive.value(),
+            lo_bias: self.lo_bias.value(),
+            lo_tone: self.lo_tone.value(),
+            lo_sat_mix: self.lo_sat_mix.value(),
+            lo_sat_gain: self.lo_sat_gain.value(),
+            lo_thresh: self.lo_thresh.value(),
+            lo_ratio: self.lo_ratio.value(),
+            lo_attack: self.lo_attack.value(),
+            lo_release: self.lo_release.value(),
+            lo_speed: self.lo_speed.value(),
+            lo_knee: self.lo_knee.value(),
+            lo_knee_shape: self.lo_knee_shape.value(),
+            lo_detector: self.lo_detector.value(),
+            lo_ff_fb: self.lo_ff_fb.value(),
+            lo_gr_dist: self.lo_gr_dist.value(),
+            lo_comp_mix: self.lo_comp_mix.value(),
+            lo_comp_gain: self.lo_comp_gain.value(),
+            lo_hp: self.lo_hp.value(),
+            lo_lp: self.lo_lp.value(),
+            lo_up: self.lo_up.value(),
+            lo_up_range: self.lo_up_range.value(),
+            lo_asym: self.lo_asym.value(),
+            mid_on: self.mid_on.value(),
+            mid_solo: self.mid_solo.value(),
+            mid_delta: self.mid_delta.value(),
+            mid_shape: self.mid_shape.value(),
+            mid_drive: self.mid_drive.value(),
+            mid_bias: self.mid_bias.value(),
+            mid_tone: self.mid_tone.value(),
+            mid_sat_mix: self.mid_sat_mix.value(),
+            mid_sat_gain: self.mid_sat_gain.value(),
+            mid_thresh: self.mid_thresh.value(),
+            mid_ratio: self.mid_ratio.value(),
+            mid_attack: self.mid_attack.value(),
+            mid_release: self.mid_release.value(),
+            mid_speed: self.mid_speed.value(),
+            mid_knee: self.mid_knee.value(),
+            mid_knee_shape: self.mid_knee_shape.value(),
+            mid_detector: self.mid_detector.value(),
+            mid_ff_fb: self.mid_ff_fb.value(),
+            mid_gr_dist: self.mid_gr_dist.value(),
+            mid_comp_mix: self.mid_comp_mix.value(),
+            mid_comp_gain: self.mid_comp_gain.value(),
+            mid_hp: self.mid_hp.value(),
+            mid_lp: self.mid_lp.value(),
+            mid_up: self.mid_up.value(),
+            mid_up_range: self.mid_up_range.value(),
+            mid_asym: self.mid_asym.value(),
+            mh_on: self.mh_on.value(),
+            mh_solo: self.mh_solo.value(),
+            mh_delta: self.mh_delta.value(),
+            mh_shape: self.mh_shape.value(),
+            mh_drive: self.mh_drive.value(),
+            mh_bias: self.mh_bias.value(),
+            mh_tone: self.mh_tone.value(),
+            mh_sat_mix: self.mh_sat_mix.value(),
+            mh_sat_gain: self.mh_sat_gain.value(),
+            mh_thresh: self.mh_thresh.value(),
+            mh_ratio: self.mh_ratio.value(),
+            mh_attack: self.mh_attack.value(),
+            mh_release: self.mh_release.value(),
+            mh_speed: self.mh_speed.value(),
+            mh_knee: self.mh_knee.value(),
+            mh_knee_shape: self.mh_knee_shape.value(),
+            mh_detector: self.mh_detector.value(),
+            mh_ff_fb: self.mh_ff_fb.value(),
+            mh_gr_dist: self.mh_gr_dist.value(),
+            mh_comp_mix: self.mh_comp_mix.value(),
+            mh_comp_gain: self.mh_comp_gain.value(),
+            mh_hp: self.mh_hp.value(),
+            mh_lp: self.mh_lp.value(),
+            mh_up: self.mh_up.value(),
+            mh_up_range: self.mh_up_range.value(),
+            mh_asym: self.mh_asym.value(),
+            hi_on: self.hi_on.value(),
+            hi_solo: self.hi_solo.value(),
+            hi_delta: self.hi_delta.value(),
+            hi_shape: self.hi_shape.value(),
+            hi_drive: self.hi_drive.value(),
+            hi_bias: self.hi_bias.value(),
+            hi_tone: self.hi_tone.value(),
+            hi_sat_mix: self.hi_sat_mix.value(),
+            hi_sat_gain: self.hi_sat_gain.value(),
+            hi_thresh: self.hi_thresh.value(),
+            hi_ratio: self.hi_ratio.value(),
+            hi_attack: self.hi_attack.value(),
+            hi_release: self.hi_release.value(),
+            hi_speed: self.hi_speed.value(),
+            hi_knee: self.hi_knee.value(),
+            hi_knee_shape: self.hi_knee_shape.value(),
+            hi_detector: self.hi_detector.value(),
+            hi_ff_fb: self.hi_ff_fb.value(),
+            hi_gr_dist: self.hi_gr_dist.value(),
+            hi_comp_mix: self.hi_comp_mix.value(),
+            hi_comp_gain: self.hi_comp_gain.value(),
+            hi_hp: self.hi_hp.value(),
+            hi_lp: self.hi_lp.value(),
+            hi_up: self.hi_up.value(),
+            hi_up_range: self.hi_up_range.value(),
+            hi_asym: self.hi_asym.value(),
+            eq1_on: self.eq1_on.value(),
+            eq1_type: self.eq1_type.value(),
+            eq1_freq: self.eq1_freq.value(),
+            eq1_q: self.eq1_q.value(),
+            eq1_gain: self.eq1_gain.value(),
+            eq2_on: self.eq2_on.value(),
+            eq2_type: self.eq2_type.value(),
+            eq2_freq: self.eq2_freq.value(),
+            eq2_q: self.eq2_q.value(),
+            eq2_gain: self.eq2_gain.value(),
+            eq3_on: self.eq3_on.value(),
+            eq3_type: self.eq3_type.value(),
+            eq3_freq: self.eq3_freq.value(),
+            eq3_q: self.eq3_q.value(),
+            eq3_gain: self.eq3_gain.value(),
+            eq4_on: self.eq4_on.value(),
+            eq4_type: self.eq4_type.value(),
+            eq4_freq: self.eq4_freq.value(),
+            eq4_q: self.eq4_q.value(),
+            eq4_gain: self.eq4_gain.value(),
+            eq5_on: self.eq5_on.value(),
+            eq5_type: self.eq5_type.value(),
+            eq5_freq: self.eq5_freq.value(),
+            eq5_q: self.eq5_q.value(),
+            eq5_gain: self.eq5_gain.value(),
+            eq_tilt: self.eq_tilt.value(),
+            eq_pivot: self.eq_pivot.value(),
+            eq_mix: self.eq_mix.value(),
+            eq_gain: self.eq_gain.value(),
+            eq_bypass: self.eq_bypass.value(),
+            lim_on: self.lim_on.value(),
         }
+    }
+
+    fn to_dsp_with(&self, curves: [Curve; 4]) -> XParams {
+        satxcomp_dsp::spec::to_dsp(&self.values(), curves)
     }
 
     /// Parameter by UI slot number.
@@ -978,6 +953,7 @@ impl SatXCompParams {
             32 => self.lo_lp.as_ptr(),
             33 => self.lo_up.as_ptr(),
             160 => self.lo_up_range.as_ptr(),
+            164 => self.lo_asym.as_ptr(),
             34 => self.mid_on.as_ptr(),
             35 => self.mid_solo.as_ptr(),
             36 => self.mid_delta.as_ptr(),
@@ -1003,6 +979,7 @@ impl SatXCompParams {
             56 => self.mid_lp.as_ptr(),
             57 => self.mid_up.as_ptr(),
             161 => self.mid_up_range.as_ptr(),
+            165 => self.mid_asym.as_ptr(),
             58 => self.mh_on.as_ptr(),
             59 => self.mh_solo.as_ptr(),
             60 => self.mh_delta.as_ptr(),
@@ -1028,6 +1005,7 @@ impl SatXCompParams {
             80 => self.mh_lp.as_ptr(),
             81 => self.mh_up.as_ptr(),
             162 => self.mh_up_range.as_ptr(),
+            166 => self.mh_asym.as_ptr(),
             82 => self.hi_on.as_ptr(),
             83 => self.hi_solo.as_ptr(),
             84 => self.hi_delta.as_ptr(),
@@ -1053,6 +1031,7 @@ impl SatXCompParams {
             104 => self.hi_lp.as_ptr(),
             105 => self.hi_up.as_ptr(),
             163 => self.hi_up_range.as_ptr(),
+            167 => self.hi_asym.as_ptr(),
             120 => self.eq1_on.as_ptr(),
             121 => self.eq1_type.as_ptr(),
             122 => self.eq1_freq.as_ptr(),
@@ -1087,15 +1066,4 @@ impl SatXCompParams {
             _ => return None,
         })
     }
-}
-
-/// Persisted per-shaper ASYM values -> the DSP array (missing / non-finite entries = 100 %, clamped to 0..100).
-pub fn asym_from(v: &[f32]) -> [f64; SHAPER_COUNT] {
-    let mut a = [100.0; SHAPER_COUNT];
-    for (d, s) in a.iter_mut().zip(v) {
-        if s.is_finite() {
-            *d = (*s as f64).clamp(0.0, 100.0);
-        }
-    }
-    a
 }

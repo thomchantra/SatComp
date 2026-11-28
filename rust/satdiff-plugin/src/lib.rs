@@ -46,6 +46,8 @@ pub struct Shared {
     pub fms: AtomicF32,
     /// loudness change across the saturator (before SAT GAIN), dB
     pub sat_db: AtomicF32,
+    /// output (after OUT GAIN, before the limiter) against the dry input, 0.3 s mean square, dB (the I>O readout)
+    pub io_db: AtomicF32,
     /// sat level match: measuring (audio -> UI), progress seconds, finished result (set once, UI writes SAT GAIN)
     pub sat_meas: AtomicBool,
     pub sat_mt: AtomicF32,
@@ -75,6 +77,7 @@ impl Shared {
             morph_pos: AtomicF32::new(0.0),
             fms: AtomicF32::new(1e-9),
             sat_db: AtomicF32::new(0.0),
+            io_db: AtomicF32::new(0.0),
             sat_meas: AtomicBool::new(false),
             sat_mt: AtomicF32::new(0.0),
             sat_result: AtomicF32::new(0.0),
@@ -97,7 +100,6 @@ pub struct SatDiff {
     engine: DiffEngine,
     last_latency: u32,
     last_curve: [Curve; 2],
-    last_asym: [[f64; satcomp_dsp::shapers::SHAPER_COUNT]; 2],
 }
 
 impl SatDiff {
@@ -127,7 +129,6 @@ impl Default for SatDiff {
             engine,
             last_latency: u32::MAX,
             last_curve: [Curve::linear(); 2],
-            last_asym: [[100.0; satcomp_dsp::shapers::SHAPER_COUNT]; 2],
         }
     }
 }
@@ -170,13 +171,13 @@ impl Plugin for SatDiff {
     fn reset(&mut self) {
         let sr = self.engine.sample_rate();
         let mut engine = self.new_engine(sr);
-        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve, &mut self.last_asym));
+        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         self.engine = engine;
     }
 
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
-        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve, &mut self.last_asym));
+        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         let lat = self.engine.latency();
         if lat != self.last_latency {
             self.last_latency = lat;
@@ -208,6 +209,7 @@ impl Plugin for SatDiff {
         sh.morph_pos.store(e.morph_pos() as f32, Ordering::Relaxed);
         sh.fms.store(e.fms as f32, Ordering::Relaxed);
         sh.sat_db.store(e.sat_db as f32, Ordering::Relaxed);
+        sh.io_db.store(e.diff_disp as f32, Ordering::Relaxed);
         sh.sat_meas.store(e.sat_matching(), Ordering::Relaxed);
         sh.sat_mt.store(e.sat_match_progress() as f32, Ordering::Relaxed);
         if let Some(v) = e.take_sat_result() {
@@ -294,5 +296,81 @@ mod shadow_tests {
         assert!(d.bypass);
         assert_eq!(d.bias, plain.bias, "the rest stays as it is");
         assert_eq!(p.to_dsp().drive, plain.drive, "the real parameters are untouched");
+    }
+}
+
+/// The shared parameter layer (satdiff_dsp::spec, also used by the CLI) against the plug-in's own parameters.
+#[cfg(test)]
+mod shared_layer_tests {
+    use crate::params::{SatDiffParams, TABLE};
+    use nih_plug::prelude::{Param, ParamPtr};
+
+    fn held(p: &SatDiffParams, n: usize, norm: f32) -> Option<f32> {
+        Some(match p.ptr(n)? {
+            ParamPtr::FloatParam(f) => unsafe { (*f).preview_plain(norm) },
+            ParamPtr::IntParam(i) => unsafe { (*i).preview_plain(norm) as f32 },
+            ParamPtr::BoolParam(b) => unsafe { (*b).preview_plain(norm) as i32 as f32 },
+            _ => return None,
+        })
+    }
+
+    /// The editor writes `(v - min) / (max - min)` and reads it back the same way (satcomp-ui kit), so every range must be
+    /// linear: the plug-in holds the value the editor shows.
+    #[test]
+    fn every_parameter_holds_the_value_the_editor_writes() {
+        let p = SatDiffParams::from_defaults(None);
+        for &(n, id, mn, mx, _) in TABLE {
+            for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                let v = mn + (mx - mn) * t;
+                let got = held(&p, n, (v - mn) / (mx - mn)).unwrap();
+                let step = satdiff_dsp::spec::SPECS.iter().find(|s| s.slot == n).unwrap().step;
+                assert!((got - v).abs() <= step.max(1e-4) * 0.51 + 1e-4, "{id}: the editor writes {v}, the plug-in holds {got}");
+            }
+        }
+    }
+
+    /// `Values::set` (the CLI's and presets' path) stores exactly what the plug-in holds after the editor or a preset writes the
+    /// same value: on and off the step grid, inside and past the range. The CLI's parity rests on it.
+    #[test]
+    fn the_shared_values_store_what_the_plug_in_holds() {
+        let p = SatDiffParams::from_defaults(None);
+        let mut v = satdiff_dsp::spec::Values::default();
+        for &(n, id, mn, mx, _) in TABLE {
+            for t in [-0.1f32, 0.0, 0.013, 0.25, 0.4999, 0.5, 0.731, 1.0, 1.2] {
+                let want = mn + (mx - mn) * t;
+                let h = held(&p, n, ((want - mn) / (mx - mn)).clamp(0.0, 1.0)).unwrap();
+                assert!(v.set(n, want), "{id}");
+                assert_eq!(v.get(n).unwrap().to_bits(), h.to_bits(), "{id} = {want}: shared {} vs plug-in {h}", v.get(n).unwrap());
+            }
+        }
+    }
+
+    /// The plug-in's defaults read through the shared layer are the shared layer's own defaults, and the tables agree.
+    #[test]
+    fn the_plug_in_defaults_are_the_shared_defaults() {
+        assert_eq!(SatDiffParams::from_defaults(None).values(), satdiff_dsp::spec::Values::default());
+        assert_eq!(TABLE.len(), satdiff_dsp::spec::SPECS.len());
+        for (e, s) in TABLE.iter().zip(satdiff_dsp::spec::SPECS) {
+            assert_eq!((e.0, e.1, e.2, e.3, e.4), (s.slot, s.id, s.min, s.max, s.default));
+        }
+    }
+}
+
+/// Windows gives a host's thread 1 MB of stack (REAPER scans plug-ins on it); macOS gives 8 MB, so an oversized stack
+/// temporary only shows up there. SatEQ 0.1.0 failed to load on Windows that way (its engine built ~225 KB of bands on the
+/// stack, several times over). Built on a 1 MB thread here: an overflow aborts the test run.
+#[cfg(test)]
+mod stack_budget_tests {
+    #[test]
+    fn the_plugin_builds_within_a_windows_thread_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let p = <super::SatDiff as Default>::default();
+                std::hint::black_box(&p);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

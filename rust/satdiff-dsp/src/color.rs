@@ -290,11 +290,14 @@ pub struct ColorFx {
     gate_c: f64,
     /// the last settings, so the diffusor can be re-armed after another type ran
     p: DiffParams,
+    /// HPF / LPF on the wet of every type, ahead of COLOR MIX (SatFilt's colour output stage); false = SatDiff's behaviour,
+    /// RINGMOD / FREQ SHIFT only
+    filter_all: bool,
 }
 
 impl ColorFx {
     pub fn new(sr: f64) -> Self {
-        let mut f = Self { sr, dif: Diffusor::new(sr), pha: Phaser::new(), fla: Flanger::new(sr), rm: RingMod::new(), fsh: FreqShift::new(sr), flt: FxFilter::new(sr), cur: FX_DIFFUSOR, want: FX_DIFFUSOR, on: false, gate: 0.0, mix: Smooth::new(1.0), sm_c: 0.0, gate_c: 0.0, p: DiffParams::default() };
+        let mut f = Self { sr, dif: Diffusor::new(sr), pha: Phaser::new(), fla: Flanger::new(sr), rm: RingMod::new(), fsh: FreqShift::new(sr), flt: FxFilter::new(sr), cur: FX_DIFFUSOR, want: FX_DIFFUSOR, on: false, gate: 0.0, mix: Smooth::new(1.0), sm_c: 0.0, gate_c: 0.0, p: DiffParams::default(), filter_all: false };
         f.set_sample_rate(sr);
         f
     }
@@ -318,10 +321,17 @@ impl ColorFx {
         self.flt.reset();
     }
 
+    /// SatFilt: HPF / LPF filter the wet of every type (the diffusor then runs fully wet and COLOR MIX is applied here, after
+    /// the filters). Off (the default) keeps SatDiff's behaviour exactly.
+    pub fn set_filter_all(&mut self, on: bool) {
+        self.filter_all = on;
+    }
+
     fn arm_diffusor(&mut self, snap: bool) {
         let p = self.p;
         let on = self.on && self.cur == FX_DIFFUSOR && self.want == FX_DIFFUSOR;
-        self.dif.set(on, p.fx_freq, p.fx_q, p.fx_stages, p.fx_spread, p.fx_mix, snap);
+        let mix = if self.filter_all { 100.0 } else { p.fx_mix };
+        self.dif.set(on, p.fx_freq, p.fx_q, p.fx_stages, p.fx_spread, mix, snap);
     }
 
     /// `snap` jumps every smoothed value to its target (a fresh engine starts at the host's settings).
@@ -359,7 +369,8 @@ impl ColorFx {
             for s in [&mut self.pha.centre, &mut self.pha.depth, &mut self.pha.fb, &mut self.pha.width, &mut self.fla.delay, &mut self.fla.depth, &mut self.fla.fb, &mut self.fla.width, &mut self.rm.freq, &mut self.rm.amount, &mut self.fsh.shift, &mut self.fsh.fb, &mut self.fsh.delay, &mut self.fsh.width, &mut self.mix] {
                 s.snap();
             }
-            self.gate = 0.0;
+            // filter-all mode runs the diffusor through the gate too: start it where the diffusor itself snaps to (on)
+            self.gate = if self.filter_all && self.on && self.want == FX_DIFFUSOR { 1.0 } else { 0.0 };
         }
     }
 
@@ -383,23 +394,32 @@ impl ColorFx {
                 self.arm_diffusor(false); // a diffusor that just became the running type starts fading in
             }
         }
-        if self.cur == FX_DIFFUSOR {
+        if self.cur == FX_DIFFUSOR && !self.filter_all {
             return self.dif.tick(x);
         }
         let target = if self.on && self.cur == self.want { 1.0 } else { 0.0 };
         self.gate += (target - self.gate) * self.gate_c;
         if self.gate < 1e-6 && target == 0.0 {
             self.gate = 0.0;
+            if self.cur == FX_DIFFUSOR {
+                // keep the (fully wet) diffusor fading itself out, so a later engage starts from clean state
+                self.dif.tick(x);
+            }
             return x;
         }
         let m = self.mix.step(self.sm_c) * self.gate;
+        if self.cur == FX_DIFFUSOR {
+            // filter-all mode: the diffusor's own fade sits inside the wet; the gate and COLOR MIX come after the filters
+            let wet = self.flt.tick(self.dif.tick(x));
+            return [x[0] + (wet[0] - x[0]) * m, x[1] + (wet[1] - x[1]) * m];
+        }
         let wet = match self.cur {
             FX_PHASER => self.pha.tick(x, self.sr, self.sm_c),
             FX_FLANGER => self.fla.tick(x, self.sr, self.sm_c),
             FX_FSHIFT => self.fsh.tick(x, self.sr, self.sm_c),
             _ => self.rm.tick(x, self.sr, self.sm_c),
         };
-        let wet = if self.cur == FX_RINGMOD || self.cur == FX_FSHIFT { self.flt.tick(wet) } else { wet };
+        let wet = if self.filter_all || self.cur == FX_RINGMOD || self.cur == FX_FSHIFT { self.flt.tick(wet) } else { wet };
         [x[0] + (wet[0] - x[0]) * m, x[1] + (wet[1] - x[1]) * m]
     }
 }
@@ -436,6 +456,42 @@ mod tests {
                 ((s >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
             })
             .collect()
+    }
+
+    fn render_all(p: &DiffParams, x: &[f64]) -> Vec<f64> {
+        let mut f = ColorFx::new(SR);
+        f.set_filter_all(true);
+        f.set(p, true);
+        x.iter().map(|&v| f.tick([v, v])[0]).collect()
+    }
+
+    /// SatFilt's filter-all mode: with HPF / LPF open it is SatDiff's colour FX (the diffusor's mix moves after the filters,
+    /// so it agrees to rounding); off stays an exact bypass.
+    #[test]
+    fn filter_all_with_open_filters_is_satdiffs_colour() {
+        let x = noise(24000, 9);
+        for ty in 0..5 {
+            for mix in [100.0, 40.0] {
+                let p = DiffParams { fx_mix: mix, ..params(ty) };
+                let (a, b) = (render(&p, &x), render_all(&p, &x));
+                let d = a.iter().zip(&b).map(|(u, v)| (u - v).abs()).fold(0.0, f64::max);
+                assert!(d < 1e-9, "type {ty} mix {mix}: {d}");
+            }
+            let off = DiffParams { fx_on: false, ..params(ty) };
+            assert_eq!(render_all(&off, &x), x, "type {ty} off");
+        }
+    }
+
+    /// Filter-all: HPF / LPF act on every type's wet (SatDiff filters only RINGMOD / FREQ SHIFT).
+    #[test]
+    fn filter_all_filters_every_type() {
+        let x = noise(24000, 11);
+        for ty in [0, 1, 2] {
+            let p = DiffParams { fx_hp: 1500.0, fx_lp: 3000.0, ..params(ty) };
+            assert!(render(&p, &x) == render(&params(ty), &x), "type {ty}: SatDiff leaves it unfiltered");
+            let (a, b) = (render_all(&p, &x), render_all(&params(ty), &x));
+            assert!(rms(&a) < rms(&b) * 0.7, "type {ty}: {} vs {}", rms(&a), rms(&b));
+        }
     }
 
     #[test]

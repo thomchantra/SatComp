@@ -277,8 +277,14 @@ impl Limiter {
 
     /// Release: the slow end of the program-dependent time constant, ms (the fast end stays at 15 ms or below it).
     pub fn set_release_ms(&mut self, ms: f64) {
+        self.set_release(ms, true);
+    }
+
+    /// Release in ms. `auto` = program dependent (`ms` is the slow end, the fast end stays at 15 ms or below it, as
+    /// `set_release_ms`); otherwise a fixed time constant of `ms`.
+    pub fn set_release(&mut self, ms: f64, auto: bool) {
         self.tau1 = (ms * 0.001).max(0.001);
-        self.tau0 = self.tau1.min(TAU_MIN);
+        self.tau0 = if auto { self.tau1.min(TAU_MIN) } else { self.tau1 };
     }
 
     /// Double the detector's oversampling (8x at 48 kHz-class rates, 4x at 96 kHz-class, 2x above, where the latency

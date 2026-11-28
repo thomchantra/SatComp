@@ -1,5 +1,9 @@
 //! SatLim engine: SAT (shared saturator, optionally oversampled) -> level into the ceiling (`ceiling - threshold`) ->
-//! CLIP (oversampled hard clip at the ceiling, driven up to +6 dB into it) -> true-peak brickwall limiter -> OUT GAIN.
+//! CLIP (oversampled clip curve: hard, soft, 2:1 or 4:1 with a knee) -> true-peak brickwall limiter -> OUT GAIN.
+//! Either stage can be switched off. With both on, the clip point sits CLIP LEVEL dB above the ceiling (0 = the clipper
+//! does all the work and the limiter only catches the inter-sample overs of the clipped wave; below 0 even those mostly
+//! stay under the ceiling); with the limiter off it
+//! sits at the ceiling. The limiter off also drops its lookahead (zero latency from it).
 //!
 //! OUT GAIN is after the limiter on purpose: the ceiling is what the limiter holds, the output gain is the owner's to
 //! trim (a clipped -0.4 dBTP still has inter-sample peaks that a downstream converter may see). The reported latency is
@@ -42,8 +46,15 @@ pub struct LimEngine {
     byp_c: f64,
     rms_c: f64,
     ceil: f64,
-    clip_k: f64,
+    /// the clip point (linear): the ceiling, raised by CLIP LEVEL while the limiter is on
+    clip_c: f64,
+    /// knee as a fraction of the clip point (1 = hard)
+    knee_k: f64,
+    /// make-up gain under the knee
+    knee_g: f64,
+    clip_type: i32,
     clip_on: bool,
+    lim_on: bool,
     os: i32,
     /// monitor what the clipper + limiter removed (UI -> audio)
     pub delta_on: bool,
@@ -79,6 +90,66 @@ pub struct LimEngine {
     pub clip_f: bool,
 }
 
+/// The clip curve on `v` in units of the clip point (1 = the clip point), odd. Every curve is pinned at the top: the clip
+/// point comes out at the clip point and anything above it is held there, so THRESHOLD keeps mapping onto the ceiling.
+/// `k` is the knee (fraction of the clip point, 1 = hard); below it the curve is a straight line with the make-up gain
+/// that the knee implies (the signal under the knee is pushed up into the ceiling, as a soft clipper or StandardCLIP's
+/// ratio mode does):
+/// * 0 hard: the straight line up to the clip point.
+/// * 1 soft: a quadratic knee, slope falling linearly from g = 2 / (1 + k) at the knee to 0 at the clip point (up to
+///   +6 dB of make-up at a very low knee).
+/// * 2 / 3: a 2:1 / 4:1 ratio in dB from the knee to the clip point (y = a^(1/R)), unity slope with k^(1/R - 1) of
+///   make-up below the knee.
+#[inline]
+pub fn clip_curve(kind: i32, k: f64, v: f64) -> f64 {
+    clip_curve_g(kind, k, clip_makeup(kind, k), v)
+}
+
+/// The make-up gain under the knee of `clip_curve` (1 for hard).
+pub fn clip_makeup(kind: i32, k: f64) -> f64 {
+    match kind {
+        1 => 2.0 / (1.0 + k),
+        2 => 1.0 / k.sqrt(),
+        3 => 1.0 / k.powf(0.75),
+        _ => 1.0,
+    }
+}
+
+/// `clip_curve` with its make-up gain `g` (from `clip_makeup`) precomputed, for the audio path.
+#[inline]
+pub fn clip_curve_g(kind: i32, k: f64, g: f64, v: f64) -> f64 {
+    let a = v.abs();
+    if a >= 1.0 {
+        return 1f64.copysign(v);
+    }
+    let y = match kind {
+        1 => {
+            if a <= k {
+                a * g
+            } else {
+                let t = (a - k) / (1.0 - k);
+                g * k + (1.0 - g * k) * t * (2.0 - t)
+            }
+        }
+        2 => {
+            if a <= k {
+                a * g
+            } else {
+                a.sqrt()
+            }
+        }
+        3 => {
+            if a <= k {
+                a * g
+            } else {
+                a.sqrt().sqrt()
+            }
+        }
+        _ => a,
+    };
+    y.copysign(v)
+}
+
 impl LimEngine {
     pub fn new(sr: f64) -> Self {
         let mut e = Self {
@@ -110,8 +181,12 @@ impl LimEngine {
             byp_c: 0.0,
             rms_c: 0.0,
             ceil: 1.0,
-            clip_k: 1.0,
-            clip_on: false,
+            clip_c: 1.0,
+            knee_k: 1.0,
+            knee_g: 1.0,
+            clip_type: 0,
+            clip_on: true,
+            lim_on: true,
             os: 0,
             delta_on: false,
             scope: Arc::new(ScopeRing::new()),
@@ -154,7 +229,7 @@ impl LimEngine {
             self.first_set = false;
             self.p = *p;
             self.sat.set_out_db(p.sat_gain);
-            self.lim.snap_on(true);
+            self.lim.snap_on(p.lim_on);
             self.snap = true;
             let sm = std::mem::replace(&mut self.smoothing, false);
             self.derive();
@@ -193,11 +268,21 @@ impl LimEngine {
         self.os = p.os.clamp(0, 3);
         self.ceil = 10f64.powf(p.ceiling / 20.0);
         self.lim.set_ceiling_db(p.ceiling);
-        self.lim.set_release_ms(p.release);
+        // AUTO is program dependent on its own range: the RELEASE value is the fixed time constant and only counts with AUTO off
+        if p.release_auto {
+            self.lim.set_release(crate::params::AUTO_RELEASE_MS, true);
+        } else {
+            self.lim.set_release(p.release, false);
+        }
         self.lim.set_clip(false); // the clipper is this engine's own (oversampled)
-        self.lim.set_lookahead(p.lookahead);
-        self.clip_on = p.clip > 0.0;
-        self.clip_k = 10f64.powf(p.clip * 0.01 * 6.0 / 20.0);
+        self.lim.set_lookahead(p.lookahead && p.lim_on);
+        self.clip_on = p.clip_on;
+        self.lim_on = p.lim_on;
+        self.clip_type = p.clip_type.clamp(0, 3);
+        let lvl = if p.lim_on { p.clip_level.clamp(-6.0, 6.0) } else { 0.0 };
+        self.clip_c = 10f64.powf((p.ceiling + lvl) / 20.0);
+        self.knee_k = if self.clip_type == 0 { 1.0 } else { 10f64.powf(p.knee.clamp(-24.0, 0.0) / 20.0) };
+        self.knee_g = clip_makeup(self.clip_type, self.knee_k);
         self.thr_t = ((p.ceiling - p.threshold) * LN10_20).exp();
         self.og_t = (p.out_gain * LN10_20).exp();
         if self.snap {
@@ -285,27 +370,29 @@ impl LimEngine {
         let t = [s[0] * self.thr_g, s[1] * self.thr_g];
         self.pre.put(t);
 
-        // CLIP: hard clip at the ceiling in the oversampled domain (always through the filters: constant latency)
-        let (k, c, on) = (self.clip_k, self.ceil, self.clip_on);
+        // CLIP: the clip curve at the clip point in the oversampled domain (always through the filters: constant latency)
+        let (c, kk, kg, ty, on) = (self.clip_c, self.knee_k, self.knee_g, self.clip_type, self.clip_on);
+        let ic = 1.0 / c;
         let mut cl = [0.0f64; 2];
         for ch in 0..2 {
-            cl[ch] = self.ov[ch].process_fn(&self.taps, self.os, t[ch], |v| if on { (v * k).clamp(-c, c) } else { v });
+            cl[ch] = self.ov[ch].process_fn(&self.taps, self.os, t[ch], |v| if on { c * clip_curve_g(ty, kk, kg, v * ic) } else { v });
         }
 
-        // what the clipper took off: how far the pre-clip peak stood above the clipped one at the same instant, counted
-        // only above the ceiling. Oversampled, the two also differ by the filters alone (near a zero crossing of the
-        // clipped signal that ratio is anything), so the clipped side never counts as lower than the ceiling. At x1 a
-        // clipped sample is exactly the ceiling: the same number as the plain ratio.
+        // what the clipper took off: the loudest pre-clip sample against what the static curve makes of it (the filters
+        // of the oversampled path would make a measured ratio meaningless near the zero crossings of the clipped wave)
         if on {
             let td = self.pre.tap(halfband::latency(self.os));
-            let (pt, pc) = (td[0].abs().max(td[1].abs()), cl[0].abs().max(cl[1].abs()).max(c));
-            if pt > pc * 1.0001 {
-                self.clip_gr_pk = self.clip_gr_pk.max(8.6858896 * (pt / pc).ln());
+            let pt = td[0].abs().max(td[1].abs());
+            if pt > c * kk {
+                let pc = c * clip_curve_g(ty, kk, kg, pt * ic);
+                if pt > pc * 1.0001 {
+                    self.clip_gr_pk = self.clip_gr_pk.max(8.6858896 * (pt / pc).ln());
+                }
             }
         }
 
-        // LIMITER
-        let lo = self.lim.tick(cl, true);
+        // LIMITER (off: a plain pass, faded over 10 ms)
+        let lo = self.lim.tick(cl, self.lim_on);
         let lat_pre = halfband::latency(self.os) + self.lim.latency();
         let pd = self.pre.tap(lat_pre);
         self.og += (self.og_t - self.og) * self.sm_c;
@@ -382,7 +469,7 @@ mod tests {
     #[test]
     fn quiet_signal_is_an_exact_delayed_copy_at_x1() {
         for look in [true, false] {
-            let p = LimParams { ceiling: 0.0, lookahead: look, ..LimParams::default() };
+            let p = LimParams { ceiling: 0.0, lookahead: look, os: 0, ..LimParams::default() };
             let x = noise(20000, 3, 0.4);
             let (y, e) = run(&p, &x);
             let lat = e.latency() as usize;
@@ -401,12 +488,14 @@ mod tests {
             assert_eq!(e.latency() as usize, 104 + extra, "os {os}");
             e.set_params(&LimParams { os, lookahead: false, ..LimParams::default() });
             assert_eq!(e.latency() as usize, extra, "os {os}, no lookahead");
+            e.set_params(&LimParams { os, lim_on: false, ..LimParams::default() });
+            assert_eq!(e.latency() as usize, extra, "os {os}, limiter off: no lookahead either");
         }
     }
 
     #[test]
     fn bypass_is_the_input_at_the_reported_latency() {
-        let p = LimParams { os: 2, drive: 60.0, threshold: -12.0, clip: 80.0, bypass: true, ..LimParams::default() };
+        let p = LimParams { os: 2, drive: 60.0, threshold: -12.0, clip_on: true, bypass: true, ..LimParams::default() };
         let x = noise(20000, 5, 0.5);
         let (y, e) = run(&p, &x);
         let lat = e.latency() as usize;
@@ -418,8 +507,8 @@ mod tests {
     #[test]
     fn the_output_holds_the_ceiling_before_out_gain() {
         // hot programme, threshold -14 lifts it 13 dB into a -1 dB ceiling
-        for (os, look, clip) in [(0, true, 0.0), (2, true, 60.0), (0, false, 0.0), (3, false, 100.0)] {
-            let p = LimParams { ceiling: -1.0, threshold: -14.0, os, lookahead: look, clip, release: 40.0, ..LimParams::default() };
+        for (os, look, clip) in [(0, true, false), (2, true, true), (0, false, false), (3, false, true)] {
+            let p = LimParams { ceiling: -1.0, threshold: -14.0, os, lookahead: look, clip_on: clip, release: 40.0, ..LimParams::default() };
             let x = noise(48000, 11, 0.9);
             let (y, e) = run(&p, &x);
             let pk = y[4000..].iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
@@ -452,8 +541,8 @@ mod tests {
             }
         }
         let base = LimParams { ceiling: -1.0, lookahead: true, ..LimParams::default() };
-        let (_, off) = run(&LimParams { clip: 0.0, ..base }, &x);
-        let (_, on) = run(&LimParams { clip: 100.0, ..base }, &x);
+        let (_, off) = run(&LimParams { clip_on: false, ..base }, &x);
+        let (_, on) = run(&LimParams { clip_on: true, ..base }, &x);
         assert!(off.gr_pk > 6.0, "limiter alone ducks on the spikes: {}", off.gr_pk);
         assert!(on.gr_pk < off.gr_pk * 0.6, "clip on {} vs off {}", on.gr_pk, off.gr_pk);
     }
@@ -461,7 +550,7 @@ mod tests {
     #[test]
     fn delta_is_what_the_clipper_and_limiter_removed() {
         let x = noise(24000, 17, 0.9);
-        let p = LimParams { ceiling: -1.0, threshold: -12.0, clip: 50.0, ..LimParams::default() };
+        let p = LimParams { ceiling: -1.0, threshold: -12.0, clip_on: true, ..LimParams::default() };
         let mut e = LimEngine::new(SR);
         e.set_params(&p);
         e.delta_on = true;
@@ -474,7 +563,7 @@ mod tests {
         // nothing to remove on a quiet signal
         let q = noise(24000, 19, 0.05);
         let mut e = LimEngine::new(SR);
-        e.set_params(&LimParams { ceiling: 0.0, ..LimParams::default() });
+        e.set_params(&LimParams { ceiling: 0.0, os: 0, ..LimParams::default() });
         e.delta_on = true;
         let (mut l, mut r) = (q.clone(), q.clone());
         for (cl, cr) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
@@ -524,8 +613,8 @@ mod tests {
             }
         }
         let base = LimParams { ceiling: -1.0, ..LimParams::default() };
-        let (_, off) = run(&LimParams { clip: 0.0, ..base }, &x);
-        let (_, on) = run(&LimParams { clip: 100.0, ..base }, &x);
+        let (_, off) = run(&LimParams { clip_on: false, ..base }, &x);
+        let (_, on) = run(&LimParams { clip_on: true, ..base }, &x);
         assert!(off.clip_gr_pk < 0.01, "no clip, no clip reduction: {}", off.clip_gr_pk);
         assert!(off.gr_pk > 6.0);
         assert!(on.clip_gr_pk > 6.0, "the clipper takes the spike: {}", on.clip_gr_pk);
@@ -543,13 +632,13 @@ mod tests {
             }
         }
         for os in 0..4 {
-            let (_, e) = run(&LimParams { ceiling: -1.0, clip: 100.0, os, ..LimParams::default() }, &x);
+            let (_, e) = run(&LimParams { ceiling: -1.0, clip_on: true, os, ..LimParams::default() }, &x);
             assert!(e.clip_gr_pk > 5.0 && e.clip_gr_pk < 11.6, "os {os}: {}", e.clip_gr_pk);
         }
         // full-band noise far over the ceiling: never more than the input stood above it (peak 0.9 * 11 dB lift = 11.1 dB over)
         let n = noise(48000, 31, 0.9);
         for os in 0..4 {
-            let (_, e) = run(&LimParams { ceiling: -1.0, threshold: -12.0, clip: 100.0, os, ..LimParams::default() }, &n);
+            let (_, e) = run(&LimParams { ceiling: -1.0, threshold: -12.0, clip_on: true, os, ..LimParams::default() }, &n);
             assert!(e.clip_gr_pk > 6.0 && e.clip_gr_pk < 11.2, "noise os {os}: {}", e.clip_gr_pk);
         }
     }
@@ -576,7 +665,7 @@ mod tests {
     fn the_peak_readout_is_true_peak_with_the_lookahead_off_too() {
         // fs/4 tone sampled 45 degrees off its crests: the sample-peak limiter holds the samples at the ceiling, the true peak is 3 dB above
         let x: Vec<f32> = (0..24000).map(|i| (2.0 * (PI * 0.5 * i as f64 + PI / 4.0).sin()) as f32).collect();
-        let (y, e) = run(&LimParams { ceiling: -1.0, lookahead: false, ..LimParams::default() }, &x);
+        let (y, e) = run(&LimParams { ceiling: -1.0, lookahead: false, clip_on: false, os: 0, ..LimParams::default() }, &x);
         let pk = y[4000..].iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
         assert!(db(pk) <= -1.0 + 1e-3, "samples held: {:.2}", db(pk));
         assert!(db(e.tpk) > 1.5, "the readout shows the inter-sample over: {:.2}", db(e.tpk));
@@ -591,8 +680,8 @@ mod tests {
                 *v += 2.5;
             }
         }
-        for (clip, want_lim, want_clip) in [(0.0, true, false), (100.0, false, true)] {
-            let (_, e) = run(&LimParams { ceiling: -1.0, clip, ..LimParams::default() }, &x);
+        for (clip, want_lim, want_clip) in [(false, true, false), (true, false, true)] {
+            let (_, e) = run(&LimParams { ceiling: -1.0, clip_on: clip, os: 0, ..LimParams::default() }, &x);
             let head = e.scope.head();
             let (mut saw_lim, mut saw_clip) = (false, false);
             for i in 20..head {
@@ -615,5 +704,156 @@ mod tests {
         assert!(n > 200);
         let peak = (n - 100..n).map(|i| e.meter.get(i)[0]).fold(0.0f32, f32::max);
         assert!(peak > 0.2 && peak < 0.8, "{peak}");
+    }
+
+    #[test]
+    fn clip_curves_are_continuous_monotonic_odd_and_bounded() {
+        for kind in 0..4 {
+            for knee_db in [0.0, -3.0, -12.0, -24.0] {
+                let k = if kind == 0 { 1.0 } else { 10f64.powf(knee_db / 20.0) };
+                let mut prev = 0.0;
+                for i in 1..40000 {
+                    let v = i as f64 * 0.0001; // 0 .. 4 (+12 dB over the clip point)
+                    let y = clip_curve(kind, k, v);
+                    assert!(y <= 1.0 + 1e-12 && y >= prev - 1e-12, "kind {kind} knee {knee_db} v {v}: {y} after {prev}");
+                    // no step: never steeper than the make-up slope below the knee (the curves only flatten above it)
+                    let g = clip_curve(kind, k, k * 0.5) / (k * 0.5);
+                    assert!((y - prev).abs() <= 0.0001 * g + 1e-9, "jump at kind {kind} knee {knee_db} v {v}");
+                    assert_eq!(clip_curve(kind, k, -v), -y);
+                    if v <= k * 0.999 {
+                        let g = clip_curve(kind, k, k * 0.5) / (k * 0.5);
+                        assert!((y - v * g).abs() < 1e-12 && g >= 1.0, "a straight line with make-up below the knee");
+                    }
+                    if v >= 1.0 {
+                        assert_eq!(y, 1.0, "pinned at the clip point");
+                    }
+                    prev = y;
+                }
+            }
+        }
+        // 2:1 with a -12 dB knee: -6 dB in -> -3 dB out, the knee at -6, +6 dB of make-up under it; 4:1: -12 -> -3, +9 dB
+        let k = 10f64.powf(-12.0 / 20.0);
+        let d = |y: f64| 20.0 * y.log10();
+        assert!((d(clip_curve(2, k, 10f64.powf(-6.0 / 20.0))) + 3.0).abs() < 1e-9);
+        assert!((d(clip_curve(2, k, 10f64.powf(-24.0 / 20.0))) + 18.0).abs() < 1e-9);
+        assert!((d(clip_curve(3, k, k)) + 3.0).abs() < 1e-9);
+        assert!((d(clip_curve(3, k, 10f64.powf(-24.0 / 20.0))) + 15.0).abs() < 1e-9);
+        // a 0 dB knee is a hard clip for every type
+        for kind in 0..4 {
+            assert_eq!(clip_curve(kind, 1.0, 1.7), 1.0);
+        }
+    }
+
+    #[test]
+    fn both_stages_off_is_the_lifted_shaper_output() {
+        let p = LimParams { ceiling: -1.0, threshold: -7.0, os: 0, clip_on: false, lim_on: false, ..LimParams::default() };
+        let x = noise(20000, 41, 0.8);
+        let (y, e) = run(&p, &x);
+        assert_eq!(e.latency(), 0);
+        let g = 10f64.powf(6.0 / 20.0);
+        for i in 1000..x.len() {
+            assert!((y[i] as f64 - x[i] as f64 * g).abs() < 1e-5, "sample {i}");
+        }
+        assert!(db(e.tpk) > 4.0, "overs pass: {:.2}", db(e.tpk));
+    }
+
+    #[test]
+    fn clipper_alone_holds_the_sample_peak_at_the_ceiling_with_no_latency_at_x1() {
+        for kind in 0..4 {
+            let p = LimParams { ceiling: -1.0, threshold: -13.0, os: 0, lim_on: false, clip_type: kind, knee: -6.0, ..LimParams::default() };
+            let x = noise(24000, 43, 0.9);
+            let (y, e) = run(&p, &x);
+            assert_eq!(e.latency(), 0);
+            assert!(e.gr_pk < 1e-9, "the limiter does nothing: {}", e.gr_pk);
+            let pk = y[2000..].iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
+            assert!(db(pk) <= -1.0 + 1e-4 && db(pk) > -1.5, "kind {kind}: {:.3}", db(pk));
+        }
+    }
+
+    #[test]
+    fn clip_level_hands_the_top_of_the_peaks_to_the_limiter() {
+        let x = {
+            let mut s = 7u64;
+            (0..48000)
+                .map(|i| {
+                    s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    let n = ((s >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0;
+                    (0.3 * (2.0 * PI * 90.0 * i as f64 / SR).sin() + if i % 6000 < 200 { 0.6 * n } else { 0.0 }) as f32
+                })
+                .collect::<Vec<f32>>()
+        };
+        let base = LimParams { ceiling: -1.0, threshold: -10.0, ..LimParams::default() };
+        let (_, a) = run(&LimParams { clip_level: 0.0, ..base }, &x);
+        let (y, b) = run(&LimParams { clip_level: 6.0, ..base }, &x);
+        assert!(b.clip_gr_pk < a.clip_gr_pk - 3.0, "clipper takes less: {} vs {}", b.clip_gr_pk, a.clip_gr_pk);
+        assert!(b.gr_pk > a.gr_pk + 3.0, "limiter takes more: {} vs {}", b.gr_pk, a.gr_pk);
+        let pk = y[4000..].iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
+        assert!(db(pk) < -1.0 + 0.05, "the ceiling still holds: {:.2}", db(pk));
+        // with the limiter off the clip level is ignored: the clipper sits at the ceiling
+        let (_, c) = run(&LimParams { clip_level: 6.0, lim_on: false, os: 0, ..base }, &x);
+        let (_, d) = run(&LimParams { clip_level: 0.0, lim_on: false, os: 0, ..base }, &x);
+        assert_eq!(c.clip_gr_pk, d.clip_gr_pk);
+    }
+
+    #[test]
+    fn a_fixed_release_recovers_slower_after_a_blip_than_the_auto_one() {
+        let mut x = vec![0.0f32; 24000];
+        for (i, v) in x.iter_mut().enumerate() {
+            *v = (0.3 * (2.0 * PI * 200.0 * i as f64 / SR).sin()) as f32;
+        }
+        for v in x[4000..4048].iter_mut() {
+            *v *= 4.0;
+        }
+        let base = LimParams { ceiling: -6.0, threshold: -6.0, clip_on: false, release: 80.0, os: 0, ..LimParams::default() };
+        let (ya, _) = run(&LimParams { release_auto: true, ..base }, &x);
+        let (yf, _) = run(&LimParams { release_auto: false, ..base }, &x);
+        let lvl = |y: &[f32]| (y[5500..6500].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / 1000.0).sqrt();
+        assert!(lvl(&ya) > lvl(&yf) * 1.05, "auto {} vs fixed {}", lvl(&ya), lvl(&yf));
+    }
+
+    #[test]
+    fn auto_release_ignores_the_release_value() {
+        let x = noise(24000, 47, 0.9);
+        let base = LimParams { ceiling: -1.0, threshold: -10.0, clip_on: false, release_auto: true, ..LimParams::default() };
+        let (a, _) = run(&LimParams { release: 5.0, ..base }, &x);
+        let (b, _) = run(&LimParams { release: 500.0, ..base }, &x);
+        assert_eq!(a, b);
+        let (c, _) = run(&LimParams { release: 500.0, release_auto: false, ..base }, &x);
+        assert_ne!(a, c, "with AUTO off the value counts");
+    }
+
+    #[test]
+    fn the_ratio_shapers_run_through_the_saturator_with_asym_and_bias() {
+        use satcomp_dsp::shapers::{RATIO_2, RATIO_4};
+        let x: Vec<f32> = (0..24000).map(|i| (0.5 * (2.0 * PI * 110.0 * i as f64 / SR).sin()) as f32).collect();
+        for shape in [RATIO_2, RATIO_4] {
+            for (bias, asym) in [(0.0, 100.0), (30.0, 100.0), (30.0, 0.0)] {
+                let p = LimParams { shape, drive: 40.0, bias, asym, ceiling: -1.0, threshold: -1.0, ..LimParams::default() };
+                let (y, e) = run(&p, &x);
+                assert!(y.iter().all(|v| v.is_finite()));
+                assert!(e.sat_out > 0.3 && e.sat_out < 1.2, "shape {shape} bias {bias} asym {asym}: {}", e.sat_out);
+                let pk = y[4000..].iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
+                assert!(db(pk) <= -1.0 + 0.05, "{:.2}", db(pk));
+            }
+        }
+    }
+
+    #[test]
+    fn a_clip_point_under_the_ceiling_leaves_the_limiter_almost_idle() {
+        // a tone with tall spikes (full-band white noise is the worst case: its clipped wave overshoots most after the filters)
+        let mut x = vec![0.0f32; 48000];
+        for (i, v) in x.iter_mut().enumerate() {
+            *v = (0.3 * (2.0 * PI * 200.0 * i as f64 / SR).sin()) as f32;
+            if i % 4800 < 24 {
+                *v += 2.0;
+            }
+        }
+        let base = LimParams { ceiling: -1.0, threshold: -1.0, ..LimParams::default() };
+        let (_, at) = run(&LimParams { clip_level: 0.0, ..base }, &x);
+        let (y, under) = run(&LimParams { clip_level: -2.0, ..base }, &x);
+        assert!(at.gr_pk > 0.3, "at the ceiling the limiter catches the overshoot: {}", at.gr_pk);
+        assert!(under.gr_pk < 0.05, "2 dB under, it has nothing left to do: {} (vs {})", under.gr_pk, at.gr_pk);
+        let pk = y[4000..].iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
+        assert!(db(pk) < -1.0 + 1e-3 && db(pk) > -3.5, "the output sits near the clip point: {:.2}", db(pk));
     }
 }

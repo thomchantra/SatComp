@@ -1,5 +1,6 @@
 //! Waveform scope ("transient meter"): an alternate view of the compressor plot. Half or full wave peak display of the
-//! output in the UI colour, with the gain reduction the compressor removed stacked on top in the accent colour.
+//! output in the UI colour, with the gain reduction the compressor removed stacked on top in the accent colour. What the
+//! upward compressor lifted is the top of the output, drawn in the gain colour (the inverse of the accent).
 
 use super::*;
 
@@ -16,24 +17,25 @@ fn ceil_db(i: usize) -> i32 {
     2 - i as i32
 }
 
-/// (output peak, peak before the reduction) of absolute column `j` on a grid of `k` buckets per column, read from a ring whose
-/// newest bucket index is `head - 1`. Pure in (ring contents, j, k): once a column is complete it never changes.
-fn scope_col(ring: &satcomp_dsp::ScopeRing, head: usize, j: i64, k: f64) -> (f32, f32) {
+/// (output peak, peak without the upward lift, peak before the reduction) of absolute column `j` on a grid of `k` buckets per
+/// column, read from a ring whose newest bucket index is `head - 1`. Pure in (ring contents, j, k): once a column is complete
+/// it never changes.
+fn scope_col(ring: &satcomp_dsp::ScopeRing, head: usize, j: i64, k: f64) -> (f32, f32, f32) {
     let len = satcomp_dsp::ScopeRing::LEN as i64;
     let b0 = j as f64 * k;
     let i0 = b0.floor() as i64;
     let i1 = ((b0 + k).floor() as i64).max(i0 + 1);
-    let (mut o, mut p) = (0.0f32, 0.0f32);
+    let (mut o, mut m, mut p) = (0.0f32, 0.0f32, 0.0f32);
     for i in i0..i1 {
         if i < 0 || head as i64 - i >= len {
             continue;
         }
-        let (a, b) = ring.get(i as usize);
-        let (a, b) = (fin(a), fin(b));
-        o = o.max(a);
-        p = p.max(b);
+        let (a, c, b) = ring.get3(i as usize);
+        o = o.max(fin(a));
+        m = m.max(fin(c));
+        p = p.max(fin(b));
     }
-    (o, p.max(o))
+    (o, m.min(o), p.max(o))
 }
 
 /// a ring value made safe to draw: non-finite or negative peaks (only possible with broken audio upstream) read as 0
@@ -127,7 +129,7 @@ impl<'a> Gui<'a> {
         self.scope_t = self.now;
         let pos = self.scope_clk.update(head, dt, 1.0 / satcomp_dsp::ScopeRing::BUCKET_S);
         let last = (pos / k).floor() as i64 - 1; // newest complete column
-        let mut cols = vec![(0.0f32, 0.0f32); ncol];
+        let mut cols = vec![(0.0f32, 0.0f32, 0.0f32); ncol];
         for (c, col) in cols.iter_mut().enumerate() {
             *col = scope_col(&ring, head, last - (ncol - 1 - c) as i64, k);
         }
@@ -137,7 +139,7 @@ impl<'a> Gui<'a> {
         // output (UI colour)
         if src < 2 {
             self.setc(false);
-            for (c, &(o, _)) in cols.iter().enumerate() {
+            for (c, &(o, _, _)) in cols.iter().enumerate() {
                 let ho = hpx(o);
                 if ho > 0.0 {
                     let cx = x + 1.0 + c as f32;
@@ -149,10 +151,25 @@ impl<'a> Gui<'a> {
                 }
             }
         }
+        // lift (gain colour): what the upward compressor added, the top of the output (OUT+GR), or alone from the baseline (GR)
+        if src != 1 {
+            let inv = self.gain_colour();
+            self.cv.setrgb(inv);
+            for (c, &(o, m, _)) in cols.iter().enumerate() {
+                let cx = x + 1.0 + c as f32;
+                let (lo, hi) = if src == 0 { (hpx(m), hpx(o)) } else { (0.0, hpx(o - m)) };
+                if hi > lo {
+                    self.cv.fill(cx, base - hi, 1.0, hi - lo);
+                    if full {
+                        self.cv.fill(cx, base + lo + 1.0, 1.0, hi - lo);
+                    }
+                }
+            }
+        }
         // reduction (accent): what the compressor took off, stacked on the output (or alone from the baseline)
         if src != 1 {
             self.setc(true);
-            for (c, &(o, p)) in cols.iter().enumerate() {
+            for (c, &(o, _, p)) in cols.iter().enumerate() {
                 let cx = x + 1.0 + c as f32;
                 let (lo, hi) = if src == 0 { (hpx(o), hpx(p)) } else { (0.0, hpx(p - o)) };
                 if hi > lo {
@@ -185,13 +202,13 @@ impl<'a> Gui<'a> {
         }
         if dragging {
             let t = format!("WIN {}  CEIL {}", WIN_L[win], fmt_db(ceil_db(ceil)));
-            let tw = self.cv.text_w(&t);
+            let tw = self.cv.text_w_n(&t);
             self.cv.setbg();
             self.cv.fill(x + 4.0, y + 4.0, tw + 8.0, 13.0);
             self.setc(false);
             self.cv.boxr(x + 4.0, y + 4.0, tw + 8.0, 13.0);
             self.cv.set_font(1);
-            self.cv.text(x + 8.0, y + 8.0, &t);
+            self.cv.text_n(x + 8.0, y + 8.0, &t);
         }
     }
 
@@ -204,6 +221,7 @@ impl<'a> Gui<'a> {
         for (lbl, names, shift, bits, w) in [("SRC", &SRC[..], 1u32, 3i32, 74.0f32), ("WAVE", &WAVE[..], 3, 1, 64.0)] {
             let n = names.len();
             let cur = self.sc_get(shift, bits).min(n - 1);
+            self.help_id(lbl, cx, y, w, h);
             if self.hit(cx, y, w, h) {
                 if self.press && self.act == 0 {
                     self.sc_set(shift, bits, (cur + 1) % n);
@@ -232,6 +250,7 @@ impl<'a> Gui<'a> {
         for (k, lbl, shift, bits, n, w) in [(0usize, "WIN", 4u32, 15i32, WIN_S.len(), 62.0f32), (1, "CEIL", 8, 31, CEIL_N, ceil_w)] {
             let act = 142 + k as i32;
             let cur = self.sc_get(shift, bits).min(n - 1);
+            self.help_id(lbl, cx, y, w, h);
             if self.hit(cx, y, w, h) {
                 if self.press && self.act == 0 {
                     self.act = act;
@@ -253,7 +272,7 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             self.cv.text(cx + 4.0, y + 5.0, lbl);
             let val = if k == 0 { WIN_L[cur].to_string() } else { fmt_db(ceil_db(cur)) };
-            self.cv.textr(cx, y + 5.0, w - 4.0, &val);
+            self.cv.textr_n(cx, y + 5.0, w - 4.0, &val);
             let t = cur as f32 / (n - 1) as f32;
             self.cv.fill(cx + 2.0, y + h - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
             self.setc(false);
@@ -283,7 +302,7 @@ mod tests {
         let after: Vec<_> = (400..420).map(|j| scope_col(&ring, ring.head(), j, k)).collect();
         assert_eq!(before, after);
         // a column reads the maximum of the buckets it spans: column 500 covers buckets 1850..1853
-        let (o, _) = scope_col(&ring, ring.head(), 500, k);
+        let (o, _, _) = scope_col(&ring, ring.head(), 500, k);
         let want = (1850..1853).map(val).fold(0.0f32, f32::max);
         assert!((o - want).abs() < 1e-6, "{o} vs {want}");
     }

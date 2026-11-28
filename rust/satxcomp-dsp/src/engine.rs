@@ -51,7 +51,9 @@ pub struct XEngine {
     /// monitor the conditioned key instead of the output (UI toggle)
     pub sc_solo: bool,
     sc_s: f64,
-    pub strips: [Strip; NB],
+    /// on the heap, built one at a time (see `strips_new`): the four strips are ~100 KB, and inline the engine left little
+    /// headroom on a 1 MB host thread stack (Windows)
+    pub strips: Box<[Strip; NB]>,
     eq: EqSection<EQ_FILTERS>,
     eq_mix: f64,
     eq_mix_t: f64,
@@ -135,6 +137,18 @@ pub struct XEngine {
     pub lim_gr_pk: f64,
 }
 
+/// The four strips, each built straight into its heap slot (no stack temporary bigger than one strip).
+fn strips_new() -> Box<[Strip; NB]> {
+    let mut bx = Box::<[Strip; NB]>::new_uninit();
+    let ptr = bx.as_mut_ptr() as *mut Strip;
+    for i in 0..NB {
+        // SAFETY: `[Strip; NB]` is NB contiguous `Strip`s; every slot is written exactly once before `assume_init`
+        unsafe { ptr.add(i).write(Strip::new()) };
+    }
+    // SAFETY: all NB slots were initialised above
+    unsafe { bx.assume_init() }
+}
+
 impl XEngine {
     pub fn new(sr: f64) -> Self {
         let mut e = Self {
@@ -151,7 +165,7 @@ impl XEngine {
             sc_avail: false,
             sc_solo: false,
             sc_s: 0.0,
-            strips: [Strip::new(), Strip::new(), Strip::new(), Strip::new()],
+            strips: strips_new(),
             eq: EqSection::default(),
             eq_mix: 1.0,
             eq_mix_t: 1.0,

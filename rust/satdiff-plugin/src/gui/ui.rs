@@ -11,7 +11,7 @@ use crate::Shared;
 use super::{H, W};
 use satcomp_ui::spectrum::Spectrum;
 use nih_plug::prelude::*;
-use satcomp_dsp::shapers::{Curve, ShaperLut, CUSTOM, MAX_BEND, MIN_GAP, PT_CAP, SHAPER_NAMES};
+use satcomp_dsp::shapers::{shaper_name, shaper_step, shaper_step_clamped, Curve, ShaperLut, CUSTOM, MAX_BEND, MENU_ORDER, MIN_GAP, PT_CAP, SHAPER_NAMES};
 
 /// Points the drawn curve may have (15 per half in the odd / even views).
 const DRAW_PTS: usize = PT_CAP;
@@ -48,7 +48,6 @@ const FX_NAMES: [&str; 5] = ["DIFFUSOR", "PHASER", "FLANGER", "RINGMOD", "FREQ S
 const VIZ_WIN_MS: [u32; 11] = [5, 10, 20, 40, 80, 160, 250, 500, 1000, 2000, 4000];
 
 /// ASYM slider drag (viewport-style act id: released with the mouse)
-const ACT_ASYM: i32 = 145;
 const MENU_ROWS: usize = 18;
 const MENU_ROW_H: f32 = 14.0;
 
@@ -73,7 +72,11 @@ pub enum Dlg {
 }
 
 #[allow(dead_code)] // the horizontal transient scope is not part of the pass-1 layout; kept for later
+mod help;
 mod scope;
+
+#[cfg(test)]
+pub(crate) use help::copy as help_copy;
 
 pub struct State {
     /// widget interaction state (satcomp-ui); `State` derefs to it
@@ -89,7 +92,6 @@ pub struct State {
     meter_t: f64,
     scope_t: f64,
     /// ASYM drag anchor: (mouse y, value 0..1) at the press
-    asym_drag: (f32, f32),
     /// colour themes, theme editor and About-page state (satcomp-ui)
     pub app: AppState,
     pub dummy_params: Arc<SatDiffParams>,
@@ -138,6 +140,8 @@ pub struct State {
     // pass-1 layout state
     /// input meter (left of the plot): decaying levels, peak holds, clip lamp time
     ivl: f32,
+    /// I>O as displayed (eased)
+    io_disp: f32,
     ivr: f32,
     ihl_l: f32,
     ihl_r: f32,
@@ -276,7 +280,6 @@ impl State {
             meter: satcomp_ui::meter::MeterReader::new(vec![satcomp_ui::meter::Kind::Peak(0.15), satcomp_ui::meter::Kind::State]),
             meter_t: 0.0,
             scope_t: 0.0,
-            asym_drag: (0.0, 0.0),
             app: AppState::new(),
             dummy_params: Arc::new(SatDiffParams::from_defaults(None)),
             dummy_shared: Arc::new(Shared::new()),
@@ -309,6 +312,7 @@ impl State {
             rd_rms: 0.0,
             rd_sat: 0.0,
             ivl: 0.0,
+            io_disp: 0.0,
             ivr: 0.0,
             ihl_l: 0.0,
             ihl_r: 0.0,
@@ -355,6 +359,17 @@ impl State {
     }
 }
 
+#[cfg(test)]
+impl State {
+    /// smoke tests: pick the vertical scope's window step, and read (wipe row, armed and waiting at the bottom)
+    pub(super) fn set_viz_win(&mut self, i: usize) {
+        self.viz_win = i;
+    }
+    pub(super) fn wipe_state(&self) -> (usize, bool) {
+        (self.sc_row, self.sc_wait)
+    }
+}
+
 impl State {
     /// Colours the canvas draws with: the editor preview while editing, else the active scheme.
     pub fn colors(&self) -> [f32; 9] {
@@ -367,7 +382,7 @@ impl State {
         let (pal, light) = initial_palette(params);
         self.pal = pal;
         self.light = light;
-        self.face = (params.font.load(Ordering::Relaxed).max(0) as usize).min(satcomp_ui::canvas::FONT_NAMES.len() - 1);
+        self.face = satcomp_ui::canvas::font_sanitize(params.font.load(Ordering::Relaxed));
         self.scope_cfg = params.scope.load(Ordering::Relaxed);
         self.restore_custom(params);
     }
@@ -493,22 +508,13 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn presets_dir(&self) -> Option<std::path::PathBuf> {
         crate::presets::user_dir()
     }
-    fn scale_now(&self) -> f32 {
-        self.cur_scale()
-    }
-    fn set_scale(&mut self, scale: f32) {
-        self.request_scale(scale);
-    }
-    fn factory_scale(&self) -> f32 {
-        1.0
-    }
     fn factory_fill_solid(&self) -> bool {
         true
     }
     fn commit_face(&mut self, face: usize) {
         self.s.face = face;
         self.env.params.font.store(face as i32, Ordering::Relaxed);
-        self.cv.face = face;
+        self.cv.set_face(face);
     }
     fn fft_solid(&self) -> Option<bool> {
         Some(self.env.params.fft_solid.load(Ordering::Relaxed))
@@ -522,14 +528,17 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
     fn about_paras(&self) -> &'static [&'static [&'static str]] {
         ABOUT_TEXT
     }
+    fn about_misc(&self) -> &'static [&'static str] {
+        ABOUT_MISC
+    }
     fn changelog(&self) -> &'static [(&'static str, &'static [&'static str])] {
         CHANGELOG
     }
     fn manual_pdf(&self) -> Option<(&'static str, &'static [u8])> {
-        // the file must exist for the crate's current version (docs/manual/build.py), or the plug-in does not compile
+        // the file must exist for the crate's current version (docs/manual/tools/build.py), or the plug-in does not compile
         Some((
             concat!("SatDiff-Manual-v", env!("CARGO_PKG_VERSION"), ".pdf"),
-            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/manual/SatDiff-Manual-v", env!("CARGO_PKG_VERSION"), ".pdf")),
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/manual/SatDiff/SatDiff-Manual-v", env!("CARGO_PKG_VERSION"), ".pdf")),
         ))
     }
     fn draw_flow(&mut self, r: Rect, byp: bool) {
@@ -556,17 +565,20 @@ impl<'a> DerefMut for Gui<'a> {
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
     &["A waveshaper saturator with phase coloration effects.", "Dedicated to sweet saturated sounds :>"],
-    &["Use tube with low drive for warm saturation, opt for destruction with tri-fold, or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode.", "[Click] the lower-right SAT value to auto-match the gain."],
-    &["Draw up to 30 points and drag the hollow handles to bend a segment. Pick LINEAR or CURVE, and mirror the curve odd or even with the tools at the top right of the plot. TILE folds or repeats the curve so BIAS walks through copies of it."],
-    &["A | B holds two complete saturators, each with its own shape, drive, bias, filters and tone. MORPH blends them: XFADE is a static crossfade, A>B and B>A let the input level move it, and SPEED sets how fast it follows."],
-    &["PHASE rotates the signal before the saturator. The colour slot adds a diffusor, phaser, flanger, ring mod or frequency shifter before (PRE-SAT) or after (POST-SAT) the saturator, and COLOR MIX sets how much of it you hear."],
-    &["LIMIT is a true-peak output limiter. GAIN MATCH trims the output back to the input level."],
-    &["Transient/GR meter: solid = limiter gain reduction."],
-    &["[Double-click] slider resets the parameter to its default value", "[Click] GR meter cycles its range", "[Click] clip meter resets the readout", "[Left/Right-click] top-left icon cycles the colour theme", "[Double-click] top-left icon switches between dark and light mode"],
+    &["Use [Tube] with low [DRIVE] for warm saturation, opt for destruction with [Tri Fold], or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
+    &["Draw up to 30 points and drag the hollow handles to bend a segment. Pick [LINEAR] or [CURVE], and mirror the curve with [ODD] or [EVEN] at the top right of the plot. [TILE] folds or repeats the curve so [BIAS] walks through copies of it."],
+    &["[A | B] holds two complete saturators, each with its own shape, drive, bias, filters and tone. [A>B] ([B>A]) copies the scene you are editing over the other one, [INIT A] ([INIT B]) resets it."],
+    &["[MORPH] blends them: [XFADE] is a static crossfade, the detect modes let the input level move it, and [SPEED] sets how fast it follows."],
+    &["[PHASE] rotates the signal before the saturator. The color slot adds a [DIFFUSOR], [PHASER], [FLANGER], [RINGMOD] or [FREQ SHIFT] before ([PRE-SAT]) or after ([POST-SAT]) the saturator, and [COLOR MIX] sets how much of it you hear."],
+    &["[LIMIT] is a true-peak output limiter, the box under it shows its gain reduction. The output [HPF] cleans up the low end, on the mid, the side or both."],
+    &["== Meters ==", "[IN] hatched, [OUT] solid"],
 ];
+/// Lines under the shared Misc Controls block on the About page.
+const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Right-click] the view under [MORPH] to switch between spectrum and scope"];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1.1", &["A scene row: A | B, A>B (copies the edited scene over the other), INIT A / B and the oversampling dropdown, with LIMIT beside them.", "Two new shapers, Ratio 2:1 and Ratio 4:1, and an ASYM per scene that evens out lopsided saturation.", "The vertical scope no longer stalls at the bottom on dense material.", "An I>O readout under the meters: the output level against the input.", "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.", "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.", "The draw view shows the stretch of the curve the signal reaches."]),
     ("v0.1", &["First version: a waveshaper saturator with two scenes (A | B) and MORPH, a drawable curve with handles, TILE, a phase rotator and a colour slot (diffusor, phaser, flanger, ring mod, frequency shifter).", "Output HPF, a true-peak limiter and GAIN MATCH come with it."]),
 ];
 
@@ -628,6 +640,15 @@ impl<'a> Gui<'a> {
         }
     }
 
+    /// Slot of the edited scene's ASYM: scene A's (62) or scene B's (63).
+    fn sc_asym(&self) -> usize {
+        if self.ab() == 1 {
+            63
+        } else {
+            62
+        }
+    }
+
     fn sc_tile(&self) -> usize {
         if self.ab() == 1 {
             45
@@ -636,12 +657,36 @@ impl<'a> Gui<'a> {
         }
     }
 
+    /// The scene parameters as (scene A slot, scene B slot): shaper, tile, drive, bias, HPF, LPF, tone, ASYM.
+    const SCENE_SLOTS: [(usize, usize); 8] = [(1, 44), (38, 45), (2, 51), (3, 52), (4, 53), (5, 54), (6, 55), (62, 63)];
+
+    /// A>B / B>A: copy scene `from` (its parameters and drawn curve) over the other scene.
+    fn copy_scene(&mut self, from: i32) {
+        for (a, b) in Self::SCENE_SLOTS {
+            let (src, dst) = if from == 1 { (b, a) } else { (a, b) };
+            let v = self.sget(src);
+            self.click_set(dst, v);
+        }
+        let c = self.env.params.curve_of(from);
+        self.env.params.store_curve(1 - from, &c);
+    }
+
+    /// INIT A / INIT B: scene `ab` back to the defaults (and a straight drawn curve); the other scene is untouched.
+    fn init_scene(&mut self, ab: i32) {
+        for (a, b) in Self::SCENE_SLOTS {
+            let n = if ab == 1 { b } else { a };
+            let d = self.meta[n].def;
+            self.click_set(n, d);
+        }
+        self.env.params.store_curve(ab, &Curve::from_parts(&[(-1.0, -1.0), (1.0, 1.0)], &[]));
+    }
+
     // ------------------------------------------------------------------ formatting
     fn fmt_slot(&self, n: usize, v: f32) -> String {
         // scene B's module settings read like scene A's
         let n = if (51..=55).contains(&n) { n - 49 } else if (60..=61).contains(&n) { n - 56 } else if n == 57 { 4 } else { n };
         match n {
-            2 | 25 | 11 | 36 | 37 | 40 | 41 | 43 | 47 => format!("{:.0}%", v),
+            2 | 25 | 11 | 36 | 37 | 40 | 41 | 43 | 47 | 62 | 63 => format!("{:.0}%", v),
             30 => format!("{:+.0}\u{b0}", v),
             34 => {
                 if v >= 10000.0 {
@@ -692,19 +737,20 @@ impl<'a> Gui<'a> {
     fn selector(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
         let aw = 20.0;
         let cy = y + h * 0.5;
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let mut sel = (self.sget(n) + 0.5).floor() as i32;
         if hv && self.wheel != 0 {
-            self.click_set(n, (sel + if self.wheel > 0 { -1 } else { 1 }).clamp(0, CUSTOM) as f32);
+            self.click_set(n, shaper_step_clamped(sel, if self.wheel > 0 { -1 } else { 1 }) as f32);
         }
         if hv && self.press && self.act == 0 {
             if self.mx < x + aw {
-                self.click_set(n, if sel <= 0 { CUSTOM as f32 } else { (sel - 1) as f32 });
+                self.click_set(n, shaper_step(sel, -1) as f32);
             } else if self.mx >= x + w - aw {
-                self.click_set(n, if sel >= CUSTOM { 0.0 } else { (sel + 1) as f32 });
+                self.click_set(n, shaper_step(sel, 1) as f32);
             } else {
-                let items = SHAPER_NAMES.iter().map(|s| s.to_string()).collect();
-                self.open_menu(MenuKind::Shape, x, y + h, items, sel as usize);
+                let items = MENU_ORDER.iter().map(|&i| MItem { label: SHAPER_NAMES[i as usize].to_string(), kind: 0, id: i }).collect();
+                self.menu = Some(Menu { kind: MenuKind::Shape, x, y: y + h, items, checked: sel, scroll: 0 });
             }
             self.press = false;
         }
@@ -723,7 +769,7 @@ impl<'a> Gui<'a> {
         self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
         self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
         self.cv.set_font(2);
-        let name = SHAPER_NAMES[sel.clamp(0, CUSTOM) as usize].to_uppercase();
+        let name = shaper_name(sel).to_uppercase();
         self.cv.textc(x + aw, y + ((h - 8.0) * 0.5).floor(), w - 2.0 * aw, &name);
     }
 
@@ -731,6 +777,12 @@ impl<'a> Gui<'a> {
     /// header logo: left click = next colour scheme, right click = scheme dropdown
     fn logo(&mut self, x: f32, y: f32) {
         let hv = self.hit(x, y, 20.0, 20.0);
+        if hv && self.shift && self.press && self.act == 0 {
+            // shift + click: the dice, a random colour scheme and font
+            self.roll_dice();
+            self.logo_pend = -1.0;
+            self.press = false;
+        }
         if hv && self.press && self.act == 0 {
             // single click = next scheme (after the double-click window), double click = light/dark
             if self.logo_pend >= 0.0 && self.now - self.logo_pend < 0.3 {
@@ -756,14 +808,19 @@ impl<'a> Gui<'a> {
         // plug-in icon in a square box: fill = BG, stroke = UI (so light mode inverts it with the scheme)
         self.setc(false);
         // hovering inverts the icon (a plate in the UI colour, or back to the outline in light mode): it is clickable
-        if self.light != hv {
+        // (the dice plate is always the filled one: a die face in the background colour)
+        if self.light != hv || self.shift {
             self.cv.fill(x, y, 20.0, 20.0);
             self.cv.setbg();
         } else {
             self.cv.boxr(x, y, 20.0, 20.0);
             self.setc(false);
         }
-        self.cv.logo_art(3, x, y);
+        if self.shift {
+            self.cv.dice_art(x, y);
+        } else {
+            self.cv.logo_art(3, x, y);
+        }
         self.setc(false);
     }
 
@@ -778,6 +835,27 @@ impl<'a> Gui<'a> {
 
     /// Dry input level, vertical, hatched (every other row) so it reads apart from the solid output meter. Same ranges as the
     /// output meter (click the bars to cycle them); the IN lamp on top lights for 1 s after any sample over 0 dBFS.
+    /// I>O: output level against input level (slow), in dB, with a bar either side of the centre (full = 12 dB).
+    fn in_out(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let io = self.env.shared.io_db.load(Ordering::Relaxed);
+        self.io_disp += (io - self.io_disp) * 0.25;
+        let io = self.io_disp;
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + 3.0, "I>O");
+        self.cv.textr_n(x, y + 3.0, w - 3.0, &format!("{:+.1}", if io.abs() < 0.05 { 0.0 } else { io }));
+        let cx = x + (w * 0.5).floor();
+        let bl = ((io.clamp(-12.0, 12.0) / 12.0).abs() * (w * 0.5 - 3.0)).floor();
+        if io >= 0.0 {
+            self.cv.fill(cx, y + h - 4.0, bl, 2.0);
+        } else {
+            self.cv.fill(cx - bl, y + h - 4.0, bl, 2.0);
+        }
+        self.cv.fill(cx, y + h - 6.0, 1.0, 5.0);
+        self.help_area("in_out", x, y, w, h);
+    }
+
     fn in_vu(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let sh = self.env.shared;
         let pa = sh.ipk[0].swap(0.0, Ordering::Relaxed);
@@ -906,7 +984,7 @@ impl<'a> Gui<'a> {
             self.setc(false);
             self.cv.fill(x + w, ty, 3.0, 1.0);
             self.cv.setbg();
-            self.cv.text(x + 2.0, (ty - 4.0).min(by + bh - 11.0), &format!("{}", -db));
+            self.cv.text_n(x + 2.0, (ty - 4.0).min(by + bh - 11.0), &format!("{}", -db));
         }
         let clip = self.clip_lat;
         self.setc(clip);
@@ -952,48 +1030,7 @@ impl<'a> Gui<'a> {
             self.setc(false);
         }
         self.cell1(57, x, y + hh - 1.0, w, h - hh + 1.0, "");
-    }
-
-    fn asym_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let shape = ((self.sget(self.sc_shape()) + 0.5).floor() as i32).clamp(0, CUSTOM) as usize;
-        let cell = self.env.params.asym_cell(self.ab()).clone();
-        let get = || cell.lock().get(shape).copied().unwrap_or(100.0);
-        let set = |v: f32| {
-            let mut g = cell.lock();
-            if g.len() <= shape {
-                g.resize(SHAPER_NAMES.len(), 100.0);
-            }
-            g[shape] = v.clamp(0.0, 100.0);
-        };
-        let hb = self.hit(x, y, w, h);
-        if hb && self.press && self.act == 0 {
-            if self.dbl(170) {
-                set(100.0);
-            } else {
-                self.act = ACT_ASYM;
-                self.asym_drag = (self.my, get() * 0.01);
-            }
-            self.press = false;
-        }
-        if hb && self.wheel != 0 {
-            let d = if self.wheel > 0 { 1.0 } else { -1.0 } * if self.shift { 0.5 } else { 3.0 };
-            set((get() + d).round());
-        }
-        if self.act == ACT_ASYM && self.down {
-            let k = if self.shift { 0.0008 } else { 0.006 };
-            let t = (self.asym_drag.1 + (self.asym_drag.0 - self.my) * k).clamp(0.0, 1.0);
-            set((t * 100.0).round());
-        }
-        let on = self.act == ACT_ASYM;
-        self.setc(on);
-        self.cv.boxr(x, y, w, h);
-        self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + 3.0, "ASYM");
-        self.cv.set_font(2);
-        let v = get();
-        self.cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &format!("{:.0}%", v));
-        self.cv.fill(x + 2.0, y + h - 4.0, (((v * 0.01) * (w - 4.0)).floor()).max(1.0), 2.0);
-        self.setc(false);
+        self.help_slot(57, x, y, w, h);
     }
 
     /// BIAS slider (top half) with the three tile icons under it (bottom half): OFF (diagonal), MIRROR (triangle), REPEAT
@@ -1001,6 +1038,9 @@ impl<'a> Gui<'a> {
     fn bias_tile(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let bs = self.sc(3);
         let hh = (h * 0.5).floor();
+        let ts = self.sc_tile();
+        self.help_slot(bs, x, y, w, hh);
+        self.help_slot(ts, x, y + hh, w, h - hh);
         let ha = self.hit(x, y, w, hh);
         if ha && self.press && self.act == 0 {
             self.begin_drag(bs);
@@ -1019,7 +1059,7 @@ impl<'a> Gui<'a> {
         let sb = self.fmt(bs, vb);
         let tb = self.n2t(bs, vb);
         self.cv.text(x + 3.0, y + 3.0, "BIAS");
-        self.cv.textr(x, y + 3.0, w - 3.0, &sb);
+        self.cv.textr_n(x, y + 3.0, w - 3.0, &sb);
         self.cv.fill(x + 2.0, y + hh - 3.0, ((tb * (w - 4.0)).floor()).max(1.0), 1.0);
         self.setc(false);
         // tile segments: dimmed and inert on the periodic shapers (Tri Fold, Sine Fold, Wrap, Asym Fold already tile themselves)
@@ -1072,6 +1112,7 @@ impl<'a> Gui<'a> {
 
     /// Accent-filled cell (the MORPH block: DEPTH and SPEED); `on` false = outlined, background fill (depth 0).
     fn cell_acc(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str, on: bool, centred: bool) {
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         if hv && self.press && self.act == 0 {
             self.begin_drag(n);
@@ -1094,7 +1135,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         self.cv.text(x + 3.0, y + 3.0, lbl);
         self.cv.set_font(2);
-        self.cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &s);
+        self.cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &s);
         if centred {
             // centre-tapped: the bar grows from the middle (left = scene A, right = scene B) and a notch marks the centre
             let (cx, half) = (x + 2.0 + ((w - 4.0) * 0.5).floor(), (w - 4.0) * 0.5);
@@ -1111,15 +1152,20 @@ impl<'a> Gui<'a> {
 
     /// Button with a hover effect (filled while the pointer is over it); lit: 0 off, 1 UI colour, 2 accent.
     fn hbtn(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8) -> bool {
+        self.hbtn_x(x, y, w, h, s, lit, true)
+    }
+
+    /// `toggle`: false for a choice group's buttons (a lit one is the current choice: no hover recolour).
+    fn hbtn_x(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8, toggle: bool) -> bool {
+        self.help_id(s, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let clicked = hv && self.press && self.act == 0;
         if lit > 0 || hv {
-            self.setc(lit > 1);
+            // an off button fills with the UI colour under the pointer; a lit one is already that colour, so under the pointer it
+            // swaps to the accent (and a red one to the UI colour): the hover always shows
+            self.setc((lit > 1) != (toggle && lit > 0 && hv));
             self.cv.fill(x, y, w, h);
             self.cv.setbg();
-            if lit > 0 && hv {
-                self.cv.boxr(x + 1.0, y + 1.0, w - 2.0, h - 2.0);
-            }
         } else {
             self.setc(false);
             self.cv.boxr(x, y, w, h);
@@ -1138,7 +1184,7 @@ impl<'a> Gui<'a> {
             let bx = x + (w * i as f32 / n as f32).floor();
             let bx2 = x + (w * (i + 1) as f32 / n as f32).floor();
             let wi = bx2 - bx + if i + 1 < n { 1.0 } else { 0.0 };
-            if self.hbtn(bx, y, wi, h, l, (sel == i) as u8) {
+            if self.hbtn_x(bx, y, wi, h, l, (sel == i) as u8, false) {
                 res = Some(i);
             }
         }
@@ -1257,7 +1303,7 @@ impl<'a> Gui<'a> {
         let pos = (self.sget(33) + 0.5).floor() as usize;
         let bh = ((h - 2.0) * 0.5).floor();
         for (i, lab) in ["PRE-SAT", "POST-SAT"].iter().enumerate() {
-            if self.hbtn(x, y + i as f32 * (bh + 2.0), w, bh, lab, (pos == i) as u8) {
+            if self.hbtn_x(x, y + i as f32 * (bh + 2.0), w, bh, lab, (pos == i) as u8, false) {
                 self.click_set(33, i as f32);
             }
         }
@@ -1528,7 +1574,9 @@ impl<'a> Gui<'a> {
             let spr = (VIZ_WIN_MS[self.viz_win] as f64 * 0.001 * sr as f64 / rows as f64).max(1.0);
             let span = satcomp_dsp::TapRing::LEN - 256;
             let from = if head.wrapping_sub(self.sc_head) > span { head.wrapping_sub(span) } else { self.sc_head };
-            let win_n = VIZ_WIN_MS[self.viz_win] as f64 * 0.001 * sr as f64;
+            // the armed wait gives up after one window or 50 ms, whichever is shorter: a trigger keeps the short windows steady,
+            // but waiting a whole long window (2 s at 2 s) for a rise that dense material never makes held the cursor at the bottom
+            let win_n = (VIZ_WIN_MS[self.viz_win] as f64 * 0.001).min(0.05) * sr as f64;
             for k in 0..head.wrapping_sub(from) {
                 let v = tap.get(from.wrapping_add(k));
                 let av = v.abs();
@@ -1547,7 +1595,7 @@ impl<'a> Gui<'a> {
                     continue;
                 }
                 if self.sc_wait {
-                    // armed: start the next sweep on a rise well above the recent level, or after one window of nothing
+                    // armed: start the next sweep on a rise well above the recent level, or after `win_n` of nothing
                     let hit = av > 0.05 && av > self.sc_env * 2.2 + 0.02;
                     self.sc_env += (av - self.sc_env) * 0.0007;
                     self.sc_wait_n += 1.0;
@@ -1609,7 +1657,7 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             self.cv.textc(x, y + 2.0, w, &l1);
             if let Some(l2) = l2 {
-                self.cv.textc(x, y + 12.0, w, &l2);
+                self.cv.textc_n(x, y + 12.0, w, &l2);
             }
         }
         self.setc(false);
@@ -1643,7 +1691,7 @@ impl<'a> Gui<'a> {
         // each scene has its own drive, bias and ASYM: the plot draws the edited one, the underlay the other
         let (ab, ab2) = (self.ab(), 1 - self.ab());
         let tuning = |a: i32| if a == 1 { (dsp.drive_b, dsp.bias_b, dsp.asym_b) } else { (dsp.drive, dsp.bias, dsp.asym) };
-        let (drive, bias_pc, asym_arr) = tuning(ab);
+        let (drive, bias_pc, asym_v) = tuning(ab);
         let sat_on = drive > 0.0 || bias_pc != 0.0;
         let pre = (drive * 0.01 * 36.0 * 0.11512925).exp() as f32;
         let bias = (bias_pc * 0.01) as f32;
@@ -1651,11 +1699,13 @@ impl<'a> Gui<'a> {
         self.lut.sync(shape, &curve);
         let (shape2, curve2) = dsp.scene_view(1 - self.ab());
         self.lut2.sync(shape2, &curve2);
-        // static curve as heard: the shaper minus the part of its even half that ASYM removes
-        let ak = asym_arr[(shape.max(0) as usize).min(asym_arr.len() - 1)] * 0.01;
+        // static curve as heard: the shaper minus the share of its even part about the operating point (the bias) that ASYM
+        // removes, y = f(v) - (1 - k) (f(v) + f(2b - v)) / 2 (the DSP's high-passes pass the whole audio band)
+        let ak = asym_v.clamp(0.0, 100.0) * 0.01;
+        let b2 = 2.0 * bias_pc * 0.01;
         let eff = move |l: &ShaperLut, v: f64| {
             let r = 0.5 * (1.0 - ak);
-            l.eval(v) * (1.0 - r) - r * l.eval(-v)
+            l.eval(v) * (1.0 - r) - r * l.eval(b2 - v)
         };
         // pencil (top right): toggles the custom-curve draw view; entering selects the Custom shaper so edits are audible
         let pen = self.hit(x + w - 19.0, y + 3.0, 16.0, 16.0);
@@ -1716,7 +1766,8 @@ impl<'a> Gui<'a> {
         let (drive2, bias_pc2, asym2) = tuning(ab2);
         let (pre2, bias2) = ((drive2 * 0.01 * 36.0 * 0.11512925).exp() as f32, (bias_pc2 * 0.01) as f32);
         if drive2 > 0.0 || bias_pc2 != 0.0 {
-            let ak2 = asym2[(shape2.max(0) as usize).min(asym2.len() - 1)] * 0.01;
+            let ak2 = asym2.clamp(0.0, 100.0) * 0.01;
+            let b22 = 2.0 * bias_pc2 * 0.01;
             let r2 = 0.5 * (1.0 - ak2);
             let prev = self.dk;
             self.set_dk(prev * 0.35);
@@ -1726,7 +1777,7 @@ impl<'a> Gui<'a> {
             for i in 0..=un {
                 let vx = -1.0 + 2.0 * i as f32 / un as f32;
                 let v = (vx * pre2 + bias2) as f64;
-                let vy = ((self.lut2.eval(v) * (1.0 - r2) - r2 * self.lut2.eval(-v)) as f32).clamp(-1.0, 1.0);
+                let vy = ((self.lut2.eval(v) * (1.0 - r2) - r2 * self.lut2.eval(b22 - v)) as f32).clamp(-1.0, 1.0);
                 let (qx, qy) = (x + (vx + 1.0) * 0.5 * (w - 1.0), y + (1.0 - (vy + 1.0) * 0.5) * (h - 1.0));
                 if i > 0 {
                     self.cv.line(lx, ly, qx, qy);
@@ -1774,14 +1825,14 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.set_font(1);
         let s = format!("IN {:+.1}dB", tot);
-        self.cv.text(x + 3.0, y + 3.0, &s);
+        self.cv.text_n(x + 3.0, y + 3.0, &s);
         let s = if self.env.shared.sat_meas.load(Ordering::Relaxed) {
             self.setc(appearance::blink(self.now));
             format!("MEAS {:.1}s", self.env.shared.sat_mt.load(Ordering::Relaxed))
         } else {
             format!("SAT {:+.1}dB", self.rd_sat)
         };
-        self.cv.textr(x, y + h - 14.0, w - 3.0, &s);
+        self.cv.textr_n(x, y + h - 14.0, w - 3.0, &s);
         self.setc(false);
     }
 
@@ -2065,6 +2116,31 @@ impl<'a> Gui<'a> {
             lx = qx;
             ly = qy;
         }
+        // the signal as it reaches the shaper: the stretch of the curve it covers at the current drive and bias (input peak
+        // x drive around the bias point), redrawn as a dimmed accent line over the curve (a line only: a dot would sit on the
+        // handles). It shows how much of a detailed curve a low drive actually uses.
+        {
+            let (g, b, pk, on): (f64, f64, f64, bool) = { let d = self.env.dsp; let (dr, bi) = if self.ab() == 1 { (d.drive_b, d.bias_b) } else { (d.drive, d.bias) }; ((dr * 0.01 * 36.0 * 0.11512925).exp(), bi * 0.01, self.mval(0).min(1.0) as f64, dr > 0.0 || bi != 0.0) };
+            if on && pk > 0.0005 {
+                let (lo, hi) = ((b - pk * g).max(-1.0) as f32, (b + pk * g).min(1.0) as f32);
+                if hi > lo {
+                    let keep = self.dk;
+                    self.set_dk(keep * 0.6);
+                    self.setc(true);
+                    let m = ((hi - lo) * 48.0).ceil().max(2.0) as i32;
+                    let (mut ax, mut ay) = (px(lo), py(c.eval(lo as f64) as f32));
+                    for j in 1..=m {
+                        let vx = lo + (hi - lo) * j as f32 / m as f32;
+                        let (qx, qy) = (px(vx), py(c.eval(vx as f64) as f32));
+                        self.cv.line(ax, ay, qx, qy);
+                        ax = qx;
+                        ay = qy;
+                    }
+                    self.set_dk(keep);
+                    self.setc(false);
+                }
+            }
+        }
         self.setc(false);
         let hot = if self.act == 160 { Some(self.cpt) } else { pick(self, &hv) };
         let nh = hv.len();
@@ -2138,7 +2214,7 @@ impl<'a> Gui<'a> {
         let _ = (hp, hs, he);
         let tool = if !sym { "FREE" } else if self.even { "EVEN" } else { "ODD" };
         self.cv.text(x + 3.0, y + h - 11.0, &format!("DRAW {tool}"));
-        self.cv.textr(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, DRAW_PTS));
+        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, DRAW_PTS));
     }
 
     fn cur_scale(&self) -> f32 {
@@ -2329,18 +2405,13 @@ impl<'a> Gui<'a> {
 
     /// Write every stored parameter of `p` (missing ids -> default). Bypass / Gain Match are left alone.
     fn apply_preset(&mut self, p: &Preset) {
-        for &(n, id, mn, mx, df) in TABLE {
-            if presets::EXCLUDED.contains(&id) {
-                continue;
-            }
-            let v = p.params.get(id).copied().unwrap_or(df).clamp(mn, mx);
+        // the shared layer decides what a load writes (the CLI applies the same list)
+        for (n, v) in p.writes() {
             self.click_set(n, v);
         }
-        // absent curve = linear (deterministic: loading a preset never keeps the previous preset's curve)
-        self.env.params.store_curve(0, &Curve::from_parts(&p.curve, &p.curve_ext));
-        self.env.params.store_curve(1, &Curve::from_parts(&p.curve_b, &p.curve_ext_b));
-        *self.env.params.asym.lock() = satcomp_dsp::shapers::asym_from(&p.asym).iter().map(|&v| v as f32).collect();
-        *self.env.params.asym_b.lock() = satcomp_dsp::shapers::asym_from(&p.asym_b).iter().map(|&v| v as f32).collect();
+        let [a, b] = p.drawn();
+        self.env.params.store_curve(0, &a);
+        self.env.params.store_curve(1, &b);
         self.set_preset_name(&p.name);
         self.base = None;
         self.hold_until = self.now + 0.6;
@@ -2372,35 +2443,13 @@ impl<'a> Gui<'a> {
                 return true;
             }
         }
-        Curve::from_parts(&b.curve, &b.curve_ext) != self.env.params.curve_snapshot() || Curve::from_parts(&b.curve_b, &b.curve_ext_b) != self.env.params.curve_snapshot_b() || satcomp_dsp::shapers::asym_from(&b.asym) != self.env.params.asym_snapshot() || satcomp_dsp::shapers::asym_from(&b.asym_b) != self.env.params.asym_snapshot_b()
+        Curve::from_parts(&b.curve, &b.curve_ext) != self.env.params.curve_snapshot() || Curve::from_parts(&b.curve_b, &b.curve_ext_b) != self.env.params.curve_snapshot_b()
     }
 
     fn capture(&self, name: &str) -> Preset {
-        let params = TABLE
-            .iter()
-            .filter(|e| !presets::EXCLUDED.contains(&e.1))
-            .map(|e| (e.1.to_string(), self.sget(e.0)))
-            .collect();
-        let mut p = Preset::new(name, params);
-        let c = self.env.params.curve_snapshot();
-        if c != Curve::linear() {
-            p.curve = c.pts().to_vec();
-            p.curve_ext = c.ext();
-        }
-        let cb = self.env.params.curve_snapshot_b();
-        if cb != Curve::linear() {
-            p.curve_b = cb.pts().to_vec();
-            p.curve_ext_b = cb.ext();
-        }
-        let a = self.env.params.asym_snapshot();
-        if a.iter().any(|&v| v != 100.0) {
-            p.asym = a.iter().map(|&v| v as f32).collect();
-        }
-        let ab_ = self.env.params.asym_snapshot_b();
-        if ab_.iter().any(|&v| v != 100.0) {
-            p.asym_b = ab_.iter().map(|&v| v as f32).collect();
-        }
-        p
+        // the shared layer decides what a preset keeps (the CLI's --save-preset writes the same)
+        let curves = [self.env.params.curve_snapshot(), self.env.params.curve_snapshot_b()];
+        Preset::capture(name, |n| self.sget(n), &curves)
     }
 
     fn preset_count(&self) -> usize {
@@ -2547,22 +2596,24 @@ impl<'a> Gui<'a> {
 
     /// Preset bar: save icon | name dropdown | prev next (INIT lives in the preset list).
     fn preset_bar(&mut self, y: f32, h: f32) {
+        // the bar spans 10..236: save 18 | name 150 | prev 18 | next 18 | gap 4 | ? 18
+        let (sx, nx, nw, ax, qx) = (10.0, 28.0, 150.0, 178.0, 218.0);
         // save icon
-        if self.hbtn(10.0, y, 28.0, h, "", 0) {
+        if self.hbtn(sx, y, h, h, "", 0) {
             self.pending = 2;
         }
-        let hv = self.hit(10.0, y, 28.0, h);
+        self.help_area("save", sx, y, h, h);
+        let hv = self.hit(sx, y, h, h);
         if hv {
             self.cv.setbg();
         } else {
             self.setc(false);
         }
-        self.cv.boxr(18.0, y + 3.0, 11.0, 11.0);
-        self.cv.fill(21.0, y + 3.0, 5.0, 4.0);
-        self.cv.boxr(20.0, y + 8.0, 7.0, 6.0);
+        self.cv.boxr(sx + 4.0, y + 3.0, 11.0, 11.0);
+        self.cv.fill(sx + 7.0, y + 3.0, 5.0, 4.0);
+        self.cv.boxr(sx + 6.0, y + 8.0, 7.0, 6.0);
         self.setc(false);
         // name -> dropdown
-        let (nx, nw) = (38.0, 154.0);
         let name = self.preset_name();
         let shown = if name.is_empty() || name == "INIT" { "-- INIT --".to_string() } else { name };
         let hv = self.hit(nx, y, nw, h);
@@ -2570,6 +2621,7 @@ impl<'a> Gui<'a> {
             self.open_preset_menu(nx, y + h);
             self.press = false;
         }
+        self.help_area("preset", nx, y, nw, h);
         self.setc(false);
         self.cv.boxr(nx, y, nw, h);
         self.cv.set_font(2);
@@ -2582,18 +2634,20 @@ impl<'a> Gui<'a> {
             t = format!("*{t}*");
         }
         self.cv.textc(nx, y + ((h - 8.0) * 0.5).floor(), nw, &t);
+        self.help_btn(qx, y, h);
         // prev / next
         for (i, dir) in [(0, -1), (1, 1)] {
-            let (x, bw) = if i == 0 { (192.0, 22.0) } else { (214.0, 22.0) };
-            if self.hbtn(x, y, bw, h, "", 0) {
+            let x = ax + i as f32 * h;
+            if self.hbtn(x, y, h, h, "", 0) {
                 self.step_preset(dir);
             }
-            if self.hit(x, y, bw, h) {
+            self.help_area("prev_next", x, y, h, h);
+            if self.hit(x, y, h, h) {
                 self.cv.setbg();
             } else {
                 self.setc(false);
             }
-            let (cx, cy) = (x + bw * 0.5, y + h * 0.5);
+            let (cx, cy) = (x + h * 0.5, y + h * 0.5);
             if dir < 0 {
                 self.cv.tri((cx + 2.0, cy - 3.0), (cx + 2.0, cy + 3.0), (cx - 2.0, cy));
             } else {
@@ -2627,7 +2681,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(2);
         // TILE on the drawn curve runs at x4 at least: show what is actually running
         let forced = self.env.dsp.tile_active();
-        self.cv.textc(x, y + ((h - 8.0) * 0.5).floor(), w, &format!("{}x{}", 1 << if forced { os.max(2) } else { os }, if forced && os < 2 { "*" } else { "" }));
+        self.cv.textc_n(x, y + ((h - 8.0) * 0.5).floor(), w, &format!("{}x{}", 1 << if forced { os.max(2) } else { os }, if forced && os < 2 { "*" } else { "" }));
         self.setc(false);
     }
 
@@ -2698,7 +2752,7 @@ impl<'a> Gui<'a> {
         }
         self.set_dk(prev);
         let s = format!("GR {:.1}", gr);
-        self.cv.textc(bx[3] - 10.0, cy - bh * 0.5 - 14.0, bw[3] + 20.0, &s);
+        self.cv.textc_n(bx[3] - 10.0, cy - bh * 0.5 - 14.0, bw[3] + 20.0, &s);
         self.cv.text(x + 6.0, y + h - 15.0, if sig { "DOT SIZE = LEVEL" } else { "PLAY AUDIO TO SEE THE FLOW" });
         let _ = byp;
     }
@@ -2761,7 +2815,7 @@ impl<'a> Gui<'a> {
         let lim_on = self.sget(24) > 0.5;
         self.gr_update();
 
-        // ---------- header row: logo, title, size, BYPASS
+        // ---------- header row: logo, title, BYPASS
         self.set_dk(1.0);
         self.logo(10.0, 6.0);
         self.setc(false);
@@ -2776,80 +2830,106 @@ impl<'a> Gui<'a> {
         }
         // hovering highlights the lockup (a UI-coloured plate behind it, the text in the background colour): it opens About
         self.cv.header_title(34.0, 16.0, 20.0, "SATDIFF", &ver, 152.0, over);
+        self.help_area("logo", 10.0, 6.0, 20.0, 20.0);
+        self.help_area("title", 31.0, 6.0, tw + 6.0, 20.0);
         self.setc(false);
-        let label = format!("{:.0}%", self.cur_scale() * 100.0);
-        // right edge on 236 like the preset arrows and the shape selector below it
-        if self.hbtn(190.0, 6.0, 46.0, 20.0, &label, 0) {
-            let cur = SIZES.iter().position(|v| (v - self.cur_scale()).abs() < 0.13).unwrap_or(0);
-            let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
-            self.open_menu(MenuKind::Size, 190.0, 26.0, items, cur);
-        }
         if self.hbtn(244.0, 6.0, 62.0, 20.0, "BYPASS", byp as u8) {
             self.click_set(26, if byp { 0.0 } else { 1.0 });
         }
 
-        // ---------- preset row (the About tabs take its place while the About page is open)
+        // ---------- preset row, the UI scale beside it (the About tabs take the preset bar's place while the About page is open)
         let ab = self.app.about > 0;
         if !ab {
             self.preset_bar(32.0, 18.0);
-            self.os_dropdown(244.0, 32.0, 62.0, 18.0);
+        }
+        if !ab {
+            let label = format!("{:.0}%", self.cur_scale() * 100.0);
+            if self.hbtn(244.0, 32.0, 62.0, 18.0, &label, 0) {
+                let cur = SIZES.iter().position(|v| (v - self.cur_scale()).abs() < 0.13).unwrap_or(0);
+                let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
+                self.open_menu(MenuKind::Size, 244.0, 50.0, items, cur);
+            }
+            self.help_area("ui_scale", 244.0, 32.0, 62.0, 18.0);
         }
         self.set_dk(if byp { 0.5 } else { 1.0 });
         if ab {
-            self.draw_about(Rect::new(10.0, 54.0, 296.0, 438.0), byp);
+            self.draw_about(Rect::new(10.0, 54.0, 296.0, 460.0), byp);
         }
 
         if !ab {
             let bd = if byp { 0.5 } else { 1.0 };
-            // ---------- scene row: A | B, shape selector, LIMIT
+            // ---------- scene row: A | B (the edited scene), copy it to the other scene, reset it, oversampling; LIMIT
             self.set_dk(bd);
             let abi = (self.sget(42) + 0.5).floor() as usize;
-            if let Some(i) = self.seg(10.0, 54.0, 52.0, 18.0, &["A", "B"], abi) {
+            if let Some(i) = self.seg(10.0, 54.0, 44.0, 18.0, &["A", "B"], abi) {
                 self.click_set(42, i as f32);
                 self.press = false;
             }
-            let sl = self.sc_shape();
-            self.selector(sl, 70.0, 54.0, 166.0, 18.0);
-            let gr = self.rd_gr;
-            let lim_lab = if lim_on && gr > 0.1 { format!("-{:.1}", gr) } else { "LIMIT".to_string() };
-            if self.hbtn(244.0, 54.0, 62.0, 18.0, &lim_lab, lim_on as u8) {
+            self.help_area("ab", 10.0, 54.0, 44.0, 18.0);
+            let (me, other) = if abi == 1 { ("B", "A") } else { ("A", "B") };
+            if self.hbtn(59.0, 54.0, 60.0, 18.0, &format!("{me}>{other}"), 0) {
+                self.copy_scene(abi as i32);
+            }
+            if self.hbtn(124.0, 54.0, 60.0, 18.0, &format!("INIT {me}"), 0) {
+                self.init_scene(abi as i32);
+            }
+            self.os_dropdown(189.0, 54.0, 47.0, 18.0);
+            self.help_area("os", 189.0, 54.0, 47.0, 18.0);
+            if self.hbtn(244.0, 54.0, 62.0, 18.0, "LIMIT", lim_on as u8) {
                 self.click_set(24, if lim_on { 0.0 } else { 1.0 });
             }
 
+            // ---------- shape row: the edited scene's shaper; the limiter's gain reduction under LIMIT (as SatFilt)
+            let sl = self.sc_shape();
+            self.selector(sl, 10.0, 76.0, 226.0, 18.0);
+            self.setc(false);
+            self.cv.boxr(244.0, 76.0, 62.0, 18.0);
+            self.cv.set_font(1);
+            let t = if lim_on { format!("-{:.1}", self.rd_gr) } else { "---".into() };
+            self.cv.textc_n(244.0, 81.0, 62.0, &t);
+            self.help_area("gr_box", 244.0, 76.0, 62.0, 18.0);
+
             // ---------- plot (the sat plot / draw view); right column: MORPH, then the viz down to the plot's bottom
-            self.draw_plot(10.0, 76.0, 226.0, 226.0);
-            self.morph_block(244.0, 76.0, 62.0);
-            self.vviz(244.0, 191.0, 62.0, 111.0);
+            self.draw_plot(10.0, 98.0, 226.0, 226.0);
+            self.help_area(if self.curve_edit { "draw" } else { "plot" }, 10.0, 98.0, 226.0, 226.0);
+            self.help_area("draw", 217.0, 101.0, 16.0, 16.0);
+            self.morph_block(244.0, 98.0, 62.0);
+            self.help_area("morph", 244.0, 98.0, 62.0, 36.0);
+            self.vviz(244.0, 213.0, 62.0, 111.0);
+            self.help_area("viz", 244.0, 213.0, 62.0, 111.0);
 
             // ---------- sat cells: three columns of 72 (just wide enough for the longest label + value pair)
             if editing {
                 self.theme_cells(CellGrid { x0: 10.0, y0: 308.0, cw: 72.0, ch: 38.0, px: 77.0, py: 42.0 });
             } else {
                 let (s2, s4, s5, s6) = (self.sc(2), self.sc(4), self.sc(5), self.sc(6));
-                self.cell(s2, 10.0, 308.0, 72.0, 38.0, "DRIVE");
-                self.asym_cell(87.0, 308.0, 72.0, 38.0);
-                self.cell2(s4, s5, 164.0, 308.0, 72.0, 38.0, "HPF", "LPF");
-                self.bias_tile(10.0, 350.0, 149.0, 38.0);
-                self.cell(s6, 164.0, 350.0, 72.0, 38.0, "TONE");
+                self.cell(s2, 10.0, 330.0, 72.0, 38.0, "DRIVE");
+                self.cell(self.sc_asym(), 87.0, 330.0, 72.0, 38.0, "ASYM");
+                self.cell2(s4, s5, 164.0, 330.0, 72.0, 38.0, "HPF", "LPF");
+                self.bias_tile(10.0, 372.0, 149.0, 38.0);
+                self.cell(s6, 164.0, 372.0, 72.0, 38.0, "TONE");
             }
 
             // ---------- colour section: fx row (enable box + type) with PHASE beside it, viewport + PRE-SAT / POST-SAT + COLOR #1, a row
             // of COLOR #2..#4, then (below a divider) COLOR MIX and SAT MIX. IN GAIN and OUT GAIN sit under the meters.
-            self.fx_row(10.0, 392.0, 149.0, 18.0);
+            self.fx_row(10.0, 414.0, 149.0, 18.0);
+            self.help_area("fx_type", 10.0, 414.0, 149.0, 18.0);
             let fx_on = self.sget(31) > 0.5;
             self.set_dk(if fx_on { bd } else { bd * 0.5 });
-            self.fx_viz(10.0, 414.0, 72.0, 38.0);
-            self.fx_pos_btns(87.0, 414.0, 72.0, 38.0);
+            self.fx_viz(10.0, 436.0, 72.0, 38.0);
+            self.help_area("fx_viz", 10.0, 436.0, 72.0, 38.0);
+            self.fx_pos_btns(87.0, 436.0, 72.0, 38.0);
             self.set_dk(bd);
             if !editing {
-                self.cell1(30, 164.0, 392.0, 72.0, 18.0, "PHASE");
+                self.cell1(30, 164.0, 414.0, 72.0, 18.0, "PHASE");
                 self.set_dk(if fx_on { bd } else { bd * 0.5 });
                 // four slots, each a normal cell or a dual one. Diffusor: FREQ, Q, STAGES, SPREAD. Phaser: FREQ | RATE, DEPTH | STAGES,
                 // FDBK, WIDTH. Flanger: DELAY | RATE, DEPTH, FDBK, WIDTH. Ringmod: FREQ, SHAPE, AMOUNT, HPF | LPF. Freq shift: SHIFT,
                 // DELAY | FDBK, WIDTH, HPF | LPF (the last two trim the wide-band wet signal)
-                let slots = [(164.0, 414.0), (10.0, 456.0), (87.0, 456.0), (164.0, 456.0)];
+                let slots = [(164.0, 436.0), (10.0, 478.0), (87.0, 478.0), (164.0, 478.0)];
                 type C = (usize, &'static str, Option<(usize, &'static str)>);
-                let cells: &[C] = match (self.sget(32) + 0.5).floor() as i32 {
+                let fx_ty = (self.sget(32) + 0.5).floor() as i32;
+                let cells: &[C] = match fx_ty {
                     1 => &[(34, "FREQ", Some((46, "RATE"))), (47, "DEPTH", Some((36, "STAGES"))), (48, "FDBK", None), (43, "WIDTH", None)],
                     2 => &[(49, "DLY", Some((46, "RATE"))), (47, "DEPTH", None), (48, "FDBK", None), (43, "WIDTH", None)],
                     3 => &[(34, "FREQ", None), (50, "SHAPE", None), (47, "AMOUNT", None), (60, "HPF", Some((61, "LPF")))],
@@ -2859,31 +2939,43 @@ impl<'a> Gui<'a> {
                 for (i, c) in cells.iter().enumerate() {
                     let (x, y) = slots[i];
                     match c.2 {
-                        Some(b) => self.cell2(c.0, b.0, x, y, 72.0, 38.0, c.1, b.1),
-                        None => self.cell(c.0, x, y, 72.0, 38.0, c.1),
+                        Some(b) => {
+                            self.cell2(c.0, b.0, x, y, 72.0, 38.0, c.1, b.1);
+                            self.help_fx(fx_ty, c.1, x, y, 72.0, 19.0);
+                            self.help_fx(fx_ty, b.1, x, y + 19.0, 72.0, 19.0);
+                        }
+                        None => {
+                            self.cell(c.0, x, y, 72.0, 38.0, c.1);
+                            self.help_fx(fx_ty, c.1, x, y, 72.0, 38.0);
+                        }
                     }
                 }
                 // divider between the colour section and the mix / gain stage, with a little more air around it
                 self.set_dk(bd);
                 self.setc(false);
-                self.cv.fill(10.0, 499.0, 226.0, 1.0);
+                self.cv.fill(10.0, 521.0, 226.0, 1.0);
                 self.set_dk(if fx_on { bd } else { bd * 0.5 });
-                self.cell(37, 10.0, 505.0, 72.0, 38.0, "COLOR MIX");
+                self.cell(37, 10.0, 527.0, 72.0, 38.0, "COLOR MIX");
                 self.set_dk(bd);
-                self.cell(25, 87.0, 505.0, 72.0, 38.0, "SAT MIX");
-                self.out_hp_cell(164.0, 505.0, 72.0, 38.0);
-                self.cell(27, 244.0, 456.0, 62.0, 38.0, "IN GAIN");
-                self.cell_o(22, 244.0, 505.0, 62.0, 38.0, "OUT GAIN");
+                self.cell(25, 87.0, 527.0, 72.0, 38.0, "SAT MIX");
+                self.out_hp_cell(164.0, 527.0, 72.0, 38.0);
+                self.cell(27, 244.0, 478.0, 62.0, 38.0, "IN GAIN");
+                self.cell_o(22, 244.0, 527.0, 62.0, 38.0, "OUT GAIN");
             }
 
             // ---------- meters (input hatched, output solid) down the right column beside the cell rows
-            self.in_vu(244.0, 308.0, 27.0, 144.0);
-            self.out_vu(279.0, 308.0, 27.0, 144.0);
+            self.in_vu(244.0, 330.0, 27.0, 121.0);
+            self.out_vu(279.0, 330.0, 27.0, 121.0);
+            self.help_area("meters", 244.0, 330.0, 62.0, 121.0);
+            // I>O between the meters and IN GAIN (SatFilt's readout)
+            self.in_out(244.0, 455.0, 62.0, 20.0);
         }
         self.set_dk(1.0);
 
         self.resize_grip();
+        self.help_area("ui_scale", W - 16.0, H - 16.0, 16.0, 16.0);
         self.menu_draw();
+        self.help_draw();
         self.poll_dialog();
         self.run_pending();
         if editing {
@@ -2892,10 +2984,10 @@ impl<'a> Gui<'a> {
             if osk {
                 self.mask_in(); // picker stays visible underneath but inert
             }
-            self.theme_picker(Rect::new(10.0, 76.0, 296.0, 226.0));
+            self.theme_picker(Rect::new(10.0, 98.0, 296.0, 226.0));
             if osk {
                 self.unmask_in();
-                self.theme_osk(Rect::new(10.0, 76.0, 296.0, 226.0));
+                self.theme_osk(Rect::new(10.0, 98.0, 296.0, 226.0));
             }
         }
     }

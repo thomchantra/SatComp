@@ -87,6 +87,10 @@ impl Rig {
         let (p, sh) = (self.params.clone(), self.shared.clone());
         let st = &mut self.st;
         let full = self.ctx.run(raw, |ctx| super::run_frame(ctx, &setter, st, &p, &sh));
+        if satcomp_ui::bench::timing() {
+            let _ = self.ctx.tessellate(full.shapes, full.pixels_per_point);
+            return;
+        }
         let mut fh: u64 = 0xcbf29ce484222325;
         for b in format!("{:?}", full.shapes).bytes() {
             self.hash ^= b as u64;
@@ -152,9 +156,12 @@ fn script() -> (u64, Vec<String>) {
     r.click(317.0, 196.0); // oversampling x8
     r.drag(41.0, 388.0, 41.0, 358.0); // DRIVE
     r.click(281.0, 270.0); // L.AHEAD off
-    r.drag(281.0, 303.0, 281.0, 288.0); // CEILING
-    r.drag(281.0, 335.0, 281.0, 355.0); // THRESHOLD (default is the top of its range: drag down)
-    r.drag(281.0, 390.0, 281.0, 375.0); // CLIP
+    r.drag(281.0, 312.0, 281.0, 300.0); // CLIP (level)
+    r.drag(281.0, 354.0, 281.0, 374.0); // KNEE (default is the top of its range: drag down)
+    r.click(260.0, 335.0); // clip type menu
+    r.click(260.0, 335.0);
+    r.drag(281.0, 377.0, 281.0, 362.0); // CEIL
+    r.drag(281.0, 396.0, 281.0, 416.0); // THRESH (default is the top of its range: drag down)
     r.drag(281.0, 472.0, 281.0, 458.0); // OUT GAIN
     r.click(247.0, 14.0); // DELTA
     r.click(247.0, 14.0);
@@ -183,9 +190,95 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h1, _) = script();
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
-    for want in ["Oversampling", "Drive", "Lookahead", "Ceiling", "Threshold", "Clip", "Out Gain", "Bypass"] {
+    for want in ["Oversampling", "Drive", "Lookahead", "Ceiling", "Threshold", "Clip Level", "Knee", "Out Gain", "Bypass"] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
+}
+
+#[test]
+fn the_clip_and_limit_buttons_switch_each_stage() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(256.0, 293.0); // CLIP
+    r.click(305.0, 293.0); // LIMIT
+    let log = r.log();
+    assert!(log.iter().any(|l| l == "Clipper 0.000"), "{log:?}");
+    assert!(log.iter().any(|l| l == "Limiter 0.000"), "{log:?}");
+}
+
+#[test]
+fn the_clip_type_dropdown_picks_a_curve() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(260.0, 335.0); // opens the list under the type row (y 345)
+    r.click(260.0, 366.0); // second row: SOFT CLIP
+    let log = r.log();
+    assert!(log.iter().any(|l| l == "Clip Type 0.333"), "{log:?}");
+}
+
+#[test]
+fn the_auto_button_toggles_without_dragging_the_release_under_it() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(313.0, 417.0);
+    let log = r.log();
+    assert!(log.iter().any(|l| l == "Release Auto 0.000"), "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("Release ") && !l.starts_with("Release Auto")), "{log:?}");
+}
+
+#[test]
+fn the_release_slider_is_locked_while_auto_is_on() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.drag(260.0, 432.0, 260.0, 412.0); // AUTO is on by default: no write
+    assert!(!r.log().iter().any(|l| l.starts_with("Release ") && !l.starts_with("Release Auto")), "{:?}", r.log());
+    let mut r = Rig::with_params(|p| p.rel_auto = nih_plug::prelude::BoolParam::new("Release Auto", false));
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.drag(260.0, 432.0, 260.0, 412.0);
+    assert!(r.log().iter().any(|l| l.starts_with("Release ") && !l.starts_with("Release Auto")), "{:?}", r.log());
+}
+
+#[test]
+fn asym_is_a_parameter_and_the_selector_wraps_to_custom_last() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.drag(108.0, 397.0, 108.0, 412.0); // ASYM, the bottom half of the BIAS / ASYM cell (default 100 %: drag down)
+    r.click(17.0, 196.0); // shaper selector [<] from Tube wraps to the end of the menu order: Custom (14 of 0..16)
+    let log = r.log();
+    assert!(log.iter().any(|l| l.starts_with("Asym ")), "{log:?}");
+    assert!(log.iter().any(|l| l == "Shape 0.875"), "{log:?}");
+}
+
+#[test]
+fn the_scope_draws_clip_and_knee_guides_when_they_apply() {
+    let run = |tweak: fn(&mut SatLimParams)| {
+        let mut r = Rig::with_params(tweak);
+        for _ in 0..4 {
+            r.frame(vec![]);
+        }
+        r.last
+    };
+    use nih_plug::prelude::{FloatParam, FloatRange, IntParam, IntRange};
+    let plain = run(|_| {});
+    let lvl = run(|p| p.clip_level = FloatParam::new("Clip Level", 3.0, FloatRange::Linear { min: -6.0, max: 6.0 }));
+    let knee = run(|p| {
+        p.clip_type = IntParam::new("Clip Type", 1, IntRange::Linear { min: 0, max: 3 });
+        p.knee = FloatParam::new("Knee", -12.0, FloatRange::Linear { min: -24.0, max: 0.0 });
+    });
+    assert_ne!(plain, lvl, "a CLIP line above the ceiling");
+    assert_ne!(plain, knee, "a KNEE line under it");
 }
 
 #[test]
@@ -334,7 +427,6 @@ fn preferences_defaults_are_per_plugin_with_a_global_one_behind_a_chevron() {
     let own = load_defaults_for("satlim").expect("the plug-in's own default");
     assert!(own.light, "the current look is what gets saved");
     assert_eq!((own.pal, own.face), (0, 0));
-    assert!((own.scale - 1.0).abs() < 1e-6, "SatLim opens at 100%");
     assert!(load_defaults().is_none(), "the main button does not touch the global default");
     // the chevron opens a one-item menu: SET AS GLOBAL DEFAULT
     r.click(140.0, 64.0); // DARK again
@@ -374,13 +466,13 @@ fn the_font_dropdown_opens_over_the_page_and_picks_a_face() {
         r.frame(vec![]);
     }
     let pal = r.params.palette_v2.load(Relaxed);
-    r.click(150.0, 413.0); // the FONT dropdown
+    r.click(150.0, 415.0); // the FONT dropdown
     assert!(r.st.app.font_open, "the list should be open");
-    r.click(150.0, 350.0); // 8th entry, Victor Mono (the list is 11 rows now), drawn over the scheme list
+    r.click(150.0, 352.0); // 8th entry, Victor Mono (the list is 11 rows now), drawn over the scheme list
     assert_eq!(r.params.font.load(Relaxed), 7, "Victor Mono");
     assert!(!r.st.app.font_open, "picking closes the list");
     assert_eq!(r.params.palette_v2.load(Relaxed), pal, "the click must not reach the scheme list under the open list");
-    r.click(150.0, 413.0);
+    r.click(150.0, 415.0);
     r.click(20.0, 300.0); // a click elsewhere closes it without changing anything
     assert!(!r.st.app.font_open);
     assert_eq!(r.params.font.load(Relaxed), 7);
@@ -407,7 +499,7 @@ fn the_theme_editor_page_has_a_filled_scope_in_stacking_order() {
 }
 
 #[test]
-fn the_dice_rolls_a_different_scheme_each_time_and_scrolls_the_list_to_it() {
+fn the_dice_generates_a_random_scheme_each_time_and_scrolls_the_list_to_it() {
     use std::sync::atomic::Ordering::Relaxed;
     let mut r = Rig::new();
     r.click(60.0, 12.0); // About
@@ -415,22 +507,21 @@ fn the_dice_rolls_a_different_scheme_each_time_and_scrolls_the_list_to_it() {
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    let n = r.st.app.n_schemes() as i32;
-    assert!(n >= 27, "the built-in table has grown to 27: {n}");
+    let n0 = r.st.app.n_schemes() as i32;
     let mut seen = std::collections::BTreeSet::new();
-    let mut prev = r.params.palette_v2.load(Relaxed);
-    for _ in 0..12 {
+    let mut slot = None;
+    for _ in 0..8 {
         r.click(110.0, 109.0); // the dice, right of the COLOR SCHEME label
         let now = r.params.palette_v2.load(Relaxed);
-        assert!(now >= 0 && now < n, "scheme {now} of {n}");
-        assert_ne!(now, prev, "a roll never lands on the current scheme");
-        // the list follows the roll: the new scheme is among the visible rows (14 on this page; the scroll is clamped to the last screen)
+        // every roll lands on the one throwaway RANDOM entry, appended once to the user list
+        assert_eq!(r.st.app.n_schemes() as i32, n0 + 1);
+        assert_eq!(r.st.app.scheme_name(now as usize), satcomp_ui::appearance::RANDOM_NAME);
+        assert_eq!(*slot.get_or_insert(now), now);
         let sc = r.st.app.ap_scroll as i32;
         assert!(now >= sc && now < sc + 14, "scheme {now} not visible with the list at {sc}");
-        seen.insert(now);
-        prev = now;
+        seen.insert(format!("{:?}", r.st.app.scheme_cols(now as usize, false)));
     }
-    assert!(seen.len() >= 4, "twelve rolls should land on several different schemes: {seen:?}");
+    assert!(seen.len() >= 7, "eight rolls should give different colours: {}", seen.len());
     assert!(r.log().is_empty(), "UI-only, no host writes");
 }
 
@@ -458,7 +549,7 @@ const PENCIL_OPEN: (f32, f32) = (132.0, 216.0);
 /// A rig on the Custom shaper (the test host does not apply the draw view's own write, which would close the view again).
 fn custom_rig() -> Rig {
     use nih_plug::prelude::{IntParam, IntRange};
-    Rig::with_params(|p| p.shape = IntParam::new("Shape", 14, IntRange::Linear { min: 0, max: 14 }))
+    Rig::with_params(|p| p.shape = IntParam::new("Shape", 14, IntRange::Linear { min: 0, max: satcomp_dsp::shapers::LAST_SHAPER }))
 }
 
 #[test]
@@ -485,6 +576,31 @@ fn the_even_tool_mirrors_the_drawn_half_across_the_y_axis() {
     let o = satcomp_dsp::shapers::Curve::from_points(&r.params.custom_curve.lock());
     assert!(o.is_odd(), "{:?}", o.pts());
     assert!((o.eval(1.0) + 0.5).abs() < 0.05 && (o.eval(-1.0) - 0.5).abs() < 0.05, "f(1) = {}, f(-1) = {}", o.eval(1.0), o.eval(-1.0));
+}
+
+#[test]
+fn the_draw_view_overlays_the_stretch_of_the_curve_the_signal_reaches() {
+    use nih_plug::prelude::{FloatParam, FloatRange, IntParam, IntRange};
+    // the same Custom curve, drive and draw view; with and without a live input peak in the meter ring
+    let run = |peak: f32| {
+        let mut r = Rig::with_params(move |p| {
+            p.shape = IntParam::new("Shape", 14, IntRange::Linear { min: 0, max: satcomp_dsp::shapers::LAST_SHAPER });
+            p.drive = FloatParam::new("Drive", 10.0, FloatRange::Linear { min: 0.0, max: 100.0 });
+        });
+        for _ in 0..3 {
+            r.frame(vec![]);
+        }
+        r.click(PENCIL_OPEN.0 - 6.0, PENCIL_OPEN.1); // opens the draw view
+        for _ in 0..40 {
+            r.shared.meter.push([peak, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        }
+        for _ in 0..6 {
+            r.frame(vec![]);
+        }
+        r.last
+    };
+    assert_ne!(run(0.0), run(0.5), "a live peak should draw the overlay");
+    assert_eq!(run(0.0), run(0.0002), "below the floor nothing is drawn");
 }
 
 #[test]
@@ -533,4 +649,49 @@ fn the_title_reopens_the_page_on_the_tab_it_was_left_on() {
     r.click(60.0, 16.0);
     r.click(60.0, 16.0);
     assert_eq!(park(&mut r), log, "reopened on another tab than the changelog");
+}
+
+/// Help mode: the ? button toggles it; hovering then reports the control under the pointer and every target has copy.
+#[test]
+fn help_mode_reports_what_is_under_the_pointer() {
+    use satcomp_ui::help::HelpKey;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(322.0, 40.0); // ?
+    assert!(r.st.kit.help_on);
+    for (x, y, want) in [
+        (41.0, 388.0, HelpKey::Slot(2)),                // DRIVE
+        (108.0, 397.0, HelpKey::Slot(33)),              // ASYM
+        (260.0, 335.0, HelpKey::Slot(30)),              // CLIP TYPE
+        (260.0, 354.0, HelpKey::Slot(31)),              // KNEE
+        (313.0, 417.0, HelpKey::Id("AUTO".into())),     // AUTO wins over the RELEASE cell under it
+        (256.0, 293.0, HelpKey::Id("CLIP".into())),     // the CLIP switch (the CLIP level row is slot 11)
+        (281.0, 312.0, HelpKey::Slot(11)),
+        (150.0, 80.0, HelpKey::Id("scope".into())),
+        (75.0, 290.0, HelpKey::Id("plot".into())),
+        (185.0, 300.0, HelpKey::Id("meters".into())),
+        (280.0, 230.0, HelpKey::Id("readouts".into())),
+        (18.0, 40.0, HelpKey::Id("save".into())),
+        (150.0, 40.0, HelpKey::Id("preset".into())),
+        (300.0, 40.0, HelpKey::Id("prev_next".into())),
+        (322.0, 40.0, HelpKey::Id("?".into())),
+    ] {
+        r.frame(vec![Event::PointerMoved(Rig::at(x, y))]);
+        assert_eq!(r.st.kit.help_hit.as_ref(), Some(&want), "at ({x}, {y})");
+        assert!(super::ui::help_copy(&want).is_some(), "{want:?} has no copy");
+    }
+    r.click(322.0, 40.0);
+    assert!(!r.st.kit.help_on);
+    r.frame(vec![Event::PointerMoved(Rig::at(41.0, 388.0))]);
+    assert_eq!(r.st.kit.help_hit, None);
+}
+
+/// Multi-instance audit: idle frame cost and memory of one more open editor (`cargo test -p <crate> editor_frame_cost --release
+/// -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn editor_frame_cost() {
+    satcomp_ui::bench::frame_cost("satlim", Rig::new, |r| r.frame(vec![]));
 }

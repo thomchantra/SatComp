@@ -1,6 +1,6 @@
 [package]
 name = "satcomp-ui"
-version = "0.5.3"
+version = "0.5.4"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -9,6 +9,6 @@ publish = false
 # UI fonts, FFT helper. No plug-in specific state lives here.
 [dependencies]
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git" }
-nih_plug_egui = { path = "../vendor/nih_plug_egui" }
+nih_plug_egui = { path = "../vendor/nih_plug_egui", default-features = false, features = ["opengl"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

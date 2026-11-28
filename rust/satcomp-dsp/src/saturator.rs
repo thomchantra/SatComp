@@ -45,6 +45,13 @@ const BUTTER8_Q: [f64; 4] = [0.509_795_579_104_159_3, 0.601_344_886_935_045_2, 0
 /// Corner of the high-pass on the even part of the shaper (2nd order), Hz.
 pub const EVEN_HP_HZ: f64 = 25.0;
 
+/// ASYM (as 0..1) below which the polarity balancer fades in: full at ASYM 0. Above it ASYM only scales the even part.
+pub const BAL_FROM: f64 = 0.25;
+/// Release of the balancer's half-wave peak followers, s.
+pub const BAL_RELEASE_S: f64 = 0.3;
+/// Corner of the DC blocker after the balancer, Hz (lower than the stage blocker: a higher one tilts flat-topped waves).
+pub const BAL_DC_HZ: f64 = 2.0;
+
 impl Default for SatParams {
     fn default() -> Self {
         Self { shape: 0, curve: Curve::linear(), drive: 25.0, bias: 0.0, hp: 20.0, lp: 20000.0, tone: 20000.0, os: 0, mix: 100.0, out_db: 0.0, asym: None, steep: false }
@@ -61,6 +68,13 @@ pub struct Saturator {
     asym_k: Option<f64>,
     evc: Coef,
     evs: [[f64; 2]; 2],
+    /// The bias-centred even part (`Oversampler::process_fe2`): its down filters, its high-pass state and DC offset. Only
+    /// runs while ASYM is below 100 % and BIAS is not 0 (with no bias it equals the even part about 0).
+    ove1: [Oversampler; 2],
+    evs1: [[f64; 2]; 2],
+    ev1_adj: [f64; 2],
+    /// whether the bias-centred chain ran on the previous sample (re-settled when it starts again)
+    e1_on: bool,
     pre: f64,
     pre_t: f64,
     bias: f64,
@@ -118,6 +132,20 @@ pub struct Saturator {
     ms_c: f64,
     /// Smoothed mean-square level of the stage output before SAT OUT (reference for the sat level-match).
     pub ms: f64,
+    /// Polarity balancer, the bottom quarter of ASYM (see `balance`): target / smoothed amount 0..1, peak followers of the
+    /// positive and negative half-waves (stereo-linked), their gains, the follower release and gain glide coefficients, and the
+    /// DC blocker after it (scaling the two halves differently makes DC).
+    bal_t: f64,
+    bal: f64,
+    bal_ep: f64,
+    bal_en: f64,
+    bal_gp: f64,
+    bal_gn: f64,
+    bal_rel: f64,
+    bal_gc: f64,
+    bal_x: [f64; 2],
+    bal_y: [f64; 2],
+    bal_r: f64,
     /// Peak of the shaped band since the owner last cleared it (UI meter).
     pub blk: f64,
     /// as `blk`, but reset by the engine once per meter bucket (2 ms) instead of once per host block
@@ -150,6 +178,10 @@ impl Saturator {
             asym_k: None,
             evc: biquad::IDENTITY,
             evs: [[0.0; 2]; 2],
+            ove1: [Oversampler::default(), Oversampler::default()],
+            evs1: [[0.0; 2]; 2],
+            ev1_adj: [0.0; 2],
+            e1_on: false,
             pre: 1.0,
             pre_t: 1.0,
             bias: 0.0,
@@ -199,6 +231,17 @@ impl Saturator {
             gain_c: 0.0,
             ms_c: 0.0,
             ms: 1e-9,
+            bal_t: 0.0,
+            bal: 0.0,
+            bal_ep: 1e-9,
+            bal_en: 1e-9,
+            bal_gp: 1.0,
+            bal_gn: 1.0,
+            bal_rel: 0.0,
+            bal_gc: 0.0,
+            bal_x: [0.0; 2],
+            bal_y: [0.0; 2],
+            bal_r: 1.0,
             blk: 0.0,
             bk: 0.0,
         }
@@ -220,8 +263,9 @@ impl Saturator {
 
     /// DC of the blocker input and of the even part over the recent input, for table `t` at the given drive and bias.
     /// Hann-weighted, oldest sample first. Only differences of it are used, so its leakage from loud low tones cancels.
-    fn shaper_dc(&self, t: &[f64], periodic: bool, pre: f64, bias: f64, c: usize) -> (f64, f64) {
-        let (mut f_sum, mut e_sum, mut odd_sum, mut wsum) = (0.0, 0.0, 0.0, 0.0);
+    /// The third value is the DC of the even part about the operating point (the high-pass input of the bias-centred chain).
+    fn shaper_dc(&self, t: &[f64], periodic: bool, pre: f64, bias: f64, c: usize) -> (f64, f64, f64) {
+        let (mut f_sum, mut e_sum, mut e1_sum, mut odd_sum, mut wsum) = (0.0, 0.0, 0.0, 0.0, 0.0);
         for k in (0..HIST_LEN).step_by(DC_STRIDE) {
             let x = self.hist[c][(self.hist_i + k) % HIST_LEN] * pre + bias;
             let w = self.hann[k];
@@ -229,13 +273,16 @@ impl Saturator {
             let e = 0.5 * (f + ShaperLut::eval_table(t, periodic, -x));
             f_sum += w * f;
             e_sum += w * e;
+            if self.asym_k.is_some() {
+                e1_sum += w * 0.5 * (f + ShaperLut::eval_table(t, periodic, 2.0 * bias - x));
+            }
             odd_sum += w * (f - e);
             wsum += w;
         }
         if self.asym_k.is_some() {
-            (odd_sum / wsum, e_sum / wsum)
+            (odd_sum / wsum, e_sum / wsum, e1_sum / wsum)
         } else {
-            (f_sum / wsum, 0.0)
+            (f_sum / wsum, 0.0, 0.0)
         }
     }
 
@@ -260,10 +307,11 @@ impl Saturator {
             return;
         }
         for c in 0..2 {
-            let (d0, e0) = self.shaper_dc(&self.m_table, self.m_periodic, self.m_pre, self.m_bias, c);
-            let (d1, e1) = self.shaper_dc(&self.lut.table, self.lut.periodic, self.pre, self.bias, c);
+            let (d0, e0, g0) = self.shaper_dc(&self.m_table, self.m_periodic, self.m_pre, self.m_bias, c);
+            let (d1, e1, g1) = self.shaper_dc(&self.lut.table, self.lut.periodic, self.pre, self.bias, c);
             self.dc_adj[c] += d1 - d0;
             self.ev_adj[c] += e1 - e0;
+            self.ev1_adj[c] += g1 - g0;
         }
         self.m_table.copy_from_slice(&self.lut.table);
         self.m_periodic = self.lut.periodic;
@@ -331,6 +379,13 @@ impl Saturator {
         if self.asym_k.is_some() {
             self.evc = biquad::hp(EVEN_HP_HZ, 0.70710678, sr);
         }
+        self.bal_t = self.asym_k.map_or(0.0, |k| ((BAL_FROM - k) / BAL_FROM).clamp(0.0, 1.0));
+        self.bal_rel = (-1.0 / (BAL_RELEASE_S * sr)).exp();
+        self.bal_gc = one_pole(sr, 0.02);
+        self.bal_r = 1.0 - 2.0 * PI * BAL_DC_HZ / sr;
+        if snap {
+            self.bal = self.bal_t;
+        }
         self.os = (p.os as f64 + 0.5).floor() as i32;
         if self.os != self.last_os {
             self.last_os = self.os;
@@ -338,6 +393,9 @@ impl Saturator {
             self.ov[1].clear();
             self.ove[0].clear();
             self.ove[1].clear();
+            self.ove1[0].clear();
+            self.ove1[1].clear();
+            self.e1_on = false;
             self.res.clear();
         }
         self.lat = crate::halfband::latency(self.os);
@@ -356,11 +414,48 @@ impl Saturator {
         }
     }
 
+    /// Polarity balancer on the stage output (both channels, linked): follow the peaks of the positive and the
+    /// negative half-waves and bring the louder side down to the quieter one, by the smoothed amount, then block the DC this
+    /// makes. The asymmetry a lopsided curve leaves even after its even part is gone (a folder fed a dispersed or lopsided
+    /// input) is only reachable here. Idle (amount 0): the input passes untouched while the followers and the blocker keep
+    /// tracking, so engaging starts settled.
+    #[inline]
+    fn balance(&mut self, ys: &mut [f64; 2]) {
+        self.bal += (self.bal_t - self.bal) * self.sm_c;
+        let hi = ys[0].max(ys[1]).max(0.0);
+        let lo = (-ys[0].min(ys[1])).max(0.0);
+        self.bal_ep = hi.max(self.bal_ep * self.bal_rel).max(1e-9);
+        self.bal_en = lo.max(self.bal_en * self.bal_rel).max(1e-9);
+        if self.bal_t == 0.0 && self.bal < 1e-4 {
+            self.bal = 0.0;
+            self.bal_gp = 1.0;
+            self.bal_gn = 1.0;
+            for c in 0..2 {
+                let o = ys[c] - self.bal_x[c] + self.bal_r * self.bal_y[c] + DENORM;
+                self.bal_x[c] = ys[c];
+                self.bal_y[c] = o;
+            }
+            return;
+        }
+        let tp = (self.bal_en / self.bal_ep).min(1.0);
+        let tn = (self.bal_ep / self.bal_en).min(1.0);
+        self.bal_gp += (1.0 + self.bal * (tp - 1.0) - self.bal_gp) * self.bal_gc;
+        self.bal_gn += (1.0 + self.bal * (tn - 1.0) - self.bal_gn) * self.bal_gc;
+        for c in 0..2 {
+            let z = if ys[c] > 0.0 { ys[c] * self.bal_gp } else { ys[c] * self.bal_gn };
+            let o = z - self.bal_x[c] + self.bal_r * self.bal_y[c] + DENORM;
+            self.bal_x[c] = z;
+            self.bal_y[c] = o;
+            ys[c] = o;
+        }
+    }
+
     /// Per host block.
     pub fn begin_block(&mut self) {
         self.gain_t = (self.out_db * LN10_20).exp();
         // an odd shaper (7 of the 15 factory ones) has no even part: skip its even-part oversampling chain once the filters of the
         // previous one have rung out (until then the even part carries on exactly as before)
+        // (the bias-centred even part has its own chain, see `tick_split`)
         self.even_skip = self.asym_k.is_some() && self.lut.is_odd() && self.ove[0].down_quiet(1e-12) && self.ove[1].down_quiet(1e-12);
     }
 
@@ -395,6 +490,7 @@ impl Saturator {
             for c in 0..2 {
                 self.dc_adj[c] *= self.adj_dec;
                 self.ev_adj[c] *= self.adj_dec;
+                self.ev1_adj[c] *= self.adj_dec;
             }
         }
         if smoothing {
@@ -453,9 +549,36 @@ impl Saturator {
             }
             let rd_band = self.band.tap(self.lat);
             let rd_res = self.res.tap(self.lat);
+            // ASYM below 100 %: the part taken away is the even part about the operating point (bias-centred chain). At 100 %
+            // only the legacy sub-audio high-pass of the even part about 0 acts, bit for bit as before.
+            let e1_want = self.asym_k.is_some_and(|k| k < 1.0);
+            let e1_start = e1_want && !self.e1_on;
+            self.e1_on = e1_want;
             for c in 0..2 {
                 let xin = bp[c] * self.pre + self.bias;
-                let sh = if let Some(k) = self.asym_k {
+                let sh = if let (Some(k), true) = (self.asym_k, e1_want) {
+                    // out = f - LP(e0) - (1 - k) HP(e1): f - e0 + HP(e0) is the legacy ASYM 100 %, and with no bias e1 = e0, so
+                    // this is the legacy f - e0 + k HP(e0); at 0 % it is the odd part about the operating point
+                    if self.dc_warm {
+                        for _ in 0..256 {
+                            self.ov[c].process_fe2(&self.taps, &self.lut, self.os, xin, self.bias, &mut self.ove[c], &mut self.ove1[c]);
+                        }
+                    } else if e1_start {
+                        self.ove1[c].clear();
+                    }
+                    let (f, e, e1) = self.ov[c].process_fe2(&self.taps, &self.lut, self.os, xin, self.bias, &mut self.ove[c], &mut self.ove1[c]);
+                    if self.dc_warm {
+                        for _ in 0..16384 {
+                            bq(&mut self.evs[c], &self.evc, e);
+                        }
+                    }
+                    if self.dc_warm || e1_start {
+                        for _ in 0..16384 {
+                            bq(&mut self.evs1[c], &self.evc, e1 - self.ev1_adj[c]);
+                        }
+                    }
+                    f - e + bq(&mut self.evs[c], &self.evc, e - self.ev_adj[c]) - (1.0 - k) * bq(&mut self.evs1[c], &self.evc, e1 - self.ev1_adj[c])
+                } else if let Some(k) = self.asym_k {
                     if self.dc_warm {
                         for _ in 0..256 {
                             self.ov[c].process_fe(&self.taps, &self.lut, self.os, xin, &mut self.ove[c]);
@@ -497,6 +620,9 @@ impl Saturator {
                 }
                 cc[c] = rd_res[c] + y;
             }
+            // on the whole stage output: the band SAT HP / LP keep out of the shaper (and SAT MIX's dry) is added back above
+            // and can lopside the sum on its own
+            self.balance(&mut cc);
             self.dc_warm = false;
         } else {
             self.res.put([0.0, 0.0]);
@@ -555,6 +681,50 @@ mod tests {
             eprintln!("os {os}: legacy {legacy:?}  asym100 {full:?}  asym0 {none:?}");
             let swing = |r: (f64, f64, f64)| r.1 - r.0;
             assert!(swing(full) < 0.5 * swing(legacy), "asym 100 low-passed swing {full:?} vs legacy {legacy:?}");
+        }
+    }
+
+    /// Band-limited saw through an odd zig-zag curve with a bias and SAT HP 70 Hz (the SatDiff "Zap" preset without its
+    /// diffusor): (positive peak, negative peak, rms)
+    /// after the first 0.5 s, per ASYM.
+    fn zap(asym: f64, os: i32, dir: f64) -> (f64, f64, f64) {
+        let sr = 48000.0;
+        let curve = Curve::from_parts(&[(-1.0, -1.0), (-0.2676, 0.6665), (0.2676, -0.6665), (1.0, 1.0)], &[1.0, 0.0, 0.0, 0.0]);
+        let p = SatParams { shape: CUSTOM, curve, drive: 3.0, bias: 19.0, hp: 70.0, os, mix: 100.0, asym: Some(asym), ..SatParams::default() };
+        let mut s = Saturator::new();
+        s.derive(&p, sr, true, true);
+        let (mut hi, mut lo, mut sq, mut n) = (0.0f64, 0.0f64, 0.0, 0.0);
+        let w = 2.0 * PI * 110.0 / sr;
+        for i in 0..72000 {
+            if i % 256 == 0 {
+                s.begin_block();
+            }
+            let x: f64 = (1..=196).map(|k| (w * k as f64 * i as f64).sin() / k as f64 * if k % 2 == 1 { 1.0 } else { -1.0 }).sum::<f64>() * dir * 0.8 * 2.0 / PI;
+            let y = s.tick([x, x], true)[0];
+            if i >= 24000 {
+                hi = hi.max(y);
+                lo = lo.max(-y);
+                sq += y * y;
+                n += 1.0;
+            }
+        }
+        (hi, lo, (sq / n).sqrt())
+    }
+
+    #[test]
+    fn asym_evens_out_the_lopsidedness_a_bias_gives_an_odd_curve() {
+        let db = |x: f64| 20.0 * x.log10();
+        for os in [0, 1] {
+            for dir in [1.0, -1.0] {
+                let r: Vec<(f64, f64, f64)> = [100.0, 25.0, 0.0].iter().map(|&a| zap(a, os, dir)).collect();
+                let lop = |t: (f64, f64, f64)| (db(t.0) - db(t.1)).abs();
+                let crest = |t: (f64, f64, f64)| db(t.0.max(t.1)) - db(t.2);
+                eprintln!("os {os} dir {dir}: lopsided by {:.2} / {:.2} / {:.2} dB, crest {:.2} / {:.2} / {:.2} dB (asym 100 / 25 / 0)",
+                    lop(r[0]), lop(r[1]), lop(r[2]), crest(r[0]), crest(r[1]), crest(r[2]));
+                // the old ASYM saw no even part in an odd curve and left this untouched. Judged on headroom (crest), not on the
+                // two peaks matching: the balancer's DC blocker re-centres the wave after scaling the halves
+                assert!(crest(r[2]) < crest(r[0]) - 0.5, "asym 0 must win headroom (0.9 to 5.6 dB when written): {r:?}");
+            }
         }
     }
 }

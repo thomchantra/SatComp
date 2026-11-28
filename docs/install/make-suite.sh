@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the all-in-one release files from the per-plug-in zips the bundle job made.
 #   make-suite.sh <platform> <tag> <dir with the per-plug-in zips> <output dir>
-# platform: macOS-universal | Windows-x64 | Linux-x64. Writes SatComp-Suite-<tag>-<platform>.zip (all four VST3 / CLAP, one joint
+# platform: macOS-universal | Windows-x64 | Linux-x64. Writes SatComp-Suite-<tag>-<platform>.zip (all six VST3 / CLAP, one joint
 # manual, a suite INSTALL.txt, install.sh on Linux), SatComp-Suite-Manual-<tag>.pdf (the joint manual: the per-plug-in manuals
 # joined in suite order) and, on macOS, SatComp-Suite-<tag>-macOS-universal.pkg (installs for all users).
 # Needs pdfunite (poppler) for the joint manual.
@@ -17,10 +17,10 @@ for z in "$zips"/*-"$plat".zip; do
   unzip -q -o "$z" -d "$dist"; n=$((n + 1))
 done
 [ "$n" -gt 0 ] || { echo "no per-plug-in zips for $plat in $zips"; exit 1; }
-rm -f "$dist/INSTALL.txt" "$dist/install.sh"
+rm -f "$dist/INSTALL.txt" "$dist/install.sh" "$dist/install.ps1" "$dist/install.cmd" "$dist/uninstall.cmd"
 # joint manual: the per-plug-in manuals (each zip carries its own) joined in suite order, replacing them in the suite zip
 manuals=()
-for d in SatComp SatXComp SatLim SatDiff; do
+for d in SatComp SatXComp SatLim SatDiff SatEQ SatFilt; do
   m=("$dist/$d"-Manual-v*.pdf)
   [ -f "${m[0]}" ] && manuals+=("${m[0]}")
 done
@@ -35,6 +35,12 @@ sed -e "s/@VER@/${tag}/g" "$here/SUITE-INSTALL-${os}.txt" > "$dist/INSTALL.txt"
 if [ "$os" = Linux ]; then
   sed -e "s/@VER@/${tag}/g" "$here/install-suite-linux.sh" > "$dist/install.sh"
   chmod +x "$dist/install.sh"
+fi
+if [ "$os" = Windows ]; then
+  # the same installer as the per-plug-in zips: it installs whatever VST3 / CLAP plug-ins sit next to it
+  for f in install-windows.ps1:install.ps1 install-windows.cmd:install.cmd uninstall-windows.cmd:uninstall.cmd; do
+    sed -e "s/@NAME@/SatComp suite/g" -e "s/@VER@/${tag}/g" "$here/${f%%:*}" > "$dist/${f##*:}"
+  done
 fi
 zipf="$(cd "$out" && pwd)/SatComp-Suite-${tag}-${plat}.zip"
 rm -f "$zipf"

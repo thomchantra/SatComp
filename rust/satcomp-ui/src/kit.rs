@@ -6,6 +6,7 @@
 //! `Kit` (so widget code and page code both read `self.mx`, `self.press`, ...).
 
 use crate::canvas::Canvas;
+use crate::help::{Help, HelpKey};
 use nih_plug::prelude::{GuiContext, ParamPtr};
 
 /// Bipolar-log taper: `|v|` in 0..max -> 0..1, fine near zero (the knee sits at 1 % of max), coarse towards the ends.
@@ -61,6 +62,13 @@ pub struct Kit {
     pub now: f64,
     /// 1 = normal, 0.5 = dimmed (modules dimmed while bypassed)
     pub dk: f32,
+    /// help mode (the `?` button): widgets report what is under the pointer in `help_hit`
+    pub help_on: bool,
+    /// per slot: the live modulated value (NaN = not modulated). A modulated cell draws its value bar in the accent colour with
+    /// a UI-colour mark at the live value (SatFilt's modulators; the other plug-ins never set it)
+    pub modv: Vec<f32>,
+    /// the help target under the pointer this frame (cleared by `set_input`; the last widget drawn there wins)
+    pub help_hit: Option<HelpKey>,
 }
 
 /// how long a written value is shown in place of the parameter (the host answers within a few blocks; this covers PulseAudio's
@@ -106,6 +114,9 @@ impl Kit {
             shift: false,
             now: 0.0,
             dk: 1.0,
+            help_on: false,
+            help_hit: None,
+            modv: vec![f32::NAN; slots],
         }
     }
 
@@ -121,6 +132,7 @@ impl Kit {
         self.rpress = rdown && !self.last_rdown;
         self.last_rdown = rdown;
         self.shift = shift;
+        self.help_hit = None;
         let restarted = now < self.now;
         if restarted {
             self.last_clk_t = now;
@@ -262,6 +274,41 @@ pub trait Widgets<'c> {
         k.mx >= x && k.mx < x + w && k.my >= y && k.my < y + h
     }
 
+    /// Help mode: report parameter slot `n` as the help target when the pointer is over (x, y, w, h).
+    fn help_slot(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
+        if self.kit_ref().help_on && self.hit(x, y, w, h) {
+            self.kit().help_hit = Some(HelpKey::Slot(n));
+        }
+    }
+
+    /// Help mode: report the named widget `id` (a button label, or an id the page gives an area) when the pointer is over it.
+    fn help_id(&mut self, id: &str, x: f32, y: f32, w: f32, h: f32) {
+        if self.kit_ref().help_on && !id.is_empty() && self.hit(x, y, w, h) {
+            self.kit().help_hit = Some(HelpKey::Id(id.to_string()));
+        }
+    }
+
+    /// The help mode toggle (`?` in the preset field): lit while help is on.
+    fn help_btn(&mut self, x: f32, y: f32, s: f32) {
+        let on = self.kit_ref().help_on;
+        if self.btn(x, y, s, s, "?", on as u8) {
+            self.kit().help_on = !on;
+        }
+    }
+
+    /// End of frame: the bubble for whatever the pointer is over (`copy` maps the target to its text) on a `cw` x `ch` canvas,
+    /// while help mode is on and nothing else owns the pointer (`busy`: an open menu, a resize, the theme editor; a drag counts
+    /// on its own).
+    fn help_overlay(&mut self, busy: bool, cw: f32, ch: f32, copy: fn(&HelpKey) -> Option<Help>) {
+        let k = self.kit_ref();
+        if !k.help_on || busy || k.act != 0 {
+            return;
+        }
+        let Some(help) = k.help_hit.as_ref().and_then(copy) else { return };
+        let (mx, my) = (k.mx, k.my);
+        self.cv().help_bubble(mx, my, &help, cw, ch);
+    }
+
     fn dbl(&mut self, id: i32) -> bool {
         let k = self.kit();
         let r = k.last_clk_n == id && k.now - k.last_clk_t < 0.35;
@@ -324,6 +371,7 @@ pub trait Widgets<'c> {
 
     // ------------------------------------------------------------------ widgets
     fn cell(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         if hv && self.kit().press && self.kit().act == 0 {
             self.begin_drag(n);
@@ -341,12 +389,30 @@ pub trait Widgets<'c> {
         cv.set_font(1);
         cv.text(x + 3.0, y + 3.0, lbl);
         cv.set_font(2);
-        cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &s);
-        cv.fill(x + 2.0, y + h - 4.0, ((t * (w - 4.0)).floor()).max(1.0), 2.0);
+        cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &s);
+        self.value_bar(n, x + 2.0, y + h - 4.0, w - 4.0, 2.0, t, isact);
+    }
+
+    /// A cell's value bar: the plain fill, or, while the slot is modulated (`Kit::modv`), the fill in the accent colour and a
+    /// UI-colour mark at the live value.
+    fn value_bar(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, t: f32, isact: bool) {
+        let mv = self.kit_ref().modv.get(n).copied().unwrap_or(f32::NAN);
+        if mv.is_nan() {
+            self.cv().fill(x, y, ((t * w).floor()).max(1.0), h);
+            return;
+        }
+        let tm = self.n2t(n, mv);
+        self.setc(true);
+        self.cv().fill(x, y, ((t * w).floor()).max(1.0), h);
+        self.setc(false);
+        let mx = x + (tm * (w - 2.0)).floor();
+        self.cv().fill(mx, y - 2.0, 2.0, h + 3.0);
+        self.setc(isact);
     }
 
     /// inverted cell (lit block) for the gain-stage cells
     fn cell_o(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         if hv && self.kit().press && self.kit().act == 0 {
             self.begin_drag(n);
@@ -366,7 +432,7 @@ pub trait Widgets<'c> {
             cv.set_font(1);
             cv.text(x + 3.0, y + 3.0, lbl);
             cv.set_font(2);
-            cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &s);
+            cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &s);
             cv.fill(x + 2.0, y + h - 4.0, ((t * (w - 4.0)).floor()).max(1.0), 2.0);
         }
         self.setc(false);
@@ -374,6 +440,7 @@ pub trait Widgets<'c> {
 
     /// one param in a single short row (label left, value right, value bar on the bottom edge)
     fn cell1(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
+        self.help_slot(n, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         if hv && self.kit().press && self.kit().act == 0 {
             self.begin_drag(n);
@@ -391,14 +458,16 @@ pub trait Widgets<'c> {
         cv.set_font(1);
         let ty = y + ((h - 8.0) * 0.5).floor();
         cv.text(x + 3.0, ty, lbl);
-        cv.textr(x, ty, w - 3.0, &s);
-        cv.fill(x + 2.0, y + h - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
+        cv.textr_n(x, ty, w - 3.0, &s);
+        self.value_bar(n, x + 2.0, y + h - 3.0, w - 4.0, 1.0, t, isact);
         self.setc(false);
     }
 
     /// two stacked params in one cell (label left, value right)
     fn cell2(&mut self, na: usize, nb: usize, x: f32, y: f32, w: f32, h: f32, la: &str, lb: &str) {
         let hh = (h * 0.5).floor();
+        self.help_slot(na, x, y, w, hh);
+        self.help_slot(nb, x, y + hh, w, h - hh);
         let ha = self.hit(x, y, w, hh);
         let hb = self.hit(x, y + hh, w, h - hh);
         if ha && self.kit().press && self.kit().act == 0 {
@@ -426,7 +495,7 @@ pub trait Widgets<'c> {
         {
             let cv = self.cv();
             cv.text(x + 3.0, y + 3.0, la);
-            cv.textr(x, y + 3.0, w - 3.0, &s);
+            cv.textr_n(x, y + 3.0, w - 3.0, &s);
             cv.fill(x + 2.0, y + hh - 3.0, ((ta * (w - 4.0)).floor()).max(1.0), 1.0);
         }
         self.setc(act == nb as i32);
@@ -436,24 +505,34 @@ pub trait Widgets<'c> {
         {
             let cv = self.cv();
             cv.text(x + 3.0, y + hh + 3.0, lb);
-            cv.textr(x, y + hh + 3.0, w - 3.0, &s);
+            cv.textr_n(x, y + hh + 3.0, w - 3.0, &s);
             cv.fill(x + 2.0, y + h - 4.0, ((tb * (w - 4.0)).floor()).max(1.0), 2.0);
         }
         self.setc(false);
     }
 
-    /// lit: 0 off, 1 white, 2 red
+    /// lit: 0 off, 1 white, 2 red. A lit button is a toggle: under the pointer it swaps colour (the click turns it off).
     fn btn(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8) -> bool {
+        self.btn_x(x, y, w, h, s, lit, true)
+    }
+
+    /// A button of a choice group (tabs, mode buttons): lit = the current choice, so clicking it again changes nothing and the
+    /// hover does not recolour it. The others fill under the pointer like any button.
+    fn btn_sel(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8) -> bool {
+        self.btn_x(x, y, w, h, s, lit, false)
+    }
+
+    /// `toggle`: whether a click on a lit button does something (then the hover shows it).
+    fn btn_x(&mut self, x: f32, y: f32, w: f32, h: f32, s: &str, lit: u8, toggle: bool) -> bool {
+        self.help_id(s, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let clicked = hv && self.kit().press && self.kit().act == 0;
-        // hovering fills the button (a lit one gets an inner outline instead, so it still reads as on)
         if lit > 0 || hv {
-            self.setc(lit > 1);
+            // an off button fills with the UI colour under the pointer; a lit toggle is already that colour, so under the pointer
+            // it swaps to the accent (and a red one to the UI colour): the hover only shows where a click would do something
+            self.setc((lit > 1) != (toggle && lit > 0 && hv));
             self.cv().fill(x, y, w, h);
             self.cv().setbg();
-            if lit > 0 && hv {
-                self.cv().boxr(x + 1.0, y + 1.0, w - 2.0, h - 2.0);
-            }
         } else {
             self.setc(false);
             self.cv().boxr(x, y, w, h);

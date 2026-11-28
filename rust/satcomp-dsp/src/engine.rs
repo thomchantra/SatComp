@@ -233,6 +233,8 @@ pub struct Engine {
     mn_bk: f64,
     sc_o: f64,
     sc_p: f64,
+    /// scope bucket: output peak with the upward compressor's lift taken back off (equals `sc_o` when nothing lifts)
+    sc_m: f64,
     sc_n: u32,
     sc_len: u32,
 
@@ -241,6 +243,9 @@ pub struct Engine {
     pub clip_f: bool,
     pub gr_blk: f64,
     pub gr_pk: f64,
+    /// upward compressor lift (dB, positive): block peak and the peak since the shell last took it, like `gr_blk` / `gr_pk`
+    pub gl_blk: f64,
+    pub gl_pk: f64,
     /// Peak limiter gain reduction (dB, positive) since the shell last took it.
     pub lim_gr_pk: f64,
     pub vz_blk: f64,
@@ -320,12 +325,15 @@ impl Engine {
             mn_bk: 0.0,
             sc_o: 0.0,
             sc_p: 0.0,
+            sc_m: 0.0,
             sc_n: 0,
             sc_len: 96,
             opk: [0.0; 2],
             clip_f: false,
             gr_blk: 0.0,
             gr_pk: 0.0,
+            gl_blk: 0.0,
+            gl_pk: 0.0,
             lim_gr_pk: 0.0,
             vz_blk: 0.0,
             vz_lv: 0.0,
@@ -494,6 +502,8 @@ impl Engine {
         let trim = if self.match_on { self.match_trim } else { 0.0 };
         self.og_t = ((self.p.out_gain + trim) * LN10_20).exp();
         self.gr_pk = self.gr_pk.max(self.gr_blk);
+        self.gl_pk = self.gl_pk.max(self.gl_blk);
+        self.gl_blk = 0.0;
         self.lim_gr_pk = self.lim_gr_pk.max(-self.lim.gmin.max(1e-6).ln() * DB_AMP);
         self.lim.gmin = 1.0;
         self.gr_blk = 0.0;
@@ -584,7 +594,7 @@ impl Engine {
         let co = self.comp.tick(cc, cd, if sc_act { Some(scv) } else { None });
         self.vz_blk = self.vz_blk.max(co.level);
         self.vz_bk = self.vz_bk.max(co.level);
-        let (y, g) = (co.y, co.g);
+        let (y, g, lift) = (co.y, co.g, co.lift);
 
         // ------------------------------------------------ OUT
         let mut o = [0.0f64; 2];
@@ -635,13 +645,16 @@ impl Engine {
         self.fms += ((out[0] * out[0] + out[1] * out[1]) * 0.5 + DENORM - self.fms) * self.fms_c;
         let gm = g[0].max(g[1]);
         self.gr_blk = self.gr_blk.max(gm);
-        // scope bucket: output peak, and the same with the gain reduction added back
+        let lm = lift[0].max(lift[1]);
+        self.gl_blk = self.gl_blk.max(lm);
+        // scope bucket: output peak, the same with the upward lift taken off, and with the gain reduction added back
         let ao = out[0].abs().max(out[1].abs());
         self.sc_o = self.sc_o.max(ao);
+        self.sc_m = self.sc_m.max(ao * (-lm * LN10_20).exp());
         self.sc_p = self.sc_p.max(ao * (gm * LN10_20).exp());
         self.sc_n += 1;
         if self.sc_n >= self.sc_len {
-            self.scope.push(self.sc_o as f32, self.sc_p as f32);
+            self.scope.push3(self.sc_o as f32, self.sc_m as f32, self.sc_p as f32);
             // the animation values of this bucket (audio time): peaks are maxima, the difference is the state at the end
             let diff = DB_POW * (self.pms.max(1e-12) / self.ims.max(1e-12)).ln();
             self.meter.push([self.sat.bk as f32, self.vz_bk as f32, self.mn_bk as f32, diff as f32, 0.0, 0.0]);
@@ -650,6 +663,7 @@ impl Engine {
             self.mn_bk = 0.0;
             self.sc_o = 0.0;
             self.sc_p = 0.0;
+            self.sc_m = 0.0;
             self.sc_n = 0;
         }
         (out[0], out[1])
@@ -941,6 +955,31 @@ mod tests {
         assert!((n as f64 - 48000.0 / (SR * ScopeRing::BUCKET_S)).abs() < 3.0, "buckets {n}");
         let (o, pre) = e.scope.get(n - 20);
         assert!(o > 0.01 && pre > o * 1.5, "out {o} pre {pre}");
+        let (_, mid, _) = e.scope.get3(n - 20);
+        assert_eq!(mid, o, "downward: nothing lifted, the lift-free peak is the output");
+        assert_eq!(e.gl_pk, 0.0);
+    }
+
+    #[test]
+    fn upward_mode_reports_its_lift_to_the_meter_and_the_scope() {
+        let mut p = Params::default();
+        p.drive = 0.0;
+        p.bias = 0.0;
+        p.thresh = -20.0;
+        p.ratio = 2.0;
+        p.comp_mode = 1;
+        p.up_range = 12.0;
+        let mut e = Engine::new(SR);
+        e.set_params(&p);
+        // -40 dBFS: 20 dB under the threshold, ratio 2 lifts 10 dB
+        let x = sine(48000, 200.0, 0.01);
+        let _ = run(&mut e, &x, 256);
+        assert!((e.gl_pk - 10.0).abs() < 1.5, "lift {}", e.gl_pk);
+        let n = e.scope.head();
+        let (o, mid, pre) = e.scope.get3(n - 20);
+        let lift_db = 20.0 * (o / mid).log10();
+        assert!((lift_db - 10.0).abs() < 1.5, "scope lift {lift_db} dB (out {o}, without lift {mid})");
+        assert!((pre - o).abs() < 1e-6, "nothing reduced in UPWARD: {pre} vs {o}");
     }
 
     #[test]

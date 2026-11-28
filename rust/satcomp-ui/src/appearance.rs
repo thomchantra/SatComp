@@ -8,7 +8,30 @@
 //!
 //! Themes live in one file (`SatComp/themes.json` beside the preset folders), so a theme made in one plug-in shows in all.
 
-use crate::canvas::{FONT_NAMES, PALETTES};
+use crate::canvas::{font_pack, font_unpack, is_sans, num_faces, FONT_NAMES, PALETTES, SANS_START};
+
+/// Row height of the font lists.
+const FONT_ROW_H: f32 = 15.0;
+
+/// The rows of a font list as (face, label); `None` = a group header. Mono mode: the mono faces. Sans mode: list 1 = the sans UI
+/// faces, list 2 = the faces that can set numbers, grouped.
+fn font_list_items(sans: bool, list: u8) -> Vec<(Option<usize>, &'static str)> {
+    if list == 3 {
+        // the STARTUP SCALE list: 0 = off (factory sizes), k = START_SCALES[k - 1]
+        return ["OFF (FACTORY)", "100%", "125%", "150%", "175%", "200%", "250%"].iter().enumerate().map(|(k, l)| (Some(k), *l)).collect();
+    }
+    if !sans {
+        return (0..SANS_START).map(|f| (Some(f), FONT_NAMES[f])).collect();
+    }
+    if list != 2 {
+        return (SANS_START..FONT_NAMES.len()).map(|f| (Some(f), FONT_NAMES[f])).collect();
+    }
+    let mut v = vec![(None, "SANS-SERIF")];
+    v.extend(crate::canvas::NUM_SANS.iter().map(|&f| (Some(f), FONT_NAMES[f])));
+    v.push((None, "MONOSPACE"));
+    v.extend((0..SANS_START).map(|f| (Some(f), FONT_NAMES[f])));
+    v
+}
 use crate::kit::Widgets;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -64,24 +87,18 @@ pub struct Defaults {
     pub face: i32,
     /// spectrum / scope fill (plug-ins without the switch ignore it)
     pub fill_solid: bool,
-    /// window scale relative to each plug-in's base size
-    pub scale: f32,
+    // (files written before 0.5.4 also hold a `scale`: ignored, the start-up scale is its own global setting, `prefs.json`)
 }
 
 impl Defaults {
-    /// Window size in logical pixels for a plug-in with this base size.
-    pub fn size(&self, base: (f32, f32)) -> (u32, u32) {
-        let s = self.scale.clamp(1.0, 2.5);
-        ((base.0 * s).round() as u32, (base.1 * s).round() as u32)
-    }
-
     /// Scheme index as stored in `palette-v2`, kept inside the table.
     pub fn pal_index(&self) -> i32 {
         self.pal.clamp(0, PALETTES.len() as i32)
     }
 
+    /// The persisted font value (UI face, and the numerals face in the sans mode), made valid.
     pub fn face_index(&self) -> i32 {
-        self.face.clamp(0, FONT_NAMES.len() as i32 - 1)
+        crate::canvas::font_sanitize(self.face) as i32
     }
 }
 
@@ -98,6 +115,56 @@ fn write_defaults(p: Option<PathBuf>, d: &Defaults) {
             let _ = std::fs::write(p, s);
         }
     }
+}
+
+fn prefs_path() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("prefs.json"))
+}
+
+/// Settings that are not part of a look (`SatComp/prefs.json`, shared by every plug-in).
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
+struct Prefs {
+    /// the window scale every NEW instance of every plug-in opens at; `None` = each plug-in's factory size
+    #[serde(default)]
+    start_scale: Option<f32>,
+}
+
+/// The choices of the START SCALE row (the same steps as the window scale menus).
+pub const START_SCALES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+
+/// `act` of the About page's and the theme list's scrollbar drags. Every plug-in reads an `act` below its VIEW_ACT (100 or
+/// 1000) as a slot number, and SatEQ / SatXComp / SatFilt have more than 140 slots, so these sit above any slot count.
+pub const ACT_ABOUT_SCROLL: i32 = 9140;
+pub const ACT_THEME_SCROLL: i32 = 9141;
+
+fn read_prefs() -> Prefs {
+    prefs_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// The global start-up scale, if one is set.
+pub fn load_start_scale() -> Option<f32> {
+    read_prefs().start_scale.map(|s| s.clamp(1.0, 2.5))
+}
+
+/// Set (or clear, `None`) the global start-up scale. Takes effect the next time a plug-in instance is created; open instances
+/// and saved projects keep their own size.
+pub fn save_start_scale(scale: Option<f32>) {
+    let Some(p) = prefs_path() else { return };
+    let mut prefs = read_prefs();
+    prefs.start_scale = scale;
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(&prefs) {
+        let _ = std::fs::write(p, s);
+    }
+}
+
+/// The window size (logical pixels) a NEW instance opens at, for a plug-in with base size `base` whose factory scale is
+/// `factory`: the global start-up scale when one is set, else the factory scale. A project restores its own size over this.
+pub fn start_size(base: (f32, f32), factory: f32) -> (u32, u32) {
+    let s = load_start_scale().unwrap_or(factory);
+    ((base.0 * s).round() as u32, (base.1 * s).round() as u32)
 }
 
 /// The GLOBAL default (all plug-ins).
@@ -196,12 +263,17 @@ pub fn load_themes() -> Vec<UserTheme> {
         .unwrap_or_default()
 }
 
+/// Name of the dice's throwaway scheme: listed with the user themes, carried by a project that uses it, never written to the
+/// themes file (saving it from the theme editor stores it under a "Random N" name).
+pub const RANDOM_NAME: &str = "RANDOM";
+
 fn save_themes(v: &[UserTheme]) {
+    let v: Vec<&UserTheme> = v.iter().filter(|t| t.name != RANDOM_NAME).collect();
     if let Some(p) = themes_path() {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        if let Ok(s) = serde_json::to_string_pretty(v) {
+        if let Ok(s) = serde_json::to_string_pretty(&v) {
             let _ = std::fs::write(p, s);
         }
     }
@@ -321,7 +393,33 @@ pub struct ThemeEdit {
     pub osk: Option<Osk>,
 }
 
+impl ThemeEdit {
+    /// A new blank theme (black on white, red accent) for tests that open the editor without going through the pages.
+    pub fn blank() -> Self {
+        Self { name: String::new(), col: [[0.0; 3], [1.0; 3], [1.0, 0.0, 0.0], [1.0; 3], [0.0; 3], [1.0, 0.0, 0.0]], preview_light: false, index: None, picker: None, osk: None }
+    }
+}
+
 /// One line of the scrolling About / Changelog text. Head = version title (+ rule), takes the next Pad row too.
+/// The About page's shared Misc Controls block (every plug-in; its own `about_misc` lines follow).
+pub const MISC_CONTROLS: &[&str] = &[
+    "== Misc Controls ==",
+    "[Click] [?] at the end of the preset bar to toggle help, then point at any control to see what it does",
+    "[Double-click] a slider to reset it to its default value",
+    "[Click] the logo to cycle the color scheme",
+    "[Right-click] the logo for the color scheme list",
+    "[Double-click] the logo to switch between dark and light mode",
+    "[Shift+Click] the logo to roll a random color scheme and font",
+    "[Click] the title to open or close this page",
+];
+
+/// The About page's closing credits (the footer names the font in use and the author).
+pub const CREDITS: &[&str] = &[
+    "== Credits ==",
+    "GPL-3.0-or-later. Built with nih-plug and egui.",
+    "Typefaces under the SIL Open Font License 1.1.",
+];
+
 pub enum Row {
     Text(f32, String),
     Head(String),
@@ -369,12 +467,16 @@ pub struct AppState {
     del_arm: f64,
     /// feedback line on the Preferences page: (time it was set, text)
     pub note: (f64, &'static str),
-    /// the font dropdown on the Preferences page is open
+    /// a font dropdown on the Preferences page is open
     pub font_open: bool,
+    /// which one: 1 = the font (mono mode) or the UI font (sans mode), 2 = the numerals font
+    pub font_list: u8,
     /// the little menu under a chevron on the Preferences page: 0 closed, 1 SET AS GLOBAL DEFAULT, 2 RESET GLOBAL DEFAULT
     pub def_menu: u8,
     /// a global default exists (cached: read when the page opens and after a save / reset; labels the reset button)
     pub has_global: bool,
+    /// the global start-up scale (cached like `has_global`)
+    pub start_scale: Option<f32>,
     pub themes: Vec<UserTheme>,
     pub edit: Option<ThemeEdit>,
     pub real_in: RealInput,
@@ -392,13 +494,14 @@ impl AppState {
             if self.about == 3 {
                 self.ap_scroll = pal.saturating_sub(2);
                 self.has_global = load_defaults().is_some();
+                self.start_scale = load_start_scale();
             }
         }
         self.about_scroll = 0;
     }
 
     pub fn new() -> Self {
-        Self { about: 0, about_last: 1, about_scroll: 0, ap_scroll: 0, del_arm: -10.0, note: (-10.0, ""), font_open: false, def_menu: 0, has_global: load_defaults().is_some(), themes: load_themes().into_iter().filter(|t| builtin_by_name(&t.name).is_none()).collect(), edit: None, real_in: (false, false, false, 0, -1000.0, -1000.0) }
+        Self { about: 0, about_last: 1, about_scroll: 0, ap_scroll: 0, del_arm: -10.0, note: (-10.0, ""), font_open: false, font_list: 1, def_menu: 0, has_global: load_defaults().is_some(), start_scale: load_start_scale(), themes: load_themes().into_iter().filter(|t| builtin_by_name(&t.name).is_none()).collect(), edit: None, real_in: (false, false, false, 0, -1000.0, -1000.0) }
     }
 
     /// The egui clock restarted (editor reopened): re-base stored timestamps.
@@ -450,6 +553,11 @@ impl AppState {
                     return i;
                 }
                 match self.themes.iter().position(|u| u.name == t.name) {
+                    // the dice's scheme is throwaway: the project's own copy is the one it was saved with
+                    Some(i) if t.name == RANDOM_NAME => {
+                        self.themes[i] = t;
+                        PALETTES.len() + i
+                    }
                     Some(i) => PALETTES.len() + i,
                     None => {
                         self.themes.push(t);
@@ -493,15 +601,10 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
     fn commit_scheme(&mut self, pal: usize, encoded: String);
     fn commit_light(&mut self, light: bool);
     fn commit_face(&mut self, face: usize);
-    /// Current window scale (1.0 = the plug-in's base size) and a request to change it.
-    fn scale_now(&self) -> f32;
-    fn set_scale(&mut self, scale: f32);
     /// This plug-in's key in the defaults files ("satcomp", "satxcomp", "satlim").
     fn plugin_key(&self) -> &'static str;
     /// This plug-in's user preset folder.
     fn presets_dir(&self) -> Option<PathBuf>;
-    /// The scale a fresh instance opens at when no defaults file exists.
-    fn factory_scale(&self) -> f32;
     /// Factory spectrum / scope fill (for plug-ins that have the switch).
     fn factory_fill_solid(&self) -> bool {
         false
@@ -515,9 +618,17 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
     fn fill_label(&self) -> &'static str {
         "SPECTRUM FILL"
     }
+    /// Names of its two states (false, true).
+    fn fill_choices(&self) -> [&'static str; 2] {
+        ["OUTLINE", "SOLID"]
+    }
 
-    /// About page copy: paragraphs of source lines.
+    /// About page copy: paragraphs of source lines. A line `== Title ==` is a section heading.
     fn about_paras(&self) -> &'static [&'static [&'static str]];
+    /// The plug-in's own lines under the shared Misc Controls block (its meters).
+    fn about_misc(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Changelog, newest first.
     fn changelog(&self) -> &'static [(&'static str, &'static [&'static str])];
     /// The plug-in's manual: (file name, PDF bytes embedded in the binary). Shown as an OPEN MANUAL button on the About tab.
@@ -544,7 +655,52 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.commit_light(l);
     }
 
-    /// Save this instance's look (scheme, mode, font, fill, window scale) as the default for new instances: of THIS plug-in
+    /// Shift + click on the logo: a freshly generated colour scheme (the throwaway RANDOM entry of the user list, replaced on
+    /// every roll and checked for legibility, see `randtheme`) and a random font, never the current one.
+    fn roll_dice(&mut self) {
+        self.roll_colour();
+        let now = self.kit_ref().now;
+        let cur = self.face();
+        // the mode is part of the roll: mono (one face) or sans (a sans UI face with a face for the numbers); never the same font
+        for t in 0..8 {
+            let r = |k: f64| rand_u32(now + 1.7 + k + t as f64 * 0.37) as usize;
+            let packed = if r(0.0) % 2 == 0 {
+                let f = r(0.1) % SANS_START;
+                font_pack(f, f)
+            } else {
+                let nf = num_faces();
+                font_pack(SANS_START + r(0.2) % (FONT_NAMES.len() - SANS_START), nf[r(0.3) % nf.len()])
+            };
+            if packed != cur {
+                self.commit_face(packed);
+                break;
+            }
+        }
+    }
+
+    /// The colour half of the dice (also the Preferences page's dice): generate a legible scheme into the RANDOM entry and
+    /// select it.
+    fn roll_colour(&mut self) {
+        let now = self.kit_ref().now;
+        let seed = ((rand_u32(now + 3.1) as u64) << 32) | rand_u32(now + 5.9) as u64;
+        let (dark, light) = crate::randtheme::random_scheme(seed);
+        let t = UserTheme { name: RANDOM_NAME.to_string(), dark, light };
+        let a = self.app();
+        let idx = match a.themes.iter().position(|u| u.name == RANDOM_NAME) {
+            Some(i) => {
+                a.themes[i] = t;
+                i
+            }
+            None => {
+                a.themes.push(t);
+                a.themes.len() - 1
+            }
+        };
+        self.set_pal(PALETTES.len() + idx);
+        self.app().ap_scroll = (PALETTES.len() + idx).saturating_sub(2);
+    }
+
+    /// Save this instance's look (scheme, mode, font, fill) as the default for new instances: of THIS plug-in
     /// (`global` = false), or of every plug-in that has none of its own (`global` = true).
     fn save_as_default(&mut self, global: bool) {
         let pal = self.pal();
@@ -556,7 +712,6 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             light: self.light(),
             face: self.face() as i32,
             fill_solid: self.fft_solid().unwrap_or_else(|| self.factory_fill_solid()),
-            scale: self.scale_now(),
         };
         if global {
             save_defaults(&d);
@@ -588,7 +743,6 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                 if self.fft_solid().is_some() {
                     self.commit_fft_solid(d.fill_solid);
                 }
-                self.set_scale(d.scale.clamp(1.0, 2.5));
             }
             None => {
                 self.set_pal(0);
@@ -598,8 +752,6 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                     let f = self.factory_fill_solid();
                     self.commit_fft_solid(f);
                 }
-                let f = self.factory_scale();
-                self.set_scale(f);
             }
         }
     }
@@ -678,13 +830,15 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
     // ------------------------------------------------------------------ pages
     /// About / Appearance / Changelog inside `r` (tab row 22 units above it).
     fn draw_about(&mut self, r: Rect, byp: bool) {
+        // the About / Preferences / Changelog pages are not part of the processing: never dimmed by BYPASS
+        self.set_dk(1.0);
         let ty = r.y - 22.0;
         // a narrow page (SatLim) fits three abutting tabs and a single cross icon, with no spacing; wider pages keep the labelled button
         let narrow = r.w < 360.0;
         let tw = ((r.w - 16.0) / 3.0).floor();
         for (i, (l, id)) in [("ABOUT", 1u8), ("PREFERENCES", 3u8), ("CHANGELOG", 2u8)].into_iter().enumerate() {
             let (dx, w) = if narrow { (i as f32 * tw, tw + 1.0) } else { (i as f32 * 115.0, 114.0) };
-            if self.btn(r.x + dx, ty, w, 16.0, l, (self.app_ref().about == id) as u8) {
+            if self.btn_sel(r.x + dx, ty, w, 16.0, l, (self.app_ref().about == id) as u8) {
                 let pal = self.pal();
                 let a = self.app();
                 a.about = id;
@@ -692,6 +846,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                 if id == 3 {
                     a.ap_scroll = pal.saturating_sub(2);
                     a.has_global = load_defaults().is_some();
+                    a.start_scale = load_start_scale();
                 }
             }
         }
@@ -748,8 +903,15 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         };
         let (by, bh) = (by + off, bh - off);
         let mut rows = Vec::new();
-        for para in self.about_paras() {
-            for l in *para {
+        let misc: [&[&str]; 2] = [MISC_CONTROLS, self.about_misc()];
+        let tail: [&[&str]; 2] = [&misc.concat(), CREDITS];
+        for para in self.about_paras().iter().copied().chain(tail.iter().copied()) {
+            for l in para {
+                if let Some(h) = l.strip_prefix("== ").and_then(|l| l.strip_suffix(" ==")) {
+                    rows.push(Row::Head(h.to_string()));
+                    rows.push(Row::Pad);
+                    continue;
+                }
                 for t in self.wrap(l, r.w - 30.0) {
                     rows.push(Row::Text(0.0, t));
                 }
@@ -758,8 +920,9 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         }
         self.scroll_rows(Rect::new(r.x, by, r.w, bh - 17.0), &rows);
         self.setc(false);
-        let face = self.face();
-        self.cv().text(r.x + 6.0, r.y + r.h - 17.0, &format!("Font: {} (SIL OFL 1.1)", FONT_NAMES[face]));
+        let (ui, num) = font_unpack(self.face() as i64);
+        let names = if ui == num { FONT_NAMES[ui].to_string() } else { format!("{} + {}", FONT_NAMES[ui], FONT_NAMES[num]) };
+        self.cv().text(r.x + 6.0, r.y + r.h - 17.0, &format!("Font: {names} (SIL OFL 1.1)"));
         self.cv().textr(r.x, r.y + r.h - 17.0, r.w - 6.0, "thomchantra");
     }
 
@@ -769,19 +932,46 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         // a narrow page puts the fill switch on a row of its own under COLOR MODE (everything below moves down)
         let narrow = r.w < 460.0 && self.fft_solid().is_some();
         let hx = if narrow { 22.0 } else { 0.0 };
-        let rows = ((r.h - 232.0 - hx) / RH).floor().max(0.0) as usize + 5;
-        let extra = (rows - 5) as f32 * RH;
+        let sx_row = 0.0;
+        // the font takes two rows (FONT MONO | SANS, then its dropdown or the UI | NUM pair)
+        // the scheme list takes what the rest leaves (at least 3 rows: a short page such as SatEQ's scrolls a shorter list)
+        let rows = ((r.h - 154.0 - hx - sx_row) / RH).floor().max(3.0) as usize;
+        let extra = rows as f32 * RH - 100.0;
         let (lx, ly, lw) = (r.x + 8.0, r.y + 42.0 + hx, r.w - 16.0);
-        // Font dropdown: its list opens upwards over the page. The press is taken here, before anything under the list sees
+        // Font dropdowns: their list opens upwards over the page. The press is taken here, before anything under the list sees
         // it, and the list itself is drawn last (end of this function).
-        const FH: f32 = 15.0;
         let fy = r.y + 152.0 + extra + hx;
-        let n_fonts = FONT_NAMES.len();
-        let (dx, dw) = (lx + 44.0, lw - 44.0);
-        let list_h = n_fonts as f32 * FH + 2.0;
-        let list_y = (fy - 4.0 - list_h).max(r.y + 2.0);
+        let fy2 = fy + 22.0;
+        let (ui_face, num_face) = font_unpack(self.face() as i64);
+        let sans = is_sans(ui_face);
+        let dx = lx + 44.0;
+        let right = lx + lw;
+        // the dropdowns of row 2: one (mono) or UI | NUM (sans)
+        let half = ((right - dx - 34.0) * 0.5).floor();
+        // STARTUP SCALE: label and dropdown at the right end of the FONT row; the MONO | SANS buttons narrow if the label needs it
+        let (sw_dd, label_w) = (52.0, 92.0);
+        let mw = if right - sw_dd - 6.0 - label_w >= dx + 2.0 * 48.0 + 8.0 { 48.0 } else { 40.0 };
+        let dd = |k: u8| -> Rect {
+            if k == 3 {
+                return Rect::new(right - sw_dd, fy - 4.0, sw_dd, 18.0);
+            }
+            match (sans, k) {
+                (false, _) => Rect::new(dx, fy2 - 4.0, right - dx, 18.0),
+                (true, 1) => Rect::new(dx, fy2 - 4.0, half, 18.0),
+                _ => Rect::new(dx + half + 34.0, fy2 - 4.0, right - dx - half - 34.0, 18.0),
+            }
+        };
+        let list_kind = self.app_ref().font_list;
+        let items = font_list_items(sans, list_kind);
+        let list_r = {
+            let d = dd(list_kind.max(1));
+            let h = items.len() as f32 * FONT_ROW_H + 2.0;
+            let w = d.w.max(124.0).min(right - lx);
+            let x = d.x.min(right - w);
+            Rect::new(x, (d.y - h).max(r.y + 2.0), w, h)
+        };
         let bw = ((lw - 8.0) * 0.5).floor();
-        let by = fy + 20.0;
+        let by = fy + 42.0 + sx_row;
         let menu = self.app_ref().def_menu;
         // the chevron menu's single item sits right under its button (over the OPEN row)
         let item = Rect::new(if menu == 2 { lx + bw + 8.0 } else { lx }, by + 14.0, bw, 15.0);
@@ -792,9 +982,24 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         };
         if was_open {
             if real.0 && self.kit_ref().act == 0 {
-                if real.4 >= dx && real.4 < dx + dw && real.5 >= list_y && real.5 < list_y + list_h {
-                    let i = (((real.5 - list_y - 1.0) / FH).floor().max(0.0) as usize).min(n_fonts - 1);
-                    self.commit_face(i);
+                if real.4 >= list_r.x && real.4 < list_r.x + list_r.w && real.5 >= list_r.y && real.5 < list_r.y + list_r.h {
+                    let i = (((real.5 - list_r.y - 1.0) / FONT_ROW_H).floor().max(0.0) as usize).min(items.len() - 1);
+                    if list_kind == 3 {
+                        if let Some(k) = items[i].0 {
+                            let next = if k == 0 { None } else { Some(START_SCALES[k - 1]) };
+                            save_start_scale(next);
+                            self.app().start_scale = next;
+                            let now = self.kit_ref().now;
+                            self.app().note = (now, if next.is_some() { "Startup scale saved: new instances open at it" } else { "Startup scale off: factory sizes" });
+                        }
+                    } else if let Some(f) = items[i].0 {
+                        let packed = match (sans, list_kind) {
+                            (false, _) => font_pack(f, f),
+                            (true, 1) => font_pack(f, num_face),
+                            _ => font_pack(ui_face, f),
+                        };
+                        self.commit_face(packed);
+                    }
                 }
                 self.app().font_open = false;
             }
@@ -815,7 +1020,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.cv().text(lx, r.y + 8.0, "COLOR MODE");
         let light = self.light();
         for (dx, l, lt) in [(100.0, "DARK", false), (166.0, "LIGHT", true)] {
-            if self.btn(r.x + dx, r.y + 4.0, 64.0, 16.0, l, (light == lt) as u8) {
+            if self.btn_sel(r.x + dx, r.y + 4.0, 64.0, 16.0, l, (light == lt) as u8) {
                 self.set_light(lt);
             }
         }
@@ -824,8 +1029,9 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             let (ly0, lx0, bx0) = if narrow { (r.y + 26.0, lx, r.x + 100.0) } else { (r.y + 4.0, r.x + 240.0, r.x + 330.0) };
             let label = self.fill_label();
             self.cv().text(lx0, ly0 + 4.0, label);
-            for (dx, l, sd) in [(0.0, "OUTLINE", false), (74.0, "SOLID", true)] {
-                if self.btn(bx0 + dx, ly0, if sd { 56.0 } else { 72.0 }, 16.0, l, (solid == sd) as u8) {
+            let ch = self.fill_choices();
+            for (dx, l, sd) in [(0.0, ch[0], false), (74.0, ch[1], true)] {
+                if self.btn_sel(bx0 + dx, ly0, if sd { 56.0 } else { 72.0 }, 16.0, l, (solid == sd) as u8) {
                     self.commit_fft_solid(sd);
                 }
             }
@@ -837,21 +1043,13 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let pal = self.pal();
         let user_sel = pal >= PALETTES.len();
         let bx = r.x + r.w - 170.0;
-        // dice: pick a random scheme (built-in or user theme), never the current one
+        // dice: a freshly generated legible scheme (the RANDOM entry), colour only
         let tw = self.cv().text_w("COLOR SCHEME");
         let dx0 = lx + tw + 8.0;
         let dy0 = r.y + 26.0 + hx;
         if dx0 + 18.0 < bx - 4.0 {
             if self.btn(dx0, dy0, 18.0, 14.0, "", 0) {
-                let n = self.app_ref().n_schemes();
-                if n > 1 {
-                    let mut idx = (rand_u32(self.kit_ref().now) as usize) % (n - 1);
-                    if idx >= pal {
-                        idx += 1; // skip the current one
-                    }
-                    self.set_pal(idx);
-                    self.app().ap_scroll = idx.saturating_sub(2);
-                }
+                self.roll_colour();
             }
             self.setc(false);
             self.cv().boxr(dx0 + 4.0, dy0 + 2.0, 10.0, 10.0);
@@ -898,10 +1096,10 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let thumb = (th * rows as f32 / n as f32).floor().max(14.0).min(th);
         if self.hit(tx - 3.0, ty, 11.0, th) && self.kit_ref().press && self.kit_ref().act == 0 {
             let k = self.kit();
-            k.act = 141;
+            k.act = ACT_THEME_SCROLL;
             k.press = false;
         }
-        if self.kit_ref().act == 141 && self.kit_ref().down {
+        if self.kit_ref().act == ACT_THEME_SCROLL && self.kit_ref().down {
             let f = ((self.kit_ref().my - ty - thumb * 0.5) / (th - thumb).max(1.0)).clamp(0.0, 1.0);
             self.app().ap_scroll = (f * max as f32 + 0.5).floor() as usize;
         }
@@ -944,28 +1142,79 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.setc(false);
         self.cv().fill(tx + 3.0, ty, 1.0, th); // track
         let top = ty + (th - thumb) * scroll as f32 / max.max(1) as f32;
-        let act141 = self.kit_ref().act == 141;
+        let act141 = self.kit_ref().act == ACT_THEME_SCROLL;
         self.setc(act141);
         self.cv().fill(tx + 1.0, top.floor(), 5.0, thumb);
         self.setc(false);
 
-        // ---- font (dropdown) and the buttons under it
+        // ---- font: the mode (MONO = one face for everything, SANS = a sans UI face with a face for numbers), then its dropdowns
         self.setc(false);
         self.cv().text(lx, fy, "FONT");
-        let face = self.face();
-        if !was_open && menu == 0 && self.hit(dx, fy - 4.0, dw, 18.0) && self.kit_ref().press && self.kit_ref().act == 0 {
-            self.app().font_open = true;
-            self.kit().press = false;
+        for (k, l) in ["MONO", "SANS"].iter().enumerate() {
+            let on = sans == (k == 1);
+            if self.btn_sel(dx + k as f32 * (mw - 1.0), fy - 4.0, mw, 18.0, l, on as u8) && !on {
+                let packed = if k == 1 {
+                    // into the sans mode: Hanken Grotesk for the UI, the mono face for the numbers
+                    font_pack(SANS_START, ui_face)
+                } else {
+                    // back to the mono mode: the numbers' face if it is a mono one
+                    let f = if is_sans(num_face) { 0 } else { num_face };
+                    font_pack(f, f)
+                };
+                self.commit_face(packed);
+            }
         }
-        self.setc(false);
-        self.cv().boxr(dx, fy - 4.0, dw, 18.0);
-        let keep = self.cv().face;
-        self.cv().face = face; // the name is drawn in its own typeface
-        self.cv().text(dx + 6.0, fy, FONT_NAMES[face]);
-        self.cv().face = keep;
-        let (ax, ay) = (dx + dw - 10.0, fy + 3.0);
-        self.cv().line(ax - 3.0, ay - 1.0, ax, ay + 2.0);
-        self.cv().line(ax, ay + 2.0, ax + 3.0, ay - 1.0);
+        let (ui_face, num_face) = font_unpack(self.face() as i64);
+        let sans = is_sans(ui_face);
+        if sans {
+            self.setc(false);
+            self.cv().text(lx, fy2, "UI");
+            self.cv().text(dd(2).x - 28.0, fy2, "NUM");
+        }
+        for k in if sans { 1u8..=2 } else { 1u8..=1 } {
+            let d = dd(k);
+            if !was_open && menu == 0 && self.hit(d.x, d.y, d.w, d.h) && self.kit_ref().press && self.kit_ref().act == 0 {
+                let a = self.app();
+                a.font_open = true;
+                a.font_list = k;
+                self.kit().press = false;
+            }
+            let f = if k == 2 { num_face } else { ui_face };
+            self.setc(false);
+            self.cv().boxr(d.x, d.y, d.w, d.h);
+            let keep = self.cv().face;
+            self.cv().face = f; // the name is drawn in its own typeface
+            let mut name = FONT_NAMES[f].to_string();
+            while self.cv().text_w(&name) > d.w - 20.0 && name.chars().count() > 3 {
+                name.pop();
+            }
+            self.cv().text(d.x + 6.0, fy2, &name);
+            self.cv().face = keep;
+            let (ax, ay) = (d.x + d.w - 10.0, fy2 + 3.0);
+            self.cv().line(ax - 3.0, ay - 1.0, ax, ay + 2.0);
+            self.cv().line(ax, ay + 2.0, ax + 3.0, ay - 1.0);
+        }
+
+        // STARTUP SCALE: the window scale every new instance of every plug-in opens at (prefs.json); OFF = each plug-in's factory
+        // size. Open instances and saved projects keep their own size.
+        {
+            let d = dd(3);
+            self.setc(false);
+            self.cv().textr(d.x - 6.0 - label_w, fy, label_w, "STARTUP SCALE");
+            if !was_open && menu == 0 && self.hit(d.x, d.y, d.w, d.h) && self.kit_ref().press && self.kit_ref().act == 0 {
+                let a = self.app();
+                a.font_open = true;
+                a.font_list = 3;
+                self.kit().press = false;
+            }
+            self.cv().boxr(d.x, d.y, d.w, d.h);
+            let cur = self.app_ref().start_scale.map(|s| format!("{:.0}%", s * 100.0)).unwrap_or_else(|| "OFF".into());
+            self.cv().text_n(d.x + 5.0, fy, &cur);
+            let (ax, ay) = (d.x + d.w - 9.0, fy + 3.0);
+            self.cv().line(ax - 3.0, ay - 1.0, ax, ay + 2.0);
+            self.cv().line(ax, ay + 2.0, ax + 3.0, ay - 1.0);
+            self.setc(false);
+        }
 
         // SET AS DEFAULT / RESET: the main part acts on THIS plug-in, the chevron opens a one-item menu for the global default
         let rx = lx + bw + 8.0;
@@ -1016,24 +1265,43 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             k.mx = real.4;
             k.my = real.5;
             self.cv().setbg();
-            self.cv().fill(dx, list_y, dw, list_h);
+            self.cv().fill(list_r.x, list_r.y, list_r.w, list_r.h);
             self.setc(false);
-            self.cv().boxr(dx, list_y, dw, list_h);
-            for (i, name) in FONT_NAMES.iter().enumerate() {
-                let y = list_y + 1.0 + i as f32 * FH;
-                let hov = real.4 >= dx && real.4 < dx + dw && real.5 >= y && real.5 < y + FH;
+            self.cv().boxr(list_r.x, list_r.y, list_r.w, list_r.h);
+            let cur = if list_kind == 3 {
+                self.app_ref().start_scale.and_then(|s| START_SCALES.iter().position(|&v| (v - s).abs() < 0.01)).map_or(0, |k| k + 1)
+            } else if sans && list_kind == 2 {
+                num_face
+            } else {
+                ui_face
+            };
+            for (i, (f, label)) in items.iter().enumerate() {
+                let y = list_r.y + 1.0 + i as f32 * FONT_ROW_H;
+                let Some(f) = *f else {
+                    // a group header (the numerals list): dim, not selectable
+                    let dk = self.kit_ref().dk;
+                    self.set_dk(dk * 0.5);
+                    self.setc(false);
+                    self.cv().text(list_r.x + 6.0, y + 4.0, label);
+                    self.set_dk(dk);
+                    continue;
+                };
+                let hov = real.4 >= list_r.x && real.4 < list_r.x + list_r.w && real.5 >= y && real.5 < y + FONT_ROW_H;
                 self.setc(false);
-                let on = i == face;
-                if on {
-                    self.cv().fill(dx + 1.0, y, dw - 2.0, FH);
+                if f == cur {
+                    self.cv().fill(list_r.x + 1.0, y, list_r.w - 2.0, FONT_ROW_H);
                     self.cv().setbg();
                 } else if hov {
-                    self.cv().boxr(dx + 2.0, y + 1.0, dw - 4.0, FH - 2.0);
+                    self.cv().boxr(list_r.x + 2.0, y + 1.0, list_r.w - 4.0, FONT_ROW_H - 2.0);
                 }
-                let keep = self.cv().face;
-                self.cv().face = i;
-                self.cv().text(dx + 6.0, y + 4.0, name);
-                self.cv().face = keep;
+                if list_kind == 3 {
+                    self.cv().text(list_r.x + 6.0, y + 4.0, label);
+                } else {
+                    let keep = self.cv().face;
+                    self.cv().face = f;
+                    self.cv().text(list_r.x + 6.0, y + 4.0, label);
+                    self.cv().face = keep;
+                }
             }
             self.setc(false);
         }
@@ -1079,11 +1347,11 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         if max > 0 {
             if self.hit(tx - 3.0, ty, 10.0, th) && self.kit_ref().press && self.kit_ref().act == 0 {
                 let k = self.kit();
-                k.act = 140;
+                k.act = ACT_ABOUT_SCROLL;
                 k.press = false;
                 self.about_scroll_drag_start();
             }
-            if self.kit_ref().act == 140 && self.kit_ref().down {
+            if self.kit_ref().act == ACT_ABOUT_SCROLL && self.kit_ref().down {
                 let f = ((self.kit_ref().my - ty - thumb * 0.5) / (th - thumb).max(1.0)).clamp(0.0, 1.0);
                 self.app().about_scroll = (f * max as f32 + 0.5).floor() as usize;
             }
@@ -1108,7 +1376,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         if max > 0 {
             self.cv().fill(tx + 3.0, ty, 1.0, th); // track
             let top = ty + (th - thumb) * scroll as f32 / max as f32;
-            let act140 = self.kit_ref().act == 140;
+            let act140 = self.kit_ref().act == ACT_ABOUT_SCROLL;
             self.setc(act140);
             self.cv().fill(tx + 1.0, top.floor(), 5.0, thumb);
             self.setc(false);
@@ -1155,6 +1423,14 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let mut name = e.name.trim().to_string();
         if name.is_empty() {
             name = format!("Custom {}", self.app_ref().themes.len() + 1);
+        }
+        // saving the dice's throwaway scheme keeps it: under a numbered name (RANDOM itself is never written to the file)
+        if name.eq_ignore_ascii_case(RANDOM_NAME) {
+            let mut k = 1;
+            while self.app_ref().themes.iter().any(|u| u.name.eq_ignore_ascii_case(&format!("Random {k}"))) {
+                k += 1;
+            }
+            name = format!("Random {k}");
         }
         let taken = |a: &AppState, n: &str, skip: Option<usize>| {
             PALETTES.iter().any(|p| p.0.eq_ignore_ascii_case(n))
@@ -1204,7 +1480,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.cv().set_font(1);
         self.cv().text(x + 3.0, y + 3.0, lbl);
         self.cv().set_font(2);
-        self.cv().textc(x, y + (h * 0.4 + 1.0).floor(), w, val);
+        self.cv().textc_n(x, y + (h * 0.4 + 1.0).floor(), w, val);
         self.setc(false);
         clicked
     }
@@ -1248,7 +1524,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.cv().setrgb(col);
         self.cv().fill(x + 4.0, y + 16.0, w - 8.0, h - 20.0);
         self.cv().setrgb(contrast(col));
-        self.cv().textc(x + 3.0, y + 20.0, w - 6.0, &format!("#{}", hex6(col)));
+        self.cv().textc_n(x + 3.0, y + 20.0, w - 6.0, &format!("#{}", hex6(col)));
         self.setc(false);
         if clicked {
             self.kit().press = false;
@@ -1487,7 +1763,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         self.cv().text(rx + 4.0, sy + 46.0, &format!("#{hexshow}  EDIT"));
         self.setc(false);
         let b = |v: f32| (v * 255.0 + 0.5) as u8;
-        self.cv().text(rx, sy + 66.0, &format!("R{:03} G{:03} B{:03}", b(cur[0]), b(cur[1]), b(cur[2])));
+        self.cv().text_n(rx, sy + 66.0, &format!("R{:03} G{:03} B{:03}", b(cur[0]), b(cur[1]), b(cur[2])));
         let ok = self.btn(rx, sy + 84.0, 50.0, 16.0, "OK", 1);
         let cn = self.btn(rx + 56.0, sy + 84.0, 50.0, 16.0, "CANCEL", 0);
         if ask_hex {
@@ -1516,6 +1792,45 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
 
 #[cfg(test)]
 mod tests {
+    /// START SCALE: unset = each plug-in's factory size; set = every plug-in's new instances open at it; cleared again = factory.
+    /// A look default written before it existed (with its own `scale`) still loads, and its scale plays no part.
+    #[test]
+    fn the_start_scale_sizes_new_instances_and_old_defaults_still_load() {
+        let dir = std::env::temp_dir().join(format!("satcomp-prefs-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::env::set_var("SATCOMP_DATA_DIR", &dir);
+        save_start_scale(None);
+        assert_eq!(load_start_scale(), None);
+        assert_eq!(start_size((560.0, 336.0), 1.25), (700, 420), "factory size while unset");
+        assert_eq!(start_size((316.0, 578.0), 1.0), (316, 578));
+        save_start_scale(Some(1.5));
+        assert_eq!(load_start_scale(), Some(1.5));
+        assert_eq!(start_size((560.0, 336.0), 1.25), (840, 504), "one scale for every plug-in");
+        assert_eq!(start_size((316.0, 578.0), 1.0), (474, 867));
+        save_start_scale(None);
+        assert_eq!(start_size((316.0, 578.0), 1.0), (316, 578), "cleared: factory again");
+        let old = r#"{"pal": 3, "theme": "", "light": true, "face": 2, "fill_solid": false, "scale": 2.0}"#;
+        std::fs::write(dir.join("defaults.json"), old).unwrap();
+        let d = load_defaults().expect("an old defaults file still loads");
+        assert_eq!((d.pal, d.light, d.face), (3, true, 2));
+        assert_eq!(start_size((560.0, 336.0), 1.25), (700, 420), "its scale is ignored");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_projects_random_scheme_wins_over_the_sessions_and_is_never_saved() {
+        let mut a = AppState { themes: Vec::new(), ..AppState::new() };
+        let mine = UserTheme { name: RANDOM_NAME.into(), dark: [0.1; 9], light: [0.9; 9] };
+        a.themes.push(UserTheme { name: RANDOM_NAME.into(), dark: [0.5; 9], light: [0.5; 9] }); // rolled in this session
+        let i = a.restore_custom(0, &encode(&mine));
+        assert_eq!(i, PALETTES.len());
+        assert_eq!(a.themes.len(), 1);
+        assert_eq!(a.themes[0].dark[0], decode(&encode(&mine)).unwrap().dark[0], "the project's copy replaces the session's");
+        // the filter the themes file goes through drops it
+        let kept: Vec<&UserTheme> = a.themes.iter().filter(|t| t.name != RANDOM_NAME).collect();
+        assert!(kept.is_empty());
+    }
+
     use super::*;
 
     #[test]

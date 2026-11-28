@@ -1,12 +1,31 @@
-//! The 14 waveshapers and the +-8 lookup table (4097 points) the JSFX uses.
+//! The waveshapers (14 from the JSFX, the custom curve, 2 ratio curves) and the +-8 lookup table (4097 points).
 
 pub const LUT_LEN: usize = 4097;
-pub const SHAPER_NAMES: [&str; 15] = [
+/// Names by stored index. Indices are permanent (presets / projects store them): new shapers are appended, so the ratio
+/// curves (15, 16) come after Custom (14). Menus and arrows use `MENU_ORDER`, which keeps Custom last.
+pub const SHAPER_NAMES: [&str; 17] = [
     "Tube", "Soft", "Rational", "Atan", "Hard", "Tri Fold", "Sine Fold", "Crossover", "Cheby", "Wrap",
-    "Rectify", "Bitcrush", "Asym Fold", "Diode", "Custom",
+    "Rectify", "Bitcrush", "Asym Fold", "Diode", "Custom", "Ratio 2:1", "Ratio 4:1",
 ];
-/// Number of waveshapers (14 built-in + custom).
+/// Number of waveshapers (16 built-in + custom).
 pub const SHAPER_COUNT: usize = SHAPER_NAMES.len();
+
+/// Shaper indices in menu / arrow order: the built-in curves, then Custom last.
+pub const MENU_ORDER: [i32; SHAPER_COUNT] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 14];
+
+/// The shaper `d` steps from `sel` in menu order, wrapping around (the [<] [>] arrows).
+pub fn shaper_step(sel: i32, d: i32) -> i32 {
+    let n = MENU_ORDER.len() as i32;
+    let pos = MENU_ORDER.iter().position(|&i| i == sel).unwrap_or(0) as i32;
+    MENU_ORDER[(pos + d).rem_euclid(n) as usize]
+}
+
+/// The shaper `d` steps from `sel` in menu order, stopping at the ends (the mouse wheel).
+pub fn shaper_step_clamped(sel: i32, d: i32) -> i32 {
+    let n = MENU_ORDER.len() as i32;
+    let pos = MENU_ORDER.iter().position(|&i| i == sel).unwrap_or(0) as i32;
+    MENU_ORDER[(pos + d).clamp(0, n - 1) as usize]
+}
 
 /// Persisted per-shaper ASYM values (0..100 %) -> the DSP array (missing / non-finite entries = 100 %, clamped).
 pub fn asym_from(v: &[f32]) -> [f64; SHAPER_COUNT] {
@@ -21,6 +40,36 @@ pub fn asym_from(v: &[f32]) -> [f64; SHAPER_COUNT] {
 
 /// Shaper index of the user-drawn curve.
 pub const CUSTOM: i32 = 14;
+
+/// The ratio curves (appended after Custom, see `SHAPER_NAMES`).
+pub const RATIO_2: i32 = 15;
+pub const RATIO_4: i32 = 16;
+/// Highest shaper index (the range of every Shape parameter is 0..=LAST_SHAPER).
+pub const LAST_SHAPER: i32 = SHAPER_COUNT as i32 - 1;
+
+/// Name of a shaper index (clamped).
+pub fn shaper_name(sel: i32) -> &'static str {
+    SHAPER_NAMES[sel.clamp(0, LAST_SHAPER) as usize]
+}
+
+/// Where a ratio shaper meets full scale: +12 dB (x = 4). Both ratios compress from their knee up to there, then hold.
+const RATIO_TOP: f64 = 4.0;
+
+/// Ratio shaper (odd): the straight line (unity, like the other shapers at low level) up to the knee, then `r`:1 in dB
+/// until it reaches 1 at `RATIO_TOP`, then flat. The knee follows from the ratio: k = top^(-1 / (r - 1)), so 2:1 bends at
+/// -12 dB and 4:1 at -4 dB. DRIVE moves the signal into the knee, like a threshold.
+fn ratio(x: f64, r: f64) -> f64 {
+    let a = x.abs();
+    let k = RATIO_TOP.powf(-1.0 / (r - 1.0));
+    let y = if a <= k {
+        a
+    } else if a >= RATIO_TOP {
+        1.0
+    } else {
+        k * (a / k).powf(1.0 / r)
+    };
+    y.copysign(x)
+}
 
 /// Max points of the custom curve the SatComp-family editors let you draw, including the two fixed-x end points.
 pub const MAX_PTS: usize = 20;
@@ -355,6 +404,8 @@ pub fn shaper(sel: i32, x: f64) -> f64 {
                 -0.6 * (1.0 - (x / 0.6).exp())
             }
         }
+        RATIO_2 => ratio(x, 2.0),
+        RATIO_4 => ratio(x, 4.0),
         _ => 0.0,
     }
 }
@@ -510,6 +561,38 @@ impl ShaperLut {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_ratio_shapers_bend_at_their_knee_and_meet_full_scale_at_plus_12_db() {
+        let d = |y: f64| 20.0 * y.abs().log10();
+        for (sel, r) in [(RATIO_2, 2.0), (RATIO_4, 4.0)] {
+            let k = 4f64.powf(-1.0 / (r - 1.0)); // -12.04 dB for 2:1, -4.01 dB for 4:1
+            let knee_db = d(k);
+            assert!((shaper(sel, k * 0.5) - k * 0.5).abs() < 1e-12, "straight below the knee");
+            // 6 dB over the knee comes out 6 / r dB over it
+            let y = shaper(sel, k * 2.0);
+            assert!((d(y) - (knee_db + 6.0206 / r)).abs() < 1e-3, "{sel}: {}", d(y));
+            assert!((shaper(sel, 4.0) - 1.0).abs() < 1e-9 && shaper(sel, 7.9) == 1.0);
+            let mut prev = 0.0;
+            for i in 1..8000 {
+                let x = i as f64 * 0.001;
+                let y = shaper(sel, x);
+                assert!(y >= prev - 1e-12 && y <= 1.0 && (y - prev).abs() <= 0.001 + 1e-9, "{sel} at {x}");
+                assert_eq!(shaper(sel, -x), -y);
+                prev = y;
+            }
+        }
+        assert_eq!(shaper_name(RATIO_2), "Ratio 2:1");
+        // menu order: every shaper once, Custom last; the arrows wrap, the wheel stops
+        let mut seen = MENU_ORDER.to_vec();
+        seen.sort();
+        assert_eq!(seen, (0..SHAPER_COUNT as i32).collect::<Vec<_>>());
+        assert_eq!(*MENU_ORDER.last().unwrap(), CUSTOM);
+        assert_eq!((shaper_step(13, 1), shaper_step(RATIO_4, 1), shaper_step(CUSTOM, 1), shaper_step(0, -1)), (RATIO_2, CUSTOM, 0, CUSTOM));
+        assert_eq!((shaper_step_clamped(CUSTOM, 1), shaper_step_clamped(0, -1)), (CUSTOM, 0));
+        assert_eq!(shaper_name(CUSTOM), "Custom");
+        assert!(!is_periodic(RATIO_2) && !is_periodic(RATIO_4));
+    }
+
     use super::*;
 
     #[test]

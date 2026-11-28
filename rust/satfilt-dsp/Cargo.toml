@@ -1,0 +1,16 @@
+[package]
+name = "satfilt-dsp"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+satcomp-dsp = { path = "../satcomp-dsp" }
+# the phase rotator (and, from stage 3, the colour FX): used as they are so they stay identical to SatDiff
+satdiff-dsp = { path = "../satdiff-dsp" }
+# analysis helpers only (FFT, test signals): move into the shared crate when the plug-in shell starts
+sateq-dsp = { path = "../sateq-dsp" }
+# the preset format (preset.rs), shared with the plug-in and the CLI
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+include_dir = "0.7"

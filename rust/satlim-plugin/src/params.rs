@@ -2,33 +2,13 @@
 
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use satcomp_dsp::shapers::{asym_from, Curve, SHAPER_COUNT};
+use satcomp_dsp::shapers::Curve;
 use satlim_dsp::LimParams;
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
-/// Highest UI slot number + 1.
-pub const SLOTS: usize = 28;
-
-/// (slot number, id, min, max, default) for every parameter.
-pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
-    (1, "shape", 0.0, 14.0, 0.0),
-    (2, "drive", 0.0, 100.0, 0.0),
-    (3, "bias", -100.0, 100.0, 0.0),
-    (4, "sat_hp", 20.0, 2000.0, 20.0),
-    (5, "sat_lp", 200.0, 20000.0, 20000.0),
-    (6, "tone", 1000.0, 20000.0, 20000.0),
-    (7, "os", 0.0, 3.0, 0.0),
-    (25, "sat_mix", 0.0, 100.0, 100.0),
-    (27, "sat_gain", -24.0, 12.0, 0.0),
-    (12, "lookahead", 0.0, 1.0, 1.0),
-    (8, "ceiling", -24.0, 0.0, -0.3),
-    (9, "threshold", -30.0, 0.0, 0.0),
-    (10, "release", 15.0, 80.0, 80.0),
-    (11, "clip", 0.0, 100.0, 0.0),
-    (22, "out_gain", -24.0, 12.0, 0.0),
-    (26, "bypass", 0.0, 1.0, 0.0),
-];
+/// The table lives in the shared parameter layer (satlim-dsp/src/spec.rs); the editor and presets address it from here.
+pub use satlim_dsp::spec::{SLOTS, TABLE};
 
 #[derive(Params)]
 pub struct SatLimParams {
@@ -58,15 +38,14 @@ pub struct SatLimParams {
     /// User-drawn waveshaper curve (points on [-1,1]^2, shaper 14 "Custom"); saved with the project and presets.
     #[persist = "custom-curve"]
     pub custom_curve: Arc<parking_lot::Mutex<Vec<(f32, f32)>>>,
-    /// ASYM per waveshaper (0..100 %, index = shaper); saved with the project and presets (absent = all 100 %).
-    #[persist = "asym"]
-    pub asym: Arc<parking_lot::Mutex<Vec<f32>>>,
     #[id = "shape"]
     pub shape: IntParam,
     #[id = "drive"]
     pub drive: FloatParam,
     #[id = "bias"]
     pub bias: FloatParam,
+    #[id = "asym"]
+    pub asym: FloatParam,
     #[id = "sat_hp"]
     pub sat_hp: FloatParam,
     #[id = "sat_lp"]
@@ -87,8 +66,18 @@ pub struct SatLimParams {
     pub threshold: FloatParam,
     #[id = "release"]
     pub release: FloatParam,
-    #[id = "clip"]
-    pub clip: FloatParam,
+    #[id = "rel_auto"]
+    pub rel_auto: BoolParam,
+    #[id = "clip_on"]
+    pub clip_on: BoolParam,
+    #[id = "lim_on"]
+    pub lim_on: BoolParam,
+    #[id = "clip_type"]
+    pub clip_type: IntParam,
+    #[id = "knee"]
+    pub knee: FloatParam,
+    #[id = "clip_level"]
+    pub clip_level: FloatParam,
     #[id = "out_gain"]
     pub out_gain: FloatParam,
     #[id = "bypass"]
@@ -106,7 +95,7 @@ impl SatLimParams {
     pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((340.0, 504.0))).unwrap_or((340, 504));
+                let (w, h) = satcomp_ui::appearance::start_size((340.0, 504.0), 1.0);
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(-1))),
@@ -117,21 +106,26 @@ impl SatLimParams {
             custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
             custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            asym: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            shape: IntParam::new("Shape", 0, IntRange::Linear { min: 0, max: 14 }),
+            shape: IntParam::new("Shape", 0, IntRange::Linear { min: 0, max: 16 }),
             drive: FloatParam::new("Drive", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             bias: FloatParam::new("Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            asym: FloatParam::new("Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             sat_hp: FloatParam::new("Sat HP", 20.0, FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
             sat_lp: FloatParam::new("Sat LP", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             tone: FloatParam::new("Tone", 20000.0, FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            os: IntParam::new("Oversampling", 0, IntRange::Linear { min: 0, max: 3 }),
+            os: IntParam::new("Oversampling", 2, IntRange::Linear { min: 0, max: 3 }),
             sat_mix: FloatParam::new("Sat Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             sat_gain: FloatParam::new("Sat Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             lookahead: BoolParam::new("Lookahead", true),
             ceiling: FloatParam::new("Ceiling", -0.3, FloatRange::Linear { min: -24.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             threshold: FloatParam::new("Threshold", 0.0, FloatRange::Linear { min: -30.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
-            release: FloatParam::new("Release", 80.0, FloatRange::Linear { min: 15.0, max: 80.0 }).with_unit(" ms").with_step_size(1.0),
-            clip: FloatParam::new("Clip", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            release: FloatParam::new("Release", 80.0, FloatRange::Linear { min: 5.0, max: 500.0 }).with_unit(" ms").with_step_size(1.0),
+            rel_auto: BoolParam::new("Release Auto", true),
+            clip_on: BoolParam::new("Clipper", true),
+            lim_on: BoolParam::new("Limiter", true),
+            clip_type: IntParam::new("Clip Type", 0, IntRange::Linear { min: 0, max: 3 }),
+            knee: FloatParam::new("Knee", 0.0, FloatRange::Linear { min: -24.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
+            clip_level: FloatParam::new("Clip Level", 0.0, FloatRange::Linear { min: -6.0, max: 6.0 }).with_unit(" dB").with_step_size(0.1),
             out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             bypass: BoolParam::new("Bypass", false),
         }
@@ -144,14 +138,9 @@ impl SatLimParams {
         Curve::from_points(&self.custom_curve.lock())
     }
 
-    /// ASYM per shaper, sanitised (short / missing = 100 %).
-    pub fn asym_snapshot(&self) -> [f64; SHAPER_COUNT] {
-        asym_from(&self.asym.lock())
-    }
-
     /// Snapshot for the DSP engine (UI side: may wait briefly for the curve lock).
     pub fn to_dsp(&self) -> LimParams {
-        self.to_dsp_with(self.curve_snapshot(), self.asym_snapshot())
+        self.to_dsp_with(self.curve_snapshot())
     }
 
     // --- shadow (generated by tools/gen_shadow.py, do not edit) ---
@@ -160,7 +149,7 @@ impl SatLimParams {
         let d: Option<satcomp_ui::appearance::Defaults> = None;
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((340.0, 504.0))).unwrap_or((340, 504));
+                let (w, h) = satcomp_ui::appearance::start_size((340.0, 504.0), 1.0);
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(-1))),
@@ -171,10 +160,10 @@ impl SatLimParams {
             custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
             custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            asym: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            shape: IntParam::new("Shape", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape.value()), IntRange::Linear { min: 0, max: 14 }),
+            shape: IntParam::new("Shape", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape.value()), IntRange::Linear { min: 0, max: 16 }),
             drive: FloatParam::new("Drive", over(2).unwrap_or(self.drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             bias: FloatParam::new("Bias", over(3).unwrap_or(self.bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            asym: FloatParam::new("Asym", over(33).unwrap_or(self.asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             sat_hp: FloatParam::new("Sat HP", over(4).unwrap_or(self.sat_hp.value()), FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
             sat_lp: FloatParam::new("Sat LP", over(5).unwrap_or(self.sat_lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             tone: FloatParam::new("Tone", over(6).unwrap_or(self.tone.value()), FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -184,8 +173,13 @@ impl SatLimParams {
             lookahead: BoolParam::new("Lookahead", over(12).map(|v| v > 0.5).unwrap_or(self.lookahead.value())),
             ceiling: FloatParam::new("Ceiling", over(8).unwrap_or(self.ceiling.value()), FloatRange::Linear { min: -24.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             threshold: FloatParam::new("Threshold", over(9).unwrap_or(self.threshold.value()), FloatRange::Linear { min: -30.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
-            release: FloatParam::new("Release", over(10).unwrap_or(self.release.value()), FloatRange::Linear { min: 15.0, max: 80.0 }).with_unit(" ms").with_step_size(1.0),
-            clip: FloatParam::new("Clip", over(11).unwrap_or(self.clip.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            release: FloatParam::new("Release", over(10).unwrap_or(self.release.value()), FloatRange::Linear { min: 5.0, max: 500.0 }).with_unit(" ms").with_step_size(1.0),
+            rel_auto: BoolParam::new("Release Auto", over(32).map(|v| v > 0.5).unwrap_or(self.rel_auto.value())),
+            clip_on: BoolParam::new("Clipper", over(28).map(|v| v > 0.5).unwrap_or(self.clip_on.value())),
+            lim_on: BoolParam::new("Limiter", over(29).map(|v| v > 0.5).unwrap_or(self.lim_on.value())),
+            clip_type: IntParam::new("Clip Type", over(30).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.clip_type.value()), IntRange::Linear { min: 0, max: 3 }),
+            knee: FloatParam::new("Knee", over(31).unwrap_or(self.knee.value()), FloatRange::Linear { min: -24.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
+            clip_level: FloatParam::new("Clip Level", over(11).unwrap_or(self.clip_level.value()), FloatRange::Linear { min: -6.0, max: 6.0 }).with_unit(" dB").with_step_size(0.1),
             out_gain: FloatParam::new("Out Gain", over(22).unwrap_or(self.out_gain.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             bypass: BoolParam::new("Bypass", over(26).map(|v| v > 0.5).unwrap_or(self.bypass.value())),
         }
@@ -195,30 +189,48 @@ impl SatLimParams {
     /// follow the mouse and not the host's later answer. Costs a rebuilt parameter set, so use it only while a write is pending.
     pub fn to_dsp_over(&self, over: &dyn Fn(usize) -> Option<f32>) -> LimParams {
         let shadow = self.from_values(over);
-        shadow.to_dsp_with(self.curve_snapshot(), self.asym_snapshot())
+        shadow.to_dsp_with(self.curve_snapshot())
     }
     // --- end shadow ---
 
     /// Audio-thread snapshot: never blocks on the curve lock. While the UI holds it the previous curve is reused.
-    pub fn to_dsp_rt(&self, last: &mut Curve, last_asym: &mut [f64; SHAPER_COUNT]) -> LimParams {
+    pub fn to_dsp_rt(&self, last: &mut Curve) -> LimParams {
         if let Some(g) = self.custom_curve.try_lock() {
             *last = Curve::from_points(&g);
         }
-        if let Some(g) = self.asym.try_lock() {
-            *last_asym = asym_from(&g);
-        }
-        self.to_dsp_with(*last, *last_asym)
+        self.to_dsp_with(*last)
     }
 
-    fn to_dsp_with(&self, curve: Curve, asym: [f64; SHAPER_COUNT]) -> LimParams {
-        LimParams {
-            shape: self.shape.value(), curve, asym, drive: self.drive.value() as f64, bias: self.bias.value() as f64,
-            sat_hp: self.sat_hp.value() as f64, sat_lp: self.sat_lp.value() as f64, tone: self.tone.value() as f64,
-            sat_mix: self.sat_mix.value() as f64, sat_gain: self.sat_gain.value() as f64, os: self.os.value(),
-            lookahead: self.lookahead.value(), ceiling: self.ceiling.value() as f64, threshold: self.threshold.value() as f64,
-            release: self.release.value() as f64, clip: self.clip.value() as f64, out_gain: self.out_gain.value() as f64,
+    /// The parameters' current values in the shared parameter layer's plain form.
+    pub fn values(&self) -> satlim_dsp::spec::Values {
+        satlim_dsp::spec::Values {
+            shape: self.shape.value(),
+            drive: self.drive.value(),
+            bias: self.bias.value(),
+            asym: self.asym.value(),
+            sat_hp: self.sat_hp.value(),
+            sat_lp: self.sat_lp.value(),
+            tone: self.tone.value(),
+            os: self.os.value(),
+            sat_mix: self.sat_mix.value(),
+            sat_gain: self.sat_gain.value(),
+            lookahead: self.lookahead.value(),
+            ceiling: self.ceiling.value(),
+            threshold: self.threshold.value(),
+            release: self.release.value(),
+            rel_auto: self.rel_auto.value(),
+            clip_on: self.clip_on.value(),
+            lim_on: self.lim_on.value(),
+            clip_type: self.clip_type.value(),
+            knee: self.knee.value(),
+            clip_level: self.clip_level.value(),
+            out_gain: self.out_gain.value(),
             bypass: self.bypass.value(),
         }
+    }
+
+    fn to_dsp_with(&self, curve: Curve) -> LimParams {
+        satlim_dsp::spec::to_dsp(&self.values(), curve)
     }
 
     /// Parameter by slot number (UI addressing).
@@ -227,6 +239,7 @@ impl SatLimParams {
             1 => self.shape.as_ptr(),
             2 => self.drive.as_ptr(),
             3 => self.bias.as_ptr(),
+            33 => self.asym.as_ptr(),
             4 => self.sat_hp.as_ptr(),
             5 => self.sat_lp.as_ptr(),
             6 => self.tone.as_ptr(),
@@ -237,7 +250,12 @@ impl SatLimParams {
             8 => self.ceiling.as_ptr(),
             9 => self.threshold.as_ptr(),
             10 => self.release.as_ptr(),
-            11 => self.clip.as_ptr(),
+            32 => self.rel_auto.as_ptr(),
+            28 => self.clip_on.as_ptr(),
+            29 => self.lim_on.as_ptr(),
+            30 => self.clip_type.as_ptr(),
+            31 => self.knee.as_ptr(),
+            11 => self.clip_level.as_ptr(),
             22 => self.out_gain.as_ptr(),
             26 => self.bypass.as_ptr(),
             _ => return None,

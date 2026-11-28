@@ -1,6 +1,6 @@
 //! SatDiff parameter set (plain f64 values; the plug-in shell maps its nih-plug parameters onto this).
 
-use satcomp_dsp::shapers::{Curve, SHAPER_COUNT};
+use satcomp_dsp::shapers::Curve;
 use satcomp_dsp::SatParams;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -8,8 +8,8 @@ pub struct DiffParams {
     // SAT (the SatComp saturator module, verbatim)
     pub shape: i32,
     pub curve: Curve,
-    /// ASYM per shaper, 0..100 %; the active one is `asym[shape]`
-    pub asym: [f64; SHAPER_COUNT],
+    /// ASYM of scene A, 0..100 %, one value for every shaper (see `SatParams::asym`)
+    pub asym: f64,
     pub drive: f64,
     pub bias: f64,
     pub sat_hp: f64,
@@ -37,7 +37,7 @@ pub struct DiffParams {
     pub shape_b: i32,
     pub curve_b: Curve,
     pub tile_b: i32,
-    pub asym_b: [f64; SHAPER_COUNT],
+    pub asym_b: f64,
     pub drive_b: f64,
     pub bias_b: f64,
     pub sat_hp_b: f64,
@@ -93,7 +93,7 @@ impl Default for DiffParams {
         Self {
             shape: 0,
             curve: Curve::linear(),
-            asym: [100.0; SHAPER_COUNT],
+            asym: 100.0,
             drive: 0.0,
             bias: 0.0,
             sat_hp: 20.0,
@@ -110,7 +110,7 @@ impl Default for DiffParams {
             shape_b: 0,
             curve_b: Curve::linear(),
             tile_b: 0,
-            asym_b: [100.0; SHAPER_COUNT],
+            asym_b: 100.0,
             drive_b: 0.0,
             bias_b: 0.0,
             sat_hp_b: 20.0,
@@ -196,17 +196,17 @@ impl DiffParams {
     /// Scene A's saturator settings (the one that is heard when MORPH is off).
     pub fn sat(&self) -> SatParams {
         let (shape, curve) = self.scene_view(0);
-        self.sat_for(shape, curve, self.drive, self.bias, self.sat_hp, self.sat_lp, self.tone, &self.asym)
+        self.sat_for(shape, curve, self.drive, self.bias, self.sat_hp, self.sat_lp, self.tone, self.asym)
     }
 
     /// Scene B's saturator settings (blended in by MORPH).
     pub fn sat_b(&self) -> SatParams {
         let (shape, curve) = self.scene_view(1);
-        self.sat_for(shape, curve, self.drive_b, self.bias_b, self.sat_hp_b, self.sat_lp_b, self.tone_b, &self.asym_b)
+        self.sat_for(shape, curve, self.drive_b, self.bias_b, self.sat_hp_b, self.sat_lp_b, self.tone_b, self.asym_b)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn sat_for(&self, shape: i32, curve: Curve, drive: f64, bias: f64, hp: f64, lp: f64, tone: f64, asym: &[f64; SHAPER_COUNT]) -> SatParams {
+    fn sat_for(&self, shape: i32, curve: Curve, drive: f64, bias: f64, hp: f64, lp: f64, tone: f64, asym: f64) -> SatParams {
         SatParams {
             shape,
             curve,
@@ -219,7 +219,7 @@ impl DiffParams {
             os: if self.tile_active() { self.os.max(2) } else { self.os },
             mix: self.sat_mix,
             out_db: 0.0,
-            asym: Some(asym[(shape.max(0) as usize).min(SHAPER_COUNT - 1)]),
+            asym: Some(asym.clamp(0.0, 100.0)),
             steep: false,
         }
     }

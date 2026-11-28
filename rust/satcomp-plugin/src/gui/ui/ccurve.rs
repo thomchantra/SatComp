@@ -57,7 +57,7 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         let ct = format!("CEIL {}", db_str(hi));
         let ft = format!("FLOOR {}", db_str(lo));
-        let (cw, fw) = (self.cv.text_w(&ct) + 8.0, self.cv.text_w(&ft) + 8.0);
+        let (cw, fw) = (self.cv.text_w_n(&ct) + 8.0, self.cv.text_w_n(&ft) + 8.0);
         let (by, bh) = (y + h - 15.0, 12.0);
         let fx = x + w - 3.0 - fw;
         let cx = fx - 3.0 - cw;
@@ -117,17 +117,31 @@ impl<'a> Gui<'a> {
         } else {
             gc
         };
+        // static gain change at an input level (dB): the downward reduction above the threshold and / or the upward lift below
+        // it (the mirror of the reduction about the threshold, capped at RANGE), as the compressor computes them
+        let (mode, range) = (self.env.dsp.comp_mode, self.env.dsp.up_range);
+        let (down, up) = (mode != 1, mode >= 1);
+        let net = |v: f32| -> f32 {
+            let mut g = 0.0;
+            if down {
+                g -= gc.gr(v as f64) as f32;
+            }
+            if up {
+                g += (gc.gr(2.0 * gc.thr - v as f64).min(range)) as f32;
+            }
+            g
+        };
         let hxt = vx(thr);
         let hyt = vy(thr);
         // the ratio handle sits on the curve a little below the ceiling (never under the scope icon in the corner)
         let hin = (hi - 6.0).min(0.0);
         let hxr = vx(hin);
-        let hyr = vyc(hin - gc.gr(hin as f64) as f32);
+        let hyr = vyc(hin + net(hin));
         let on_lbl = self.hit(cx, by, cw, bh) || self.hit(fx, by, fw, bh);
         if hv && self.press && self.act == 0 && !on_lbl {
             // an interaction point: the handles first, then the curve itself (above the threshold = ratio, below = threshold)
             let xin = mx_db(self.mx);
-            let curve_y = vyc(xin - gc.gr(xin as f64) as f32);
+            let curve_y = vyc(xin + net(xin));
             let pick = if (self.mx - hxr).abs() <= 6.0 && (self.my - hyr).abs() <= 6.0 {
                 121
             } else if (self.mx - hxt).abs() <= 6.0 && (self.my - hyt).abs() <= 6.0 {
@@ -157,12 +171,25 @@ impl<'a> Gui<'a> {
         let vz = self.mval(1);
         let lvl = if vz > 0.000001 { (8.6858896 * vz.ln()).clamp(-96.0, hi) } else { -96.0 };
         let live = lvl > SILENT;
-        self.setc(true);
+        // the fill up to the live level: the curve in the accent, except the upward lift (the band between the unity line
+        // and the curve above it), which takes the gain colour, as the meter does
+        let inv = self.gain_colour();
         for i in 0..(w - 2.0) as i32 {
             let xin = lo + span * i as f32 / (w - 3.0);
             if live && xin <= lvl {
-                let py = vyc(xin - gc.gr(xin as f64) as f32);
-                self.cv.fill(x + 1.0 + i as f32, py, 1.0, y + h - 1.0 - py);
+                let g = net(xin);
+                let py = vyc(xin + g);
+                let px = x + 1.0 + i as f32;
+                if g > 0.0 {
+                    let pu = vyc(xin);
+                    self.setc(true);
+                    self.cv.fill(px, pu, 1.0, y + h - 1.0 - pu);
+                    self.cv.setrgb(inv);
+                    self.cv.fill(px, py, 1.0, pu - py);
+                } else {
+                    self.setc(true);
+                    self.cv.fill(px, py, 1.0, y + h - 1.0 - py);
+                }
             }
         }
         self.setc(false);
@@ -178,16 +205,16 @@ impl<'a> Gui<'a> {
         let mut db = (hi / 12.0).floor() * 12.0;
         while db > lo + 3.0 {
             let s = db_str(db);
-            let tw = self.cv.text_w(&s);
+            let tw = self.cv.text_w_n(&s);
             let (px, py) = (vx(db), vy(db));
             self.cv.fill(x + 1.0, py, 3.0, 1.0); // tick on the left edge
             if py + 2.0 >= y + 13.0 && py + 11.0 < y + h - 12.0 {
-                self.cv.text(x + 6.0, py + 2.0, &s);
+                self.cv.text_n(x + 6.0, py + 2.0, &s);
             }
             self.cv.fill(px, y + h - 4.0, 1.0, 3.0); // tick on the bottom edge
             let tx = (px - tw * 0.5).max(x + 3.0);
             if tx > x + 22.0 && tx + tw < cx - 3.0 {
-                self.cv.text(tx, y + h - 13.0, &s);
+                self.cv.text_n(tx, y + h - 13.0, &s);
             }
             db -= 12.0;
         }
@@ -203,7 +230,7 @@ impl<'a> Gui<'a> {
         for i in 0..=n {
             let xin = lo + span * i as f32 / n as f32;
             let px = x + (i as f32 / n as f32) * (w - 1.0);
-            let py = vyc(xin - gc.gr(xin as f64) as f32);
+            let py = vyc(xin + net(xin));
             if i > 0 {
                 self.cv.line(lx, ly, px, py);
             }
@@ -211,7 +238,7 @@ impl<'a> Gui<'a> {
             ly = py;
         }
         if live {
-            let (px, py) = (vx(lvl), vyc(lvl - gc.gr(lvl as f64) as f32));
+            let (px, py) = (vx(lvl), vyc(lvl + net(lvl)));
             self.cv.fill(px - 1.0, py - 1.0, 3.0, 3.0);
         }
         // threshold: a dashed line from its handle straight down
@@ -224,7 +251,7 @@ impl<'a> Gui<'a> {
         let mn = self.mval(2);
         let mn_db = if mn > 0.000001 { (8.6858896 * mn.ln()).clamp(-96.0, hi) } else { -96.0 };
         if sc_mode && mn_db > SILENT {
-            let gr_now = if live { gc.gr(lvl as f64) as f32 } else { 0.0 };
+            let gr_now = if live { -net(lvl) } else { 0.0 };
             let yin = vyc(mn_db);
             let yout = vyc((mn_db - gr_now).max(lo));
             self.cv.tri((x + 1.0, yin - 3.0), (x + 1.0, yin + 4.0), (x + 6.0, yin + 0.5));
@@ -243,13 +270,13 @@ impl<'a> Gui<'a> {
             self.setc(self.act == act);
             self.cv.boxr(bx, by, bw, bh);
             self.cv.set_font(1);
-            self.cv.text(bx + 4.0, by + 3.0, t);
+            self.cv.text_n(bx + 4.0, by + 3.0, t);
         }
         self.setc(false);
         self.cv.set_font(1);
         if self.rd_tick {
             self.rd_lvl = lvl;
-            self.rd_ghr = if live { gc.gr(lvl as f64) as f32 } else { 0.0 };
+            self.rd_ghr = if live { -net(lvl) } else { 0.0 };
         }
         let shown = self.rd_lvl > -90.0;
         let s = if sc_mode {
@@ -259,11 +286,14 @@ impl<'a> Gui<'a> {
             } else {
                 format!("SC -----  IN {}  GR 00.0dB", mn)
             }
+        } else if shown && self.rd_ghr < -0.04 {
+            // the upward part is lifting: UP instead of GR
+            format!("LVL {:+05.1}  OUT {:+05.1}  UP {:04.1}dB", self.rd_lvl, self.rd_lvl - self.rd_ghr, -self.rd_ghr)
         } else if shown {
-            format!("LVL {:+05.1}  OUT {:+05.1}  GR {:04.1}dB", self.rd_lvl, self.rd_lvl - self.rd_ghr, self.rd_ghr)
+            format!("LVL {:+05.1}  OUT {:+05.1}  GR {:04.1}dB", self.rd_lvl, self.rd_lvl - self.rd_ghr, self.rd_ghr.max(0.0))
         } else {
             "LVL -----  OUT -----  GR 00.0dB".to_string()
         };
-        self.cv.text(x + 3.0, y + 2.0, &s);
+        self.cv.text_n(x + 3.0, y + 2.0, &s);
     }
 }

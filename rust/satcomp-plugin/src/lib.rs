@@ -22,6 +22,8 @@ pub struct Shared {
     pub opk: [AtomicF32; 2],
     pub clip: AtomicBool,
     pub gr_pk: AtomicF32,
+    /// upward compressor lift (dB, positive), accumulated like `gr_pk`
+    pub gl_pk: AtomicF32,
     /// peak limiter gain reduction (dB, positive), accumulated like `gr_pk`
     pub lim_gr_pk: AtomicF32,
     /// post-saturator peak (linear), accumulated and consumed like `opk`
@@ -61,6 +63,7 @@ impl Shared {
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             clip: AtomicBool::new(false),
             gr_pk: AtomicF32::new(0.0),
+            gl_pk: AtomicF32::new(0.0),
             lim_gr_pk: AtomicF32::new(0.0),
             sat_pk: AtomicF32::new(0.0),
             fms: AtomicF32::new(1e-9),
@@ -96,7 +99,6 @@ pub struct SatComp {
     last_latency: u32,
     /// last custom curve read on the audio thread (reused while the UI holds the curve lock)
     last_curve: satcomp_dsp::shapers::Curve,
-    last_asym: [f64; satcomp_dsp::shapers::SHAPER_COUNT],
 }
 
 impl Default for SatComp {
@@ -106,7 +108,7 @@ impl Default for SatComp {
         engine.tap = shared.tap.clone();
         engine.scope = shared.scope.clone();
         engine.meter = shared.meter.clone();
-        Self { params: Arc::new(SatCompParams::default()), shared, engine, last_latency: u32::MAX, last_curve: satcomp_dsp::shapers::Curve::linear(), last_asym: [100.0; satcomp_dsp::shapers::SHAPER_COUNT] }
+        Self { params: Arc::new(SatCompParams::default()), shared, engine, last_latency: u32::MAX, last_curve: satcomp_dsp::shapers::Curve::linear() }
     }
 }
 
@@ -171,7 +173,7 @@ impl Plugin for SatComp {
         engine.scope = self.shared.scope.clone();
         engine.meter = self.shared.meter.clone();
         engine.match_trim = self.params.match_trim.load(Ordering::Relaxed) as f64;
-        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve, &mut self.last_asym));
+        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         self.engine = engine;
     }
 
@@ -182,7 +184,7 @@ impl Plugin for SatComp {
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let sh = &self.shared;
-        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve, &mut self.last_asym));
+        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         let lat = self.engine.latency();
         if lat != self.last_latency {
             self.last_latency = lat;
@@ -220,6 +222,8 @@ impl Plugin for SatComp {
         }
         sh.gr_pk.fetch_max(e.gr_pk as f32, Ordering::Relaxed);
         e.gr_pk = 0.0;
+        sh.gl_pk.fetch_max(e.gl_pk as f32, Ordering::Relaxed);
+        e.gl_pk = 0.0;
         sh.lim_gr_pk.fetch_max(e.lim_gr_pk as f32, Ordering::Relaxed);
         e.lim_gr_pk = 0.0;
         sh.sat_pk.fetch_max(e.sat_pk as f32, Ordering::Relaxed);
@@ -277,5 +281,81 @@ mod shadow_tests {
         assert_eq!(d.shape, 5);
         assert!(d.bypass);
         assert_eq!(p.to_dsp().drive, plain.drive, "the real parameters are untouched");
+    }
+}
+
+/// The shared parameter layer (satcomp_dsp::spec, also used by the CLI) against the plug-in's own parameters.
+#[cfg(test)]
+mod shared_layer_tests {
+    use crate::params::{SatCompParams, TABLE};
+    use nih_plug::prelude::{Param, ParamPtr};
+
+    fn held(p: &SatCompParams, n: usize, norm: f32) -> Option<f32> {
+        Some(match p.ptr(n)? {
+            ParamPtr::FloatParam(f) => unsafe { (*f).preview_plain(norm) },
+            ParamPtr::IntParam(i) => unsafe { (*i).preview_plain(norm) as f32 },
+            ParamPtr::BoolParam(b) => unsafe { (*b).preview_plain(norm) as i32 as f32 },
+            _ => return None,
+        })
+    }
+
+    /// The editor writes `(v - min) / (max - min)` and reads it back the same way (satcomp-ui kit), so every range must be
+    /// linear: the plug-in holds the value the editor shows.
+    #[test]
+    fn every_parameter_holds_the_value_the_editor_writes() {
+        let p = SatCompParams::from_defaults(None);
+        for &(n, id, mn, mx, _) in TABLE {
+            for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                let v = mn + (mx - mn) * t;
+                let got = held(&p, n, (v - mn) / (mx - mn)).unwrap();
+                let step = satcomp_dsp::spec::SPECS.iter().find(|s| s.slot == n).unwrap().step;
+                assert!((got - v).abs() <= step.max(1e-4) * 0.51 + 1e-4, "{id}: the editor writes {v}, the plug-in holds {got}");
+            }
+        }
+    }
+
+    /// `Values::set` (the CLI's and presets' path) stores exactly what the plug-in holds after the editor or a preset writes the
+    /// same value: on and off the step grid, inside and past the range. The CLI's parity rests on it.
+    #[test]
+    fn the_shared_values_store_what_the_plug_in_holds() {
+        let p = SatCompParams::from_defaults(None);
+        let mut v = satcomp_dsp::spec::Values::default();
+        for &(n, id, mn, mx, _) in TABLE {
+            for t in [-0.1f32, 0.0, 0.013, 0.25, 0.4999, 0.5, 0.731, 1.0, 1.2] {
+                let want = mn + (mx - mn) * t;
+                let h = held(&p, n, ((want - mn) / (mx - mn)).clamp(0.0, 1.0)).unwrap();
+                assert!(v.set(n, want), "{id}");
+                assert_eq!(v.get(n).unwrap().to_bits(), h.to_bits(), "{id} = {want}: shared {} vs plug-in {h}", v.get(n).unwrap());
+            }
+        }
+    }
+
+    /// The plug-in's defaults read through the shared layer are the shared layer's own defaults, and the tables agree.
+    #[test]
+    fn the_plug_in_defaults_are_the_shared_defaults() {
+        assert_eq!(SatCompParams::from_defaults(None).values(), satcomp_dsp::spec::Values::default());
+        assert_eq!(TABLE.len(), satcomp_dsp::spec::SPECS.len());
+        for (e, s) in TABLE.iter().zip(satcomp_dsp::spec::SPECS) {
+            assert_eq!((e.0, e.1, e.2, e.3, e.4), (s.slot, s.id, s.min, s.max, s.default));
+        }
+    }
+}
+
+/// Windows gives a host's thread 1 MB of stack (REAPER scans plug-ins on it); macOS gives 8 MB, so an oversized stack
+/// temporary only shows up there. SatEQ 0.1.0 failed to load on Windows that way (its engine built ~225 KB of bands on the
+/// stack, several times over). Built on a 1 MB thread here: an overflow aborts the test run.
+#[cfg(test)]
+mod stack_budget_tests {
+    #[test]
+    fn the_plugin_builds_within_a_windows_thread_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let p = <super::SatComp as Default>::default();
+                std::hint::black_box(&p);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

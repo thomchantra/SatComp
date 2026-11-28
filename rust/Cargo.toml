@@ -1,10 +1,11 @@
 [workspace]
-members = ["satcomp-dsp", "satcomp-ui", "satcomp-plugin", "satxcomp-dsp", "satxcomp-plugin", "satlim-dsp", "satlim-plugin", "satdiff-dsp", "satdiff-plugin", "xtask"]
+members = ["satcomp-dsp", "satcomp-ui", "satcomp-plugin", "satxcomp-dsp", "satxcomp-plugin", "satlim-dsp", "satlim-plugin", "satdiff-dsp", "satdiff-plugin", "sateq-dsp", "sateq-plugin", "satfilt-dsp", "satfilt-plugin", "satcomp-cli", "xtask"]
 exclude = ["vendor"]
 resolver = "2"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
+codegen-units = 1
 strip = "symbols"
 
 [profile.profiling]

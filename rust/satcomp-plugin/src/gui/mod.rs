@@ -4,7 +4,7 @@ mod golden;
 
 use crate::params::SatCompParams;
 use crate::Shared;
-use satcomp_ui::canvas::{Canvas, FONT_NAMES, H, W};
+use satcomp_ui::canvas::{Canvas, H, W};
 use satcomp_ui::init_ctx;
 use nih_plug::prelude::Editor;
 use nih_plug_egui::egui::{self, LayerId};
@@ -22,7 +22,8 @@ pub(crate) fn run_frame(
     shared: &Shared,
 ) {
     let screen = ctx.screen_rect();
-    let s = ((screen.width() / W).min(screen.height() / H) * 4.0).floor() / 4.0;
+    // quarter steps; a window a pixel or two short of a step (a host rounding the size down) still gets that step
+    let s = ((screen.width() / W).min(screen.height() / H) * 4.0 + 0.02).floor() / 4.0;
     let s = s.max(0.5);
     let ox = ((screen.width() - W * s) * 0.5).floor();
     let oy = ((screen.height() - H * s) * 0.5).floor();
@@ -65,7 +66,7 @@ pub(crate) fn run_frame(
 
 pub fn create(params: Arc<SatCompParams>, shared: Arc<Shared>) -> Option<Box<dyn Editor>> {
     let (pal, light) = ui::initial_palette(&params);
-    let face = params.font.load(std::sync::atomic::Ordering::Relaxed).clamp(0, FONT_NAMES.len() as i32 - 1) as usize;
+    let face = satcomp_ui::canvas::font_sanitize(params.font.load(std::sync::atomic::Ordering::Relaxed));
     let state = State::new(pal, light, face, &params);
     let editor_state = params.editor_state.clone();
     let look_params = params.clone();

@@ -183,13 +183,13 @@ impl<'a> Gui<'a> {
         }
         if dragging {
             let t = format!("WIN {}  CEIL {}", WIN_L[win], fmt_db(ceil_db(ceil)));
-            let tw = self.cv.text_w(&t);
+            let tw = self.cv.text_w_n(&t);
             self.cv.setbg();
             self.cv.fill(x + 4.0, y + 4.0, tw + 8.0, 13.0);
             self.setc(false);
             self.cv.boxr(x + 4.0, y + 4.0, tw + 8.0, 13.0);
             self.cv.set_font(1);
-            self.cv.text(x + 8.0, y + 8.0, &t);
+            self.cv.text_n(x + 8.0, y + 8.0, &t);
         }
     }
 
@@ -204,6 +204,7 @@ impl<'a> Gui<'a> {
         for (lbl, names, shift, bits, w) in [("SRC", &SRC[..], 1u32, 3i32, cw), ("WAVE", &WAVE[..], 3, 1, cw)] {
             let n = names.len();
             let cur = self.sc_get(shift, bits).min(n - 1);
+            self.help_id(lbl, cx, y, w, h);
             if self.hit(cx, y, w, h) {
                 if self.kit.press && self.kit.act == 0 {
                     self.sc_set(shift, bits, (cur + 1) % n);
@@ -230,6 +231,7 @@ impl<'a> Gui<'a> {
         }
         // WIN and CEIL: horizontal drag sliders over their cell, stepped
         for (k, lbl, shift, bits, n, w) in [(0usize, "WIN", 4u32, 15i32, WIN_S.len(), cw), (1, "CEIL", 8, 31, CEIL_N, ceil_w)] {
+            self.help_id(lbl, cx, y, w, h);
             let act = ACT_SCOPE + 1 + k as i32;
             let cur = self.sc_get(shift, bits).min(n - 1);
             if self.hit(cx, y, w, h) {
@@ -251,7 +253,7 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             self.cv.text(cx + 4.0, y + 5.0, lbl);
             let val = if k == 0 { WIN_L[cur].to_string() } else { fmt_db(ceil_db(cur)) };
-            self.cv.textr(cx, y + 5.0, w - 4.0, &val);
+            self.cv.textr_n(cx, y + 5.0, w - 4.0, &val);
             let t = cur as f32 / (n - 1) as f32;
             self.cv.fill(cx + 2.0, y + h - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
             self.setc(false);

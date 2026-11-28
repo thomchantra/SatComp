@@ -2,79 +2,12 @@
 
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use satcomp_dsp::shapers::{asym_from, Curve, SHAPER_COUNT};
-use satcomp_dsp::{EqBandParams, EqStageParams};
+use satcomp_dsp::shapers::Curve;
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
-/// (slider number, id, min, max, default, step) for every parameter; slider numbers follow SatComp.jsfx.
-pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
-    (1, "shape", 0.0, 14.0, 0.0),
-    (2, "drive", 0.0, 100.0, 0.0),
-    (3, "bias", -100.0, 100.0, 0.0),
-    (4, "sat_hp", 20.0, 2000.0, 20.0),
-    (5, "sat_lp", 200.0, 20000.0, 20000.0),
-    (6, "tone", 1000.0, 20000.0, 20000.0),
-    (7, "os", 0.0, 2.0, 0.0),
-    (8, "thresh", -40.0, 0.0, 0.0),
-    (9, "ratio", 1.0, 20.0, 4.0),
-    (10, "attack", 0.05, 100.0, 10.0),
-    (11, "release", 5.0, 2000.0, 150.0),
-    (12, "speed", 0.0, 100.0, 50.0),
-    (13, "knee", 0.0, 24.0, 6.0),
-    (14, "knee_shape", 0.0, 100.0, 0.0),
-    (15, "detector", 0.0, 100.0, 30.0),
-    (16, "det_hp", 0.0, 400.0, 0.0),
-    (18, "ff_fb", 0.0, 100.0, 0.0),
-    (19, "gr_dist", 0.0, 100.0, 0.0),
-    (20, "makeup", 0.0, 24.0, 0.0),
-    (21, "mix", 0.0, 100.0, 100.0),
-    (22, "out_gain", -24.0, 12.0, 0.0),
-    (23, "gain_match", 0.0, 1.0, 0.0),
-    (25, "sat_mix", 0.0, 100.0, 100.0),
-    (26, "bypass", 0.0, 1.0, 0.0),
-    (27, "sat_out", -24.0, 12.0, 0.0),
-    (29, "pre_b1_type", 0.0, 2.0, 0.0),
-    (30, "pre_b1_freq", 20.0, 20000.0, 80.0),
-    (31, "pre_b1_gain", -18.0, 18.0, 0.0),
-    (32, "pre_b1_q", 0.1, 10.0, 0.5),
-    (33, "pre_b2_type", 0.0, 2.0, 0.0),
-    (34, "pre_b2_freq", 20.0, 20000.0, 200.0),
-    (35, "pre_b2_gain", -18.0, 18.0, 0.0),
-    (36, "pre_b2_q", 0.1, 10.0, 0.5),
-    (37, "pre_b3_type", 0.0, 2.0, 0.0),
-    (38, "pre_b3_freq", 20.0, 20000.0, 6000.0),
-    (39, "pre_b3_gain", -18.0, 18.0, 0.0),
-    (40, "pre_b3_q", 0.1, 10.0, 0.5),
-    (41, "pre_tilt", -12.0, 12.0, 0.0),
-    (42, "pre_pivot", 20.0, 20000.0, 600.0),
-    (43, "pre_out_gain", -12.0, 12.0, 0.0),
-    (44, "post_b1_type", 0.0, 2.0, 0.0),
-    (45, "post_b1_freq", 20.0, 20000.0, 80.0),
-    (46, "post_b1_gain", -18.0, 18.0, 0.0),
-    (47, "post_b1_q", 0.1, 10.0, 0.5),
-    (48, "post_b2_type", 0.0, 2.0, 0.0),
-    (49, "post_b2_freq", 20.0, 20000.0, 200.0),
-    (50, "post_b2_gain", -18.0, 18.0, 0.0),
-    (51, "post_b2_q", 0.1, 10.0, 0.5),
-    (52, "post_b3_type", 0.0, 2.0, 0.0),
-    (53, "post_b3_freq", 20.0, 20000.0, 6000.0),
-    (54, "post_b3_gain", -18.0, 18.0, 0.0),
-    (55, "post_b3_q", 0.1, 10.0, 0.5),
-    (56, "post_tilt", -12.0, 12.0, 0.0),
-    (57, "post_pivot", 20.0, 20000.0, 600.0),
-    (58, "post_out_gain", -12.0, 12.0, 0.0),
-    (59, "lookahead", 0.0, 10.0, 0.0),
-    (60, "eq_pre_bypass", 0.0, 1.0, 0.0),
-    (61, "eq_post_bypass", 0.0, 1.0, 0.0),
-    (62, "eq_module_bypass", 0.0, 1.0, 0.0),
-    (63, "sc_on", 0.0, 1.0, 0.0),
-    (64, "sc_gain", -24.0, 24.0, 0.0),
-    (65, "sc_hp", 20.0, 2000.0, 20.0),
-    (66, "sc_lp", 200.0, 20000.0, 20000.0),
-    (67, "sc_mix", 0.0, 100.0, 100.0),
-    (68, "lim_on", 0.0, 1.0, 1.0),
-];
+/// The table lives in the shared parameter layer (satcomp-dsp/src/spec.rs); slider numbers follow SatComp.jsfx.
+pub use satcomp_dsp::spec::TABLE;
 
 #[derive(Params)]
 pub struct SatCompParams {
@@ -107,9 +40,6 @@ pub struct SatCompParams {
     /// User-drawn waveshaper curve (points on [-1,1]^2, shaper 14 "Custom"); saved with the project and presets.
     #[persist = "custom-curve"]
     pub custom_curve: Arc<parking_lot::Mutex<Vec<(f32, f32)>>>,
-    /// ASYM per waveshaper (0..100 %, index = shaper); saved with the project and presets (absent = all 100 %).
-    #[persist = "asym"]
-    pub asym: Arc<parking_lot::Mutex<Vec<f32>>>,
     /// Out-stage gain-match trim (dB) written by the 3 s measurement; saved with the project.
     #[persist = "match-trim"]
     pub match_trim: Arc<AtomicF32>,
@@ -119,6 +49,8 @@ pub struct SatCompParams {
     pub drive: FloatParam,
     #[id = "bias"]
     pub bias: FloatParam,
+    #[id = "asym"]
+    pub asym: FloatParam,
     #[id = "sat_hp"]
     pub sat_hp: FloatParam,
     #[id = "sat_lp"]
@@ -241,6 +173,10 @@ pub struct SatCompParams {
     pub sc_lp: FloatParam,
     #[id = "sc_mix"]
     pub sc_mix: FloatParam,
+    #[id = "comp_mode"]
+    pub comp_mode: IntParam,
+    #[id = "up_range"]
+    pub up_range: FloatParam,
     #[id = "lim_on"]
     pub lim_on: BoolParam,
 }
@@ -256,7 +192,7 @@ impl SatCompParams {
     pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((560.0, 336.0))).unwrap_or((700, 420));
+                let (w, h) = satcomp_ui::appearance::start_size((560.0, 336.0), 1.25);
                 EguiState::from_size(w, h)
             },
             palette: Arc::new(AtomicI32::new(0)),
@@ -268,11 +204,11 @@ impl SatCompParams {
             custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
             custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            asym: Arc::new(parking_lot::Mutex::new(Vec::new())),
             match_trim: Arc::new(AtomicF32::new(0.0)),
-            shape: IntParam::new("Shape", 0, IntRange::Linear { min: 0, max: 14 }),
+            shape: IntParam::new("Shape", 0, IntRange::Linear { min: 0, max: 16 }),
             drive: FloatParam::new("Drive", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             bias: FloatParam::new("Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            asym: FloatParam::new("Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             sat_hp: FloatParam::new("Sat HP", 20.0, FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
             sat_lp: FloatParam::new("Sat LP", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             tone: FloatParam::new("Tone", 20000.0, FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -334,6 +270,8 @@ impl SatCompParams {
             sc_hp: FloatParam::new("SC HP", 20.0, FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
             sc_lp: FloatParam::new("SC LP", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             sc_mix: FloatParam::new("Key Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            comp_mode: IntParam::new("Comp Mode", 0, IntRange::Linear { min: 0, max: 2 }),
+            up_range: FloatParam::new("Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             lim_on: BoolParam::new("Limiter", true),
         }
     }
@@ -345,14 +283,9 @@ impl SatCompParams {
         Curve::from_points(&self.custom_curve.lock())
     }
 
-    /// ASYM per shaper, sanitised (short / missing = 100 %).
-    pub fn asym_snapshot(&self) -> [f64; SHAPER_COUNT] {
-        asym_from(&self.asym.lock())
-    }
-
     /// Snapshot for the DSP engine (UI side: may wait briefly for the curve lock).
     pub fn to_dsp(&self) -> satcomp_dsp::Params {
-        self.to_dsp_with(self.curve_snapshot(), self.asym_snapshot())
+        self.to_dsp_with(self.curve_snapshot())
     }
 
     // --- shadow (generated by tools/gen_shadow.py, do not edit) ---
@@ -361,7 +294,7 @@ impl SatCompParams {
         let d: Option<satcomp_ui::appearance::Defaults> = None;
         Self {
             editor_state: {
-                let (w, h) = d.as_ref().map(|d| d.size((560.0, 336.0))).unwrap_or((700, 420));
+                let (w, h) = satcomp_ui::appearance::start_size((560.0, 336.0), 1.25);
                 EguiState::from_size(w, h)
             },
             palette: Arc::new(AtomicI32::new(0)),
@@ -373,11 +306,11 @@ impl SatCompParams {
             custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
             custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            asym: Arc::new(parking_lot::Mutex::new(Vec::new())),
             match_trim: Arc::new(AtomicF32::new(0.0)),
-            shape: IntParam::new("Shape", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape.value()), IntRange::Linear { min: 0, max: 14 }),
+            shape: IntParam::new("Shape", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape.value()), IntRange::Linear { min: 0, max: 16 }),
             drive: FloatParam::new("Drive", over(2).unwrap_or(self.drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             bias: FloatParam::new("Bias", over(3).unwrap_or(self.bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            asym: FloatParam::new("Asym", over(69).unwrap_or(self.asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             sat_hp: FloatParam::new("Sat HP", over(4).unwrap_or(self.sat_hp.value()), FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
             sat_lp: FloatParam::new("Sat LP", over(5).unwrap_or(self.sat_lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             tone: FloatParam::new("Tone", over(6).unwrap_or(self.tone.value()), FloatRange::Linear { min: 1000.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
@@ -439,6 +372,8 @@ impl SatCompParams {
             sc_hp: FloatParam::new("SC HP", over(65).unwrap_or(self.sc_hp.value()), FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
             sc_lp: FloatParam::new("SC LP", over(66).unwrap_or(self.sc_lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             sc_mix: FloatParam::new("Key Mix", over(67).unwrap_or(self.sc_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            comp_mode: IntParam::new("Comp Mode", over(70).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.comp_mode.value()), IntRange::Linear { min: 0, max: 2 }),
+            up_range: FloatParam::new("Range", over(71).unwrap_or(self.up_range.value()), FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             lim_on: BoolParam::new("Limiter", over(68).map(|v| v > 0.5).unwrap_or(self.lim_on.value())),
         }
     }
@@ -447,41 +382,94 @@ impl SatCompParams {
     /// follow the mouse and not the host's later answer. Costs a rebuilt parameter set, so use it only while a write is pending.
     pub fn to_dsp_over(&self, over: &dyn Fn(usize) -> Option<f32>) -> satcomp_dsp::Params {
         let shadow = self.from_values(over);
-        shadow.to_dsp_with(self.curve_snapshot(), self.asym_snapshot())
+        shadow.to_dsp_with(self.curve_snapshot())
     }
     // --- end shadow ---
 
     /// Audio-thread snapshot: never blocks on the curve lock. While the UI holds it the previous curve is reused.
-    pub fn to_dsp_rt(&self, last: &mut satcomp_dsp::shapers::Curve, last_asym: &mut [f64; SHAPER_COUNT]) -> satcomp_dsp::Params {
+    pub fn to_dsp_rt(&self, last: &mut satcomp_dsp::shapers::Curve) -> satcomp_dsp::Params {
         if let Some(g) = self.custom_curve.try_lock() {
             *last = satcomp_dsp::shapers::Curve::from_points(&g);
         }
-        if let Some(g) = self.asym.try_lock() {
-            *last_asym = asym_from(&g);
-        }
-        self.to_dsp_with(*last, *last_asym)
+        self.to_dsp_with(*last)
     }
 
-    fn to_dsp_with(&self, curve: satcomp_dsp::shapers::Curve, asym: [f64; SHAPER_COUNT]) -> satcomp_dsp::Params {
-        let stage = |bands: [(&IntParam, &FloatParam, &FloatParam, &FloatParam); 3], tilt: &FloatParam, pivot: &FloatParam, og: &FloatParam| EqStageParams {
-            bands: [0, 1, 2].map(|i| EqBandParams { ty: bands[i].0.value() as f64, freq: bands[i].1.value() as f64, gain: bands[i].2.value() as f64, q: bands[i].3.value() as f64 }),
-            tilt: tilt.value() as f64, pivot: pivot.value() as f64, out_gain: og.value() as f64,
-        };
-        satcomp_dsp::Params {
-            shape: self.shape.value(), curve, asym, drive: self.drive.value() as f64, bias: self.bias.value() as f64,
-            sat_hp: self.sat_hp.value() as f64, sat_lp: self.sat_lp.value() as f64, tone: self.tone.value() as f64, os: self.os.value(),
-            thresh: self.thresh.value() as f64, ratio: self.ratio.value() as f64, attack: self.attack.value() as f64,
-            release: self.release.value() as f64, speed: self.speed.value() as f64, knee: self.knee.value() as f64,
-            knee_shape: self.knee_shape.value() as f64, detector: self.detector.value() as f64, det_hp: self.det_hp.value() as f64,
-            ff_fb: self.ff_fb.value() as f64, gr_dist: self.gr_dist.value() as f64, makeup: self.makeup.value() as f64,
-            mix: self.mix.value() as f64, out_gain: self.out_gain.value() as f64, gain_match: self.gain_match.value(),
-            sat_mix: self.sat_mix.value() as f64, bypass: self.bypass.value(), sat_out: self.sat_out.value() as f64,
-            eq: [stage([(&self.pre_b1_type, &self.pre_b1_freq, &self.pre_b1_gain, &self.pre_b1_q), (&self.pre_b2_type, &self.pre_b2_freq, &self.pre_b2_gain, &self.pre_b2_q), (&self.pre_b3_type, &self.pre_b3_freq, &self.pre_b3_gain, &self.pre_b3_q)], &self.pre_tilt, &self.pre_pivot, &self.pre_out_gain), stage([(&self.post_b1_type, &self.post_b1_freq, &self.post_b1_gain, &self.post_b1_q), (&self.post_b2_type, &self.post_b2_freq, &self.post_b2_gain, &self.post_b2_q), (&self.post_b3_type, &self.post_b3_freq, &self.post_b3_gain, &self.post_b3_q)], &self.post_tilt, &self.post_pivot, &self.post_out_gain)],
-            lookahead_ms: self.lookahead.value() as f64, eq_pre_bypass: self.eq_pre_bypass.value(),
-            eq_post_bypass: self.eq_post_bypass.value(), eq_module_bypass: self.eq_module_bypass.value(),
-            sc_on: self.sc_on.value(), sc_gain: self.sc_gain.value() as f64, sc_hp: self.sc_hp.value() as f64, sc_lp: self.sc_lp.value() as f64, sc_mix: self.sc_mix.value() as f64,
+    /// The parameters' current values in the shared parameter layer's plain form.
+    pub fn values(&self) -> satcomp_dsp::spec::Values {
+        satcomp_dsp::spec::Values {
+            shape: self.shape.value(),
+            drive: self.drive.value(),
+            bias: self.bias.value(),
+            asym: self.asym.value(),
+            sat_hp: self.sat_hp.value(),
+            sat_lp: self.sat_lp.value(),
+            tone: self.tone.value(),
+            os: self.os.value(),
+            thresh: self.thresh.value(),
+            ratio: self.ratio.value(),
+            attack: self.attack.value(),
+            release: self.release.value(),
+            speed: self.speed.value(),
+            knee: self.knee.value(),
+            knee_shape: self.knee_shape.value(),
+            detector: self.detector.value(),
+            det_hp: self.det_hp.value(),
+            ff_fb: self.ff_fb.value(),
+            gr_dist: self.gr_dist.value(),
+            makeup: self.makeup.value(),
+            mix: self.mix.value(),
+            out_gain: self.out_gain.value(),
+            gain_match: self.gain_match.value(),
+            sat_mix: self.sat_mix.value(),
+            bypass: self.bypass.value(),
+            sat_out: self.sat_out.value(),
+            pre_b1_type: self.pre_b1_type.value(),
+            pre_b1_freq: self.pre_b1_freq.value(),
+            pre_b1_gain: self.pre_b1_gain.value(),
+            pre_b1_q: self.pre_b1_q.value(),
+            pre_b2_type: self.pre_b2_type.value(),
+            pre_b2_freq: self.pre_b2_freq.value(),
+            pre_b2_gain: self.pre_b2_gain.value(),
+            pre_b2_q: self.pre_b2_q.value(),
+            pre_b3_type: self.pre_b3_type.value(),
+            pre_b3_freq: self.pre_b3_freq.value(),
+            pre_b3_gain: self.pre_b3_gain.value(),
+            pre_b3_q: self.pre_b3_q.value(),
+            pre_tilt: self.pre_tilt.value(),
+            pre_pivot: self.pre_pivot.value(),
+            pre_out_gain: self.pre_out_gain.value(),
+            post_b1_type: self.post_b1_type.value(),
+            post_b1_freq: self.post_b1_freq.value(),
+            post_b1_gain: self.post_b1_gain.value(),
+            post_b1_q: self.post_b1_q.value(),
+            post_b2_type: self.post_b2_type.value(),
+            post_b2_freq: self.post_b2_freq.value(),
+            post_b2_gain: self.post_b2_gain.value(),
+            post_b2_q: self.post_b2_q.value(),
+            post_b3_type: self.post_b3_type.value(),
+            post_b3_freq: self.post_b3_freq.value(),
+            post_b3_gain: self.post_b3_gain.value(),
+            post_b3_q: self.post_b3_q.value(),
+            post_tilt: self.post_tilt.value(),
+            post_pivot: self.post_pivot.value(),
+            post_out_gain: self.post_out_gain.value(),
+            lookahead: self.lookahead.value(),
+            eq_pre_bypass: self.eq_pre_bypass.value(),
+            eq_post_bypass: self.eq_post_bypass.value(),
+            eq_module_bypass: self.eq_module_bypass.value(),
+            sc_on: self.sc_on.value(),
+            sc_gain: self.sc_gain.value(),
+            sc_hp: self.sc_hp.value(),
+            sc_lp: self.sc_lp.value(),
+            sc_mix: self.sc_mix.value(),
+            comp_mode: self.comp_mode.value(),
+            up_range: self.up_range.value(),
             lim_on: self.lim_on.value(),
         }
+    }
+
+    fn to_dsp_with(&self, curve: satcomp_dsp::shapers::Curve) -> satcomp_dsp::Params {
+        satcomp_dsp::spec::to_dsp(&self.values(), curve)
     }
 
     /// Parameter by JSFX slider number (UI addressing).
@@ -490,6 +478,7 @@ impl SatCompParams {
             1 => self.shape.as_ptr(),
             2 => self.drive.as_ptr(),
             3 => self.bias.as_ptr(),
+            69 => self.asym.as_ptr(),
             4 => self.sat_hp.as_ptr(),
             5 => self.sat_lp.as_ptr(),
             6 => self.tone.as_ptr(),
@@ -551,6 +540,8 @@ impl SatCompParams {
             65 => self.sc_hp.as_ptr(),
             66 => self.sc_lp.as_ptr(),
             67 => self.sc_mix.as_ptr(),
+            70 => self.comp_mode.as_ptr(),
+            71 => self.up_range.as_ptr(),
             68 => self.lim_on.as_ptr(),
             _ => return None,
         })

@@ -6,6 +6,7 @@ docs/crashlogs/
 docs/internal/
 /Presets/
 !docs/screenshots/*.png
+!docs/screenshots/*/*.png
 docs/manual/.build/
 docs/feedbacknotes/
 wavtest/

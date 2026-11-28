@@ -75,6 +75,10 @@ impl Rig {
         let (p, sh) = (self.params.clone(), self.shared.clone());
         let st = &mut self.st;
         let full = self.ctx.run(raw, |ctx| super::run_frame(ctx, &setter, st, &p, &sh));
+        if satcomp_ui::bench::timing() {
+            let _ = self.ctx.tessellate(full.shapes, full.pixels_per_point);
+            return;
+        }
         for b in format!("{:?}", full.shapes).bytes() {
             self.hash ^= b as u64;
             self.hash = self.hash.wrapping_mul(0x100000001b3);
@@ -269,7 +273,7 @@ fn header_sidechain_scale_menu_and_preset_menu() {
         assert!(!new.iter().any(|l| l.starts_with(banned)), "{banned} must not be part of a preset");
     }
     // arrows step through factory + user presets (at least INIT itself): a full write each time
-    for x in [312.0, 337.0] {
+    for x in [306.0, 322.0] {
         let n0 = r.log().len();
         r.click(x, 16.0);
         assert!(r.log().len() - n0 >= 100, "stepping the bank applies a preset");
@@ -414,22 +418,17 @@ fn icon_double_click_toggles_light_and_right_click_lists_schemes() {
     assert_eq!(r.params.palette_v2.load(Relaxed), 2);
 }
 
-/// ASYM heads the first stack of the saturator's right column (TONE under it): drag lowers / wheel changes the selected band's value for the current shaper (stored in the project).
+/// ASYM heads the first stack of the saturator's right column (TONE under it): the selected band's ASYM host parameter.
 #[test]
-fn asym_slider_writes_the_selected_shapers_value() {
+fn asym_slider_writes_the_selected_bands_parameter() {
     let mut r = Rig::new();
     for _ in 0..4 {
         r.frame(vec![]);
     }
-    assert_eq!(r.params.asym_snapshot(0)[0], 100.0);
     r.drag(180.0, 228.0, 180.0, 248.0); // drag down = lower
-    let a = r.params.asym_snapshot(0);
-    assert!(a[0] < 100.0, "dragging ASYM changed nothing: {:?}", &a[..3]);
-    assert_eq!(a[1], 100.0, "other shapers keep their own value");
-    assert_eq!(r.params.asym_snapshot(1)[0], 100.0, "other bands keep their own value");
-    r.click(180.0, 228.0);
-    r.click(180.0, 228.0); // double-click = reset
-    assert_eq!(r.params.asym_snapshot(0)[0], 100.0);
+    let log = r.log();
+    assert!(log.iter().any(|l| l.starts_with("Lo Asym ")), "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("ML Asym ") || l.starts_with("MH Asym ") || l.starts_with("Hi Asym ")), "{log:?}");
 }
 
 /// LIM sits left of the output meter and toggles the limiter parameter (on by default).
@@ -518,7 +517,7 @@ fn four_band_tabs_and_the_third_crossover_line() {
 fn draw_view_has_a_symmetry_tool_and_a_free_tool() {
     use nih_plug::prelude::{IntParam, IntRange};
     // on the Custom shaper (the test host does not apply the draw view's own write, which would close the view again)
-    let mut r = Rig::with_params(|p| p.lo_shape = IntParam::new("Lo Shape", 14, IntRange::Linear { min: 0, max: 14 }));
+    let mut r = Rig::with_params(|p| p.lo_shape = IntParam::new("Lo Shape", 14, IntRange::Linear { min: 0, max: satcomp_dsp::shapers::LAST_SHAPER }));
     for _ in 0..4 {
         r.frame(vec![]);
     }
@@ -716,4 +715,50 @@ fn the_about_signal_flow_blocks_are_switches() {
     assert!(lim, "a flow click should switch the limiter: {:?}", r.log());
     assert!(band, "a flow click should switch a band: {:?}", r.log());
     assert_eq!(r.st.app.about, 1, "still on the About page");
+}
+
+/// Help mode: the ? button toggles it; hovering then reports the control under the pointer and every target has copy.
+#[test]
+fn help_mode_reports_what_is_under_the_pointer() {
+    use satcomp_ui::help::HelpKey;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(342.0, 16.0); // ?
+    assert!(r.st.kit.help_on);
+    let lo = super::ui::band_base(0);
+    for (x, y, want) in [
+        (160.0, 16.0, HelpKey::Id("save".into())),
+        (230.0, 16.0, HelpKey::Id("preset".into())),
+        (306.0, 16.0, HelpKey::Id("prev_next".into())),
+        (342.0, 16.0, HelpKey::Id("?".into())),
+        (514.0, 16.0, HelpKey::Id("EQ".into())),
+        (444.0, 16.0, HelpKey::Id("SIDECHAIN".into())),
+        (200.0, 100.0, HelpKey::Id("spectrum".into())),
+        (60.0, 300.0, HelpKey::Id("plot".into())),
+        (60.0, 207.0, HelpKey::Id("band_tab".into())),
+        (450.0, 207.0, HelpKey::Id("band_delta".into())),
+        (594.0, 230.0, HelpKey::Id("gm_readout".into())),
+    ] {
+        r.frame(vec![Event::PointerMoved(Rig::at(x, y))]);
+        assert_eq!(r.st.kit.help_hit.as_ref(), Some(&want), "at ({x}, {y})");
+        assert!(super::ui::help_copy(&want).is_some(), "{want:?} has no copy");
+    }
+    // a band cell reports the selected band's slot; every band's slot has the same bubble
+    r.frame(vec![Event::PointerMoved(Rig::at(30.0, 239.0))]);
+    let hit = r.st.kit.help_hit.clone();
+    assert_eq!(hit, Some(HelpKey::Slot(lo + 4)), "DRIVE of the selected band (LO)");
+    r.click(342.0, 16.0);
+    assert!(!r.st.kit.help_on);
+    r.frame(vec![Event::PointerMoved(Rig::at(30.0, 239.0))]);
+    assert_eq!(r.st.kit.help_hit, None);
+}
+
+/// Multi-instance audit: idle frame cost and memory of one more open editor (`cargo test -p <crate> editor_frame_cost --release
+/// -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn editor_frame_cost() {
+    satcomp_ui::bench::frame_cost("satxcomp", Rig::new, |r| r.frame(vec![]));
 }

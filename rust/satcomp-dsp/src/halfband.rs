@@ -246,6 +246,70 @@ impl Oversampler {
             }
         }
     }
+
+    /// As `process_fe`, plus a second even part taken about the operating point `bias` instead of about 0, through its own
+    /// down filters `eb1`. `x` already carries the bias (x = drive * u + bias), so its mirror about the operating point is
+    /// `2 bias - x`: e1(x) = (f(x) + f(2 bias - x)) / 2. That is the even part of the curve as the signal actually sees it
+    /// (an odd curve with a bias has one), the part that lopsides the output. Returns (f, e0, e1).
+    #[inline]
+    pub fn process_fe2(&mut self, taps: &Taps, lut: &ShaperLut, os: i32, x: f64, bias: f64, eb0: &mut Oversampler, eb1: &mut Oversampler) -> (f64, f64, f64) {
+        let b2 = 2.0 * bias;
+        // f(v), e0(v), e1(v) from one pass over the oversampled points
+        let fe = |v: f64| {
+            let f = lut.eval(v);
+            (f, 0.5 * (f + lut.eval(-v)), 0.5 * (f + lut.eval(b2 - v)))
+        };
+        match os {
+            0 => fe(x),
+            1 => {
+                let (a0, a1) = self.a.up(&taps.ha, x);
+                let (p, q) = (fe(a0), fe(a1));
+                (self.a.down(&taps.ha, p.0, q.0), eb0.a.down(&taps.ha, p.1, q.1), eb1.a.down(&taps.ha, p.2, q.2))
+            }
+            2 => {
+                let (a0, a1) = self.a.up(&taps.ha, x);
+                let (b0, b1) = self.b.up(&taps.hb, a0);
+                let (b2_, b3) = self.b.up(&taps.hb, a1);
+                let (p0, p1, p2, p3) = (fe(b0), fe(b1), fe(b2_), fe(b3));
+                let c0 = self.b.down(&taps.hb, p0.0, p1.0);
+                let c1 = self.b.down(&taps.hb, p2.0, p3.0);
+                let d0 = eb0.b.down(&taps.hb, p0.1, p1.1);
+                let d1 = eb0.b.down(&taps.hb, p2.1, p3.1);
+                let g0 = eb1.b.down(&taps.hb, p0.2, p1.2);
+                let g1 = eb1.b.down(&taps.hb, p2.2, p3.2);
+                (self.a.down(&taps.ha, c0, c1), eb0.a.down(&taps.ha, d0, d1), eb1.a.down(&taps.ha, g0, g1))
+            }
+            _ => {
+                let (a0, a1) = self.a.up(&taps.ha, x);
+                let (b0, b1) = self.b.up(&taps.hb, a0);
+                let (b2_, b3) = self.b.up(&taps.hb, a1);
+                let u = [b0, b1, b2_, b3];
+                let mut c = [0.0f64; 8];
+                for (i, v) in u.iter().enumerate() {
+                    let (p, q) = self.c.up(&taps.hb, *v);
+                    c[2 * i] = p;
+                    c[2 * i + 1] = q;
+                }
+                let mut d = [0.0f64; 4];
+                let mut d0 = [0.0f64; 4];
+                let mut d1 = [0.0f64; 4];
+                for i in 0..4 {
+                    let (p, q) = (fe(c[2 * i]), fe(c[2 * i + 1]));
+                    d[i] = self.c.down(&taps.hb, p.0, q.0);
+                    d0[i] = eb0.c.down(&taps.hb, p.1, q.1);
+                    d1[i] = eb1.c.down(&taps.hb, p.2, q.2);
+                }
+                let e0 = self.b.down(&taps.hb, d[0], d[1]);
+                let e1 = self.b.down(&taps.hb, d[2], d[3]);
+                let f = self.a.down(&taps.ha, e0, e1);
+                let g0 = eb0.b.down(&taps.hb, d0[0], d0[1]);
+                let g1 = eb0.b.down(&taps.hb, d0[2], d0[3]);
+                let h0 = eb1.b.down(&taps.hb, d1[0], d1[1]);
+                let h1 = eb1.b.down(&taps.hb, d1[2], d1[3]);
+                (f, eb0.a.down(&taps.ha, g0, g1), eb1.a.down(&taps.ha, h0, h1))
+            }
+        }
+    }
 }
 
 #[cfg(test)]

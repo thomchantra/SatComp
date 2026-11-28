@@ -50,14 +50,62 @@ pub const PALETTES: [(&str, [f32; 9], [f32; 9]); 30] = [
 ];
 
 /// Selectable UI fonts (index persisted as `ui-font`: append, do not reorder). All are SIL OFL 1.1.
-pub const FONT_NAMES: [&str; 11] = ["Fira Code", "JetBrains Mono", "Geist Mono", "Roboto Mono", "Oxygen Mono", "Doto", "DM Mono", "Victor Mono", "Anonymous Pro", "Inconsolata", "Courier Prime"];
+/// 0..SANS_START are monospace, the rest sans-serif (the UI font of the sans mode, see `font_pack`).
+pub const FONT_NAMES: [&str; 18] = [
+    "Fira Code", "JetBrains Mono", "Geist Mono", "Roboto Mono", "Oxygen Mono", "Doto", "DM Mono", "Victor Mono", "Anonymous Pro", "Inconsolata", "Courier Prime",
+    "Hanken Grotesk", "Overpass", "Questrial", "DM Sans", "Figtree", "Lexend", "Fira Sans",
+];
+
+/// First sans-serif face in `FONT_NAMES`.
+pub const SANS_START: usize = 11;
+/// The sans faces whose default figures are tabular (equal width), so they can set numbers: Hanken Grotesk, Questrial. (egui
+/// cannot switch on the `tnum` feature, so only fonts whose plain digits are already tabular qualify.)
+pub const NUM_SANS: [usize; 2] = [11, 13];
+
+pub fn is_sans(face: usize) -> bool {
+    face >= SANS_START && face < FONT_NAMES.len()
+}
+
+/// Faces that may set numbers in the sans mode: the two tabular sans faces, then every monospace face.
+pub fn num_faces() -> Vec<usize> {
+    NUM_SANS.iter().copied().chain(0..SANS_START).collect()
+}
+
+/// The persisted font value (`ui-font`): the UI face in the low byte; in the sans mode the numerals face + 1 in the next byte
+/// (0 = none: the mono mode, one face for everything). Values written before the sans mode (0..10) read as the mono mode.
+pub fn font_pack(ui: usize, num: usize) -> usize {
+    if is_sans(ui) {
+        ui | ((num + 1) << 8)
+    } else {
+        ui.min(SANS_START - 1)
+    }
+}
+
+/// (UI face, numerals face) of a persisted font value, made valid: the mono mode sets numbers in the UI face; a sans UI face
+/// with no or an unusable numerals face falls back to Fira Code.
+pub fn font_unpack(v: i64) -> (usize, usize) {
+    let v = v.max(0) as usize;
+    let ui = (v & 0xff).min(FONT_NAMES.len() - 1);
+    if !is_sans(ui) {
+        return (ui, ui);
+    }
+    let n = (v >> 8) & 0xff;
+    let num = if n >= 1 && num_faces().contains(&(n - 1)) { n - 1 } else { 0 };
+    (ui, num)
+}
+
+/// A persisted font value made valid and canonical (what the plug-ins keep in their state).
+pub fn font_sanitize(v: i32) -> usize {
+    let (ui, num) = font_unpack(v as i64);
+    font_pack(ui, num)
+}
 
 /// Per-typeface tuning, SAME ORDER as `FONT_NAMES`: `(size multiplier, vertical shift)`.
 /// * size multiplier: 1.0 = unchanged. Fonts differ in cap height (Victor Mono is tall, Anonymous Pro small), so each is
 ///   scaled to land near Fira Code's cap height (about 0.71 em). Raise it if a font looks small, lower it if it looks big.
 /// * vertical shift: in em of the scaled font; positive moves the text DOWN, negative UP (1 unit of the shift is the font
 ///   size, so 0.05 is about half a pixel at 100%).
-pub const FONT_TUNE: [(f32, f32); 11] = [
+pub const FONT_TUNE: [(f32, f32); 18] = [
     (1.00, 0.0), // Fira Code
     (0.97, 0.0), // JetBrains Mono
     (1.00, 0.0), // Geist Mono
@@ -69,10 +117,38 @@ pub const FONT_TUNE: [(f32, f32); 11] = [
     (1.11, 0.0), // Anonymous Pro
     (1.14, 0.0), // Inconsolata (small capitals, narrow: scaled up to Fira's cap height)
     (1.15, 0.0), // Courier Prime (smaller still, but wide: held at 1.15 so labels keep fitting their boxes)
+    // sans faces: matched to Fira Code's cap height (OS/2 capHeight), then held down where a label would outgrow Fira Code's width
+    // (see `sans_labels_fit_where_fira_code_fits`)
+    (1.013, 0.0), // Hanken Grotesk
+    (1.009, 0.0), // Overpass
+    (1.0, 0.0),   // Questrial (cap-height match 1.067; held down so its values are no wider than Fira Code's)
+    (1.009, 0.0), // DM Sans
+    (1.009, 0.0), // Figtree
+    (0.975, 0.0), // Lexend (cap-height match 1.009; held down to fit SatComp's RNGE row)
+    (1.025, 0.0), // Fira Sans
 ];
 
 pub fn font_family(i: usize) -> FontFamily {
     FontFamily::Name(format!("f{i}").into())
+}
+
+/// `s` split into runs of digits and of everything else: (is digits, run).
+fn digit_runs(s: &str) -> Vec<(bool, &str)> {
+    let mut v = Vec::new();
+    let mut start = 0;
+    let mut cur: Option<bool> = None;
+    for (i, ch) in s.char_indices() {
+        let d = ch.is_ascii_digit();
+        if cur.is_some_and(|c| c != d) {
+            v.push((cur.unwrap(), &s[start..i]));
+            start = i;
+        }
+        cur = Some(d);
+    }
+    if let Some(c) = cur {
+        v.push((c, &s[start..]));
+    }
+    v
 }
 
 pub struct Canvas<'a> {
@@ -90,8 +166,10 @@ pub struct Canvas<'a> {
     pub dk: f32,
     pub col: Color32,
     pub font: u8,
-    /// index into FONT_NAMES
+    /// index into FONT_NAMES: the UI face (labels, buttons, titles)
     pub face: usize,
+    /// the face numbers are set in (`text_n` and friends): the UI face in the mono mode, the numerals face in the sans mode
+    pub num_face: usize,
 }
 
 fn lum(c: [f32; 3]) -> f32 {
@@ -145,7 +223,9 @@ fn rgb(c: [f32; 3]) -> Color32 {
 }
 
 impl<'a> Canvas<'a> {
-    pub fn new(p: &'a Painter, ppp: f32, ox: f32, oy: f32, s: f32, a: [f32; 9], face: usize) -> Self {
+    /// `font` is the persisted font value (see `font_pack`).
+    pub fn new(p: &'a Painter, ppp: f32, ox: f32, oy: f32, s: f32, a: [f32; 9], font: usize) -> Self {
+        let (face, num_face) = font_unpack(font as i64);
         let mut c = Self {
             p,
             ppp,
@@ -158,7 +238,8 @@ impl<'a> Canvas<'a> {
             dk: 1.0,
             col: Color32::WHITE,
             font: 1,
-            face: face.min(FONT_NAMES.len() - 1),
+            face,
+            num_face,
         };
         c.setc(false);
         c
@@ -201,6 +282,17 @@ impl<'a> Canvas<'a> {
         self.p.rect_filled(egui::Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)), 0.0, self.col);
     }
 
+    /// Fill with the background colour at opacity `a` (0..1): a translucent plate behind text drawn over a busy viewport.
+    pub fn fill_bg_alpha(&self, x: f32, y: f32, w: f32, h: f32, a: f32) {
+        let c = rgb(self.bk);
+        let col = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8);
+        let x0 = self.snap(self.ox + x * self.s);
+        let y0 = self.snap(self.oy + y * self.s);
+        let x1 = self.snap(self.ox + (x + w) * self.s).max(x0 + 1.0 / self.ppp);
+        let y1 = self.snap(self.oy + (y + h) * self.s).max(y0 + 1.0 / self.ppp);
+        self.p.rect_filled(egui::Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)), 0.0, col);
+    }
+
     pub fn boxr(&self, x: f32, y: f32, w: f32, h: f32) {
         self.fill(x, y, w, 1.0);
         self.fill(x, y + h - 1.0, w, 1.0);
@@ -208,15 +300,26 @@ impl<'a> Canvas<'a> {
         self.fill(x + w - 1.0, y, 1.0, h);
     }
 
+    /// Switch to the persisted font value `font` (see `font_pack`).
+    pub fn set_face(&mut self, font: usize) {
+        let (f, n) = font_unpack(font as i64);
+        self.face = f;
+        self.num_face = n;
+    }
+
     fn fid(&self) -> FontId {
+        self.fid_of(self.face)
+    }
+
+    fn fid_of(&self, face: usize) -> FontId {
         let sz = match self.font {
             1 => 12.0,
             2 => 14.0,
             4 => 18.5, // header title (cap height 11.3 units: 17 px at 150 %)
             5 => 10.0, // header version (digits 6 units high)
             _ => 18.0,
-        } * self.s * FONT_SCALE * FONT_TUNE[self.face].0;
-        FontId::new(sz.max(5.0), font_family(self.face))
+        } * self.s * FONT_SCALE * FONT_TUNE[face].0;
+        FontId::new(sz.max(5.0), font_family(face))
     }
 
     pub fn set_font(&mut self, f: u8) {
@@ -224,19 +327,54 @@ impl<'a> Canvas<'a> {
     }
 
     pub fn text_w(&self, s: &str) -> f32 {
-        let g = self.p.layout_no_wrap(s.to_string(), self.fid(), self.col);
+        self.text_w_of(self.face, s)
+    }
+
+    fn text_w_of(&self, face: usize, s: &str) -> f32 {
+        let g = self.p.layout_no_wrap(s.to_string(), self.fid_of(face), self.col);
         g.size().x / self.s
     }
 
     pub fn text(&self, x: f32, y: f32, s: &str) {
-        let lift = (TEXT_LIFT_EM - FONT_TUNE[self.face].1) * self.fid().size;
-        self.p.text(
-            Pos2::new(self.snap(self.ox + x * self.s), self.snap(self.oy + y * self.s - lift)),
-            Align2::LEFT_TOP,
-            s,
-            self.fid(),
-            self.col,
-        );
+        self.text_of(self.face, x, y, s);
+    }
+
+    fn text_of(&self, face: usize, x: f32, y: f32, s: &str) {
+        let fid = self.fid_of(face);
+        let lift = (TEXT_LIFT_EM - FONT_TUNE[face].1) * fid.size;
+        self.p.text(Pos2::new(self.snap(self.ox + x * self.s), self.snap(self.oy + y * self.s - lift)), Align2::LEFT_TOP, s, fid, self.col);
+    }
+
+    /// A number (a value, a readout, a scale mark): set in the numerals face, the same as `text` in the mono mode. A sans
+    /// numerals face has tabular digits but not tabular signs, dots or units (+ and - differ in width, so a value would jump as
+    /// its sign flips): with one, only the digits take it, everything else stays in Fira Code.
+    pub fn text_n(&self, x: f32, y: f32, s: &str) {
+        if !is_sans(self.num_face) {
+            return self.text_of(self.num_face, x, y, s);
+        }
+        let mut cx = x;
+        for (digits, run) in digit_runs(s) {
+            let f = if digits { self.num_face } else { 0 };
+            self.text_of(f, cx, y, run);
+            cx += self.text_w_of(f, run);
+        }
+    }
+
+    pub fn text_w_n(&self, s: &str) -> f32 {
+        if !is_sans(self.num_face) {
+            return self.text_w_of(self.num_face, s);
+        }
+        digit_runs(s).iter().map(|&(digits, run)| self.text_w_of(if digits { self.num_face } else { 0 }, run)).sum()
+    }
+
+    pub fn textc_n(&self, x: f32, y: f32, w: f32, s: &str) {
+        let tw = self.text_w_n(s);
+        self.text_n(x + (w - tw) * 0.5, y, s);
+    }
+
+    pub fn textr_n(&self, x: f32, y: f32, w: f32, s: &str) {
+        let tw = self.text_w_n(s);
+        self.text_n(x + w - tw, y, s);
     }
 
     /// Vertical extent of the ink of `ch` in the current font, in units relative to the `y` that `text` is given (so the y that
@@ -303,19 +441,29 @@ impl<'a> Canvas<'a> {
     }
 
     /// The plug-in icon, drawn in the current colour inside the 20 x 20 plate whose top left is (x, y) (0 SatComp, 1 SatXComp,
-    /// 2 SatLim, 3 SatDiff). The shapes are the filled paths of the logo SVGs (see `logo_art`, generated by tools/gen_logo.py),
+    /// 2 SatLim, 3 SatDiff, 4 SatEQ, 5 SatFilt). The shapes are the filled paths of the logo SVGs (see `logo_art`, generated by tools/gen_logo.py),
     /// scaled from the SVG's 30 units to the plate, so the icon scales cleanly with the window.
     pub fn logo_art(&self, kind: u8, x: f32, y: f32) {
         let quads: &[[f32; 8]] = match kind {
             0 => &crate::logo_art::LOGO_COMP,
             1 => &crate::logo_art::LOGO_XCOMP,
             2 => &crate::logo_art::LOGO_LIM,
+            4 => &crate::logo_art::LOGO_EQ,
+            5 => &crate::logo_art::LOGO_FILT,
             _ => &crate::logo_art::LOGO_DIFF,
         };
         let k = 20.0 / 30.0;
         for q in quads {
             let pt = |i: usize| Pos2::new(self.ox + (x + q[i] * k) * self.s, self.oy + (y + q[i + 1] * k) * self.s);
             self.p.add(Shape::convex_polygon(vec![pt(0), pt(2), pt(4), pt(6)], self.col, Stroke::NONE));
+        }
+    }
+
+    /// The dice (shown in place of the plug-in icon while shift is held: a click rolls colour and font): the five pips of a die in
+    /// the 20 x 20 plate, in the current colour.
+    pub fn dice_art(&self, x: f32, y: f32) {
+        for (px, py) in [(0.0, 0.0), (2.0, 0.0), (1.0, 1.0), (0.0, 2.0), (2.0, 2.0)] {
+            self.fill(x + 3.0 + px * 5.0, y + 3.0 + py * 5.0, 4.0, 4.0);
         }
     }
 
@@ -365,5 +513,124 @@ mod gain_colour_tests {
         }
         let a = &PALETTES[13]; // Ashen
         assert!(is_grey_scheme([a.1[0]; 3], [a.1[3]; 3], [a.1[6]; 3]));
+    }
+}
+
+/// The sans mode against the layouts, which were drawn for monospace faces. Overall the sans faces are narrower than Fira Code,
+/// but capitals like D, W and M are wider, so the check is made where it matters: the tightest real cases of the six plug-ins,
+/// each a label in its box (the box width less its padding, less the value sharing the row, measured in Fira Code). Every case
+/// must fit in every sans UI face at its `FONT_TUNE` size, and the tabular numerals faces must set values no wider than Fira
+/// Code. The test prints each face's tightest case; a face that does not fit is held down in `FONT_TUNE`.
+#[cfg(test)]
+mod font_fit_tests {
+    use super::*;
+    use nih_plug_egui::egui;
+
+    /// (label, box width, value in the same row ("" = none), centred button). Widths in logical units at font 1 (12 px).
+    const CASES: &[(&str, f32, &str, bool)] = &[
+        // SatComp: 62-wide cells, buttons, the KNEE / SHPE / RNGE rows, the sidechain row
+        ("RELEASE", 62.0, "", false), ("PEAK>RMS", 62.0, "", false), ("SAT GAIN", 62.0, "", false), ("OUT GAIN", 62.0, "", false),
+        ("L.AHEAD", 62.0, "", false), ("GR DIST", 62.0, "", false), ("LOW CUT", 62.0, "", false), ("SAT MIX", 62.0, "", false),
+        ("SIDECHAIN", 76.0, "", true), ("DWNWARD", 62.0, "", true), ("UP/DWN", 62.0, "", true), ("GAIN MATCH", 86.0, "", true),
+        ("KNEE", 62.0, "24.0", false), ("SHPE", 62.0, "100%", false), ("RNGE", 62.0, "24.0", false), ("SC", 71.0, "+24.0dB", false),
+        ("POST-COMP", 132.0, "", true), ("MAKEUP", 86.0, "", false),
+        // SatXComp: 74-wide cells and rows, the crossover rows (the slope button takes 34)
+        ("COMP MIX", 74.0, "", false), ("CMP GAIN", 74.0, "", false), ("K.SHAPE", 74.0, "0%", false), ("RANGE", 74.0, "12.0", false),
+        ("ASYM", 74.0, "100%", false), ("XOV1", 87.0, "20000Hz", false), ("L.AHEAD", 120.0, "10.0ms", false), ("EQ GAIN", 80.0, "", false),
+        // SatLim: the 98-wide limiter column
+        ("LOOKAHEAD OFF", 98.0, "", true), ("CLIP", 98.0, "+6.0dB", false), ("RELEASE", 64.0, "", false), ("OVERSAMPLE", 78.0, "", true),
+        ("CEIL", 98.0, "-24.0dB", false), ("THRESH", 98.0, "-30.0dB", false), ("HARD CLIP", 86.0, "", false), ("KNEE", 98.0, "-24.0dB", false),
+        // SatDiff: 72-wide cells, 62-wide right column
+        ("COLOR MIX", 72.0, "", false), ("POST-SAT", 72.0, "", true), ("IN GAIN", 62.0, "", false), ("OUT GAIN", 62.0, "", false),
+        ("INIT B", 60.0, "", true), ("STAGES", 72.0, "", false), ("PHASE", 72.0, "-180", false), ("FREQ SHIFT", 112.0, "", false),
+        ("HPF", 72.0, "2000Hz", false), ("SPEED", 62.0, "", false), ("DEPTH", 62.0, "", false),
+        // SatEQ: the 108-wide sidebar, the 116-wide right column, the header row
+        ("EQ7 SATURATE", 89.0, "", true), ("EQ7 BANDPASS", 89.0, "", true), ("EQ7 DYNAMIC", 89.0, "", true), ("SIDECHAIN SRC", 108.0, "", true),
+        ("DYNAMIC MODE", 108.0, "", true), ("DOWNWARD", 80.0, "", true), ("THRES", 91.0, "-60.0dB", false), ("SAT Q", 108.0, "-4.0", false),
+        ("OVRDRV", 108.0, "36.0dB", false), ("DRVE", 69.0, "100%", false), ("OD", 69.0, "36.0dB", false), ("SLP", 55.0, "48dB", false),
+        ("SIDE GAIN", 116.0, "", false), ("OUT MIX", 116.0, "100%", false), ("B.SOLO", 59.0, "", true), ("RESET A", 74.0, "", true),
+        ("LO-SHELF", 80.0, "", true),
+        // SatFilt: 79.5-wide cells, the 93-wide LFO rows, the 62-wide strip
+        ("DIFFUSION", 79.5, "", false), ("POLARITY", 79.5, "", false), ("HOLD-DIFF-GLIDE", 163.0, "100", false), ("MODE LP-BP-HP", 163.0, "100", false),
+        ("PHASE", 93.0, "360", false), ("WIDTH", 93.0, "100%", false), ("LFO MOD", 66.0, "", true), ("PARALLEL", 62.0, "", true),
+        ("FB TAP", 79.5, "", false), ("2 BARS", 65.0, "", true),
+    ];
+
+    const VALUES: [&str; 12] = ["+00.0dB", "-----dB", "-24.0dB", "20.0k", "20000Hz", "2000ms", "100%", "4.0:1", "-0.00", "1/32T", "8/20 PTS", "+12"];
+
+    /// Width in logical units, measured at 4x (egui rounds advances to whole pixels: at 1x, ~10 px text, that is too coarse; the
+    /// editor draws at the window scale times the display density, so 4x is close to what it shows at 200 % on a Retina screen).
+    fn w(ctx: &egui::Context, face: usize, t: &str) -> f32 {
+        const K: f32 = 4.0;
+        let id = FontId::new(12.0 * FONT_SCALE * FONT_TUNE[face].0 * K, font_family(face));
+        ctx.fonts(|f| f.layout_no_wrap(t.to_string(), id, Color32::WHITE).size().x) / K
+    }
+
+    /// Room for the label of a case, measured with Fira Code's value width.
+    fn room(ctx: &egui::Context, (_, bw, val, centred): (&str, f32, &str, bool)) -> f32 {
+        let pad = if centred { 4.0 } else { 6.0 };
+        bw - pad - if val.is_empty() { 0.0 } else { w(ctx, 0, val) + 1.0 }
+    }
+
+    #[test]
+    fn sans_labels_fit_their_boxes_and_numerals_fit_like_fira_code() {
+        let ctx = egui::Context::default();
+        crate::init_ctx(&ctx);
+        let _ = ctx.run(Default::default(), |_| {});
+        let mut bad = Vec::new();
+        let off: Vec<String> = CASES.iter().filter(|&&c| w(&ctx, 0, c.0) > room(&ctx, c)).map(|&c| format!("{:?} {:.1} in {:.1}", c.0, w(&ctx, 0, c.0), room(&ctx, c))).collect();
+        assert!(off.is_empty(), "the case list is off (these do not fit in Fira Code): {off:?}");
+        for face in SANS_START..FONT_NAMES.len() {
+            // the tightest case: the largest share of its room the label takes
+            let (fill, l) = CASES.iter().map(|&c| (w(&ctx, face, c.0) / room(&ctx, c), c.0)).fold((0.0, ""), |m, x| if x.0 > m.0 { x } else { m });
+            eprintln!("UI   {:<15} size x{:.3}  tightest {:>5.1} % of its room ({l:?})", FONT_NAMES[face], FONT_TUNE[face].0, fill * 100.0);
+            if fill > 1.0 {
+                bad.push(format!("{} overflows on {l:?} ({:.1} %)", FONT_NAMES[face], fill * 100.0));
+            }
+        }
+        for face in NUM_SANS {
+            let r = VALUES.iter().map(|v| w(&ctx, face, v) / w(&ctx, 0, v)).fold(0.0f32, f32::max);
+            eprintln!("NUM  {:<15} widest value {:.3} x Fira Code", FONT_NAMES[face], r);
+            // (1 % of slack: short values like "+12" land on the pixel grid even at 4x, a size step below that does not move them)
+            if r > 1.01 {
+                bad.push(format!("{} values {:.3} x Fira Code", FONT_NAMES[face], r));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+}
+
+#[cfg(test)]
+mod font_pack_tests {
+    use super::*;
+
+    #[test]
+    fn the_font_value_packs_both_faces_and_old_values_read_as_mono() {
+        // a value saved before the sans mode: one face for everything
+        for f in 0..SANS_START {
+            assert_eq!(font_unpack(f as i64), (f, f));
+            assert_eq!(font_sanitize(f as i32), f);
+        }
+        // sans: UI face + numerals face
+        let v = font_pack(13, 7);
+        assert_eq!(font_unpack(v as i64), (13, 7));
+        assert_eq!(font_unpack(font_pack(11, 13) as i64), (11, 13), "a tabular sans face can set the numbers");
+        // a sans UI face cannot set numbers that are not tabular: back to Fira Code; nor can a missing one
+        assert_eq!(font_unpack((11 | ((14 + 1) << 8)) as i64), (11, 0), "DM Sans digits are proportional");
+        assert_eq!(font_unpack(12), (12, 0));
+        // a mono UI face ignores a numerals byte; junk is clamped
+        assert_eq!(font_unpack((3 | (5 << 8)) as i64), (3, 3));
+        assert_eq!(font_unpack(-4), (0, 0));
+        assert_eq!(font_unpack(0xff), (FONT_NAMES.len() - 1, 0));
+        assert_eq!(font_pack(3, 9), 3, "the mono mode stores the UI face alone");
+        assert!(num_faces().iter().all(|&f| !is_sans(f) || NUM_SANS.contains(&f)));
+    }
+
+    #[test]
+    fn a_value_splits_into_digit_runs_and_the_rest() {
+        assert_eq!(digit_runs("+12.5dB"), vec![(false, "+"), (true, "12"), (false, "."), (true, "5"), (false, "dB")]);
+        assert_eq!(digit_runs("-----dB"), vec![(false, "-----dB")]);
+        assert_eq!(digit_runs("100"), vec![(true, "100")]);
+        assert!(digit_runs("").is_empty());
     }
 }

@@ -5,6 +5,8 @@
 //!   plugbench probe <path>                      load, run a sine through it, report peak / time (any format)
 //!   plugbench check <dir>                       probe every plug-in in a folder, one process each
 //!   plugbench run <audio.wav> [block] [secs]    the benchmark suite (see `suite()`), markdown table on stdout
+//!   plugbench render <plug-in> <in.wav> <out.wav> [name=value ...]   latency-compensated float render (see `render`)
+//!   plugbench multi <plug-in.clap> <audio.wav> [secs] [name=value ...]   N instances over T threads: scaling, memory, lifecycle (see `multi`)
 //!
 //! Only macOS / Unix (dlopen).
 
@@ -12,6 +14,7 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::*;
 use clap_sys::ext::audio_ports::*;
+use clap_sys::ext::latency::{clap_plugin_latency, CLAP_EXT_LATENCY};
 use clap_sys::ext::params::*;
 use clap_sys::factory::plugin_factory::*;
 use clap_sys::host::clap_host;
@@ -78,6 +81,8 @@ trait Plug {
     fn latency(&self) -> u32 {
         0
     }
+    /// apply the queued settings before any audio, the way a host restores a project before it activates the plug-in
+    fn apply_now(&mut self) {}
 }
 
 // ---------------------------------------------------------------------------------------------------------------- CLAP
@@ -117,14 +122,26 @@ struct Clap {
 }
 
 impl Clap {
-    fn load(bundle: &str, sr: f64, max_block: u32) -> Self {
+    /// The bundle's entry, opened and `init`ed once per process like a host does (later instances share it).
+    fn entry(bundle: &str) -> *const clap_plugin_entry {
+        static ENTRIES: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
+        let mut es = ENTRIES.lock().unwrap();
+        if let Some(e) = es.iter().find(|e| e.0 == bundle) {
+            return e.1 as *const clap_plugin_entry;
+        }
         let stem = std::path::Path::new(bundle).file_stem().unwrap().to_string_lossy().to_string();
         let lib = open_lib(&format!("{bundle}/Contents/MacOS/{stem}"));
         let entry = sym(lib, "clap_entry") as *const clap_plugin_entry;
         assert!(!entry.is_null(), "no clap_entry in {bundle}");
+        let path = CString::new(bundle).unwrap();
+        assert!(unsafe { ((*entry).init.unwrap())(path.as_ptr()) });
+        es.push((bundle.to_string(), entry as usize));
+        entry
+    }
+
+    fn load(bundle: &str, sr: f64, max_block: u32) -> Self {
+        let entry = Self::entry(bundle);
         unsafe {
-            let path = CString::new(bundle).unwrap();
-            assert!(((*entry).init.unwrap())(path.as_ptr()));
             let fac = ((*entry).get_factory.unwrap())(CLAP_PLUGIN_FACTORY_ID.as_ptr()) as *const clap_plugin_factory;
             let d = ((*fac).get_plugin_descriptor.unwrap())(fac, 0);
             let id = (*d).id;
@@ -172,6 +189,21 @@ impl Clap {
     }
 }
 
+impl Drop for Clap {
+    /// stop processing, deactivate and destroy, in the order CLAP asks of a host
+    fn drop(&mut self) {
+        unsafe {
+            ((*self.plug).stop_processing.unwrap())(self.plug);
+            ((*self.plug).deactivate.unwrap())(self.plug);
+            ((*self.plug).destroy.unwrap())(self.plug);
+        }
+    }
+}
+
+/// An instance handed to one worker thread (a host moves plug-ins between its audio threads the same way).
+struct SendClap(Clap);
+unsafe impl Send for SendClap {}
+
 impl Plug for Clap {
     fn name(&self) -> String {
         self.desc.clone()
@@ -202,6 +234,31 @@ impl Plug for Clap {
     fn collect(&mut self, out: &mut [Vec<f32>; 2], n: usize) {
         out[0][..n].copy_from_slice(&self.bout[0][..n]);
         out[1][..n].copy_from_slice(&self.bout[1][..n]);
+    }
+    fn apply_now(&mut self) {
+        unsafe {
+            ((*self.plug).stop_processing.unwrap())(self.plug);
+            ((*self.plug).deactivate.unwrap())(self.plug);
+            let pe = ((*self.plug).get_extension.unwrap())(self.plug, CLAP_EXT_PARAMS.as_ptr()) as *const clap_plugin_params;
+            if !pe.is_null() {
+                let in_ev = clap_input_events { ctx: &*self.pending as *const Events as *mut c_void, size: Some(ev_size), get: Some(ev_get) };
+                let out_ev = clap_output_events { ctx: std::ptr::null_mut(), try_push: Some(ev_push) };
+                ((*pe).flush.unwrap())(self.plug, &in_ev, &out_ev);
+            }
+            self.pending.list.clear();
+            assert!(((*self.plug).activate.unwrap())(self.plug, self.sr, 1, self.bin[0].len() as u32));
+            assert!(((*self.plug).start_processing.unwrap())(self.plug));
+        }
+    }
+    /// the plug-in's reported latency (CLAP latency extension; `render` trims it, as the VST2 / VST3 hosts here already did)
+    fn latency(&self) -> u32 {
+        unsafe {
+            let ext = ((*self.plug).get_extension.unwrap())(self.plug, CLAP_EXT_LATENCY.as_ptr()) as *const clap_plugin_latency;
+            if ext.is_null() {
+                return 0;
+            }
+            ((*ext).get.unwrap())(self.plug)
+        }
     }
     fn run(&mut self, n: usize) {
         unsafe {
@@ -1069,15 +1126,101 @@ fn read_wav(path: &str) -> (Vec<f32>, Vec<f32>, f64) {
         }
         p += 8 + sz + (sz & 1);
     }
-    assert!(bits == 16, "16-bit only");
-    let frames = data.len() / (2 * ch);
+    // 16 / 24-bit PCM or 32-bit float
+    let bps = bits / 8;
+    assert!(matches!(bits, 16 | 24 | 32), "16 / 24-bit PCM or 32-bit float only");
+    let frames = data.len() / (bps * ch);
     let (mut l, mut r) = (Vec::with_capacity(frames), Vec::with_capacity(frames));
     for i in 0..frames {
-        let s = |c: usize| i16::from_le_bytes(data[(i * ch + c.min(ch - 1)) * 2..(i * ch + c.min(ch - 1)) * 2 + 2].try_into().unwrap()) as f32 / 32768.0;
+        let s = |c: usize| {
+            let o = (i * ch + c.min(ch - 1)) * bps;
+            match bits {
+                16 => i16::from_le_bytes(data[o..o + 2].try_into().unwrap()) as f32 / 32768.0,
+                24 => (i32::from_le_bytes([0, data[o], data[o + 1], data[o + 2]]) >> 8) as f32 / 8388608.0,
+                _ => f32::from_le_bytes(data[o..o + 4].try_into().unwrap()),
+            }
+        };
         l.push(s(0));
         r.push(s(1));
     }
     (l, r, sr as f64)
+}
+
+/// Stereo 32-bit float WAV.
+fn write_wav(path: &str, l: &[f32], r: &[f32], sr: f64) {
+    let n = l.len().min(r.len());
+    let mut b = Vec::with_capacity(44 + n * 8);
+    let data_len = (n * 8) as u32;
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data_len).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&3u16.to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&(sr as u32).to_le_bytes());
+    b.extend_from_slice(&(sr as u32 * 8).to_le_bytes());
+    b.extend_from_slice(&8u16.to_le_bytes());
+    b.extend_from_slice(&32u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data_len.to_le_bytes());
+    for i in 0..n {
+        b.extend_from_slice(&l[i].to_le_bytes());
+        b.extend_from_slice(&r[i].to_le_bytes());
+    }
+    std::fs::write(path, b).expect("write wav");
+}
+
+/// Render a file through a plug-in. Settings are `name=value`: `#3=0.5` / `name=n:0.5` writes a normalised value,
+/// `name=d:6` searches the value whose display text reads 6 (VST2 / VST3). The output is latency-compensated
+/// (the reported latency is dropped from the front and the tail is flushed with silence).
+fn render(plug: &str, inp: &str, out: &str, sets: &[String]) {
+    let block = 512usize;
+    let (l, r, sr) = read_wav(inp);
+    let mut p = load_any(plug, sr, block as i32);
+    for s in sets {
+        let (k, v) = s.split_once('=').expect("name=value");
+        let ok = if let Some(t) = v.strip_prefix("d:") {
+            p.set_display(k, t.parse().expect("number"))
+        } else {
+            let v = v.strip_prefix("n:").unwrap_or(v);
+            p.set(k, v.parse().expect("number"), 0.0, 1.0)
+        };
+        if !ok {
+            eprintln!("! parameter '{k}' not found");
+            std::process::exit(2);
+        }
+    }
+    p.apply_now();
+    // the latency is read after the first block: the settings above reach the plug-in inside it, and a setting can change the
+    // latency (oversampling, lookahead); a host re-reads it when the plug-in reports the change
+    let mut lat = p.latency() as usize;
+    let n = l.len();
+    let (mut ol, mut or) = (Vec::with_capacity(n + 4 * block), Vec::with_capacity(n + 4 * block));
+    let mut ib = [vec![0.0f32; block], vec![0.0f32; block]];
+    let mut ob = [vec![0.0f32; block], vec![0.0f32; block]];
+    let mut pos = 0;
+    while pos == 0 || pos < n + lat {
+        for i in 0..block {
+            ib[0][i] = l.get(pos + i).copied().unwrap_or(0.0);
+            ib[1][i] = r.get(pos + i).copied().unwrap_or(0.0);
+        }
+        p.prepare(&ib, block);
+        p.run(block);
+        p.collect(&mut ob, block);
+        ol.extend_from_slice(&ob[0]);
+        or.extend_from_slice(&ob[1]);
+        if pos == 0 {
+            lat = p.latency() as usize;
+        }
+        pos += block;
+    }
+    write_wav(out, &ol[lat..lat + n], &or[lat..lat + n], sr);
+    eprintln!("{} -> {out} (latency {lat})", p.name());
+    if std::env::var("PLUGBENCH_SHOW").is_ok() {
+        for l in p.params() {
+            eprintln!("  {l}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- suite
@@ -1178,6 +1321,10 @@ fn suite() -> Vec<Case> {
         // ---- limiter
         clap("SatLim (defaults)", sl, vec![]),
         clap("SatLim, limiting (-6 dB threshold, -1 dB ceiling)", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0)]),
+        clap("SatLim 0.2 defaults (clip + lim, x4) -6 dB", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0)]),
+        clap("SatLim 0.2 soft knee -12, x8", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0), c("Clip Type", 1.0, 0.0, 3.0), c("Knee", -12.0, -24.0, 0.0), c("Oversampling", 3.0, 0.0, 3.0)]),
+        clap("SatLim 0.2 4:1 knee -12, x8", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0), c("Clip Type", 3.0, 0.0, 3.0), c("Knee", -12.0, -24.0, 0.0), c("Oversampling", 3.0, 0.0, 3.0)]),
+        clap("SatLim 0.2 hard, x8", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0), c("Oversampling", 3.0, 0.0, 3.0)]),
         clap("SatLim, limiting + drive 30 %, x4", sl, vec![c("Threshold", -6.0, -30.0, 0.0), c("Ceiling", -1.0, -24.0, 0.0), c("Drive", 30.0, 0.0, 100.0), c("Oversampling", 2.0, 0.0, 3.0)]),
         vst3("TDR Limiter 6 GE (defaults)", tl6, vec![]),
         vst3("TDR Limiter 6 GE (peak limiter +6 dB into the ceiling)", tl6, vec![d(18, 6.0)]),
@@ -1271,6 +1418,144 @@ fn run_case(c: &Case, copies: usize, wav: &(Vec<f32>, Vec<f32>, f64), block: usi
     Stat { median_us: times[times.len() / 2], p99_us: times[(times.len() as f64 * 0.99) as usize], budget_us: block as f64 / sr * 1e6, out_rms_db: db((sum_sq / cnt as f64).sqrt()), out_peak_db: db(peak as f64) }
 }
 
+// ---------------------------------------------------------------------------------------------------------------- multi
+
+/// Resident memory of this process in KiB (from `ps`, so no mach bindings are needed).
+fn rss_kib() -> f64 {
+    let o = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().expect("ps");
+    String::from_utf8_lossy(&o.stdout).trim().parse().unwrap_or(0.0)
+}
+
+fn pct(v: &mut [f64], q: f64) -> f64 {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[((v.len() - 1) as f64 * q) as usize]
+}
+
+/// Load `n` instances with the `name=value` sets (normalised values) applied.
+fn make_claps(plug: &str, sr: f64, block: u32, n: usize, sets: &[String]) -> Vec<Clap> {
+    (0..n)
+        .map(|_| {
+            let mut p = Clap::load(plug, sr, block);
+            for s in sets {
+                let (k, v) = s.split_once('=').expect("name=value");
+                if !p.set(k, v.parse().expect("number"), 0.0, 1.0) {
+                    eprintln!("! parameter '{k}' not found");
+                    std::process::exit(2);
+                }
+            }
+            p
+        })
+        .collect()
+}
+
+/// `plugbench multi <plug-in.clap> <audio.wav> [secs] [name=value ...]`: N instances spread round-robin over T worker threads
+/// (each with flush-to-zero and audio-thread QoS), every thread processing its instances block by block, a barrier between
+/// blocks like a host's graph. Reports per instance the CPU time per block (sum of the threads' busy time / N, the number to
+/// compare against N = 1: growth = cache pressure, shared state or contention), the slowest thread per block as a share of the
+/// block budget, memory and creation / teardown cost. PLUGBENCH_N (default 1,8,32,64), PLUGBENCH_T (default 1,4),
+/// PLUGBENCH_BLOCK (512), PLUGBENCH_CHURN (create + destroy cycles for the leak check, default 0).
+fn multi(plug: &str, wav_path: &str, secs: f64, sets: &[String]) {
+    let env_list = |k: &str, d: &str| -> Vec<usize> { std::env::var(k).unwrap_or(d.into()).split(',').map(|s| s.trim().parse().expect("number")).collect() };
+    let ns = env_list("PLUGBENCH_N", "1,8,32,64");
+    let ts = env_list("PLUGBENCH_T", "1,4");
+    let block: usize = std::env::var("PLUGBENCH_BLOCK").ok().and_then(|v| v.parse().ok()).unwrap_or(512);
+    let churn: usize = std::env::var("PLUGBENCH_CHURN").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let wav = read_wav(wav_path);
+    let sr = wav.2;
+    let budget = block as f64 / sr * 1e6;
+    // load the module once so its own static footprint is not billed to the first instance
+    drop(make_claps(plug, sr, block as u32, 1, sets));
+    let name = Clap::load(plug, sr, block as u32).name();
+    println!("{name} | {} | block {block} @ {sr} Hz (budget {budget:.0} us) | {secs} s measured after 2 s warm-up | sets: {sets:?}\n", wav_path);
+    println!("| threads | instances | create ms / inst | RSS MiB / inst | CPU us / block / inst (median) | p99 | x vs 1 inst | slowest thread % of budget (median) | p99 | teardown ms / inst | RSS left after teardown MiB |");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|");
+    let mut base: Option<f64> = None;
+    for &t in &ts {
+        for &n in &ns {
+            let r0 = rss_kib();
+            let c0 = Instant::now();
+            let plugs = make_claps(plug, sr, block as u32, n, sets);
+            let create_ms = c0.elapsed().as_secs_f64() * 1e3 / n as f64;
+            let r1 = rss_kib();
+            let t = t.min(n);
+            let mut groups: Vec<Vec<SendClap>> = (0..t).map(|_| Vec::new()).collect();
+            for (i, p) in plugs.into_iter().enumerate() {
+                groups[i % t].push(SendClap(p));
+            }
+            let blocks = ((secs + 2.0) * sr) as usize / block;
+            let warm = (2.0 * sr) as usize / block;
+            let barrier = std::sync::Barrier::new(t);
+            let wav = &wav;
+            // per thread: (busy us per measured block, the instances back for teardown)
+            let res: Vec<(Vec<f64>, Vec<SendClap>)> = std::thread::scope(|s| {
+                let hs: Vec<_> = groups
+                    .into_iter()
+                    .map(|mut g| {
+                        let barrier = &barrier;
+                        s.spawn(move || {
+                            set_ftz();
+                            #[cfg(target_os = "macos")]
+                            unsafe {
+                                pthread_set_qos_class_self_np(0x21, 0);
+                            }
+                            let mut inp = [vec![0.0f32; block], vec![0.0f32; block]];
+                            let mut out = [vec![0.0f32; block], vec![0.0f32; block]];
+                            let mut busy = Vec::with_capacity(blocks);
+                            let len = wav.0.len();
+                            for b in 0..blocks {
+                                for i in 0..block {
+                                    inp[0][i] = wav.0[(b * block + i) % len];
+                                    inp[1][i] = wav.1[(b * block + i) % len];
+                                }
+                                barrier.wait();
+                                let mut us = 0.0;
+                                for p in g.iter_mut() {
+                                    p.0.prepare(&inp, block);
+                                    let t0 = Instant::now();
+                                    p.0.run(block);
+                                    us += t0.elapsed().as_secs_f64() * 1e6;
+                                    p.0.collect(&mut out, block);
+                                }
+                                if b >= warm {
+                                    busy.push(us);
+                                }
+                            }
+                            (busy, g)
+                        })
+                    })
+                    .collect();
+                hs.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            let nb = res[0].0.len();
+            let mut per_inst: Vec<f64> = (0..nb).map(|b| res.iter().map(|r| r.0[b]).sum::<f64>() / n as f64).collect();
+            let mut slowest: Vec<f64> = (0..nb).map(|b| res.iter().map(|r| r.0[b]).fold(0.0, f64::max) / budget * 100.0).collect();
+            let (med, p99) = (pct(&mut per_inst, 0.5), pct(&mut per_inst, 0.99));
+            let (smed, sp99) = (pct(&mut slowest, 0.5), pct(&mut slowest, 0.99));
+            let b1 = *base.get_or_insert(med);
+            let d0 = Instant::now();
+            drop(res);
+            let tear_ms = d0.elapsed().as_secs_f64() * 1e3 / n as f64;
+            let r2 = rss_kib();
+            println!(
+                "| {t} | {n} | {create_ms:.2} | {:.2} | {med:.1} | {p99:.1} | {:.2} | {smed:.1} | {sp99:.1} | {tear_ms:.2} | {:.1} |",
+                (r1 - r0) / 1024.0 / n as f64,
+                med / b1,
+                (r2 - r0) / 1024.0
+            );
+        }
+    }
+    if churn > 0 {
+        let r0 = rss_kib();
+        let t0 = Instant::now();
+        for _ in 0..churn {
+            drop(make_claps(plug, sr, block as u32, 1, sets));
+        }
+        let ms = t0.elapsed().as_secs_f64() * 1e3 / churn as f64;
+        let r1 = rss_kib();
+        println!("\nchurn: {churn} x create + destroy, {ms:.2} ms per cycle, RSS {:+.1} MiB ({:+.1} KiB per cycle)", (r1 - r0) / 1024.0, (r1 - r0) / churn as f64);
+    }
+}
+
 fn main() {
     set_ftz();
     // like a host's audio thread: the highest scheduling class (macOS QOS_CLASS_USER_INTERACTIVE = 0x21), so background load does not stall blocks
@@ -1357,6 +1642,8 @@ fn main() {
                 }
             }
         }
-        _ => eprintln!("usage: plugbench list <plug-in> | plugbench probe <plug-in> | plugbench check <dir> | plugbench run <audio.wav> [block] [secs]"),
+        Some("render") => render(&a[2], &a[3], &a[4], &a[5..]),
+        Some("multi") => multi(&a[2], &a[3], a.get(4).and_then(|s| s.parse().ok()).unwrap_or(10.0), a.get(5..).unwrap_or(&[])),
+        _ => eprintln!("usage: plugbench list <plug-in> | plugbench probe <plug-in> | plugbench check <dir> | plugbench run <audio.wav> [block] [secs] | plugbench render <plug-in> <in.wav> <out.wav> [name=value ...] | plugbench multi <plug-in.clap> <audio.wav> [secs] [name=value ...]"),
     }
 }

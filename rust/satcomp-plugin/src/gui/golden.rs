@@ -143,6 +143,10 @@ impl Rig {
         let (params, shared) = (self.params.clone(), self.shared.clone());
         let st = &mut self.st;
         let full = self.ctx.run(raw, |ctx| super::run_frame(ctx, &setter, st, &params, &shared));
+        if satcomp_ui::bench::timing() {
+            let _ = self.ctx.tessellate(full.shapes, full.pixels_per_point);
+            return;
+        }
         let writes: Vec<String> = self.host.log.lock().drain(..).collect();
         self.writes.extend(writes.iter().cloned());
         self.out.push((label.to_string(), fnv(&format!("{:?}|{:?}", full.shapes, writes))));
@@ -330,6 +334,9 @@ fn script() -> Vec<(String, u64)> {
     r.click("appearance_scheme_pick", 80.0, 100.0);
     r.click("appearance_font_pick", 330.0, 100.0);
     r.click("appearance_font_pick2", 330.0, 140.0);
+    // the sans mode (FONT MONO | SANS): the rest of the script draws with a sans UI face and its numerals face
+    r.click("appearance_sans", 133.0, 213.0);
+    r.idle("appearance_sans_idle", 2, 0.05);
     r.click("about_tab_changelog", 300.0, 42.0);
     r.idle("changelog_idle", 2, 0.05);
     r.wheel("changelog_scroll", 200.0, 200.0, 40.0);
@@ -342,6 +349,16 @@ fn script() -> Vec<(String, u64)> {
     r.click("scale_menu_open", 397.0, 16.0);
     r.idle("scale_menu_idle", 2, 0.05);
     r.click("scale_menu_close", 300.0, 300.0);
+
+    // help overlay: ? on, bubbles over a cell, the plot, a button at the right edge (flips left), a cell at the bottom (flips
+    // up), then off again
+    r.click("help_on", 362.0, 16.0);
+    r.mv("help_drive", 41.0, 215.0);
+    r.mv("help_plot", 75.0, 120.0);
+    r.mv("help_bypass", 520.0, 42.0);
+    r.mv("help_out_gain", 507.0, 300.0);
+    r.click("help_off", 362.0, 16.0);
+    r.mv("help_after_off", 41.0, 215.0);
 
     let mut r2 = Rig::new(2.0);
     r2.size = Vec2::new(1400.0 / 2.0 * 2.0, 840.0);
@@ -384,6 +401,58 @@ fn ui_matches_golden_fixture() {
     }
 }
 
+/// Help mode: the `?` button toggles it, hovering then reports the control under the pointer (a cell by its slot, a button
+/// by its label, an area by its id), and nothing is reported while it is off. Every reported target has copy.
+#[test]
+fn help_mode_reports_what_is_under_the_pointer() {
+    use satcomp_ui::help::HelpKey;
+    let mut r = Rig::new(1.0);
+    r.idle("boot", 3, 0.016);
+    r.mv("off", 41.0, 215.0);
+    assert_eq!(r.st.kit.help_hit, None, "help is off by default");
+    r.click("on", 362.0, 16.0);
+    assert!(r.st.kit.help_on);
+    for (x, y, want) in [
+        (41.0, 215.0, HelpKey::Slot(2)),             // DRIVE
+        (109.0, 205.0, HelpKey::Slot(3)),            // BIAS (top half of its cell)
+        (109.0, 228.0, HelpKey::Slot(69)),           // ASYM (bottom half)
+        (520.0, 42.0, HelpKey::Id("BYPASS".into())), // a button by its label
+        (75.0, 120.0, HelpKey::Id("plot".into())),   // an area
+        (132.0, 64.0, HelpKey::Id("draw".into())),   // the pencil inside the plot wins over the plot
+        (362.0, 16.0, HelpKey::Id("?".into())),
+        (160.0, 16.0, HelpKey::Id("save".into())),
+        (240.0, 16.0, HelpKey::Id("preset".into())),
+        (342.0, 16.0, HelpKey::Id("prev_next".into())),
+    ] {
+        r.mv("hover", x, y);
+        assert_eq!(r.st.kit.help_hit.as_ref(), Some(&want), "at ({x}, {y})");
+        assert!(super::ui::help_copy(&want).is_some(), "{want:?} has no copy");
+    }
+    r.click("off", 362.0, 16.0);
+    assert!(!r.st.kit.help_on);
+    r.mv("after", 41.0, 215.0);
+    assert_eq!(r.st.kit.help_hit, None);
+}
+
+/// FONT MONO | SANS on the Preferences page: SANS keeps the mono face for the numbers and picks Hanken Grotesk for the UI (one
+/// packed `ui-font` value), MONO goes back to that mono face alone.
+#[test]
+fn the_font_mode_switch_packs_the_ui_and_numerals_faces() {
+    use satcomp_ui::canvas::{font_pack, font_unpack, SANS_START};
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut r = Rig::new(1.0);
+    r.idle("boot", 3, 0.016);
+    r.click("about", 80.0, 15.0);
+    r.click("prefs", 180.0, 42.0);
+    r.idle("prefs_idle", 2, 0.05);
+    assert_eq!(r.params.font.load(Relaxed), 0, "Fira Code, mono");
+    r.click("sans", 133.0, 213.0);
+    assert_eq!(r.params.font.load(Relaxed) as usize, font_pack(SANS_START, 0));
+    assert_eq!(font_unpack(r.params.font.load(Relaxed) as i64), (SANS_START, 0), "Hanken Grotesk + Fira Code");
+    r.click("mono", 86.0, 213.0);
+    assert_eq!(r.params.font.load(Relaxed), 0, "back to Fira Code alone");
+}
+
 #[test]
 fn limiter_button_writes_its_parameter() {
     let mut r = Rig::new(1.0);
@@ -423,22 +492,83 @@ fn ui_script_is_deterministic() {
     assert_eq!(a, b);
 }
 
-/// ASYM is the bottom half of the BIAS / ASYM group: a drag lowers the value of the current shaper only, double-click resets it,
-/// and it writes no host parameter (stored in the project / presets).
+/// ASYM is the bottom half of the BIAS / ASYM group: one host parameter for every shaper (a drag writes "Asym"); the top half
+/// is still BIAS.
 #[test]
-fn asym_slider_writes_the_shapers_value() {
+fn asym_slider_writes_the_asym_parameter() {
     let mut r = Rig::new(1.0);
     r.idle("boot", 3, 0.016);
-    assert_eq!(r.params.asym_snapshot()[0], 100.0);
     r.drag("asym", 110.0, 225.0, 245.0, 5); // drag down = lower (bottom half of the BIAS / ASYM group)
-    let a = r.params.asym_snapshot();
-    assert!(a[0] < 100.0, "dragging ASYM changed nothing: {:?}", &a[..3]);
-    assert_eq!(a[1], 100.0, "other shapers keep their own value");
-    assert!(!r.writes.iter().any(|w| w.contains("Asym")), "ASYM is not a host parameter: {:?}", r.writes);
-    r.click("asym_a", 110.0, 225.0);
-    r.click("asym_b", 110.0, 225.0); // double-click = reset
-    assert_eq!(r.params.asym_snapshot()[0], 100.0);
-    // the top half is still BIAS
+    assert!(r.writes.iter().any(|w| w.starts_with("set Asym")), "ASYM half wrote nothing: {:?}", r.writes);
     r.drag("bias", 110.0, 207.0, 187.0, 5);
     assert!(r.writes.iter().any(|w| w.starts_with("set Bias")), "BIAS half wrote nothing: {:?}", r.writes);
+}
+
+/// The compressor mode switch (top half of the group at 152, 240) cycles DWNWARD > UPWARD > UP/DWN; RANGE sits under it.
+#[test]
+fn the_comp_mode_switch_and_range_write_their_parameters() {
+    let mut r = Rig::new(1.0);
+    r.idle("boot", 3, 0.016);
+    r.click("mode", 183.0, 249.0);
+    assert!(r.writes.iter().any(|w| w.starts_with("set Comp Mode")), "{:?}", r.writes);
+    r.drag("range", 183.0, 268.0, 183.0, 5);
+    r.drag("range2", 183.0, 268.0, 258.0, 5);
+    assert!(r.writes.iter().any(|w| w.starts_with("set Range")), "{:?}", r.writes);
+    // KNEE and K.SHAPE share the next cell
+    r.drag("knee", 251.0, 249.0, 239.0, 5);
+    r.drag("kshape", 251.0, 268.0, 258.0, 5);
+    assert!(r.writes.iter().any(|w| w.starts_with("set Knee ")) && r.writes.iter().any(|w| w.starts_with("set Knee Shape")), "{:?}", r.writes);
+}
+
+/// Multi-instance audit: idle frame cost and memory of one more open editor (`cargo test -p satcomp editor_frame_cost --release
+/// -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn editor_frame_cost() {
+    satcomp_ui::bench::frame_cost("satcomp", || Rig::new(1.0), |r| r.frame("t", vec![], 0.03));
+}
+
+/// The EQ view's Q brackets (SatEQ's): clicking a node selects it, then dragging its right bracket sideways writes its Q, and
+/// the closed bracket is the higher Q.
+#[test]
+fn the_eq_q_brackets_of_the_clicked_node_write_its_q() {
+    let mut r = Rig::new(1.0);
+    r.idle("boot", 3, 0.016);
+    r.click("eq_on", 387.0, 42.0);
+    r.idle("eq_idle", 3, 0.05);
+    // band 1 (80 Hz, 0 dB) sits at (206, 113); at the default Q 0.5 its brackets are 34 px out (the right one lands on band
+    // 2's node, which wins, so the left one is dragged)
+    r.click("node", 206.0, 113.0);
+    // the editor keeps its own copy of what it wrote, so the bracket follows the new Q between drags: read it back each time
+    let q_now = |r: &Rig| r.st.kit.pending(32).unwrap_or(0.5);
+    let mut drag = |r: &mut Rig, dx: f32| {
+        let d = 8.0 + 40.0 * ((10.0f32 / q_now(r)).ln() / 100f32.ln());
+        let bx = (205.78 - d).floor() + 0.5;
+        r.writes.clear();
+        r.mv("br/move", bx, 113.0);
+        r.button("br/down", PointerButton::Primary, true);
+        r.mv("br/drag", bx + dx, 113.0);
+        r.button("br/up", PointerButton::Primary, false);
+        assert!(r.writes.iter().any(|w| w.starts_with("set Pre B1 Q")), "no Q write: {:?}", r.writes);
+        q_now(r)
+    };
+    let q0 = q_now(&r);
+    let closed = drag(&mut r, 12.0);
+    assert!(closed > q0, "closing the bracket raises Q: {q0} -> {closed}");
+    let open = drag(&mut r, -20.0);
+    assert!(open < closed, "opening it lowers Q: {closed} -> {open}");
+}
+
+/// A bracket lying on another band's node does not steal that node: band 2's left bracket (Q 0.5) falls on band 1's node.
+#[test]
+fn a_node_under_a_bracket_is_still_grabbed() {
+    let mut r = Rig::new(1.0);
+    r.idle("boot", 3, 0.016);
+    r.click("eq_on", 387.0, 42.0);
+    r.idle("eq_idle", 3, 0.05);
+    r.click("node2", 241.0, 113.0);
+    r.writes.clear();
+    r.drag("node1", 206.0, 113.0, 100.0, 3);
+    assert!(r.writes.iter().any(|w| w.starts_with("set Pre B1 Gain")), "{:?}", r.writes);
+    assert!(!r.writes.iter().any(|w| w.starts_with("set Pre B2 Q")), "{:?}", r.writes);
 }

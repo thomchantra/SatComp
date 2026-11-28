@@ -1,0 +1,592 @@
+//! The six plug-ins as chain units. Each one keeps its shared parameter values (`<dsp>::spec::Values`) and drawn curves,
+//! builds its engine the way the plug-in's `initialize` does and drives it the way its `process` does: the settings applied
+//! every block, the sidechain port fed (silence when no key is given, as a host feeds an unrouted port), SatFilt given the
+//! transport.
+
+use crate::value;
+use satcomp_dsp::paramspec::ParamSpec;
+use satcomp_dsp::shapers::Curve;
+use std::path::Path;
+
+pub const NAMES: [&str; 6] = [
+    "satcomp", "satxcomp", "satlim", "satdiff", "sateq", "satfilt",
+];
+
+/// The host transport a render provides: playing from the start of the file at `tempo`.
+#[derive(Clone, Copy)]
+pub struct Transport {
+    pub tempo: f64,
+    pub beats: f64,
+}
+
+/// A preset source: a name (factory, then the user folder) or a file.
+pub enum PresetRef<'a> {
+    Name(&'a str),
+    File(&'a Path),
+}
+
+pub trait Unit {
+    fn id(&self) -> &'static str;
+    fn version(&self) -> &'static str;
+    fn specs(&self) -> &'static [ParamSpec];
+    fn get(&self, slot: usize) -> Option<f32>;
+    /// store a plain value the way the plug-in holds a written one
+    fn set(&mut self, slot: usize, v: f32) -> bool;
+    /// apply a preset (its parameter writes and drawn curves); returns the preset's name
+    fn load_preset(&mut self, p: PresetRef) -> Result<String, String>;
+    /// (name, "factory" | "user") of every preset this plug-in can load by name
+    fn presets(&self) -> Vec<(String, &'static str)>;
+    /// the id of the switch that turns the external key on, if the plug-in has one (SatEQ's bands choose EXT one by one)
+    fn sc_switch(&self) -> Option<&'static str> {
+        None
+    }
+    /// whether the plug-in has a sidechain input at all
+    fn has_sidechain(&self) -> bool {
+        false
+    }
+    /// settings that are not parameters (SatEQ's SUM | MID): Some(result) if `key` is one
+    fn set_extra(&mut self, _key: &str, _text: &str) -> Option<Result<(), String>> {
+        None
+    }
+    /// the extra settings and their values, for reports
+    fn extras(&self) -> Vec<(&'static str, String)> {
+        Vec::new()
+    }
+    /// build the engine at `sr` with the current settings (the plug-in's `initialize`)
+    fn start(&mut self, sr: f64);
+    /// latency in samples after `start`
+    fn latency(&self) -> u32;
+    /// one block in place (the plug-in's `process`)
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], sc: Option<(&[f32], &[f32])>, t: Transport);
+    /// after a block: take the engine's meter peaks (gain reduction in dB, positive) into `m` (highest so far) and reset
+    /// them, as the plug-in's shell does after each block
+    fn take_meters(&mut self, _m: &mut Meters) {}
+    /// the current settings as a preset file of this plug-in (its JSON text and file extension)
+    fn capture(&self, name: &str) -> (String, &'static str);
+}
+
+/// Meter peaks over a render, by name, in the order first seen.
+#[derive(Default, Clone, Debug)]
+pub struct Meters(pub Vec<(&'static str, f64)>);
+
+impl Meters {
+    pub fn max(&mut self, name: &'static str, v: f64) {
+        match self.0.iter_mut().find(|e| e.0 == name) {
+            Some(e) => e.1 = e.1.max(v),
+            None => self.0.push((name, v)),
+        }
+    }
+}
+
+/// The curve every plug-in starts with: its persisted default points, sanitised.
+fn plain() -> Curve {
+    Curve::from_points(&[(-1.0, -1.0), (1.0, 1.0)])
+}
+
+macro_rules! common {
+    ($dsp:ident, $id:literal) => {
+        fn id(&self) -> &'static str {
+            $id
+        }
+        fn version(&self) -> &'static str {
+            $dsp::VERSION
+        }
+        fn specs(&self) -> &'static [ParamSpec] {
+            $dsp::spec::SPECS
+        }
+        fn get(&self, slot: usize) -> Option<f32> {
+            self.v.get(slot)
+        }
+        fn set(&mut self, slot: usize, v: f32) -> bool {
+            self.v.set(slot, v)
+        }
+        fn load_preset(&mut self, r: PresetRef) -> Result<String, String> {
+            use $dsp::preset;
+            let p = match r {
+                PresetRef::File(path) => preset::load_file(path).ok_or_else(|| {
+                    format!("{}: {} is not a {} preset", $id, path.display(), $id)
+                })?,
+                PresetRef::Name(name) => {
+                    let k = value::norm(name);
+                    if let Some(p) = preset::factory()
+                        .into_iter()
+                        .find(|p| value::norm(&p.name) == k)
+                    {
+                        p
+                    } else if let Some((_, path)) = preset::scan_user()
+                        .into_iter()
+                        .find(|(n, _)| value::norm(n) == k)
+                    {
+                        preset::load_file(&path).ok_or_else(|| {
+                            format!("{}: {} is not a {} preset", $id, path.display(), $id)
+                        })?
+                    } else {
+                        // factory names first; the user folder's are marked (a factory name wins when both exist)
+                        let names: Vec<String> = self
+                            .presets()
+                            .into_iter()
+                            .map(|(n, src)| {
+                                if src == "user" {
+                                    format!("{n} (user)")
+                                } else {
+                                    n
+                                }
+                            })
+                            .collect();
+                        return Err(format!(
+                            "{}: no preset named '{name}' (try: {})",
+                            $id,
+                            names.join(", ")
+                        ));
+                    }
+                }
+            };
+            for (n, v) in p.writes() {
+                self.v.set(n, v);
+            }
+            self.curves = p.drawn();
+            Ok(p.name.clone())
+        }
+        fn capture(&self, name: &str) -> (String, &'static str) {
+            let p = $dsp::preset::Preset::capture(name, |n| self.v.get(n).unwrap_or(0.0), &self.curves);
+            (p.to_json(), $dsp::preset::EXT)
+        }
+        fn presets(&self) -> Vec<(String, &'static str)> {
+            let mut v: Vec<(String, &'static str)> = $dsp::preset::factory()
+                .into_iter()
+                .map(|p| (p.name, "factory"))
+                .collect();
+            v.extend(
+                $dsp::preset::scan_user()
+                    .into_iter()
+                    .map(|(n, _)| (n, "user")),
+            );
+            v
+        }
+    };
+}
+
+pub struct SatComp {
+    v: satcomp_dsp::spec::Values,
+    curves: Curve,
+    e: Option<satcomp_dsp::Engine>,
+}
+impl Unit for SatComp {
+    common!(satcomp_dsp, "satcomp");
+    fn take_meters(&mut self, m: &mut Meters) {
+        let e = self.e.as_mut().expect("started");
+        m.max("comp_gr_db", e.gr_pk);
+        m.max("upward_lift_db", e.gl_pk);
+        m.max("limiter_gr_db", e.lim_gr_pk);
+        (e.gr_pk, e.gl_pk, e.lim_gr_pk) = (0.0, 0.0, 0.0);
+    }
+    fn sc_switch(&self) -> Option<&'static str> {
+        Some("sc_on")
+    }
+    fn has_sidechain(&self) -> bool {
+        true
+    }
+    fn start(&mut self, sr: f64) {
+        let mut e = satcomp_dsp::Engine::new(sr);
+        e.match_trim = 0.0; // a fresh instance: no gain-match measurement yet
+        e.set_params(&satcomp_dsp::spec::to_dsp(&self.v, self.curves));
+        self.e = Some(e);
+    }
+    fn latency(&self) -> u32 {
+        self.e.as_ref().map(|e| e.latency()).unwrap_or(0)
+    }
+    fn process(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        sc: Option<(&[f32], &[f32])>,
+        _t: Transport,
+    ) {
+        let e = self.e.as_mut().expect("started");
+        e.set_params(&satcomp_dsp::spec::to_dsp(&self.v, self.curves));
+        e.process_sc(l, r, sc);
+    }
+}
+
+pub struct SatXComp {
+    v: satxcomp_dsp::spec::Values,
+    curves: [Curve; satxcomp_dsp::NB],
+    e: Option<satxcomp_dsp::XEngine>,
+}
+impl Unit for SatXComp {
+    common!(satxcomp_dsp, "satxcomp");
+    fn take_meters(&mut self, m: &mut Meters) {
+        const GR: [&str; 4] = ["lo_gr_db", "ml_gr_db", "mh_gr_db", "hi_gr_db"];
+        const GL: [&str; 4] = ["lo_lift_db", "ml_lift_db", "mh_lift_db", "hi_lift_db"];
+        let e = self.e.as_mut().expect("started");
+        for b in 0..satxcomp_dsp::NB {
+            m.max(GR[b], e.gr_pk[b]);
+            m.max(GL[b], e.gl_pk[b]);
+        }
+        m.max("limiter_gr_db", e.lim_gr_pk);
+        (e.gr_pk, e.gl_pk, e.lim_gr_pk) = ([0.0; satxcomp_dsp::NB], [0.0; satxcomp_dsp::NB], 0.0);
+    }
+    fn sc_switch(&self) -> Option<&'static str> {
+        Some("sc_on")
+    }
+    fn has_sidechain(&self) -> bool {
+        true
+    }
+    fn start(&mut self, sr: f64) {
+        let mut e = satxcomp_dsp::XEngine::new(sr);
+        e.match_trim = 0.0;
+        e.set_params(&satxcomp_dsp::spec::to_dsp(&self.v, self.curves));
+        self.e = Some(e);
+    }
+    fn latency(&self) -> u32 {
+        self.e.as_ref().map(|e| e.latency()).unwrap_or(0)
+    }
+    fn process(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        sc: Option<(&[f32], &[f32])>,
+        _t: Transport,
+    ) {
+        let e = self.e.as_mut().expect("started");
+        e.set_params(&satxcomp_dsp::spec::to_dsp(&self.v, self.curves));
+        e.process_sc(l, r, sc);
+    }
+}
+
+pub struct SatLim {
+    v: satlim_dsp::spec::Values,
+    curves: Curve,
+    e: Option<satlim_dsp::LimEngine>,
+}
+impl Unit for SatLim {
+    common!(satlim_dsp, "satlim");
+    fn take_meters(&mut self, m: &mut Meters) {
+        let e = self.e.as_mut().expect("started");
+        m.max("clipper_gr_db", e.clip_gr_pk);
+        m.max("limiter_gr_db", e.gr_pk);
+        (e.clip_gr_pk, e.gr_pk) = (0.0, 0.0);
+    }
+    fn start(&mut self, sr: f64) {
+        let mut e = satlim_dsp::LimEngine::new(sr);
+        e.set_params(&satlim_dsp::spec::to_dsp(&self.v, self.curves));
+        self.e = Some(e);
+    }
+    fn latency(&self) -> u32 {
+        self.e.as_ref().map(|e| e.latency()).unwrap_or(0)
+    }
+    fn process(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        _sc: Option<(&[f32], &[f32])>,
+        _t: Transport,
+    ) {
+        let e = self.e.as_mut().expect("started");
+        e.set_params(&satlim_dsp::spec::to_dsp(&self.v, self.curves));
+        e.process(l, r);
+    }
+}
+
+pub struct SatDiff {
+    v: satdiff_dsp::spec::Values,
+    curves: [Curve; 2],
+    e: Option<satdiff_dsp::DiffEngine>,
+}
+impl Unit for SatDiff {
+    common!(satdiff_dsp, "satdiff");
+    fn take_meters(&mut self, m: &mut Meters) {
+        let e = self.e.as_mut().expect("started");
+        m.max("limiter_gr_db", e.gr_pk);
+        e.gr_pk = 0.0;
+    }
+    fn start(&mut self, sr: f64) {
+        let mut e = satdiff_dsp::DiffEngine::new(sr);
+        e.set_params(&satdiff_dsp::spec::to_dsp(&self.v, self.curves));
+        self.e = Some(e);
+    }
+    fn latency(&self) -> u32 {
+        self.e.as_ref().map(|e| e.latency()).unwrap_or(0)
+    }
+    fn process(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        _sc: Option<(&[f32], &[f32])>,
+        _t: Transport,
+    ) {
+        let e = self.e.as_mut().expect("started");
+        e.set_params(&satdiff_dsp::spec::to_dsp(&self.v, self.curves));
+        e.process(l, r);
+    }
+}
+
+pub struct SatEq {
+    v: sateq_dsp::spec::Values,
+    curves: [Curve; 2 * sateq_dsp::NB],
+    mid_side: bool,
+    e: Option<sateq_dsp::Engine>,
+}
+impl Unit for SatEq {
+    common!(sateq_dsp, "sateq");
+    fn take_meters(&mut self, m: &mut Meters) {
+        // the dynamic bands' gain move at the end of each block: the deepest cut and the highest lift over the render
+        let e = self.e.as_ref().expect("started");
+        let (cut, lift) = e.dyn_db.iter().flatten().fold((0.0f64, 0.0f64), |(c, l), &d| (c.max(-d as f64), l.max(d as f64)));
+        m.max("dynamics_cut_db", cut);
+        m.max("dynamics_lift_db", lift);
+    }
+    fn has_sidechain(&self) -> bool {
+        true
+    }
+    fn set_extra(&mut self, key: &str, text: &str) -> Option<Result<(), String>> {
+        if key != "mid_side" {
+            return None;
+        }
+        Some(match text.to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" | "mid" => {
+                self.mid_side = true;
+                Ok(())
+            }
+            "off" | "false" | "0" | "sum" => {
+                self.mid_side = false;
+                Ok(())
+            }
+            _ => Err(format!(
+                "sateq: mid_side is on (MID + SIDE) or off (SUM + SIDE), not '{text}'"
+            )),
+        })
+    }
+    fn extras(&self) -> Vec<(&'static str, String)> {
+        vec![(
+            "mid_side",
+            if self.mid_side {
+                "on".into()
+            } else {
+                "off".into()
+            },
+        )]
+    }
+    fn start(&mut self, sr: f64) {
+        let mut e = sateq_dsp::Engine::new(sr);
+        e.set_params(&sateq_dsp::spec::to_dsp(
+            &self.v,
+            &self.curves,
+            self.mid_side,
+        ));
+        self.e = Some(e);
+    }
+    fn latency(&self) -> u32 {
+        self.e.as_ref().map(|e| e.latency()).unwrap_or(0)
+    }
+    fn process(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        sc: Option<(&[f32], &[f32])>,
+        _t: Transport,
+    ) {
+        let e = self.e.as_mut().expect("started");
+        e.set_params(&sateq_dsp::spec::to_dsp(
+            &self.v,
+            &self.curves,
+            self.mid_side,
+        ));
+        e.process_sc(l, r, sc);
+    }
+}
+
+pub struct SatFilt {
+    v: satfilt_dsp::spec::Values,
+    /// the waveshapes and the modulator cycles
+    curves: satfilt_dsp::Drawn,
+    e: Option<satfilt_dsp::Engine>,
+}
+impl Unit for SatFilt {
+    common!(satfilt_dsp, "satfilt");
+    /// the modulators' SC EXT key (no switch: a slot picks it as its source)
+    fn has_sidechain(&self) -> bool {
+        true
+    }
+    fn start(&mut self, sr: f64) {
+        self.e = Some(satfilt_dsp::Engine::new(
+            sr,
+            satfilt_dsp::spec::to_dsp(&self.v, self.curves),
+        ));
+    }
+    fn latency(&self) -> u32 {
+        self.e.as_ref().map(|e| e.latency()).unwrap_or(0)
+    }
+    fn process(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        sc: Option<(&[f32], &[f32])>,
+        t: Transport,
+    ) {
+        let e = self.e.as_mut().expect("started");
+        e.set_params(&satfilt_dsp::spec::to_dsp(&self.v, self.curves));
+        e.set_transport(satfilt_dsp::Transport {
+            playing: true,
+            tempo: Some(t.tempo),
+            beats: Some(t.beats),
+        });
+        e.process_sc(l, r, sc);
+    }
+}
+
+/// A fresh unit of plug-in `name` at its defaults (its INIT).
+pub fn make(name: &str) -> Option<Box<dyn Unit>> {
+    Some(match name {
+        "satcomp" => Box::new(SatComp {
+            v: Default::default(),
+            curves: plain(),
+            e: None,
+        }),
+        "satxcomp" => Box::new(SatXComp {
+            v: Default::default(),
+            curves: [plain(); satxcomp_dsp::NB],
+            e: None,
+        }),
+        "satlim" => Box::new(SatLim {
+            v: Default::default(),
+            curves: plain(),
+            e: None,
+        }),
+        "satdiff" => Box::new(SatDiff {
+            v: Default::default(),
+            curves: [plain(); 2],
+            e: None,
+        }),
+        "sateq" => Box::new(SatEq {
+            v: Default::default(),
+            curves: [plain(); 2 * sateq_dsp::NB],
+            mid_side: false,
+            e: None,
+        }),
+        "satfilt" => Box::new(SatFilt {
+            v: Default::default(),
+            curves: satfilt_dsp::Drawn::plain(),
+            e: None,
+        }),
+        _ => return None,
+    })
+}
+
+/// The parameter `id` of `u`, or an error naming the closest ids.
+pub fn find<'a>(u: &'a dyn Unit, id: &str) -> Result<&'a ParamSpec, String> {
+    if let Some(s) = satcomp_dsp::paramspec::find(u.specs(), id) {
+        return Ok(s);
+    }
+    let mut near: Vec<(usize, &str)> = u
+        .specs()
+        .iter()
+        .map(|s| (edit_distance(id, s.id), s.id))
+        .collect();
+    near.sort();
+    let hint: Vec<&str> = near
+        .iter()
+        .take_while(|n| n.0 <= 3)
+        .take(3)
+        .map(|n| n.1)
+        .collect();
+    Err(if hint.is_empty() {
+        format!(
+            "{}: unknown parameter '{id}' (satcomp params {} lists them)",
+            u.id(),
+            u.id()
+        )
+    } else {
+        format!(
+            "{}: unknown parameter '{id}' (did you mean {}?)",
+            u.id(),
+            hint.iter()
+                .map(|h| format!("'{h}'"))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        )
+    })
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur.push(
+                (prev[j] + (ca != *cb) as usize)
+                    .min(prev[j + 1] + 1)
+                    .min(cur[j] + 1),
+            );
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_plug_in_starts_at_its_defaults_and_names_a_typo() {
+        for n in NAMES {
+            let u = make(n).unwrap();
+            assert_eq!(u.id(), n);
+            for s in u.specs() {
+                assert_eq!(u.get(s.slot), Some(s.default), "{n}: {}", s.id);
+            }
+        }
+        let u = make("satlim").unwrap();
+        assert!(find(&*u, "treshold")
+            .unwrap_err()
+            .contains("did you mean 'threshold'"));
+        assert!(find(&*u, "zzzzzzzzzz")
+            .unwrap_err()
+            .contains("satcomp params satlim"));
+        assert!(make("nope").is_none());
+    }
+
+    /// --save-preset then -p gives back exactly the same settings: every parameter of every plug-in, set off its default, is
+    /// saved and loaded into a fresh unit and must read back bit for bit.
+    #[test]
+    fn a_saved_preset_loads_back_to_the_same_settings() {
+        let dir = std::env::temp_dir().join(format!("satcomp-cli-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in NAMES {
+            let mut u = make(n).unwrap();
+            for s in u.specs() {
+                let v = s.min + (s.max - s.min) * 0.37;
+                u.set(s.slot, v);
+            }
+            let (text, ext) = u.capture("roundtrip");
+            let path = dir.join(format!("{n}.{ext}"));
+            std::fs::write(&path, &text).unwrap();
+            let mut w = make(n).unwrap();
+            w.load_preset(PresetRef::File(&path)).unwrap();
+            for s in u.specs() {
+                let (a, b) = (u.get(s.slot).unwrap(), w.get(s.slot).unwrap());
+                // parameters presets never store (performance switches) stay at the fresh unit's default
+                let stored = text.contains(&format!("\"{}\"", s.id));
+                if stored {
+                    assert_eq!(a.to_bits(), b.to_bits(), "{n}: {} saved {a}, loaded {b}", s.id);
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_factory_preset_loads_by_name_ignoring_case_and_punctuation() {
+        let mut u = make("satlim").unwrap();
+        assert_eq!(
+            u.load_preset(PresetRef::Name("faulty_gate")).unwrap(),
+            "Faulty Gate"
+        );
+        assert!(u
+            .load_preset(PresetRef::Name("no such preset"))
+            .unwrap_err()
+            .contains("try: INIT"));
+    }
+}

@@ -89,7 +89,6 @@ pub struct SatLim {
     engine: LimEngine,
     last_latency: u32,
     last_curve: Curve,
-    last_asym: [f64; satcomp_dsp::shapers::SHAPER_COUNT],
 }
 
 impl SatLim {
@@ -113,7 +112,6 @@ impl Default for SatLim {
             engine,
             last_latency: u32::MAX,
             last_curve: Curve::linear(),
-            last_asym: [100.0; satcomp_dsp::shapers::SHAPER_COUNT],
         }
     }
 }
@@ -156,13 +154,13 @@ impl Plugin for SatLim {
     fn reset(&mut self) {
         let sr = self.engine.sample_rate();
         let mut engine = self.new_engine(sr);
-        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve, &mut self.last_asym));
+        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         self.engine = engine;
     }
 
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
-        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve, &mut self.last_asym));
+        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         let lat = self.engine.latency();
         if lat != self.last_latency {
             self.last_latency = lat;
@@ -246,6 +244,58 @@ mod tests {
         }
     }
 
+    /// The editor writes a value as `(v - min) / (max - min)` and reads it back the same way (satcomp-ui kit), so every
+    /// parameter's range must be linear: the plug-in must hold the value the editor shows. (A skewed Release made 80 ms 5 ms.)
+    #[test]
+    fn every_parameter_holds_the_value_the_editor_writes() {
+        use nih_plug::prelude::Param;
+        let p = SatLimParams::default();
+        for &(n, id, mn, mx, _) in params::TABLE {
+            for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                let v = mn + (mx - mn) * t;
+                let norm = (v - mn) / (mx - mn);
+                let got = match p.ptr(n).unwrap() {
+                    ParamPtr::FloatParam(f) => unsafe { (*f).preview_plain(norm) },
+                    ParamPtr::IntParam(i) => unsafe { (*i).preview_plain(norm) as f32 },
+                    ParamPtr::BoolParam(b) => unsafe { (*b).preview_plain(norm) as i32 as f32 },
+                    _ => continue,
+                };
+                // floats snap to their step (0.1 or 1 here), ints and switches to whole numbers
+                assert!((got - v).abs() <= 0.51, "{id}: the editor writes {v}, the plug-in holds {got}");
+            }
+        }
+    }
+
+    /// The shared layer's `Values::set` (what the CLI and presets use) stores exactly what the plug-in holds after the editor
+    /// or a preset writes the same value: on and off the step grid, inside and past the range. The CLI's parity rests on it.
+    #[test]
+    fn the_shared_values_store_what_the_plug_in_holds() {
+        use nih_plug::prelude::Param;
+        let p = SatLimParams::default();
+        let mut v = satlim_dsp::spec::Values::default();
+        for &(n, id, mn, mx, _) in params::TABLE {
+            for t in [-0.1f32, 0.0, 0.013, 0.25, 0.4999, 0.5, 0.731, 1.0, 1.2] {
+                let want = mn + (mx - mn) * t;
+                let norm = ((want - mn) / (mx - mn)).clamp(0.0, 1.0);
+                let held = match p.ptr(n).unwrap() {
+                    ParamPtr::FloatParam(f) => unsafe { (*f).preview_plain(norm) },
+                    ParamPtr::IntParam(i) => unsafe { (*i).preview_plain(norm) as f32 },
+                    ParamPtr::BoolParam(b) => unsafe { (*b).preview_plain(norm) as i32 as f32 },
+                    _ => continue,
+                };
+                assert!(v.set(n, want), "{id}");
+                assert_eq!(v.get(n).unwrap().to_bits(), held.to_bits(), "{id} = {want}: shared {} vs plug-in {held}", v.get(n).unwrap());
+            }
+        }
+        assert!(!v.set(0, 1.0) && v.get(0).is_none(), "slot 0 is not a parameter");
+    }
+
+    /// The plug-in's defaults read through the shared layer are the shared layer's own defaults.
+    #[test]
+    fn the_plug_in_defaults_are_the_shared_defaults() {
+        assert_eq!(SatLimParams::from_defaults(None).values(), satlim_dsp::spec::Values::default());
+    }
+
     #[test]
     fn ids_are_unique_and_identity_is_thomchantra() {
         let mut ids = std::collections::HashSet::new();
@@ -274,5 +324,24 @@ mod shadow_tests {
         assert_eq!(d.shape, 5);
         assert!(d.bypass);
         assert_eq!(p.to_dsp().drive, plain.drive, "the real parameters are untouched");
+    }
+}
+
+/// Windows gives a host's thread 1 MB of stack (REAPER scans plug-ins on it); macOS gives 8 MB, so an oversized stack
+/// temporary only shows up there. SatEQ 0.1.0 failed to load on Windows that way (its engine built ~225 KB of bands on the
+/// stack, several times over). Built on a 1 MB thread here: an overflow aborts the test run.
+#[cfg(test)]
+mod stack_budget_tests {
+    #[test]
+    fn the_plugin_builds_within_a_windows_thread_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let p = <super::SatLim as Default>::default();
+                std::hint::black_box(&p);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

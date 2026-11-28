@@ -59,7 +59,11 @@ scheme menu (right-click the icon). Not verified in REAPER (clicks go through th
 | `rust/vendor/nih_plug_egui` | patched copy (see below) |
 | `rust/xtask` | `cargo xtask bundle satcomp --release` |
 | `rust/tools/gen_params.py` | generates `params.rs` |
-| `rust/satdiff-dsp` / `rust/satdiff-plugin` | SatDiff (alpha, unreleased, on `feature/satdiff`): `DiffEngine` (sat -> out gain -> optional true-peak limiter; rotator and diffusor follow); shell + generated `params.rs` (`tools/gen_dparams.py`); presets `*.satdiff` |
+| `rust/satdiff-dsp` / `rust/satdiff-plugin` | SatDiff (released with 0.5.3): `DiffEngine` (sat -> out gain -> optional true-peak limiter; rotator and diffusor follow); shell + generated `params.rs` (`tools/gen_dparams.py`); presets `*.satdiff` |
+| `rust/sateq-dsp` / `rust/sateq-plugin` | SatEQ (0.5.4): SUM / SIDE sets of 7 bands with saturator and dynamics per band; shell + generated `params.rs` |
+| `rust/satfilt-dsp` / `rust/satfilt-plugin` | SatFilt (0.5.4): filter families, saturator stages, scenes, colour fx, modulators (`lfo.rs`); shell + generated `params.rs` and `satfilt-dsp/src/spec.rs` (`tools/gen_fparams.py`); presets `*.satfilt` (format version 2: DRIVE in %) |
+| `rust/satcomp-cli` | the `satcomp` command line (experimental in 0.5.4, `docs/CLI.md`); `tools/cli_parity.py` checks it against the CLAP builds |
+| `docs/manual/<Plugin>/`, `docs/manual/tools/` | manual sources and PDFs; `tools/build.py` (Fira Sans, figures from `figure_specs.py`, screenshots from `docs/screenshots/<release>/`) |
 | `rust/tools/gen_xparams.py` / `gen_lparams.py` / `gen_dparams.py` | generate the SatXComp / SatLim / SatDiff `params.rs` (note: `gen_lparams.py` is behind the committed SatLim `params.rs`, which gained `from_defaults` by hand) |
 | `rust/tools/wavdiff.py` | null-test two WAV renders (peak/RMS of the difference); see Regression nets |
 | `rust/tools/gen_palettes.py` | rewrites `PALETTES` in `satcomp-ui/src/canvas.rs` from `docs/colorscheme.md` |
@@ -137,7 +141,7 @@ Install for REAPER: copy the bundles to `~/Library/Audio/Plug-Ins/VST3/` and `..
   `v*` tag zips both and attaches them to a GitHub release. **The Windows build and the first CI run are untested**;
   check them (and load the DLL bundle in a Windows DAW) before announcing it.
 - **Release convention (from 0.5.1):** write `docs/releases/<tag>.md` first (fixed / new / notes / compare link), update the in-plugin
-  `CHANGELOG`, README, this file and `docs/screenshots/*.png`, bump the crate versions, push `main`, then push the annotated tag.
+  `CHANGELOG`, README, this file and `docs/screenshots/<release>/*.png`, bump the crate versions, push `main`, then push the annotated tag.
   The release job uses that file as the release body; `.github/workflows/release-notes.yml` re-applies the files to existing
   releases when they change (or via manual dispatch). Verify the release page (assets and description) afterwards.
 - **Several plug-ins, one repo (decided 2026-11-11):** each plug-in has its own version in its `rust/<name>-plugin/Cargo.toml`
@@ -275,6 +279,6 @@ Linux builds are built on a laptop (or CI, ubuntu-22.04) from `rust/`: `cargo xt
   **the focus-regain click is unconfirmed**: retest, and if it persists look at the UI/host param traffic on focus.
 - Null test against JSFX renders (REAPER offline render of sweep / noise / drum loop at fixed settings, compare with
   `smoothing = false`).
-- Owner supplies hand-tuned presets for `rust/satcomp-plugin/presets/`.
+- Owner supplies hand-tuned presets for `rust/satcomp-dsp/presets/`.
 - **Resize grip is still broken** (drag causes a stutter/scaling loop; two fix attempts, last = `80cd756`). Use the size dropdown (right-click grip). Revisit: commit-on-release with a ghost outline is the fallback design. File dialogs still need an owner test in REAPER. `clap-validator`, GitHub repo + CI (mac + Windows), signing/notarization.
 - Not done: preset rename/delete. AU (clap-wrapper) is shelved indefinitely (owner decision 2026-11-10, no demand).
