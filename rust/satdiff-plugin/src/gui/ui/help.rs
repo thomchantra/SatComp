@@ -118,6 +118,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "fx_viz" => FX_VIZ,
             "PRE-SAT" | "POST-SAT" => FX_POS,
             "meters" => METERS,
+            "in_out" => c::IN_OUT,
             s => {
                 // fx:<type>:<label>
                 let mut it = s.strip_prefix("fx:")?.splitn(2, ':');
@@ -159,7 +160,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "ab", "A>B", "B>A", "INIT A", "INIT B", "os", "LIMIT",
-            "gr_box", "plot", "draw", "morph", "viz", "fx_type", "fx_viz", "PRE-SAT", "POST-SAT", "meters",
+            "gr_box", "plot", "draw", "morph", "viz", "fx_type", "fx_viz", "PRE-SAT", "POST-SAT", "meters", "in_out",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }

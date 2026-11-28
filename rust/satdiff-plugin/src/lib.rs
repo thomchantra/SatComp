@@ -46,6 +46,8 @@ pub struct Shared {
     pub fms: AtomicF32,
     /// loudness change across the saturator (before SAT GAIN), dB
     pub sat_db: AtomicF32,
+    /// output (after OUT GAIN, before the limiter) against the dry input, 0.3 s mean square, dB (the I>O readout)
+    pub io_db: AtomicF32,
     /// sat level match: measuring (audio -> UI), progress seconds, finished result (set once, UI writes SAT GAIN)
     pub sat_meas: AtomicBool,
     pub sat_mt: AtomicF32,
@@ -75,6 +77,7 @@ impl Shared {
             morph_pos: AtomicF32::new(0.0),
             fms: AtomicF32::new(1e-9),
             sat_db: AtomicF32::new(0.0),
+            io_db: AtomicF32::new(0.0),
             sat_meas: AtomicBool::new(false),
             sat_mt: AtomicF32::new(0.0),
             sat_result: AtomicF32::new(0.0),
@@ -206,6 +209,7 @@ impl Plugin for SatDiff {
         sh.morph_pos.store(e.morph_pos() as f32, Ordering::Relaxed);
         sh.fms.store(e.fms as f32, Ordering::Relaxed);
         sh.sat_db.store(e.sat_db as f32, Ordering::Relaxed);
+        sh.io_db.store(e.diff_disp as f32, Ordering::Relaxed);
         sh.sat_meas.store(e.sat_matching(), Ordering::Relaxed);
         sh.sat_mt.store(e.sat_match_progress() as f32, Ordering::Relaxed);
         if let Some(v) = e.take_sat_result() {

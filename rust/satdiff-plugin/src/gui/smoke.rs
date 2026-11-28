@@ -633,6 +633,8 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 84.0, 400.0, HelpKey::Slot(38)); // TILE (bottom half)
     hover(&mut r, 200.0, 455.0, HelpKey::Id("fx:0:FREQ".into())); // diffusor FREQ, keyed by type + label
     hover(&mut r, 275.0, 108.0, HelpKey::Id("morph".into()));
+    hover(&mut r, 275.0, 465.0, HelpKey::Id("in_out".into())); // I>O, between the meters and IN GAIN
+    hover(&mut r, 260.0, 400.0, HelpKey::Id("meters".into())); // the shortened meters
     hover(&mut r, 275.0, 140.0, HelpKey::Slot(40)); // DEPTH / MIX
     hover(&mut r, 120.0, 200.0, HelpKey::Id("plot".into()));
     hover(&mut r, 275.0, 16.0, HelpKey::Id("BYPASS".into()));

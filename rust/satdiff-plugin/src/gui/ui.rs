@@ -140,6 +140,8 @@ pub struct State {
     // pass-1 layout state
     /// input meter (left of the plot): decaying levels, peak holds, clip lamp time
     ivl: f32,
+    /// I>O as displayed (eased)
+    io_disp: f32,
     ivr: f32,
     ihl_l: f32,
     ihl_r: f32,
@@ -310,6 +312,7 @@ impl State {
             rd_rms: 0.0,
             rd_sat: 0.0,
             ivl: 0.0,
+            io_disp: 0.0,
             ivr: 0.0,
             ihl_l: 0.0,
             ihl_r: 0.0,
@@ -575,7 +578,7 @@ const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Right-clic
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[
-    ("v0.1.1", &["A scene row: A | B, A>B (copies the edited scene over the other), INIT A / B and the oversampling dropdown, with LIMIT beside them.", "Two new shapers, Ratio 2:1 and Ratio 4:1, and an ASYM per scene that evens out lopsided saturation.", "The vertical scope no longer stalls at the bottom on dense material.", "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.", "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.", "The draw view shows the stretch of the curve the signal reaches."]),
+    ("v0.1.1", &["A scene row: A | B, A>B (copies the edited scene over the other), INIT A / B and the oversampling dropdown, with LIMIT beside them.", "Two new shapers, Ratio 2:1 and Ratio 4:1, and an ASYM per scene that evens out lopsided saturation.", "The vertical scope no longer stalls at the bottom on dense material.", "An I>O readout under the meters: the output level against the input.", "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.", "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.", "The draw view shows the stretch of the curve the signal reaches."]),
     ("v0.1", &["First version: a waveshaper saturator with two scenes (A | B) and MORPH, a drawable curve with handles, TILE, a phase rotator and a colour slot (diffusor, phaser, flanger, ring mod, frequency shifter).", "Output HPF, a true-peak limiter and GAIN MATCH come with it."]),
 ];
 
@@ -832,6 +835,27 @@ impl<'a> Gui<'a> {
 
     /// Dry input level, vertical, hatched (every other row) so it reads apart from the solid output meter. Same ranges as the
     /// output meter (click the bars to cycle them); the IN lamp on top lights for 1 s after any sample over 0 dBFS.
+    /// I>O: output level against input level (slow), in dB, with a bar either side of the centre (full = 12 dB).
+    fn in_out(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let io = self.env.shared.io_db.load(Ordering::Relaxed);
+        self.io_disp += (io - self.io_disp) * 0.25;
+        let io = self.io_disp;
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + 3.0, "I>O");
+        self.cv.textr_n(x, y + 3.0, w - 3.0, &format!("{:+.1}", if io.abs() < 0.05 { 0.0 } else { io }));
+        let cx = x + (w * 0.5).floor();
+        let bl = ((io.clamp(-12.0, 12.0) / 12.0).abs() * (w * 0.5 - 3.0)).floor();
+        if io >= 0.0 {
+            self.cv.fill(cx, y + h - 4.0, bl, 2.0);
+        } else {
+            self.cv.fill(cx - bl, y + h - 4.0, bl, 2.0);
+        }
+        self.cv.fill(cx, y + h - 6.0, 1.0, 5.0);
+        self.help_area("in_out", x, y, w, h);
+    }
+
     fn in_vu(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let sh = self.env.shared;
         let pa = sh.ipk[0].swap(0.0, Ordering::Relaxed);
@@ -2940,9 +2964,11 @@ impl<'a> Gui<'a> {
             }
 
             // ---------- meters (input hatched, output solid) down the right column beside the cell rows
-            self.in_vu(244.0, 330.0, 27.0, 144.0);
-            self.out_vu(279.0, 330.0, 27.0, 144.0);
-            self.help_area("meters", 244.0, 330.0, 62.0, 144.0);
+            self.in_vu(244.0, 330.0, 27.0, 121.0);
+            self.out_vu(279.0, 330.0, 27.0, 121.0);
+            self.help_area("meters", 244.0, 330.0, 62.0, 121.0);
+            // I>O between the meters and IN GAIN (SatFilt's readout)
+            self.in_out(244.0, 455.0, 62.0, 20.0);
         }
         self.set_dk(1.0);
 
