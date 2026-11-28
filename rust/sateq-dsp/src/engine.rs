@@ -127,7 +127,9 @@ pub struct Engine {
     sr: f64,
     p: EqParams,
     have_p: bool,
-    bands: [[Band; NB]; 2],
+    /// on the heap: 14 bands are ~225 KB, too much for a host thread's stack (Windows gives REAPER's scan 1 MB; built inline,
+    /// with the moves, `Engine::new` needed over 1 MB and SatEQ failed to load there)
+    bands: Box<[[Band; NB]; 2]>,
     taps: Taps,
     ov: [Ov; 2],
     /// the external sidechain's own oversampler (only runs while a band's detector listens to it) and its current sample
@@ -165,8 +167,18 @@ pub struct Engine {
     pub sat_pk: [[f32; NB]; 2],
 }
 
-fn band_set(sr: f64, cfgs: &[BandCfg; NB]) -> [Band; NB] {
-    std::array::from_fn(|b| Band::new(sr, BandCfg { os: 0, ..cfgs[b] }))
+/// Both sets' bands, built one band at a time straight into their heap slot: no stack temporary bigger than one band.
+fn band_sets(sr: f64, sets: &[[BandCfg; NB]; 2]) -> Box<[[Band; NB]; 2]> {
+    let mut bx = Box::<[[Band; NB]; 2]>::new_uninit();
+    let ptr = bx.as_mut_ptr() as *mut Band;
+    for s in 0..2 {
+        for b in 0..NB {
+            // SAFETY: `[[Band; NB]; 2]` is 2 * NB contiguous `Band`s; every slot is written exactly once before `assume_init`
+            unsafe { ptr.add(s * NB + b).write(Band::new(sr, BandCfg { os: 0, ..sets[s][b] })) };
+        }
+    }
+    // SAFETY: all 2 * NB slots were initialised above
+    unsafe { bx.assume_init() }
 }
 
 impl Engine {
@@ -176,7 +188,7 @@ impl Engine {
             sr,
             p,
             have_p: false,
-            bands: [band_set(sr, &p.sets[0]), band_set(sr, &p.sets[1])],
+            bands: band_sets(sr, &p.sets),
             taps: Taps::new(),
             ov: [Ov::default(), Ov::default()],
             ovs: [Ov::default(), Ov::default()],
@@ -246,7 +258,12 @@ impl Engine {
         let sr = self.rate();
         self.lat = latency(os);
         if rebuild {
-            self.bands = [band_set(sr, &p.sets[0]), band_set(sr, &p.sets[1])];
+            // in place, one band at a time (no allocation: this runs on the audio thread when the oversampling changes)
+            for s in 0..2 {
+                for b in 0..NB {
+                    self.bands[s][b] = Band::new(sr, BandCfg { os: 0, ..p.sets[s][b] });
+                }
+            }
             self.ov = [Ov::default(), Ov::default()];
             self.ovs = [Ov::default(), Ov::default()];
             self.dry.clear();
