@@ -398,7 +398,8 @@ impl Unit for SatEq {
 
 pub struct SatFilt {
     v: satfilt_dsp::spec::Values,
-    curves: [Curve; 2],
+    /// the waveshapes and the modulator cycles
+    curves: satfilt_dsp::Drawn,
     e: Option<satfilt_dsp::Engine>,
 }
 impl Unit for SatFilt {
@@ -465,7 +466,7 @@ pub fn make(name: &str) -> Option<Box<dyn Unit>> {
         }),
         "satfilt" => Box::new(SatFilt {
             v: Default::default(),
-            curves: [plain(); 2],
+            curves: satfilt_dsp::Drawn::plain(),
             e: None,
         }),
         _ => return None,

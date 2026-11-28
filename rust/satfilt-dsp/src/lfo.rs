@@ -3,6 +3,7 @@
 //! render is deterministic and the sweep sits on the beat), free-running at the tempo-derived rate when the transport is stopped.
 //! The noise shape is stepped random: a new value each cycle, from a hash of the cycle index (so SYNC noise repeats on loop).
 
+use satcomp_dsp::shapers::Curve;
 use std::f64::consts::TAU;
 
 /// Beats (quarter notes) per cycle for each division id (`lfo_div`): triplet, straight and dotted values up to 8 bars (4/4).
@@ -95,18 +96,20 @@ pub struct ModParams {
     pub ratio: f64,
     pub atk_ms: f64,
     pub rel_ms: f64,
+    /// the drawn cycle (stage 6), when it plays for the slot's shape
+    pub curve: Option<Curve>,
 }
 
 impl Default for ModParams {
     fn default() -> Self {
-        Self { on: false, src: SRC_LFO, dest: DEST_CUTOFF as u8, cycle: CYC_FREE, pingpong: false, shape: 0, hz: 1.0, div: 9, depth: 0.25, depth_oct: 1.0, dir: DIR_UNI, width_deg: 0.0, phase_deg: 0.0, round: 0.0, thres_db: -24.0, ratio: 4.0, atk_ms: 5.0, rel_ms: 100.0 }
+        Self { on: false, src: SRC_LFO, dest: DEST_CUTOFF as u8, cycle: CYC_FREE, pingpong: false, shape: 0, hz: 1.0, div: 9, depth: 0.25, depth_oct: 1.0, dir: DIR_UNI, width_deg: 0.0, phase_deg: 0.0, round: 0.0, thres_db: -24.0, ratio: 4.0, atk_ms: 5.0, rel_ms: 100.0, curve: None }
     }
 }
 
 impl ModParams {
     /// The oscillator's settings.
     pub fn lfo(&self) -> LfoParams {
-        LfoParams { on: self.on, sync: self.cycle == CYC_SYNC, shape: self.shape, hz: self.hz, div: self.div, depth_oct: self.depth_oct, width_deg: self.width_deg, phase_deg: self.phase_deg, pingpong: self.pingpong, free_sync: self.triggered(), env: self.cycle == CYC_ENVELOPE }
+        LfoParams { on: self.on, sync: self.cycle == CYC_SYNC, shape: self.shape, hz: self.hz, div: self.div, depth_oct: self.depth_oct, width_deg: self.width_deg, phase_deg: self.phase_deg, pingpong: self.pingpong, free_sync: self.triggered(), env: self.cycle == CYC_ENVELOPE, curve: self.curve }
     }
 
     /// Does this slot play (every source; ENVELOPE needs a trigger source)?
@@ -155,11 +158,13 @@ pub struct LfoParams {
     pub free_sync: bool,
     /// ENVELOPE: one shot per trigger, then it rests at its end
     pub env: bool,
+    /// the drawn cycle in place of the shape's formula
+    pub curve: Option<Curve>,
 }
 
 impl Default for LfoParams {
     fn default() -> Self {
-        Self { on: false, sync: false, shape: 0, hz: 1.0, div: 9, depth_oct: 1.0, width_deg: 0.0, phase_deg: 0.0, pingpong: false, free_sync: false, env: false }
+        Self { on: false, sync: false, shape: 0, hz: 1.0, div: 9, depth_oct: 1.0, width_deg: 0.0, phase_deg: 0.0, pingpong: false, free_sync: false, env: false, curve: None }
     }
 }
 
@@ -196,6 +201,49 @@ fn hash01(cycle: i64, ch: u64) -> f64 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^= z >> 31;
     (z >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// A modulator slot's drawn cycle (stage 6): the curve over one cycle (x -1..1 = phase 0..1, y = the output) and the shape it
+/// belongs to: CUSTOM (6), or a stock shape (0..4) that was edited, which then plays the curve while that shape is picked.
+/// `base` -1 = no drawn curve (every stock shape plays its exact formula).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModCurve {
+    pub curve: Curve,
+    pub base: i32,
+}
+
+impl Default for ModCurve {
+    fn default() -> Self {
+        Self { curve: template(0), base: -1 }
+    }
+}
+
+impl ModCurve {
+    /// Does it replace shape `shape`'s formula?
+    pub fn plays_for(&self, shape: i32) -> bool {
+        shape == 6 || (self.base == shape && (0..=4).contains(&shape))
+    }
+}
+
+/// The editable form of a stock shape (the starting point of an edit; CUSTOM starts from the sine): sine through its five
+/// turning points on the smooth curve, the others with straight segments.
+pub fn template(shape: i32) -> Curve {
+    match shape {
+        1 => Curve::from_points_bends(&[(-1.0, -1.0), (0.0, 1.0), (1.0, -1.0)], &[], true),
+        2 => Curve::from_points_bends(&[(-1.0, 1.0), (-0.01, 1.0), (0.01, -1.0), (1.0, -1.0)], &[], true),
+        3 => Curve::from_points_bends(&[(-1.0, -1.0), (1.0, 1.0)], &[], true),
+        4 => Curve::from_points_bends(&[(-1.0, 1.0), (1.0, -1.0)], &[], true),
+        _ => Curve::from_points_bends(&[(-1.0, 0.0), (-0.5, 1.0), (0.0, 0.0), (0.5, -1.0), (1.0, 0.0)], &[], false),
+    }
+}
+
+/// One oscillator value: the drawn curve when the slot has one for its shape, else the shape's formula.
+#[inline]
+fn value(p: &LfoParams, pos: f64, ch: u64) -> f64 {
+    match &p.curve {
+        Some(c) => c.eval(2.0 * (pos - pos.floor()) - 1.0),
+        None => shape_value(p.shape, pos, ch),
+    }
 }
 
 /// Smoothed value noise: the cycle hashes joined by a cosine ease (random SMOOTH).
@@ -287,7 +335,7 @@ impl Lfo {
             };
             let (o, w) = (p.phase_deg / 360.0, p.width_deg / 360.0);
             self.last_pos = read(o);
-            return [shape_value(p.shape, read(o), 0), shape_value(p.shape, read(o + w), (w > 0.0) as u64)];
+            return [value(p, read(o), 0), value(p, read(o + w), (w > 0.0) as u64)];
         }
         let base = if p.sync && self.locked && !p.free_sync { self.beats / bpc } else { self.free };
         let b = base + p.phase_deg / 360.0;
@@ -301,11 +349,11 @@ impl Lfo {
             };
             self.last_phase = (b * 0.5).rem_euclid(1.0);
             self.last_pos = fold(b);
-            return [shape_value(p.shape, fold(b), 0), shape_value(p.shape, fold(b + w), decor)];
+            return [value(p, fold(b), 0), value(p, fold(b + w), decor)];
         }
         self.last_phase = b.rem_euclid(1.0);
         self.last_pos = b;
-        [shape_value(p.shape, b, 0), shape_value(p.shape, b + w, decor)]
+        [value(p, b, 0), value(p, b + w, decor)]
     }
 
     /// Seconds per cycle of the output (SYNC: the division at the current tempo; PINGPONG: there and back).

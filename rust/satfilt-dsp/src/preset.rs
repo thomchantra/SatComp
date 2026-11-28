@@ -2,7 +2,9 @@
 //! Factory bank = every `presets/*.json` embedded at build time (+ built-in INIT). User presets = `*.satfilt` files in
 //! `user_dir()`: the plug-in lists them, the CLI loads them by name.
 
+use crate::lfo::ModCurve;
 use crate::spec::TABLE;
+use crate::Drawn;
 use satcomp_dsp::shapers::Curve;
 
 /// Drawn waveshapes in a preset: scene A and scene B.
@@ -38,17 +40,25 @@ pub struct Preset {
     /// Their handles and LINEAR flag (`Curve::ext`), per scene.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curve_ext: Vec<Vec<f32>>,
+    /// The modulator slots' drawn cycles (stage 6): scene A slots 1..4 then scene B's, each (points, `Curve::ext`, base shape;
+    /// -1 = none). Absent / empty = none drawn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mod_curves: Vec<(Vec<(f32, f32)>, Vec<f32>, i32)>,
 }
 
 impl Preset {
     /// A preset of the current settings (the editor's SAVE, the CLI's --save-preset): every parameter presets keep, read
     /// through `get(slot)`, and the drawn curves when any is not the plain line.
-    pub fn capture(name: &str, get: impl Fn(usize) -> f32, curves: &[Curve; 2]) -> Self {
+    pub fn capture(name: &str, get: impl Fn(usize) -> f32, drawn: &Drawn) -> Self {
         let params = TABLE.iter().filter(|e| !EXCLUDED.contains(&e.1)).map(|e| (e.1.to_string(), get(e.0))).collect();
         let mut p = Self::new(name, params);
+        let curves = &drawn.shaper;
         if curves.iter().any(|c| *c != Curve::linear()) {
             p.curves = curves.iter().map(|c| c.pts().to_vec()).collect();
             p.curve_ext = curves.iter().map(|c| c.ext()).collect();
+        }
+        if drawn.mods.iter().flatten().any(|m| m.base >= 0) {
+            p.mod_curves = drawn.mods.iter().flatten().map(|m| (m.curve.pts().to_vec(), m.curve.ext(), m.base)).collect();
         }
         p
     }
@@ -59,13 +69,19 @@ impl Preset {
         TABLE.iter().filter_map(|&(n, id, mn, mx, df)| value_for(self, id, df).map(|v| (n, v.clamp(mn, mx)))).collect()
     }
 
-    /// The drawn curves a load stores (the editor keeps their points; the engine gets these).
-    pub fn drawn(&self) -> [Curve; 2] {
-        std::array::from_fn(|sc| Curve::from_parts(self.curve(sc), self.curve_ext(sc)))
+    /// Everything drawn a load stores: the waveshapes and the modulator cycles (the editor keeps them; the engine gets these).
+    pub fn drawn(&self) -> Drawn {
+        Drawn {
+            shaper: std::array::from_fn(|sc| Curve::from_parts(self.curve(sc), self.curve_ext(sc))),
+            mods: std::array::from_fn(|sc| std::array::from_fn(|k| match self.mod_curves.get(sc * 4 + k) {
+                Some((p, e, b)) if *b >= 0 => ModCurve { curve: Curve::from_parts(p, e), base: (*b).min(6) },
+                _ => ModCurve::default(),
+            })),
+        }
     }
 
     pub fn new(name: &str, params: BTreeMap<String, f32>) -> Self {
-        Self { format: "satfilt-preset".into(), version: 1, name: name.into(), params, curves: Vec::new(), curve_ext: Vec::new() }
+        Self { format: "satfilt-preset".into(), version: 1, name: name.into(), params, curves: Vec::new(), curve_ext: Vec::new(), mod_curves: Vec::new() }
     }
 
     /// All defaults.
@@ -247,6 +263,19 @@ mod tests {
                 assert_eq!(v.get(n), Some(want), "{id}");
             }
         }
+    }
+
+    /// Stage 6: the modulator cycles ride in the preset (absent when none is drawn, so older presets load with none).
+    #[test]
+    fn mod_curves_roundtrip_and_stay_out_when_none_is_drawn() {
+        let mut d = Drawn::plain();
+        assert!(Preset::capture("x", |_| 0.0, &d).mod_curves.is_empty());
+        assert!(!Preset::capture("x", |_| 0.0, &d).to_json().contains("mod_curves"));
+        d.mods[1][2] = ModCurve { curve: Curve::from_points_bends(&[(-1.0, 0.5), (0.3, -0.7), (1.0, 0.5)], &[0.2, 0.0], false), base: 6 };
+        let p = Preset::capture("x", |_| 0.0, &d);
+        let q = Preset::from_json(&p.to_json()).unwrap();
+        assert_eq!(q.drawn().mods, d.mods);
+        assert_eq!(Preset::init().drawn(), Drawn::plain());
     }
 
     #[test]

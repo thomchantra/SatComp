@@ -16,6 +16,30 @@ use satcomp_dsp::halfband::latency as os_latency;
 use satcomp_dsp::TapRing;
 use std::sync::Arc;
 
+/// Everything drawn that is not a parameter: the two scenes' waveshapes and each scene's four modulator cycles (stage 6). Presets,
+/// the plug-in's saved state and the CLI carry it as one.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Drawn {
+    pub shaper: [satcomp_dsp::shapers::Curve; 2],
+    pub mods: [[ModCurve; NMOD]; 2],
+}
+
+impl Drawn {
+    pub fn plain() -> Self {
+        Self { shaper: [satcomp_dsp::shapers::Curve::linear(); 2], mods: [[ModCurve::default(); NMOD]; 2] }
+    }
+}
+
+/// Hand each modulator slot its drawn cycle where it plays for the slot's shape (CUSTOM, or the edited stock shape).
+pub fn apply_mod_curves(p: &mut EngineParams, mods: &[[ModCurve; NMOD]; 2]) {
+    for sc in 0..2 {
+        for k in 0..NMOD {
+            let m = &mut p.mods[sc][k];
+            m.curve = if mods[sc][k].plays_for(m.shape) { Some(mods[sc][k].curve) } else { None };
+        }
+    }
+}
+
 /// Scene routing (the `route` parameter): A alone, A into B, B into A, A and B side by side.
 pub const ROUTE_A: u8 = 0;
 pub const ROUTE_AB: u8 = 1;
@@ -1172,6 +1196,39 @@ mod tests {
         let mut s = r;
         s.mods[0][0].src = SRC_LFO;
         assert_eq!(drive(&r, DEST_RES, &vec![0.1; 30], 0.0, |i| i == 10).0, drive(&s, DEST_RES, &vec![0.1; 30], 0.0, |_| false).0);
+    }
+
+    /// Stage 6: CUSTOM plays the slot's drawn cycle; a stock shape plays its exact formula until it is edited, then its curve
+    /// (only while that shape is picked).
+    #[test]
+    fn drawn_cycles_play_where_they_belong() {
+        let f = FilterParams::new(Family::Svf, Resp::Lp, 1000.0, 0.5).stage(Stage::Post);
+        let mut p = params(f);
+        p.mods[0][0] = ModParams { shape: 1, ..slot(DEST_RES, 0.5) };
+        let tri = live_of(&p, DEST_RES, 30);
+        let mut mods = [[ModCurve::default(); NMOD]; 2];
+        let mut q = p;
+        apply_mod_curves(&mut q, &mods);
+        assert_eq!(live_of(&q, DEST_RES, 30), tri, "no drawn cycle: the formula");
+        // an edited triangle (its top moved) plays the edit; picking another shape plays that shape's formula
+        let mut c = crate::lfo::template(1);
+        c.p[1].1 = 0.2;
+        mods[0][0] = ModCurve { curve: c, base: 1 };
+        let mut r = p;
+        apply_mod_curves(&mut r, &mods);
+        let edited = live_of(&r, DEST_RES, 30);
+        assert!(edited != tri && edited.iter().all(|&v| v <= 50.0 + 0.5 * 0.2 * 100.0 + 1e-3), "the edited top caps it");
+        let mut s = p;
+        s.mods[0][0].shape = 0;
+        let sine = live_of(&s, DEST_RES, 30);
+        apply_mod_curves(&mut s, &mods);
+        assert_eq!(live_of(&s, DEST_RES, 30), sine, "the edit belongs to the triangle only");
+        // CUSTOM plays the drawn cycle (a constant 0.5 here: RES sits at 50 + 25)
+        mods[0][0] = ModCurve { curve: satcomp_dsp::shapers::Curve::from_points_bends(&[(-1.0, 0.5), (1.0, 0.5)], &[], true), base: 6 };
+        let mut t = p;
+        t.mods[0][0].shape = 6;
+        apply_mod_curves(&mut t, &mods);
+        assert!(live_of(&t, DEST_RES, 10).iter().all(|&v| (v - 75.0).abs() < 1e-3));
     }
 
     #[test]

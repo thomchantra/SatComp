@@ -9,8 +9,8 @@ pub mod lfo;
 pub mod preset;
 pub mod spec;
 
-pub use engine::{response, DiffParams, Engine, EngineParams, ROUTE_A, ROUTE_AB, ROUTE_BA, ROUTE_PAR};
-pub use lfo::{Lfo, LfoParams, ModParams, Transport};
+pub use engine::{apply_mod_curves, response, DiffParams, Drawn, Engine, EngineParams, ROUTE_A, ROUTE_AB, ROUTE_BA, ROUTE_PAR};
+pub use lfo::{Lfo, LfoParams, ModCurve, ModParams, Transport};
 pub use filter::{flavor, Family, Filter, FilterParams, Flavor, Resp, Stage};
 
 /// This crate's version, the same as the plug-in's (reported by the CLI).

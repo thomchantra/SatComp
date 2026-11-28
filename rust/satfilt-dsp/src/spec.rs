@@ -6,7 +6,7 @@
 
 use satcomp_dsp::paramspec::{Kind, ParamSpec};
 use crate::filter::{Family, Resp, Stage};
-use crate::{DiffParams, EngineParams, FilterParams, ModParams};
+use crate::{DiffParams, Drawn, EngineParams, FilterParams, ModParams};
 use satcomp_dsp::params::{EqBandParams, EqStageParams};
 use satcomp_dsp::shapers::Curve;
 
@@ -1595,8 +1595,10 @@ impl Values {
 }
 
 /// The engine's settings for `v`: the one mapping (the plug-in calls it with its parameters' current values).
-pub fn to_dsp(v: &Values, curves: [Curve; 2]) -> EngineParams {
-    engine_params_with(|n| v.get(n).unwrap_or(0.0), curves)
+pub fn to_dsp(v: &Values, curves: Drawn) -> EngineParams {
+    let mut p = engine_params_with(|n| v.get(n).unwrap_or(0.0), curves.shaper);
+    crate::apply_mod_curves(&mut p, &curves.mods);
+    p
 }
 
 #[cfg(test)]
@@ -2233,6 +2235,7 @@ fn scene_mods(get: &impl Fn(usize) -> f32, b: bool) -> ([ModParams; 4], bool) {
         ratio: g(ids[MF_RATIO]) as f64,
         atk_ms: g(ids[MF_ATK]) as f64,
         rel_ms: g(ids[MF_REL]) as f64,
+        curve: None, // the drawn cycles are not parameters: `apply_mod_curves` hands them over
     };
     (std::array::from_fn(|k| slot(&MOD_IDS[k])), g(S_MOD_ON) > 0.5)
 }
