@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the all-in-one release files from the per-plug-in zips the bundle job made.
 #   make-suite.sh <platform> <tag> <dir with the per-plug-in zips> <output dir>
-# platform: macOS-universal | Windows-x64 | Linux-x64. Writes SatComp-Suite-<tag>-<platform>.zip (all five VST3 / CLAP, one joint
+# platform: macOS-universal | Windows-x64 | Linux-x64. Writes SatComp-Suite-<tag>-<platform>.zip (all six VST3 / CLAP, one joint
 # manual, a suite INSTALL.txt, install.sh on Linux), SatComp-Suite-Manual-<tag>.pdf (the joint manual: the per-plug-in manuals
 # joined in suite order) and, on macOS, SatComp-Suite-<tag>-macOS-universal.pkg (installs for all users).
 # Needs pdfunite (poppler) for the joint manual.
@@ -20,7 +20,7 @@ done
 rm -f "$dist/INSTALL.txt" "$dist/install.sh"
 # joint manual: the per-plug-in manuals (each zip carries its own) joined in suite order, replacing them in the suite zip
 manuals=()
-for d in SatComp SatXComp SatLim SatDiff SatEQ; do
+for d in SatComp SatXComp SatLim SatDiff SatEQ SatFilt; do
   m=("$dist/$d"-Manual-v*.pdf)
   [ -f "${m[0]}" ] && manuals+=("${m[0]}")
 done

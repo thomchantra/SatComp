@@ -4,7 +4,7 @@ SatComp suite @VER@ - installation (Linux, experimental)
 This Linux build is new and lightly tested. Known issue: the meters and the scope can stutter on some
 systems. Feedback is very welcome (see "Got issues?" below).
 
-This zip holds all five plug-ins (SatComp, SatXComp, SatLim, SatDiff, SatEQ) as VST3 and CLAP, plus one
+This zip holds all six plug-ins (SatComp, SatXComp, SatLim, SatDiff, SatEQ, SatFilt) as VST3 and CLAP, plus one
 joint manual (PDF). The VST3s are FOLDERS, not single files.
 
 Easiest: the install script

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     # v* = SatComp (and the whole-suite bundle release); <plugin>-v* = one sibling plug-in on its own release page
-    tags: ["v*", "satxcomp-v*", "satlim-v*", "sateq-v*"]
+    tags: ["v*", "satxcomp-v*", "satlim-v*", "sateq-v*", "satfilt-v*"]
   pull_request:
   workflow_dispatch:
 
@@ -39,12 +39,14 @@ jobs:
             satxcomp-v*) list='["satxcomp"]' ;;
             satlim-v*)   list='["satlim"]' ;;
             sateq-v*)    list='["sateq"]' ;;
+            satfilt-v*)  list='["satfilt"]' ;;
             *)
               list='["satcomp"'
               [ -d rust/satxcomp-plugin ] && list="$list,\"satxcomp\""
               [ -d rust/satlim-plugin ] && list="$list,\"satlim\""
               [ -d rust/satdiff-plugin ] && list="$list,\"satdiff\""
               [ -d rust/sateq-plugin ] && list="$list,\"sateq\""
+              [ -d rust/satfilt-plugin ] && list="$list,\"satfilt\""
               list="$list]"
               ;;
           esac
@@ -89,7 +91,7 @@ jobs:
         run: |
           # zip name = <Display>-<plug-in version from its Cargo.toml>-<platform>; the plug-in's own version, not the tag
           plugin="${{ matrix.plugin }}"
-          case "$plugin" in satcomp) disp=SatComp ;; satxcomp) disp=SatXComp ;; satlim) disp=SatLim ;; satdiff) disp=SatDiff ;; sateq) disp=SatEQ ;; esac
+          case "$plugin" in satcomp) disp=SatComp ;; satxcomp) disp=SatXComp ;; satlim) disp=SatLim ;; satdiff) disp=SatDiff ;; sateq) disp=SatEQ ;; satfilt) disp=SatFilt ;; esac
           ver=$(grep -m1 '^version' "rust/${plugin}-plugin/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')
           # zip layout mirrors the install folders: VST3/<plugin>.vst3, CLAP/<plugin>.clap, INSTALL.txt, LICENSE (+ the manual on the macOS job)
           mkdir -p dist/VST3 dist/CLAP
@@ -102,7 +104,7 @@ jobs:
             sed -e "s/@PLUGIN@/${plugin}/g" -e "s/@NAME@/${disp}/g" -e "s/@VER@/v${ver}/g" docs/install/install-linux.sh > dist/install.sh
             chmod +x dist/install.sh
           fi
-          manual="docs/manual/${disp}-Manual-v${ver}.pdf"
+          manual="docs/manual/${disp}/${disp}-Manual-v${ver}.pdf"
           if [ -f "$manual" ]; then
             cp "$manual" dist/
             if [ "$os" = macOS ]; then cp "$manual" .; fi
@@ -119,7 +121,7 @@ jobs:
   # the joint manual PDF on its own, and a macOS installer (.pkg, all users). Built from the per-plug-in zips of the bundle job by docs/install/make-suite.sh.
   suite:
     # every build except a single-plug-in tag, so the suite files can be checked from a branch / PR run before tagging
-    if: ${{ !startsWith(github.ref_name, 'satxcomp-v') && !startsWith(github.ref_name, 'satlim-v') && !startsWith(github.ref_name, 'sateq-v') }}
+    if: ${{ !startsWith(github.ref_name, 'satxcomp-v') && !startsWith(github.ref_name, 'satlim-v') && !startsWith(github.ref_name, 'sateq-v') && !startsWith(github.ref_name, 'satfilt-v') }}
     needs: bundle
     strategy:
       fail-fast: false
