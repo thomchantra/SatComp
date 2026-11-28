@@ -10,6 +10,19 @@ This zip holds all six plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
   SatEQ     7-band EQ with saturation and dynamics in every band
   SatFilt   creative filter with a saturator in the loop and modulators
 
+Easiest: the installer script
+-----------------------------
+Unzip the download, then double-click  install.cmd . Windows asks for administrator permission and all six
+plug-ins are copied into C:\Program Files\Common Files\VST3 and \CLAP. Then rescan plug-ins in your host.
+  - Windows may first warn that the file came from the internet (the script is not signed): choose Run.
+  - No admin rights? Open a command prompt in the folder and run   install.cmd -User
+    (installs into %LOCALAPPDATA%\Programs\Common\VST3 and \CLAP, for you only).
+  - Close your DAW first: Windows keeps loaded plug-ins locked.
+  - Only some of them? From a prompt:   install.cmd satcomp sateq   (the bundle names).
+  - uninstall.cmd removes them again (uninstall.cmd -User for the per-user copy).
+
+By hand
+-------
 1. Unzip the download anywhere.
 2. VST3: copy the folders in  VST3\  (satcomp.vst3, satxcomp.vst3, ...) into
        C:\Program Files\Common Files\VST3\
@@ -26,7 +39,7 @@ Your settings and presets
   Presets:  %APPDATA%\<plug-in name>\Presets
   Themes:   %APPDATA%\SatComp\themes.json   (shared by all the plug-ins)
 
-Uninstall: delete the folders and files you copied.
+Uninstall: run uninstall.cmd, or delete the folders and files you copied.
 
 Got issues?
 -----------

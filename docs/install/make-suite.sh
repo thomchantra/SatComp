@@ -17,7 +17,7 @@ for z in "$zips"/*-"$plat".zip; do
   unzip -q -o "$z" -d "$dist"; n=$((n + 1))
 done
 [ "$n" -gt 0 ] || { echo "no per-plug-in zips for $plat in $zips"; exit 1; }
-rm -f "$dist/INSTALL.txt" "$dist/install.sh"
+rm -f "$dist/INSTALL.txt" "$dist/install.sh" "$dist/install.ps1" "$dist/install.cmd" "$dist/uninstall.cmd"
 # joint manual: the per-plug-in manuals (each zip carries its own) joined in suite order, replacing them in the suite zip
 manuals=()
 for d in SatComp SatXComp SatLim SatDiff SatEQ SatFilt; do
@@ -35,6 +35,12 @@ sed -e "s/@VER@/${tag}/g" "$here/SUITE-INSTALL-${os}.txt" > "$dist/INSTALL.txt"
 if [ "$os" = Linux ]; then
   sed -e "s/@VER@/${tag}/g" "$here/install-suite-linux.sh" > "$dist/install.sh"
   chmod +x "$dist/install.sh"
+fi
+if [ "$os" = Windows ]; then
+  # the same installer as the per-plug-in zips: it installs whatever VST3 / CLAP plug-ins sit next to it
+  for f in install-windows.ps1:install.ps1 install-windows.cmd:install.cmd uninstall-windows.cmd:uninstall.cmd; do
+    sed -e "s/@NAME@/SatComp suite/g" -e "s/@VER@/${tag}/g" "$here/${f%%:*}" > "$dist/${f##*:}"
+  done
 fi
 zipf="$(cd "$out" && pwd)/SatComp-Suite-${tag}-${plat}.zip"
 rm -f "$zipf"

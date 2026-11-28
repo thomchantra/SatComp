@@ -104,12 +104,35 @@ jobs:
             sed -e "s/@PLUGIN@/${plugin}/g" -e "s/@NAME@/${disp}/g" -e "s/@VER@/v${ver}/g" docs/install/install-linux.sh > dist/install.sh
             chmod +x dist/install.sh
           fi
+          if [ "$os" = Windows ]; then
+            # double-click installer: install.cmd / uninstall.cmd run install.ps1 (CRLF kept: sed leaves the line ends alone)
+            sed -e "s/@NAME@/${disp}/g" -e "s/@VER@/v${ver}/g" docs/install/install-windows.ps1 > dist/install.ps1
+            sed -e "s/@NAME@/${disp}/g" -e "s/@VER@/v${ver}/g" docs/install/install-windows.cmd > dist/install.cmd
+            sed -e "s/@NAME@/${disp}/g" -e "s/@VER@/v${ver}/g" docs/install/uninstall-windows.cmd > dist/uninstall.cmd
+          fi
           manual="docs/manual/${disp}/${disp}-Manual-v${ver}.pdf"
           if [ -f "$manual" ]; then
             cp "$manual" dist/
             if [ "$os" = macOS ]; then cp "$manual" .; fi
           fi
           cd dist && 7z a -tzip "../${disp}-v${ver}-${{ matrix.name }}.zip" . || zip -r "../${disp}-v${ver}-${{ matrix.name }}.zip" .
+      - name: Installer check (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # the zip's own installer, run for real: per-user install, every file in place, then uninstall removes them
+          $plugin = '${{ matrix.plugin }}'
+          $u = Join-Path $env:LOCALAPPDATA 'Programs\Common'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File dist\install.ps1 -User -NoPause
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited $LASTEXITCODE" }
+          foreach ($t in @("$u\VST3\$plugin.vst3\Contents\x86_64-win\$plugin.vst3", "$u\CLAP\$plugin.clap")) {
+            if (-not (Test-Path -LiteralPath $t)) { throw "not installed: $t" }
+            Write-Host "ok  $t"
+          }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File dist\install.ps1 -User -Uninstall -NoPause
+          if ($LASTEXITCODE -ne 0) { throw "uninstall exited $LASTEXITCODE" }
+          if ((Test-Path -LiteralPath "$u\VST3\$plugin.vst3") -or (Test-Path -LiteralPath "$u\CLAP\$plugin.clap")) { throw 'uninstall left files' }
+          Write-Host 'installer ok'
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.plugin }}-${{ matrix.name }}

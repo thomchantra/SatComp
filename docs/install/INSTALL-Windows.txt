@@ -1,11 +1,23 @@
 @NAME@ @VER@ - installation (Windows)
 =====================================
 
-This zip contains two plug-in formats. Install the one your host uses (or both):
+This zip contains two plug-in formats, and a script that installs both:
 
   VST3\@PLUGIN@.vst3    the VST3 plug-in. It is a FOLDER: copy the whole folder, do not open it
   CLAP\@PLUGIN@.clap    the CLAP plug-in (a single file)
 
+Easiest: the installer script
+-----------------------------
+Unzip the download, then double-click  install.cmd . Windows asks for administrator permission and the
+plug-in is copied into C:\Program Files\Common Files\VST3 and \CLAP. Then rescan plug-ins in your host.
+  - Windows may first warn that the file came from the internet (the script is not signed): choose Run.
+  - No admin rights? Open a command prompt in the folder and run   install.cmd -User
+    (installs into %LOCALAPPDATA%\Programs\Common\VST3 and \CLAP, for you only).
+  - Close your DAW first: Windows keeps loaded plug-ins locked.
+  - uninstall.cmd removes it again (uninstall.cmd -User for the per-user copy).
+
+By hand
+-------
 1. Unzip the download anywhere.
 2. VST3: copy the folder  VST3\@PLUGIN@.vst3  into
        C:\Program Files\Common Files\VST3\
@@ -22,7 +34,7 @@ Your settings and presets
   Presets:  %APPDATA%\@NAME@\Presets
   Themes:   %APPDATA%\SatComp\themes.json   (shared by all the plug-ins)
 
-Uninstall: delete the folder or file you copied.
+Uninstall: run uninstall.cmd, or delete the folder or file you copied.
 
 Got issues?
 -----------
