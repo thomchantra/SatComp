@@ -43,8 +43,13 @@ const R3Y: f32 = 283.0;
 const R3H: f32 = ROW_H + ROW_P;
 const SY: f32 = 335.0;
 /// saturation transfer view width, and the width of its two control columns (= the LFO columns below)
-const SATW: f32 = 136.0;
-const SATCW: f32 = 93.0;
+/// the 4-column grid every section lines up on (the filter rows, the EQ rows, every tab): column width and its x
+const KW: f32 = (LW - 3.0 * 4.0) / 4.0;
+const fn colx(i: usize) -> f32 {
+    X0 + i as f32 * (KW + 4.0)
+}
+/// SATURATE: the transfer / draw view spans columns 0-1
+const SATW: f32 = 2.0 * KW + 4.0;
 /// draft 4 (internal spec 18.2): the tab row (SATURATE | MODULATE | COLOR) sits at SY, the tab's content (8 rows) under it
 const TY: f32 = SY + ROW_P;
 const BOT: f32 = TY + 8.0 * ROW_P - 3.0;
@@ -569,13 +574,13 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_GAIN | S_SAT_DRIVE => format!("{:.1}dB", v),
         S_LFO_HZ => format!("{:.2}Hz", v),
         S_LFO_DEPTH => format!("{:.1}oct", v * 0.04),
-        S_LFO_WIDTH => format!("{:.0}deg", v * 1.8),
-        S_LFO_PHASE => format!("{:.0}deg", v),
+        S_LFO_WIDTH => format!("{:.0}°", v * 1.8),
+        S_LFO_PHASE => format!("{:.0}°", v),
         S_OUT_GAIN => format!("{:+.1}dB", v),
         S_BIAS => format!("{:+.0}%", v),
         S_SAT_ASYM | S_SAT_MIX => format!("{:.0}%", v),
         S_SAT_HP | S_SAT_LP => hz(v),
-        S_ROT => format!("{:+.0}deg", v),
+        S_ROT => format!("{:+.0}°", v),
         n if (S_PRE_B1_TYPE..S_PRE_B1_TYPE + 30).contains(&n) => {
             let k = (n - S_PRE_B1_TYPE) % 15;
             match k {
@@ -1654,7 +1659,10 @@ impl<'a> Gui<'a> {
         // ASYM as heard (the stage blocks; inside the loop it does not act): S(v) - r (S(v) + S(2b - v))
         let in_loop = self.ival(self.sl(S_STAGE)) == 2 && self.family().has_loop();
         let r = if in_loop { 0.0 } else { 0.5 * (1.0 - (self.sget(self.sl(S_SAT_ASYM)) as f64 * 0.01).clamp(0.0, 1.0)) };
-        let sv = |v: f64| if shape == CUSTOM { curve.eval_tiled(v) } else { shaper(shape, v) };
+        // the wrap mode as heard (the periodic shapers wrap themselves: no change there)
+        let tile = if satcomp_dsp::shapers::tile_applies(shape) { self.ival(self.sl(S_TILE)).clamp(0, 2) as u8 } else { 0 };
+        let tc = Curve { tile, ..*curve };
+        let sv = |v: f64| if shape == CUSTOM { tc.eval_tiled(v) } else { shaper(shape, satcomp_dsp::shapers::tile_x(tile, v)) };
         let f = |xin: f64| {
             let v = (xin * g + b).clamp(-8.0, 8.0);
             (sv(v) * (1.0 - r) - r * sv((2.0 * b - v).clamp(-8.0, 8.0))).clamp(-1.0, 1.0)
@@ -1860,8 +1868,7 @@ impl<'a> Gui<'a> {
     /// SHAPE | STAGE, DRIVE | ASYM + PHASE, BIAS and the wrap modes across both, HPF + LPF | SAT MIX. The tab's square switches
     /// the saturator; the section dims while it is off.
     fn sat_panel(&mut self) {
-        let (rx, cw) = (X0 + SATW + 4.0, SATCW);
-        let c2 = rx + cw + 4.0;
+        let (rx, cw, c2) = (colx(2), KW, colx(3));
         let row = |k: f32| TY + k * ROW_P;
         let vh = BOT - TY;
         let on = self.sget(self.sl(S_SAT_ON)) > 0.5;
@@ -1919,8 +1926,8 @@ impl<'a> Gui<'a> {
         }
         self.help_area("wrap", rx, row(5.0), 2.0 * cw + 4.0, ROW_H);
         self.set_dk(dk_a);
-        self.cell1(self.sl(S_SAT_HP), rx, row(6.0), cw, ROW_H, "HPF");
-        self.cell1(self.sl(S_SAT_LP), rx, row(7.0), cw, ROW_H, "LPF");
+        self.cell1(self.sl(S_SAT_HP), rx, row(6.0), cw, ROW_H, "HP");
+        self.cell1(self.sl(S_SAT_LP), rx, row(7.0), cw, ROW_H, "LP");
         self.cell(self.sl(S_SAT_MIX), c2, row(6.0), cw, ROW_P + ROW_H, "SAT MIX");
         self.set_dk(prev);
     }
@@ -2023,8 +2030,7 @@ impl<'a> Gui<'a> {
     fn eq_rows(&mut self) {
         let st = self.eqv;
         let base = Self::eq_base(st);
-        let kw = (LW - 3.0 * 4.0) / 4.0;
-        let colx = |i: usize| X0 + i as f32 * (kw + 4.0);
+        let kw = KW;
         let row = |k: f32| KY + k * ROW_P;
         let byp = self.sget(S_EQ_MODULE_BYPASS) > 0.5 || self.sget(if st == 0 { S_EQ_PRE_BYPASS } else { S_EQ_POST_BYPASS }) > 0.5;
         let prev = self.kit.dk;
@@ -2260,8 +2266,7 @@ impl<'a> Gui<'a> {
         let fam = self.ival(self.sl(S_FAMILY)).clamp(0, 12);
         let famf = self.family();
         let (mlabel, plabels) = FAMILY_CELLS[fam as usize];
-        let kw = (LW - 3.0 * 4.0) / 4.0;
-        let colx = |i: usize| X0 + i as f32 * (kw + 4.0);
+        let kw = KW;
         self.cell(self.sl(S_CUTOFF), colx(0), KY, kw, KH, "CUTOFF");
         self.cell(self.sl(S_RES), colx(1), KY, kw, KH, "RES");
         self.cell(self.sl(S_GAIN), colx(2), KY, kw, KH, "GAIN");
@@ -2506,33 +2511,32 @@ impl<'a> Gui<'a> {
     // ------------------------------------------------------------------ LFO module
     /// The cutoff LFO: power toggle (dims the section) over FREE | SYNC, the six shapes, DEPTH / RATE and WIDTH / PHASE.
     fn lfo_panel(&mut self) {
-        // the old one-LFO panel, parked in the MODULATE tab until the modulators land (stage 4)
+        // the old one-LFO panel, parked in the MODULATE tab until the modulators land (stage 4); on the 4-column grid
         let ly = TY;
         let prev = self.kit.dk;
         let on = self.sget(self.sl(S_LFO_ON)) > 0.5;
         let sync = self.sget(self.sl(S_LFO_SYNC)) > 0.5;
-        if self.btn(X0, ly, 66.0, ROW_H, "LFO MOD", on as u8) {
+        if self.btn(colx(0), ly, KW, ROW_H, "LFO MOD", on as u8) {
             self.click_set(self.sl(S_LFO_ON), if on { 0.0 } else { 1.0 });
         }
         self.set_dk(prev * if on { 1.0 } else { 0.4 });
-        if let Some(i) = self.tab_group(X0, ly + ROW_P, 66.0, &["FREE", "SYNC"], Some(sync as usize)) {
+        if let Some(i) = self.tab_group(colx(0), ly + ROW_P, KW, &["FREE", "SYNC"], Some(sync as usize)) {
             self.click_set(self.sl(S_LFO_SYNC), i as f32);
         }
         let shape = self.ival(self.sl(S_LFO_SHAPE)).clamp(0, 5);
         let tiles: [&[u8]; 6] = [&[10], &[11], &[12], &[13], &[14], &[15]];
-        if let Some(i) = self.glyph_group(X0 + 70.0, ly, 66.0, ROW_P + ROW_H, 3, &tiles, Some(shape as usize)) {
+        if let Some(i) = self.glyph_group(colx(1), ly, KW, ROW_P + ROW_H, 3, &tiles, Some(shape as usize)) {
             self.click_set(self.sl(S_LFO_SHAPE), i as f32);
         }
-        self.help_area("lfo_shape", X0 + 70.0, ly, 66.0, ROW_P + ROW_H);
-        let (c1, cw) = (X0 + 140.0, 93.0);
-        self.cell1(self.sl(S_LFO_DEPTH), c1, ly, cw, ROW_H, "DEPTH");
+        self.help_area("lfo_shape", colx(1), ly, KW, ROW_P + ROW_H);
+        self.cell1(self.sl(S_LFO_DEPTH), colx(2), ly, KW, ROW_H, "DEPTH");
         if sync {
-            self.cycle_row(self.sl(S_LFO_DIV), c1, ly + ROW_P, cw, ROW_H, &DIV_NAMES, false);
+            self.cycle_row(self.sl(S_LFO_DIV), colx(2), ly + ROW_P, KW, ROW_H, &DIV_NAMES, false);
         } else {
-            self.cell1(self.sl(S_LFO_HZ), c1, ly + ROW_P, cw, ROW_H, "RATE");
+            self.cell1(self.sl(S_LFO_HZ), colx(2), ly + ROW_P, KW, ROW_H, "RATE");
         }
-        self.cell1(self.sl(S_LFO_WIDTH), c1 + cw + 4.0, ly, cw, ROW_H, "WIDTH");
-        self.cell1(self.sl(S_LFO_PHASE), c1 + cw + 4.0, ly + ROW_P, cw, ROW_H, "PHASE");
+        self.cell1(self.sl(S_LFO_WIDTH), colx(3), ly, KW, ROW_H, "WIDTH");
+        self.cell1(self.sl(S_LFO_PHASE), colx(3), ly + ROW_P, KW, ROW_H, "PHASE");
         self.set_dk(prev);
     }
 

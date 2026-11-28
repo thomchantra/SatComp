@@ -149,8 +149,8 @@ fn script() -> (u64, Vec<String>) {
     r.click(175.0, 345.0); // MODULATE tab (the old LFO lives there until stage 4)
     r.click(40.0, 368.0); // LFO MOD on
     r.click(60.0, 391.0); // SYNC
-    r.click(135.0, 391.0); // shape: noise
-    r.click(236.0, 391.0); // RATE division: next
+    r.click(160.0, 391.0); // shape: noise
+    r.click(250.0, 391.0); // RATE division: next
     r.click(300.0, 345.0); // COLOR tab (placeholder)
     r.click(60.0, 345.0); // back to SATURATE
     r.click(320.0, 40.0); // EQ view
@@ -233,14 +233,14 @@ fn the_pencil_opens_the_draw_view_and_a_click_adds_a_point_to_the_scene_curve() 
         r.frame(vec![]);
     }
     assert_eq!(r.params.curve_snapshot(0).n, 2);
-    r.click(135.0, 369.0); // pencil: opens the draw view and picks the Custom shaper
+    r.click(162.0, 369.0); // pencil: opens the draw view and picks the Custom shaper
     assert!(r.log().iter().any(|l| l.starts_with("Shaper")), "{:?}", r.log());
     r.frame(vec![]);
     r.click(100.0, 430.0); // a point on the curve in the saturator's viewport (symmetry tool: the mirror image comes with it)
     let n = r.params.curve_snapshot(0).n;
     assert!(n > 2, "the click adds a point to scene A's curve: {n}");
     assert_eq!(r.params.curve_snapshot(1).n, 2, "scene B's curve is its own");
-    r.click(135.0, 369.0); // the close cross (the pencil's place)
+    r.click(162.0, 369.0); // the close cross (the pencil's place)
     r.click(175.0, 100.0); // the viewport is live again: a click there is the filter's, not the curve's
     assert_eq!(r.params.curve_snapshot(0).n, n);
 }
@@ -284,7 +284,7 @@ fn the_eq_tab_the_saturate_rows_and_the_tab_squares_write_their_slots() {
     let n0 = r.log().len();
     r.drag(290.0, 437.0, 290.0, 425.0); // PHASE
     r.drag(240.0, 460.0, 240.0, 450.0); // BIAS
-    r.click(215.0, 483.0); // wrap: mirror
+    r.click(258.0, 483.0); // wrap: mirror
     r.drag(196.0, 506.0, 196.0, 490.0); // HPF
     r.drag(196.0, 529.0, 196.0, 545.0); // LPF (down)
     r.drag(290.0, 515.0, 290.0, 530.0); // SAT MIX (down)
@@ -315,7 +315,7 @@ fn the_draw_view_survives_a_storm_of_clicks_and_drags() {
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    r.click(135.0, 369.0); // pencil
+    r.click(162.0, 369.0); // pencil
     r.frame(vec![]);
     let mut s = 0x1234_5678u32;
     let mut rnd = |lo: f32, hi: f32| {
@@ -323,14 +323,14 @@ fn the_draw_view_survives_a_storm_of_clicks_and_drags() {
         lo + (hi - lo) * ((s >> 8) as f32 / (1u32 << 24) as f32)
     };
     for k in 0..150 {
-        let (x0, y0) = (rnd(10.0, 146.0), rnd(358.0, 539.0));
+        let (x0, y0) = (rnd(10.0, 173.0), rnd(358.0, 539.0));
         match k % 5 {
             0 => r.click(x0, y0),
             1 => {
                 r.click(x0, y0);
                 r.click(x0, y0);
             }
-            2 => r.drag(x0, y0, rnd(10.0, 146.0), rnd(358.0, 539.0)),
+            2 => r.drag(x0, y0, rnd(10.0, 173.0), rnd(358.0, 539.0)),
             3 => r.drag(x0, y0, x0, rnd(358.0, 539.0)),
             _ => {
                 // the tool icons and the segment toggle
@@ -339,7 +339,7 @@ fn the_draw_view_survives_a_storm_of_clicks_and_drags() {
             }
         }
         if !r.st.curve_edit_open() {
-            r.click(135.0, 369.0);
+            r.click(162.0, 369.0);
             r.frame(vec![]);
         }
     }
@@ -476,7 +476,7 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 322.0, 40.0, HelpKey::Id("eq_tab".into()));
     hover(&mut r, 60.0, 345.0, HelpKey::Id("tab_sat".into()));
     hover(&mut r, 196.0, 506.0, HelpKey::Slot(crate::params::S_SAT_HP));
-    hover(&mut r, 215.0, 483.0, HelpKey::Id("wrap".into()));
+    hover(&mut r, 258.0, 483.0, HelpKey::Id("wrap".into()));
     r.click(41.0, 40.0); // edit scene B: the scene cells report B's slots
     hover(&mut r, 40.0, 253.0, HelpKey::Slot(38));
     r.click(402.0, 16.0);
