@@ -33,6 +33,8 @@ SUITE = [
     ["satdiff", "drive=55", "shape=4", "os=2", "fx_on=1", "fx_type=1", "fx_freq=800", "morph_depth=40", "ab=1", "drive_b=70"],
     ["sateq", "s1_b1_on=1", "s1_b1_gain=4.5", "s1_b4_on=1", "s1_b4_sat_on=1", "s1_b4_drive=60", "s1_b4_gain=-3", "s1_b2_on=1", "s1_b2_dyn_on=1", "s1_b2_thres=-24", "os=1", "s2_b7_on=1", "s2_b7_gain=2"],
     ["satfilt", "family=1", "cutoff=800", "res=55", "slope=2", "sat_on=1", "sat_drive=12", "os=2", "lfo_on=1", "lfo_hz=2.5", "lfo_depth=40", "route=1", "b_family=4", "b_cutoff=2400"],
+    # draft 4 stage 2: EQ, sat out, SAT MIX, phase rotator, wrap
+    ["satfilt", "eq_module_bypass=0", "pre_b2_gain=4.5", "pre_tilt=2", "post_b3_gain=-3", "stage=1", "sat_drive=12", "sat_hp=150", "sat_lp=8000", "sat_mix=70", "rot=45", "tile=1"],
 ]
 
 

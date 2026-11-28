@@ -138,18 +138,27 @@ fn script() -> (u64, Vec<String>) {
     r.click(330.0, 142.0); // 8x
     r.click(333.0, 40.0); // family: next
     r.click(300.0, 316.0); // mode shortcut HP
-    r.click(190.0, 368.0); // STAGE combo: open the list
+    r.click(190.0, 368.0); // SHAPE combo: open the list
     r.click(190.0, 386.0); // and pick the first entry
-    r.click(290.0, 368.0); // SHAPE combo: open
-    r.click(290.0, 386.0); // first shaper
-    r.click(240.0, 345.0); // SATURATE toggle off
-    r.click(240.0, 345.0); // and on
-    r.drag(380.0, 481.0, 380.0, 461.0); // OUT GAIN
+    r.click(290.0, 368.0); // STAGE combo: open
+    r.click(290.0, 386.0); // first stage
+    r.click(20.0, 345.0); // SATURATE tab square: off
+    r.click(20.0, 345.0); // and on
+    r.drag(380.0, 520.0, 380.0, 500.0); // OUT GAIN
     r.click(380.0, 247.0); // LIMIT on
-    r.click(40.0, 466.0); // LFO MOD on
-    r.click(60.0, 489.0); // SYNC
-    r.click(135.0, 489.0); // shape: noise
-    r.click(236.0, 489.0); // RATE division: next
+    r.click(175.0, 345.0); // MODULATE tab (the old LFO lives there until stage 4)
+    r.click(40.0, 368.0); // LFO MOD on
+    r.click(60.0, 391.0); // SYNC
+    r.click(135.0, 391.0); // shape: noise
+    r.click(236.0, 391.0); // RATE division: next
+    r.click(300.0, 345.0); // COLOR tab (placeholder)
+    r.click(60.0, 345.0); // back to SATURATE
+    r.click(320.0, 40.0); // EQ view
+    r.drag(120.0, 135.0, 140.0, 110.0); // band 2's node
+    r.drag(300.0, 80.0, 330.0, 80.0); // tilt
+    r.click(250.0, 222.0); // POST-FILTER
+    r.drag(50.0, 293.0, 50.0, 280.0); // band 1 FREQ row
+    r.click(320.0, 40.0); // back to the filter
     r.click(380.0, 40.0); // BYPASS on
     r.click(380.0, 40.0); // and off
     // scenes: B, its own cutoff, the routing, the wets, A>B, INIT B
@@ -161,8 +170,8 @@ fn script() -> (u64, Vec<String>) {
     r.click(70.0, 40.0);
     r.click(120.0, 40.0);
     r.click(20.0, 40.0);
-    r.rclick(415.0, 504.0); // grip: size menu
-    r.rclick(415.0, 504.0);
+    r.rclick(412.0, 541.0); // grip: size menu
+    r.rclick(412.0, 541.0);
     r.click(268.0, 16.0); // preset name: the list
     r.click(250.0, 28.0); // Initialize preset
     r.reopen_editor();
@@ -224,16 +233,79 @@ fn the_pencil_opens_the_draw_view_and_a_click_adds_a_point_to_the_scene_curve() 
         r.frame(vec![]);
     }
     assert_eq!(r.params.curve_snapshot(0).n, 2);
-    r.click(135.0, 346.0); // pencil: opens the draw view and picks the Custom shaper
+    r.click(135.0, 369.0); // pencil: opens the draw view and picks the Custom shaper
     assert!(r.log().iter().any(|l| l.starts_with("Shaper")), "{:?}", r.log());
     r.frame(vec![]);
-    r.click(100.0, 383.0); // a point on the curve in the saturator's viewport (symmetry tool: the mirror image comes with it)
+    r.click(100.0, 430.0); // a point on the curve in the saturator's viewport (symmetry tool: the mirror image comes with it)
     let n = r.params.curve_snapshot(0).n;
     assert!(n > 2, "the click adds a point to scene A's curve: {n}");
     assert_eq!(r.params.curve_snapshot(1).n, 2, "scene B's curve is its own");
-    r.click(135.0, 346.0); // the close cross (the pencil's place)
+    r.click(135.0, 369.0); // the close cross (the pencil's place)
     r.click(175.0, 100.0); // the viewport is live again: a click there is the filter's, not the curve's
     assert_eq!(r.params.curve_snapshot(0).n, n);
+}
+
+/// Draft 4, stage 2: the EQ tab and view, the SATURATE rows and the tab squares write their own slots.
+#[test]
+fn the_eq_tab_the_saturate_rows_and_the_tab_squares_write_their_slots() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    let wrote = |r: &Rig, from: usize, name: &str| r.log()[from..].iter().any(|l| l.starts_with(name));
+    // EQ: the label opens the view, the node drag writes freq + gain of band 2 (a bell), empty space tilts
+    r.click(320.0, 40.0);
+    assert!(r.st.eq_view_open());
+    let n0 = r.log().len();
+    r.drag(120.0, 135.0, 140.0, 110.0);
+    assert!(wrote(&r, n0, "EQ Pre B2 Freq") && wrote(&r, n0, "EQ Pre B2 Gain"), "{:?}", &r.log()[n0..]);
+    let n0 = r.log().len();
+    r.drag(300.0, 80.0, 330.0, 80.0);
+    assert!(wrote(&r, n0, "EQ Pre Tilt"), "{:?}", &r.log()[n0..]);
+    let n0 = r.log().len();
+    r.click(305.0, 40.0); // the EQ square: the module
+    assert!(wrote(&r, n0, "EQ Module Bypass"), "{:?}", &r.log()[n0..]);
+    // the POST stage: its rows write the post slots
+    r.click(250.0, 222.0);
+    let n0 = r.log().len();
+    r.drag(50.0, 293.0, 50.0, 280.0);
+    r.click(190.0, 247.0); // band 3's first type tile
+    assert!(wrote(&r, n0, "EQ Post B1 Freq") && wrote(&r, n0, "EQ Post B3 Type") && !wrote(&r, n0, "EQ Pre"), "{:?}", &r.log()[n0..]);
+    let n0 = r.log().len();
+    r.click(14.0, 222.0); // PRE-FILTER's square: bypasses the pre stage
+    assert!(wrote(&r, n0, "EQ Pre Bypass"), "{:?}", &r.log()[n0..]);
+    // back to the filter: the rows are the filter's again
+    r.click(320.0, 40.0);
+    assert!(!r.st.eq_view_open());
+    let n0 = r.log().len();
+    r.drag(50.0, 257.0, 50.0, 237.0);
+    assert!(wrote(&r, n0, "Cutoff"), "{:?}", &r.log()[n0..]);
+    // SATURATE rows
+    let n0 = r.log().len();
+    r.drag(290.0, 437.0, 290.0, 425.0); // PHASE
+    r.drag(240.0, 460.0, 240.0, 450.0); // BIAS
+    r.click(215.0, 483.0); // wrap: mirror
+    r.drag(196.0, 506.0, 196.0, 490.0); // HPF
+    r.drag(196.0, 529.0, 196.0, 545.0); // LPF (down)
+    r.drag(290.0, 515.0, 290.0, 530.0); // SAT MIX (down)
+    for name in ["Sat Phase", "Bias", "Sat Wrap", "Sat HPF", "Sat LPF", "Sat Mix"] {
+        assert!(wrote(&r, n0, name), "no write to {name}: {:?}", &r.log()[n0..]);
+    }
+    assert!(!wrote(&r, n0, "B "), "scene A edits only: {:?}", &r.log()[n0..]);
+    // the tab squares: saturator, modulation, colour of the edited scene
+    let n0 = r.log().len();
+    r.click(20.0, 345.0);
+    r.click(129.0, 345.0);
+    r.click(238.0, 345.0);
+    for name in ["Saturate", "Mod On", "Color On"] {
+        assert!(wrote(&r, n0, name), "no write to {name}: {:?}", &r.log()[n0..]);
+    }
+    assert_eq!(r.st.tab_open(), 0, "a square does not switch the tab");
+    // scene B: the squares write B's twins
+    r.click(42.0, 40.0);
+    let n0 = r.log().len();
+    r.click(238.0, 345.0);
+    assert!(wrote(&r, n0, "B Color On"), "{:?}", &r.log()[n0..]);
 }
 
 /// Hammer the draw view with a long pseudo-random mix of clicks, double clicks and drags in every tool: it must never panic.
@@ -243,7 +315,7 @@ fn the_draw_view_survives_a_storm_of_clicks_and_drags() {
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    r.click(135.0, 346.0); // pencil
+    r.click(135.0, 369.0); // pencil
     r.frame(vec![]);
     let mut s = 0x1234_5678u32;
     let mut rnd = |lo: f32, hi: f32| {
@@ -251,23 +323,23 @@ fn the_draw_view_survives_a_storm_of_clicks_and_drags() {
         lo + (hi - lo) * ((s >> 8) as f32 / (1u32 << 24) as f32)
     };
     for k in 0..150 {
-        let (x0, y0) = (rnd(10.0, 146.0), rnd(335.0, 447.0));
+        let (x0, y0) = (rnd(10.0, 146.0), rnd(358.0, 539.0));
         match k % 5 {
             0 => r.click(x0, y0),
             1 => {
                 r.click(x0, y0);
                 r.click(x0, y0);
             }
-            2 => r.drag(x0, y0, rnd(10.0, 146.0), rnd(335.0, 447.0)),
-            3 => r.drag(x0, y0, x0, rnd(335.0, 447.0)),
+            2 => r.drag(x0, y0, rnd(10.0, 146.0), rnd(358.0, 539.0)),
+            3 => r.drag(x0, y0, x0, rnd(358.0, 539.0)),
             _ => {
                 // the tool icons and the segment toggle
-                let t = [(80.0, 346.0), (98.0, 346.0), (116.0, 346.0), (16.0, 346.0), (42.0, 346.0)][(k / 5) % 5];
+                let t = [(80.0, 369.0), (98.0, 369.0), (116.0, 369.0), (16.0, 369.0), (42.0, 369.0)][(k / 5) % 5];
                 r.click(t.0, t.1);
             }
         }
         if !r.st.curve_edit_open() {
-            r.click(135.0, 346.0);
+            r.click(135.0, 369.0);
             r.frame(vec![]);
         }
     }
@@ -401,6 +473,10 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 379.0, 247.0, HelpKey::Id("LIMIT".into()));
     hover(&mut r, 379.0, 207.0, HelpKey::Id("in_out".into()));
     hover(&mut r, 379.0, 79.0, HelpKey::Id("os".into()));
+    hover(&mut r, 322.0, 40.0, HelpKey::Id("eq_tab".into()));
+    hover(&mut r, 60.0, 345.0, HelpKey::Id("tab_sat".into()));
+    hover(&mut r, 196.0, 506.0, HelpKey::Slot(crate::params::S_SAT_HP));
+    hover(&mut r, 215.0, 483.0, HelpKey::Id("wrap".into()));
     r.click(41.0, 40.0); // edit scene B: the scene cells report B's slots
     hover(&mut r, 40.0, 253.0, HelpKey::Slot(38));
     r.click(402.0, 16.0);

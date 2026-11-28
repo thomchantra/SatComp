@@ -6,6 +6,8 @@ use crate::params::*;
 use crate::presets::{self, Preset};
 use crate::Shared;
 use nih_plug::prelude::*;
+use satcomp_dsp::biquad::{eq_coef, mag_db};
+use satcomp_dsp::eq::{decode_band, decode_tilt, kind_of, ui_idx};
 use satcomp_dsp::shapers::{shaper, Curve, CUSTOM, MAX_BEND, MIN_GAP, PT_CAP, SHAPER_NAMES};
 use satcomp_ui::appearance::{AppState, AppearanceUi, CellGrid, Rect};
 use satcomp_ui::canvas::Canvas;
@@ -43,7 +45,19 @@ const SY: f32 = 335.0;
 /// saturation transfer view width, and the width of its two control columns (= the LFO columns below)
 const SATW: f32 = 136.0;
 const SATCW: f32 = 93.0;
-const LFY: f32 = SY + 4.0 * ROW_P + ROW_H + 9.0;
+/// draft 4 (internal spec 18.2): the tab row (SATURATE | MODULATE | COLOR) sits at SY, the tab's content (8 rows) under it
+const TY: f32 = SY + ROW_P;
+const BOT: f32 = TY + 8.0 * ROW_P - 3.0;
+/// EQ view drags: a band node (+ band), the pivot, the tilt, the selected band's Q bracket
+const ACT_EQ_NODE: i32 = 1200;
+const ACT_EQ_PIVOT: i32 = 1210;
+const ACT_EQ_TILT: i32 = 1211;
+const ACT_EQ_Q: i32 = 1212;
+/// Q bracket distance from its node: closed (max Q) .. open (min Q), as SatComp's
+const EQ_QB_MIN: f32 = 8.0;
+const EQ_QB_SPAN: f32 = 40.0;
+/// tab row labels
+const TAB_NAMES: [&str; 3] = ["SATURATE", "MODULATE", "COLOR"];
 /// scene routing names: (first line, second line) per route
 const ROUTE_NAMES: [(&str, &str); 4] = [("SINGLE", "A"), ("SERIES", "A>B"), ("SERIES", "A<B"), ("PARALLEL", "A||B")];
 const ROUTE_MENU: [&str; 4] = ["SINGLE  A ONLY", "SERIES  A > B", "SERIES  A < B", "PARALLEL  A || B"];
@@ -189,6 +203,18 @@ pub struct State {
     pub win_pt: (f32, f32),
     resizing: bool,
     resize_off: (f32, f32),
+    /// the EQ view is up (the header's EQ tab): the viewport and the rows under it show the EQ instead of the filter
+    eq_view: bool,
+    /// EQ stage edited (0 pre, 1 post) and the band clicked last per stage (its Q brackets show; -1 none)
+    eqv: usize,
+    eq_sel: [i32; 2],
+    /// EQ drags: node grab offset, tilt accumulator and last x, the slots being written (released at the end of the drag)
+    eq_gd: (f32, f32),
+    eq_tacc: f32,
+    eq_tlast: f32,
+    eq_touch: [usize; 2],
+    /// the tab under the tab row: 0 SATURATE, 1 MODULATE, 2 COLOR
+    tab: usize,
 }
 
 impl Deref for State {
@@ -204,6 +230,16 @@ impl DerefMut for State {
 }
 
 impl State {
+    /// Tests: the EQ view is up / the tab under the tab row.
+    #[cfg(test)]
+    pub(crate) fn eq_view_open(&self) -> bool {
+        self.eq_view
+    }
+    #[cfg(test)]
+    pub(crate) fn tab_open(&self) -> usize {
+        self.tab
+    }
+
     /// The cached response of scene `sc` (tests: a new address = it was recomputed).
     #[cfg(test)]
     pub(crate) fn resp_ptr(&self, sc: usize) -> *const f32 {
@@ -238,6 +274,21 @@ impl State {
         sp(S_OUT_GAIN, 0, 0.1);
         sp(S_A_WET, 0, 1.0);
         sp(S_B_WET, 0, 1.0);
+        // draft 4: EQ (global: bslot maps these to themselves), saturation additions
+        for base in [S_PRE_B1_TYPE, S_POST_B1_TYPE] {
+            for b in 0..3 {
+                sp(base + b * 4 + 1, 1, 1.0);
+                sp(base + b * 4 + 2, 0, 0.1);
+                sp(base + b * 4 + 3, 1, 0.01);
+            }
+            sp(base + 12, 0, 0.1);
+            sp(base + 13, 1, 1.0);
+            sp(base + 14, 0, 0.1);
+        }
+        sp(S_SAT_HP, 1, 1.0);
+        sp(S_SAT_LP, 1, 1.0);
+        sp(S_SAT_MIX, 0, 1.0);
+        sp(S_ROT, 0, 1.0);
         let mut app = AppState::new();
         let pal = params.palette_v2.load(Ordering::Relaxed).max(0) as usize;
         let pal = app.restore_custom(pal, &params.custom_theme.lock().clone());
@@ -282,6 +333,14 @@ impl State {
             win_pt: (super::W, super::H),
             resizing: false,
             resize_off: (0.0, 0.0),
+            eq_view: false,
+            eqv: 0,
+            eq_sel: [-1; 2],
+            eq_gd: (0.0, 0.0),
+            eq_tacc: 0.0,
+            eq_tlast: 0.0,
+            eq_touch: [0; 2],
+            tab: 0,
         }
     }
 
@@ -514,7 +573,22 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_LFO_PHASE => format!("{:.0}deg", v),
         S_OUT_GAIN => format!("{:+.1}dB", v),
         S_BIAS => format!("{:+.0}%", v),
-        S_SAT_ASYM => format!("{:.0}%", v),
+        S_SAT_ASYM | S_SAT_MIX => format!("{:.0}%", v),
+        S_SAT_HP | S_SAT_LP => hz(v),
+        S_ROT => format!("{:+.0}deg", v),
+        n if (S_PRE_B1_TYPE..S_PRE_B1_TYPE + 30).contains(&n) => {
+            let k = (n - S_PRE_B1_TYPE) % 15;
+            match k {
+                12 | 14 => format!("{:+.1}dB", v),
+                13 => hz(v),
+                _ => match k % 4 {
+                    1 => hz(v),
+                    2 => format!("{:+.1}dB", v),
+                    3 => format!("{:.2}", v),
+                    _ => format!("{:.0}", v),
+                },
+            }
+        }
         _ => format!("{:.1}", v),
     }
 }
@@ -1735,6 +1809,10 @@ impl<'a> Gui<'a> {
             12 => vec![(0.0, 0.8), (0.0, 0.2), (0.5, 0.2), (0.5, 0.8), (1.0, 0.8), (1.0, 0.2)],
             13 => vec![(0.0, 0.8), (0.5, 0.2), (0.5, 0.8), (1.0, 0.2)],
             14 => vec![(0.0, 0.2), (0.5, 0.8), (0.5, 0.2), (1.0, 0.8)],
+            // wrap modes: off (a plain clip), mirror (folds back), repeat (wraps around)
+            20 => vec![(0.0, 0.85), (0.3, 0.85), (0.7, 0.15), (1.0, 0.15)],
+            21 => vec![(0.0, 0.85), (0.25, 0.15), (0.5, 0.85), (0.75, 0.15), (1.0, 0.85)],
+            22 => vec![(0.0, 0.85), (0.33, 0.15), (0.33, 0.85), (0.66, 0.15), (0.66, 0.85), (1.0, 0.15)],
             _ => vec![(0.0, 0.5), (0.14, 0.2), (0.28, 0.7), (0.42, 0.35), (0.57, 0.8), (0.71, 0.25), (0.85, 0.6), (1.0, 0.4)],
         };
         for p in pts.windows(2) {
@@ -1778,25 +1856,28 @@ impl<'a> Gui<'a> {
         clicked
     }
 
+    /// The SATURATE tab (pass 5): the transfer view (or the draw view) on the left, two control columns on the right, 8 rows:
+    /// SHAPE | STAGE, DRIVE | ASYM + PHASE, BIAS and the wrap modes across both, HPF + LPF | SAT MIX. The tab's square switches
+    /// the saturator; the section dims while it is off.
     fn sat_panel(&mut self) {
         let (rx, cw) = (X0 + SATW + 4.0, SATCW);
+        let c2 = rx + cw + 4.0;
+        let row = |k: f32| TY + k * ROW_P;
+        let vh = BOT - TY;
         let on = self.sget(self.sl(S_SAT_ON)) > 0.5;
-        if self.btn(rx, SY, 2.0 * cw + 4.0, ROW_H, "SATURATE", on as u8) {
-            self.click_set(self.sl(S_SAT_ON), if on { 0.0 } else { 1.0 });
-        }
         let prev = self.kit.dk;
         self.set_dk(prev * if on { 1.0 } else { 0.4 });
         let shape = self.ival(self.sl(S_SHAPE)).clamp(0, satcomp_dsp::shapers::LAST_SHAPER);
         let (drv, bias) = (self.sget(self.sl(S_SAT_DRIVE)), self.sget(self.sl(S_BIAS)));
         let curve = self.env.params.curve_snapshot(self.eb as usize);
         if self.curve_edit {
-            self.curve_panel(X0, SY, SATW, 4.0 * ROW_P + ROW_H);
+            self.curve_panel(X0, TY, SATW, vh);
         } else {
             let pk = if on { (self.sat_pk[self.eb as usize] * 10f32.powf(self.sget(self.sl(S_GAIN)) / 20.0)).min(1.0) } else { 0.0 };
-            self.shaper_view(shape, &curve, drv, bias, pk, X0, SY, SATW, 4.0 * ROW_P + ROW_H);
+            self.shaper_view(shape, &curve, drv, bias, pk, X0, TY, SATW, vh);
         }
         // pencil (top right of the view): opens the draw view in its place; it picks the Custom shaper so edits are heard
-        let (pbx, pby) = (X0 + SATW - 19.0, SY + 3.0);
+        let (pbx, pby) = (X0 + SATW - 19.0, TY + 3.0);
         if self.hit(pbx, pby, 16.0, 16.0) && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             self.curve_edit = !self.curve_edit;
             self.edit_seen = false;
@@ -1810,13 +1891,11 @@ impl<'a> Gui<'a> {
             self.kit.press = false;
         }
         self.tool_btn(pbx, pby, if self.curve_edit { 3 } else { 0 }, false);
-        self.help_area(if self.curve_edit { "draw" } else { "plot" }, X0, SY, SATW, 4.0 * ROW_P + ROW_H);
+        self.help_area(if self.curve_edit { "draw" } else { "plot" }, X0, TY, SATW, vh);
         self.help_area("draw", pbx, pby, 16.0, 16.0);
-        let y1 = SY + ROW_P;
-        self.combo(self.sl(S_STAGE), rx, y1, cw, ROW_P + ROW_H, "STAGE", &STAGE_NAMES);
-        self.combo_ord(self.sl(S_SHAPE), rx + cw + 4.0, y1, cw, ROW_P + ROW_H, "SHAPE", &SHAPER_NAMES, &satcomp_dsp::shapers::MENU_ORDER);
-        let y2 = SY + 3.0 * ROW_P;
-        self.cell(self.sl(S_SAT_DRIVE), rx, y2, cw, ROW_P + ROW_H, "DRIVE");
+        self.combo_ord(self.sl(S_SHAPE), rx, row(0.0), cw, ROW_P + ROW_H, "SHAPE", &SHAPER_NAMES, &satcomp_dsp::shapers::MENU_ORDER);
+        self.combo(self.sl(S_STAGE), c2, row(0.0), cw, ROW_P + ROW_H, "STAGE", &STAGE_NAMES);
+        self.cell(self.sl(S_SAT_DRIVE), rx, row(2.0), cw, ROW_P + ROW_H, "DRIVE");
         // ASYM works on the stage blocks, not inside the filter loop: dimmed (and inert) on LOOP (a family without a loop runs
         // LOOP as POST, where ASYM works)
         let in_loop = self.ival(self.sl(S_STAGE)) == 2 && self.family().has_loop();
@@ -1824,10 +1903,356 @@ impl<'a> Gui<'a> {
         if in_loop {
             self.set_dk(dk_a * 0.4);
         }
-        self.cell1(self.sl(S_SAT_ASYM), rx + cw + 4.0, y2, cw, ROW_H, "ASYM");
+        self.cell1(self.sl(S_SAT_ASYM), c2, row(2.0), cw, ROW_H, "ASYM");
         self.set_dk(dk_a);
-        self.cell1(self.sl(S_BIAS), rx + cw + 4.0, y2 + ROW_P, cw, ROW_H, "BIAS");
+        self.cell1(self.sl(S_ROT), c2, row(3.0), cw, ROW_H, "PHASE");
+        self.cell1(self.sl(S_BIAS), rx, row(4.0), 2.0 * cw + 4.0, ROW_H, "BIAS");
+        // wrap: off / mirror / repeat (the periodic shapers wrap themselves: dimmed there)
+        let wraps = satcomp_dsp::shapers::tile_applies(shape);
+        if !wraps {
+            self.set_dk(dk_a * 0.4);
+        }
+        let tile = self.ival(self.sl(S_TILE)).clamp(0, 2) as usize;
+        let tiles: [&[u8]; 3] = [&[20], &[21], &[22]];
+        if let Some(i) = self.glyph_group(rx, row(5.0), 2.0 * cw + 4.0, ROW_H, 3, &tiles, Some(tile)) {
+            self.click_set(self.sl(S_TILE), i as f32);
+        }
+        self.help_area("wrap", rx, row(5.0), 2.0 * cw + 4.0, ROW_H);
+        self.set_dk(dk_a);
+        self.cell1(self.sl(S_SAT_HP), rx, row(6.0), cw, ROW_H, "HPF");
+        self.cell1(self.sl(S_SAT_LP), rx, row(7.0), cw, ROW_H, "LPF");
+        self.cell(self.sl(S_SAT_MIX), c2, row(6.0), cw, ROW_P + ROW_H, "SAT MIX");
         self.set_dk(prev);
+    }
+
+    /// The tab row: SATURATE | MODULATE | COLOR. Each tab's label shows it, its square switches that module of the edited scene
+    /// (filled = on, outline = off; MODULATE: outline = on with no modulator running, X = all modulators bypassed).
+    fn tab_row(&mut self) {
+        let tw = ((LW + 2.0) / 3.0).floor();
+        for (i, name) in TAB_NAMES.iter().enumerate() {
+            let x = X0 + i as f32 * (tw - 1.0);
+            let w = if i == 2 { X0 + LW - x } else { tw };
+            let sw = [S_SAT_ON, S_MOD_ON, S_FX_ON][i];
+            let n = self.sl(sw);
+            self.sq_tog(n, x + 6.0, SY + 6.0, 8.0);
+            if self.btn_sel(x, SY, w, ROW_H, name, (self.tab == i) as u8) {
+                self.tab = i;
+            }
+            let hv = self.hit(x, SY, w, ROW_H);
+            let v = self.sget(n) > 0.5;
+            let (filled, byp) = match i {
+                1 => (v && self.sget(self.sl(S_LFO_ON)) > 0.5, !v),
+                _ => (v, false),
+            };
+            self.sqind(x + 6.0, SY + 6.0, 8.0, filled, self.tab == i || hv, byp);
+            self.help_area(["tab_sat", "tab_mod", "tab_color"][i], x, SY, w, ROW_H);
+        }
+    }
+
+    /// COLOR tab until the colour FX lands (stage 3).
+    fn color_placeholder(&mut self) {
+        let prev = self.kit.dk;
+        self.set_dk(prev * 0.4);
+        self.x_cell(X0, TY, LW, BOT - TY);
+        self.set_dk(prev);
+    }
+
+    // ------------------------------------------------------------------ EQ (SatComp's two stages, global)
+    /// First slot of EQ stage `st` (0 pre, 1 post): band b = +4b (type, freq, gain, q), tilt +12, pivot +13, out gain +14.
+    fn eq_base(st: usize) -> usize {
+        if st == 0 {
+            S_PRE_B1_TYPE
+        } else {
+            S_POST_B1_TYPE
+        }
+    }
+
+    /// (pre, post) stage active: a band doing something, the tilt, or the out gain.
+    fn eq_active(&self) -> (bool, bool) {
+        let p = self.snapshot();
+        let act = |st: usize| {
+            let e = &p.eq[st];
+            (0..3).any(|b| decode_band(e, b).on) || decode_tilt(e).0 != 0.0 || e.out_gain.clamp(-12.0, 12.0) != 0.0
+        };
+        (act(0), act(1))
+    }
+
+    /// The EQ stage glyphs (SatXComp's): 0 HPF, 1 LPF, 2 low shelf, 3 high shelf, else bell; centred on (cx, cy).
+    fn eq_glyph(&mut self, kind: u8, cx: f32, cy: f32) {
+        let gk = 0.75;
+        let (gx0, gy0) = (cx - 9.0 * gk, cy - 5.5 * gk);
+        let segs: &[(f32, f32, f32, f32)] = match kind {
+            0 => &[(0.85, 8.0, 5.23, 1.0), (5.23, 1.0, 18.85, 1.0)],
+            1 => &[(0.0, 1.0, 13.6, 1.0), (13.6, 1.0, 18.0, 8.0)],
+            2 => &[(0.0, 1.0, 6.88, 1.0), (6.88, 1.0, 11.5, 9.0), (11.5, 9.0, 18.0, 9.0)],
+            3 => &[(0.0, 9.0, 6.5, 9.0), (6.5, 9.0, 11.1, 1.0), (11.1, 1.0, 18.0, 1.0)],
+            _ => &[(0.0, 10.45, 5.69, 10.45), (5.69, 10.45, 9.27, 2.45), (9.27, 2.45, 12.84, 10.45), (12.84, 10.45, 18.0, 10.45)],
+        };
+        for &(ax, ay, bx, by) in segs {
+            self.cv.line(gx0 + ax * gk, gy0 + ay * gk, gx0 + bx * gk, gy0 + by * gk);
+        }
+    }
+
+    /// A band's type picker: three glyph tiles in one box (SatComp's choices per band), the picked one filled.
+    fn eq_type(&mut self, n: usize, b: usize, x: f32, y: f32, w: f32, h: f32) {
+        let sel = ui_idx(b, self.sget(n) as f64);
+        let def = if b == 1 { 2 } else { 1 };
+        self.help_slot(n, x, y, w, h);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        for i in 0..3usize {
+            let tx = (x + w * i as f32 / 3.0).floor();
+            let tw = (x + w * (i + 1) as f32 / 3.0).floor() - tx;
+            let hv = self.hit(tx, y, tw, h);
+            if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+                self.click_set(n, ((i + 3 - def) % 3) as f32);
+                self.kit.press = false;
+            }
+            self.setc(false);
+            if i == sel || hv {
+                self.cv.fill(tx + 1.0, y + 1.0, tw - 2.0, h - 2.0);
+                self.cv.setbg();
+            }
+            self.eq_glyph(kind_of(b, i), tx + tw * 0.5, y + h * 0.5);
+            self.setc(false);
+        }
+    }
+
+    /// The EQ rows (they replace the filter rows in EQ view): per band its type, Q, FREQ, GAIN; PIVOT, TILT and OUT GAIN in the
+    /// fourth column. The stage's rows dim while it (or the module) is bypassed.
+    fn eq_rows(&mut self) {
+        let st = self.eqv;
+        let base = Self::eq_base(st);
+        let kw = (LW - 3.0 * 4.0) / 4.0;
+        let colx = |i: usize| X0 + i as f32 * (kw + 4.0);
+        let row = |k: f32| KY + k * ROW_P;
+        let byp = self.sget(S_EQ_MODULE_BYPASS) > 0.5 || self.sget(if st == 0 { S_EQ_PRE_BYPASS } else { S_EQ_POST_BYPASS }) > 0.5;
+        let prev = self.kit.dk;
+        self.set_dk(prev * if byp { 0.5 } else { 1.0 });
+        let p = self.snapshot();
+        for b in 0..3usize {
+            let n = base + b * 4;
+            let x = colx(b);
+            self.eq_type(n, b, x, row(0.0), kw, ROW_H);
+            self.cell1(n + 3, x, row(1.0), kw, ROW_H, "Q");
+            self.cell1(n + 1, x, row(2.0), kw, ROW_H, "FREQ");
+            if decode_band(&p.eq[st], b).kind <= 1 {
+                self.dead_cell(x, row(3.0), kw, ROW_H, "GAIN", "---");
+            } else {
+                self.cell1(n + 2, x, row(3.0), kw, ROW_H, "GAIN");
+            }
+        }
+        let x = colx(3);
+        self.cell1(base + 13, x, row(0.0), kw, ROW_H, "PIVOT");
+        self.cell1(base + 12, x, row(1.0), kw, ROW_H, "TILT");
+        self.cell_o(base + 14, x, row(2.0), kw, ROW_P + ROW_H, "OUT GAIN");
+        self.set_dk(prev);
+    }
+
+    /// EQ view (SatComp's gestures): the spectrum behind, the stage's response, the three band nodes; the bottom strip picks
+    /// the stage (PRE-FILTER | POST-FILTER, each with its bypass square).
+    /// [Drag node] freq (+ gain on shelf / bell), [Wheel] Q, [Drag a bracket of the last band clicked] Q, [Drag the dashed
+    /// line] pivot, [Drag empty space sideways] tilt, [Double-click] resets the band / pivot / tilt.
+    fn draw_eq(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let st = self.eqv;
+        let base = Self::eq_base(st);
+        let sr = self.env.shared.sample_rate.load(Ordering::Relaxed) as f64;
+        let (x0, pw) = (x + 1.0, w - 2.0);
+        let (ey0, eph) = (y + 1.0, h - 14.0);
+        let gy = move |g: f32| ey0 + (eph - 2.0) * 0.5 * (1.0 - g / 18.0);
+        let yg = move |py: f32| (1.0 - (py - ey0) / ((eph - 2.0) * 0.5)) * 18.0;
+        let fx = move |f: f32| freq_to_x(f, x0, pw);
+        let xf = move |px: f32| x_to_freq(px, x0, pw);
+        let qd = |k: &Kit, n: usize, v: f32| {
+            let (qmin, qmax) = (k.meta[n].min, k.meta[n].max);
+            EQ_QB_MIN + EQ_QB_SPAN * ((qmax / v.clamp(qmin, qmax)).ln() / (qmax / qmin).ln())
+        };
+        // the stage as the engine sees it (decoded), for the nodes and the curve
+        let prep = |g: &Self| {
+            let e = g.snapshot().eq[st];
+            let mut nodes = [(0.0f32, 0.0f32, 0u8); 3];
+            let mut filt = [([0.0f64; 5], false); 5];
+            for b in 0..3 {
+                let d = decode_band(&e, b);
+                filt[b] = (eq_coef(d.kind, d.freq, d.gain, d.q, sr), d.on);
+                nodes[b] = (fx(d.freq as f32), if d.kind <= 1 { gy(0.0) } else { gy(d.gain as f32) }, d.kind);
+            }
+            let (t, pv) = decode_tilt(&e);
+            filt[3] = (eq_coef(2, pv, -t * 0.5, 0.4, sr), t != 0.0);
+            filt[4] = (eq_coef(3, pv, t * 0.5, 0.4, sr), t != 0.0);
+            (nodes, filt, t as f32, pv as f32)
+        };
+        let (nodes, _, _, pv) = prep(self);
+        let hv = self.hit(x, y, w, eph) && self.menu.is_none();
+        let (mx, my) = (self.kit.mx, self.kit.my);
+        let mut best: Option<usize> = None;
+        let mut bd = 80.0;
+        for (b, nd) in nodes.iter().enumerate() {
+            let d2 = (mx - nd.0).powi(2) + (my - nd.1).powi(2);
+            if d2 < bd {
+                bd = d2;
+                best = Some(b);
+            }
+        }
+        let pvx = fx(pv);
+        // Q brackets of the band clicked last: drag one sideways, closed = max Q, open = min Q
+        let sel = self.eq_sel[st];
+        if hv && sel >= 0 && self.kit.press && self.kit.act == 0 {
+            let b = sel as usize;
+            let nq = base + b * 4 + 3;
+            let d = qd(&self.kit, nq, self.sget(nq));
+            let vis = |bx: f32| bx >= x + 1.0 && bx <= x + w - 2.0;
+            let (nx, ny, _) = nodes[b];
+            let on_node = (0..3).any(|k| k != b && (mx - nodes[k].0).abs() <= 4.5 && (my - nodes[k].1).abs() <= 4.5);
+            if !on_node && (my - ny).abs() <= 8.0 && [nx - d, nx + d].iter().any(|&bx| vis(bx) && (mx - bx).abs() <= 3.0) {
+                self.kit.act = ACT_EQ_Q;
+                self.eq_touch = [nq, 0];
+                self.kit.press = false;
+            }
+        }
+        if self.kit.act == ACT_EQ_Q && self.kit.down && sel >= 0 {
+            let nq = base + sel as usize * 4 + 3;
+            let (qmin, qmax) = (self.kit.meta[nq].min, self.kit.meta[nq].max);
+            let t = ((mx - nodes[sel as usize].0).abs() - EQ_QB_MIN) / EQ_QB_SPAN;
+            self.setv(nq, qmax * (qmin / qmax).powf(t.clamp(0.0, 1.0)));
+        }
+        if hv && self.kit.wheel != 0 {
+            if let Some(b) = best {
+                self.wheel_adj(base + b * 4 + 3);
+            }
+        }
+        if hv && self.kit.press && self.kit.act == 0 {
+            if let Some(b) = best {
+                let n = base + b * 4;
+                self.eq_sel[st] = b as i32;
+                if self.dbl(9400 + (st * 3 + b) as i32) {
+                    let d = self.kit.meta[n + 1].def;
+                    self.click_set(n + 1, d);
+                    self.click_set(n + 2, 0.0);
+                } else {
+                    self.kit.act = ACT_EQ_NODE + b as i32;
+                    self.eq_touch = [n + 1, if nodes[b].2 > 1 { n + 2 } else { 0 }];
+                    self.eq_gd = (nodes[b].0 - mx, nodes[b].1 - my);
+                }
+            } else if (mx - pvx).abs() <= 3.0 {
+                if self.dbl(9410) {
+                    let d = self.kit.meta[base + 13].def;
+                    self.click_set(base + 13, d);
+                } else {
+                    self.kit.act = ACT_EQ_PIVOT;
+                    self.eq_touch = [base + 13, 0];
+                    self.eq_gd = (pvx - mx, 0.0);
+                }
+            } else if self.dbl(9411) {
+                self.click_set(base + 12, 0.0);
+            } else {
+                self.kit.act = ACT_EQ_TILT;
+                self.eq_touch = [base + 12, 0];
+                self.eq_tacc = self.sget(base + 12);
+                self.eq_tlast = mx;
+            }
+            self.kit.press = false;
+        }
+        let act = self.kit.act;
+        if (ACT_EQ_NODE..ACT_EQ_NODE + 3).contains(&act) && self.kit.down {
+            let b = (act - ACT_EQ_NODE) as usize;
+            let n = base + b * 4;
+            self.setv(n + 1, xf(mx + self.eq_gd.0));
+            if nodes[b].2 > 1 {
+                self.setv(n + 2, yg(my + self.eq_gd.1));
+            }
+        }
+        if act == ACT_EQ_PIVOT && self.kit.down {
+            self.setv(base + 13, xf(mx + self.eq_gd.0));
+        }
+        if act == ACT_EQ_TILT && self.kit.down {
+            self.eq_tacc += (mx - self.eq_tlast) * (24.0 / pw) * if self.kit.shift { 0.15 } else { 1.0 };
+            self.eq_tlast = mx;
+            self.eq_tacc = self.eq_tacc.clamp(-12.0, 12.0);
+            let t = self.eq_tacc;
+            self.setv(base + 12, t);
+        }
+        // ---- drawing (after the edits, so the frame shows them)
+        let (nodes, filt, tilt, pv) = prep(self);
+        let pvx = fx(pv);
+        self.draw_spectrum(x, y, w, eph);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.fill(x + 1.0, gy(0.0).floor(), w - 2.0, 1.0);
+        for i in 0..((eph - 2.0) / 3.0).floor() as i32 {
+            self.cv.fill(pvx.floor(), ey0 + i as f32 * 3.0, 1.0, if self.kit.act == ACT_EQ_PIVOT { 3.0 } else { 2.0 });
+        }
+        let n = (pw / 2.0).floor() as i32;
+        let (mut lx, mut ly) = (0.0, 0.0);
+        for i in 0..=n {
+            let px = x0 + i as f32 * (pw - 1.0) / n as f32;
+            let f = xf(px) as f64;
+            let wk = 2.0 * std::f64::consts::PI * f.min(sr * 0.49) / sr;
+            let db: f64 = filt.iter().filter(|c| c.1).map(|c| mag_db(&c.0, wk)).sum();
+            let py = gy((db as f32).clamp(-18.0, 18.0));
+            if i > 0 {
+                self.cv.line(lx, ly, px, py);
+            }
+            lx = px;
+            ly = py;
+        }
+        for (b, nd) in nodes.iter().enumerate() {
+            self.cv.setbg();
+            self.cv.fill(nd.0 - 4.0, nd.1 - 4.0, 9.0, 9.0);
+            self.setc(false);
+            self.cv.fill(nd.0 - 3.0, nd.1 - 3.0, 7.0, 7.0);
+            if self.kit.act == ACT_EQ_NODE + b as i32 {
+                self.setc(true);
+                self.cv.fill(nd.0 - 1.0, nd.1 - 1.0, 3.0, 3.0);
+            }
+        }
+        let sel = self.eq_sel[st];
+        if sel >= 0 {
+            // a bracket outside the plot is not drawn (nor grabbable)
+            let b = sel as usize;
+            let nq = base + b * 4 + 3;
+            let d = qd(&self.kit, nq, self.sget(nq));
+            let (px, py) = (nodes[b].0, nodes[b].1.floor());
+            let (top, bot) = ((py - 7.0).max(y + 1.0), (py + 8.0).min(ey0 + eph - 2.0));
+            self.setc(self.kit.act == ACT_EQ_Q);
+            for (bx, dir) in [(px - d, 1.0f32), (px + d, -1.0f32)] {
+                let bx = bx.floor();
+                if bx < x + 1.0 || bx > x + w - 2.0 {
+                    continue;
+                }
+                let tx = bx.min(bx + 2.0 * dir).max(x + 1.0);
+                let tw = 3.0f32.min(x + w - 1.0 - tx);
+                self.cv.fill(bx, top, 1.0, bot - top);
+                if py - 7.0 >= y + 1.0 {
+                    self.cv.fill(tx, top, tw, 1.0);
+                }
+                if py + 8.0 <= ey0 + eph - 2.0 {
+                    self.cv.fill(tx, bot - 1.0, tw, 1.0);
+                }
+            }
+        }
+        self.setc(false);
+        self.cv.set_font(1);
+        let s = if tilt.abs() < 0.05 { "TILT 0.0dB".to_string() } else { format!("TILT {:+.1}dB", tilt) };
+        self.cv.text_n(x + 3.0, y + 2.0, &s);
+        // ---- stage tabs: the label picks the stage, the square bypasses it
+        let sw = (w / 2.0).floor();
+        let ey = y + eph;
+        self.sq_tog(S_EQ_PRE_BYPASS, x + 6.0, ey + 3.0, 8.0);
+        self.sq_tog(S_EQ_POST_BYPASS, x + sw + 6.0, ey + 3.0, 8.0);
+        if self.btn_sel(x, ey, sw, 14.0, "PRE-FILTER", (st == 0) as u8) {
+            self.eqv = 0;
+        }
+        if self.btn_sel(x + sw, ey, w - sw, 14.0, "POST-FILTER", (st == 1) as u8) {
+            self.eqv = 1;
+        }
+        let (a0, a1) = self.eq_active();
+        let (p0, p1) = (self.sget(S_EQ_PRE_BYPASS) > 0.5, self.sget(S_EQ_POST_BYPASS) > 0.5);
+        let (h0, h1) = (self.hit(x, ey, sw, 14.0), self.hit(x + sw, ey, w - sw, 14.0));
+        let eqv = self.eqv;
+        self.sqind(x + 6.0, ey + 3.0, 8.0, a0, eqv == 0 || h0, p0);
+        self.sqind(x + sw + 6.0, ey + 3.0, 8.0, a1, eqv == 1 || h1, p1);
+        self.help_area("eq_stage", x, ey, w, 14.0);
     }
 
     // ------------------------------------------------------------------ filter rows (knobs, shape group, family cells)
@@ -1941,7 +2366,7 @@ impl<'a> Gui<'a> {
         let t = if on { format!("-{:.1}", self.gr_hold) } else { "---".into() };
         self.cv.textc_n(SX, KY + ROW_P + 6.0, SW, &t);
         self.help_area("gr_box", SX, KY + ROW_P, SW, ROW_H);
-        let out_y = LFY + ROW_P + ROW_H - 38.0;
+        let out_y = BOT - 38.0;
         let mix_y = out_y - 42.0;
         let my = KY + 2.0 * ROW_P + 2.0;
         let mh = mix_y - 4.0 - my;
@@ -2081,31 +2506,33 @@ impl<'a> Gui<'a> {
     // ------------------------------------------------------------------ LFO module
     /// The cutoff LFO: power toggle (dims the section) over FREE | SYNC, the six shapes, DEPTH / RATE and WIDTH / PHASE.
     fn lfo_panel(&mut self) {
+        // the old one-LFO panel, parked in the MODULATE tab until the modulators land (stage 4)
+        let ly = TY;
         let prev = self.kit.dk;
         let on = self.sget(self.sl(S_LFO_ON)) > 0.5;
         let sync = self.sget(self.sl(S_LFO_SYNC)) > 0.5;
-        if self.btn(X0, LFY, 66.0, ROW_H, "LFO MOD", on as u8) {
+        if self.btn(X0, ly, 66.0, ROW_H, "LFO MOD", on as u8) {
             self.click_set(self.sl(S_LFO_ON), if on { 0.0 } else { 1.0 });
         }
         self.set_dk(prev * if on { 1.0 } else { 0.4 });
-        if let Some(i) = self.tab_group(X0, LFY + ROW_P, 66.0, &["FREE", "SYNC"], Some(sync as usize)) {
+        if let Some(i) = self.tab_group(X0, ly + ROW_P, 66.0, &["FREE", "SYNC"], Some(sync as usize)) {
             self.click_set(self.sl(S_LFO_SYNC), i as f32);
         }
         let shape = self.ival(self.sl(S_LFO_SHAPE)).clamp(0, 5);
         let tiles: [&[u8]; 6] = [&[10], &[11], &[12], &[13], &[14], &[15]];
-        if let Some(i) = self.glyph_group(X0 + 70.0, LFY, 66.0, ROW_P + ROW_H, 3, &tiles, Some(shape as usize)) {
+        if let Some(i) = self.glyph_group(X0 + 70.0, ly, 66.0, ROW_P + ROW_H, 3, &tiles, Some(shape as usize)) {
             self.click_set(self.sl(S_LFO_SHAPE), i as f32);
         }
-        self.help_area("lfo_shape", X0 + 70.0, LFY, 66.0, ROW_P + ROW_H);
+        self.help_area("lfo_shape", X0 + 70.0, ly, 66.0, ROW_P + ROW_H);
         let (c1, cw) = (X0 + 140.0, 93.0);
-        self.cell1(self.sl(S_LFO_DEPTH), c1, LFY, cw, ROW_H, "DEPTH");
+        self.cell1(self.sl(S_LFO_DEPTH), c1, ly, cw, ROW_H, "DEPTH");
         if sync {
-            self.cycle_row(self.sl(S_LFO_DIV), c1, LFY + ROW_P, cw, ROW_H, &DIV_NAMES, false);
+            self.cycle_row(self.sl(S_LFO_DIV), c1, ly + ROW_P, cw, ROW_H, &DIV_NAMES, false);
         } else {
-            self.cell1(self.sl(S_LFO_HZ), c1, LFY + ROW_P, cw, ROW_H, "RATE");
+            self.cell1(self.sl(S_LFO_HZ), c1, ly + ROW_P, cw, ROW_H, "RATE");
         }
-        self.cell1(self.sl(S_LFO_WIDTH), c1 + cw + 4.0, LFY, cw, ROW_H, "WIDTH");
-        self.cell1(self.sl(S_LFO_PHASE), c1 + cw + 4.0, LFY + ROW_P, cw, ROW_H, "PHASE");
+        self.cell1(self.sl(S_LFO_WIDTH), c1 + cw + 4.0, ly, cw, ROW_H, "WIDTH");
+        self.cell1(self.sl(S_LFO_PHASE), c1 + cw + 4.0, ly + ROW_P, cw, ROW_H, "PHASE");
         self.set_dk(prev);
     }
 
@@ -2285,7 +2712,18 @@ impl<'a> Gui<'a> {
         if self.btn(X0 + 93.0, R2Y, 56.0, ROW_H, rs, 0) {
             self.scene_init();
         }
-        self.cycle_row(self.sl(S_FAMILY), FAM_X, R2Y, X0 + LW - FAM_X, ROW_H, &FAMILY_NAMES, eb);
+        self.cycle_row(self.sl(S_FAMILY), FAM_X, R2Y, X0 + LW - FAM_X - 48.0, ROW_H, &FAMILY_NAMES, eb);
+        // EQ tab (SatComp's pattern): the label opens / closes the EQ view, the square switches the EQ module
+        let (ex, ew) = (X0 + LW - 44.0, 44.0);
+        self.sq_tog(S_EQ_MODULE_BYPASS, ex + 5.0, R2Y + 6.0, 8.0);
+        if self.btn_sel(ex, R2Y, ew, ROW_H, " EQ", self.eq_view as u8) {
+            self.eq_view = !self.eq_view;
+        }
+        let hv = self.hit(ex, R2Y, ew, ROW_H);
+        let (a0, a1) = self.eq_active();
+        let mbyp = self.sget(S_EQ_MODULE_BYPASS) > 0.5;
+        self.sqind(ex + 5.0, R2Y + 6.0, 8.0, a0 || a1, self.eq_view || hv, mbyp);
+        self.help_area("eq_tab", ex, R2Y, ew, ROW_H);
         if self.btn(SX, R2Y, SW, ROW_H, "BYPASS", byp as u8) {
             self.click_set(S_BYPASS, if byp { 0.0 } else { 1.0 });
         }
@@ -2697,6 +3135,11 @@ impl<'a> Gui<'a> {
             for n in [self.sl(S_CUTOFF), self.sl(S_RES), self.sl(S_SLOPE), self.sl(S_GAIN)] {
                 self.end_touch(n);
             }
+            for n in std::mem::take(&mut self.eq_touch) {
+                if n != 0 {
+                    self.end_touch(n);
+                }
+            }
             self.kit.act = 0;
         }
         self.kit.last_my = self.kit.my;
@@ -2709,35 +3152,45 @@ impl<'a> Gui<'a> {
         let about = self.app.about > 0;
         self.set_dk(if byp { 0.5 } else { 1.0 });
         if about {
-            let bottom = LFY + ROW_P + ROW_H;
+            let bottom = BOT;
             self.draw_about(Rect::new(X0, VY + 22.0, LW, bottom - VY - 22.0), byp);
         } else if editing {
             self.set_dk(1.0);
             self.theme_cells(CellGrid { x0: X0, y0: VY + 14.0, cw: 78.0, ch: 38.0, px: 84.0, py: 42.0 });
         } else {
-            self.help_area("view", X0, VY, LW, VH);
-            self.draw_view(X0, VY, LW, VH);
-            self.help_area("icon_side", X0 + LW - 28.0, VY + 4.0, 10.0, 10.0);
-            self.help_area("icon_diff", X0 + LW - 16.0, VY + 4.0, 10.0, 10.0);
+            if self.eq_view {
+                self.help_area("eq_view", X0, VY, LW, VH - 14.0);
+                self.draw_eq(X0, VY, LW, VH);
+            } else {
+                self.help_area("view", X0, VY, LW, VH);
+                self.draw_view(X0, VY, LW, VH);
+                self.help_area("icon_side", X0 + LW - 28.0, VY + 4.0, 10.0, 10.0);
+                self.help_area("icon_diff", X0 + LW - 16.0, VY + 4.0, 10.0, 10.0);
+            }
         }
         self.set_dk(if byp { 0.5 } else { 1.0 });
         self.route_column();
         if !about {
-            self.filter_rows();
+            if self.eq_view {
+                self.eq_rows();
+            } else {
+                self.filter_rows();
+            }
             self.setc(false);
             let prev = self.kit.dk;
             self.set_dk(prev * 0.5);
             self.setc(false);
             self.cv.fill(X0, SY - 5.0, LW, 1.0);
-            self.cv.fill(X0, LFY - 5.0, LW, 1.0);
-            self.cv.fill(X0 + LW + 4.0, KY, 1.0, LFY + ROW_P + ROW_H - KY);
+            self.cv.fill(X0 + LW + 4.0, KY, 1.0, BOT - KY);
             self.set_dk(prev);
-            self.sat_panel();
+            self.tab_row();
+            match self.tab {
+                0 => self.sat_panel(),
+                1 => self.lfo_panel(),
+                _ => self.color_placeholder(),
+            }
         }
         self.strip();
-        if !about {
-            self.lfo_panel();
-        }
         self.set_dk(1.0);
         self.resize_grip();
         self.help_area("ui_scale", crate::gui::W - 16.0, crate::gui::H - 16.0, 16.0, 16.0);

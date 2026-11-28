@@ -5,7 +5,7 @@
 
 use super::Gui;
 use crate::gui::{H, W};
-use crate::params::bslot;
+use crate::params::*;
 use satcomp_ui::help::{common as c, h, Help, HelpKey};
 use satcomp_ui::kit::Widgets;
 
@@ -58,6 +58,30 @@ const LIMIT: Help = h("LIMIT", "Enables a limiter on the output that keeps reson
 const METERS: Help = h("IN / OUT", "Shows the input and output levels.\n[Click] Cycles the meter range");
 const MIX: Help = h("MIX", "Blends the processed signal with the dry one.");
 const OUT_GAIN: Help = h("OUT GAIN", "Sets the final output level.");
+const EQ_TAB: Help = h(
+    "EQ",
+    "A three-band EQ with tilt, before the filter (PRE) and after it (POST), on both scenes.\n[Click] Shows the EQ in the viewport and the rows below\n[Click square] Switches the EQ on or off",
+);
+const EQ_VIEW: Help = h(
+    "EQ VIEW",
+    "Shows the EQ stage over the spectrum.\n[Drag node] Sets frequency and gain\n[Wheel] Sets Q\n[Drag brackets] Sets Q of the band clicked last\n[Drag dashed line] Sets the tilt pivot\n[Drag empty space sideways] Sets the tilt\n[Double-click] Resets the band, pivot or tilt",
+);
+const EQ_STAGE: Help = h("PRE-FILTER | POST-FILTER", "Selects which EQ stage is edited: before the filter or after it.\n[Click square] Bypasses that stage");
+const EQ_TYPE: Help = h("BAND TYPE", "Selects the band's filter type: cut, shelf or bell.");
+const EQ_Q: Help = h("Q", "Sets the band's width: higher is narrower.");
+const EQ_FREQ: Help = h("FREQ", "Sets the band's frequency.");
+const EQ_GAIN: Help = h("GAIN", "Sets the band's boost or cut. Cut filters have no gain.");
+const EQ_PIVOT: Help = h("PIVOT", "Sets the frequency the tilt turns around.");
+const EQ_TILT: Help = h("TILT", "Tilts the whole spectrum: positive brightens, negative darkens.");
+const EQ_OUT: Help = h("OUT GAIN", "Sets the level after this EQ stage.");
+const TAB_SAT: Help = h("SATURATE", "Shows the saturator of the edited scene.\n[Click square] Switches the saturator on or off");
+const TAB_MOD: Help = h("MODULATE", "Shows the modulation of the edited scene.\n[Click square] Switches all of the scene's modulation on or off");
+const TAB_COLOR: Help = h("COLOR", "Shows the color effect of the edited scene.\n[Click square] Switches the color effect on or off");
+const SAT_HP: Help = h("HPF", "High-passes the saturated signal, to take out low rumble the saturator adds. In [LOOP] it filters the filter's output.");
+const SAT_LP: Help = h("LPF", "Low-passes the saturated signal, to tame harsh top end. In [LOOP] it filters the filter's output.");
+const SAT_MIX: Help = h("SAT MIX", "Blends the saturated signal with the clean one. In [DELTA], [DELTA-H] and [RESID] it sets how much of the added harmonics you hear.");
+const ROT: Help = h("PHASE", "Rotates the phase of the signal going into the filter and saturator. Peaks change shape, so the same drive clips differently.");
+const WRAP: Help = h("WRAP", "Sets what happens past the shaper's edge: a plain clip, a mirror fold, or a repeat. Fold and repeat add hard, bright harmonics and run at least 4x oversampled. Shapers that already fold ignore it.");
 
 /// The shape group's bubble for family `fam` (0 LADDER, 1 SVF, 2 WARP, 3 K35, 4 DUAL, 5 TRIPLE, 6 ALLPASS, 7 COMB, 8 RINGMOD,
 /// 9 FSHIFT, 10 CRUSH, 11 FORMANT, 12 TANK).
@@ -96,7 +120,21 @@ fn fam_cell(fam: u8, label: &str) -> Option<Help> {
 
 /// Scene A's slot for a scene parameter slot of either scene.
 fn scene_a(n: usize) -> usize {
-    (6..=31).find(|&a| bslot(a) == n && a != n).unwrap_or(n)
+    aslot(n)
+}
+
+/// An EQ slot's bubble (both stages share them).
+fn eq_slot(n: usize) -> Option<Help> {
+    if !(S_PRE_B1_TYPE..S_PRE_B1_TYPE + 30).contains(&n) {
+        return None;
+    }
+    let k = (n - S_PRE_B1_TYPE) % 15;
+    Some(match k {
+        12 => EQ_TILT,
+        13 => EQ_PIVOT,
+        14 => EQ_OUT,
+        _ => [EQ_TYPE, EQ_FREQ, EQ_GAIN, EQ_Q][k % 4],
+    })
 }
 
 /// The bubble for a help target, if it has one.
@@ -124,7 +162,12 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             33 | 34 => WET,
             3 => MIX,
             2 => OUT_GAIN,
-            _ => return None,
+            S_SAT_HP => SAT_HP,
+            S_SAT_LP => SAT_LP,
+            S_SAT_MIX => SAT_MIX,
+            S_ROT => ROT,
+            S_TILE => WRAP,
+            n => return eq_slot(n),
         },
         HelpKey::Id(id) => match id.as_str() {
             "?" => c::HELP,
@@ -152,6 +195,13 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "LIMIT" | "gr_box" => LIMIT,
             "meters" => METERS,
             "in_out" => c::IN_OUT,
+            "eq_tab" => EQ_TAB,
+            "eq_view" => EQ_VIEW,
+            "eq_stage" => EQ_STAGE,
+            "tab_sat" => TAB_SAT,
+            "tab_mod" => TAB_MOD,
+            "tab_color" => TAB_COLOR,
+            "wrap" => WRAP,
             s => {
                 if let Some(f) = s.strip_prefix("mode:") {
                     return mode(f.parse().ok()?);
@@ -191,7 +241,7 @@ mod tests {
 
     #[test]
     fn every_param_on_screen_and_every_named_widget_has_copy() {
-        for a in [6, 9, 10, 11, 12, 16, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30] {
+        for a in [6, 9, 10, 11, 12, 16, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, S_SAT_HP, S_SAT_LP, S_SAT_MIX, S_ROT, S_TILE] {
             assert!(copy(&HelpKey::Slot(a)).is_some(), "slot {a}");
             assert_eq!(copy(&HelpKey::Slot(bslot(a))).map(|h| h.title), copy(&HelpKey::Slot(a)).map(|h| h.title), "scene B of {a}");
         }
@@ -201,7 +251,14 @@ mod tests {
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "A", "B", "A>B", "B>A", "INIT A", "INIT B", "os", "route",
             "view", "icon_side", "icon_diff", "SATURATE", "plot", "draw", "LFO MOD", "FREE", "SYNC", "lfo_shape", "LIMIT", "gr_box", "meters", "in_out",
+            "eq_tab", "eq_view", "eq_stage", "tab_sat", "tab_mod", "tab_color", "wrap",
         ] {
+            assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
+        }
+        for n in S_PRE_B1_TYPE..S_PRE_B1_TYPE + 30 {
+            assert!(copy(&HelpKey::Slot(n)).is_some(), "EQ slot {n}");
+        }
+        for id in ["eq_tab"] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }
     }

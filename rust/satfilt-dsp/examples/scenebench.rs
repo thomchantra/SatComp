@@ -41,4 +41,62 @@ fn main() {
             println!("| {name} | {}x | {:.0} ({:.2} %) | {:.0} ({:.2} %) | {:.0} ({:.2} %) | {:.2}x |", 1 << os, t[0], t[0] / 116.1, t[1], t[1] / 116.1, t[2], t[2] / 116.1, t[1] / t[0]);
         }
     }
+    // draft 4 stage 2: what the EQ and the saturation additions add (A>B, both scenes, POST stage so sat out runs on the shaper)
+    println!();
+    println!("| draft 4 additions (A>B, POST) | os | us/block | vs plain |");
+    println!("|---|---|---|---|");
+    for (name, fam) in [("LADDER", Family::Ladder), ("SVF", Family::Svf)] {
+        for os in [0, 1] {
+            let run = |cfg: u8| {
+                let mut f = FilterParams::new(fam, Resp::Lp, 1200.0, 0.5).stage(Stage::Post).drive(6.0);
+                f.os = os;
+                f.sat_drive_db = 12.0;
+                if cfg & 2 != 0 {
+                    (f.sat_hp, f.sat_lp, f.sat_mix, f.rot) = (120.0, 9000.0, 0.7, 45.0);
+                }
+                if cfg & 4 != 0 {
+                    f.shape = 1;
+                    f.curve.tile = 1;
+                }
+                let mut p = EngineParams::single(f);
+                p.route = ROUTE_AB;
+                if cfg & 1 != 0 {
+                    p.eq_en = [true, true];
+                    for st in 0..2 {
+                        p.eq[st].bands[1].gain = 4.0;
+                        p.eq[st].bands[2].gain = -3.0;
+                        p.eq[st].tilt = 2.0;
+                    }
+                }
+                bench(&p, &x)
+            };
+            let base = run(0);
+            for (label, cfg) in [("plain", 0u8), ("+ EQ pre and post", 1), ("+ sat out, mix, phase", 2), ("+ both", 3), ("+ wrap (forces x4)", 4)] {
+                let t = if cfg == 0 { base } else { run(cfg) };
+                println!("| {name} {label} | {}x | {:.0} ({:.2} %) | {:+.0} % |", 1 << os, t, t / 116.1, (t / base - 1.0) * 100.0);
+            }
+        }
+    }
+}
+
+/// Median time per 512-sample block (us) of a warmed-up engine.
+fn bench(p: &EngineParams, x: &[f32]) -> f64 {
+    let mut e = Engine::new(44100.0, *p);
+    e.set_params(p);
+    let (mut l, mut r) = (x.to_vec(), x.to_vec());
+    for _ in 0..200 {
+        l.copy_from_slice(x);
+        r.copy_from_slice(x);
+        e.process(&mut l, &mut r);
+    }
+    let mut v = Vec::new();
+    for _ in 0..600 {
+        l.copy_from_slice(x);
+        r.copy_from_slice(x);
+        let t0 = Instant::now();
+        e.process(&mut l, &mut r);
+        v.push(t0.elapsed().as_secs_f64() * 1e6);
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    v[v.len() / 2]
 }
