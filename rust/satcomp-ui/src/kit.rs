@@ -64,6 +64,9 @@ pub struct Kit {
     pub dk: f32,
     /// help mode (the `?` button): widgets report what is under the pointer in `help_hit`
     pub help_on: bool,
+    /// per slot: the live modulated value (NaN = not modulated). A modulated cell draws its value bar in the accent colour with
+    /// a UI-colour mark at the live value (SatFilt's modulators; the other plug-ins never set it)
+    pub modv: Vec<f32>,
     /// the help target under the pointer this frame (cleared by `set_input`; the last widget drawn there wins)
     pub help_hit: Option<HelpKey>,
 }
@@ -113,6 +116,7 @@ impl Kit {
             dk: 1.0,
             help_on: false,
             help_hit: None,
+            modv: vec![f32::NAN; slots],
         }
     }
 
@@ -386,7 +390,24 @@ pub trait Widgets<'c> {
         cv.text(x + 3.0, y + 3.0, lbl);
         cv.set_font(2);
         cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &s);
-        cv.fill(x + 2.0, y + h - 4.0, ((t * (w - 4.0)).floor()).max(1.0), 2.0);
+        self.value_bar(n, x + 2.0, y + h - 4.0, w - 4.0, 2.0, t, isact);
+    }
+
+    /// A cell's value bar: the plain fill, or, while the slot is modulated (`Kit::modv`), the fill in the accent colour and a
+    /// UI-colour mark at the live value.
+    fn value_bar(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, t: f32, isact: bool) {
+        let mv = self.kit_ref().modv.get(n).copied().unwrap_or(f32::NAN);
+        if mv.is_nan() {
+            self.cv().fill(x, y, ((t * w).floor()).max(1.0), h);
+            return;
+        }
+        let tm = self.n2t(n, mv);
+        self.setc(true);
+        self.cv().fill(x, y, ((t * w).floor()).max(1.0), h);
+        self.setc(false);
+        let mx = x + (tm * (w - 2.0)).floor();
+        self.cv().fill(mx, y - 2.0, 2.0, h + 3.0);
+        self.setc(isact);
     }
 
     /// inverted cell (lit block) for the gain-stage cells
@@ -438,7 +459,7 @@ pub trait Widgets<'c> {
         let ty = y + ((h - 8.0) * 0.5).floor();
         cv.text(x + 3.0, ty, lbl);
         cv.textr_n(x, ty, w - 3.0, &s);
-        cv.fill(x + 2.0, y + h - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
+        self.value_bar(n, x + 2.0, y + h - 3.0, w - 4.0, 1.0, t, isact);
         self.setc(false);
     }
 

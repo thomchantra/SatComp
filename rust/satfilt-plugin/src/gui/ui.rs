@@ -14,7 +14,7 @@ use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
 use satcomp_ui::spectrum::{freq_to_x, x_to_freq, Spectrum};
 use satfilt_dsp::filter::Family;
-use satfilt_dsp::lfo::DIV_NAMES;
+use satfilt_dsp::lfo::{CYCLE_NAMES, DEST_NAMES, DIR_NAMES, DIV_NAMES, SHAPE_NAMES as MOD_SHAPE_NAMES, SRC_NAMES};
 use satfilt_dsp::{response, EngineParams, ROUTE_A, ROUTE_AB};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
@@ -111,6 +111,8 @@ const TAP_NAMES: [&str; 6] = ["-P4 (Moog)", "-P3", "-P2", "+P2 (K35)", "+P3", "+
 #[derive(Clone, Copy)]
 enum MenuKind {
     Pick(usize),
+    /// right-click on a modulator slot tab: INIT (0) or COPY TO slot (1 + target)
+    ModSlot(usize),
     Os,
     Size,
     Route,
@@ -226,6 +228,8 @@ pub struct State {
     eq_touch: [usize; 2],
     /// the tab under the tab row: 0 SATURATE, 1 MODULATE, 2 COLOR
     tab: usize,
+    /// the modulator slot the MODULATE tab edits (0..3 = A..D)
+    mod_slot: usize,
 }
 
 impl Deref for State {
@@ -312,6 +316,17 @@ impl State {
         sp(S_FX_SHIFT, 0, 0.1);
         sp(S_FX_HP, 1, 1.0);
         sp(S_FX_LP, 1, 1.0);
+        for ids in MOD_IDS.iter() {
+            sp(ids[MF_HZ], 1, 0.01);
+            sp(ids[MF_DEPTH], 0, 1.0);
+            sp(ids[MF_PHASE], 0, 1.0);
+            sp(ids[MF_WIDTH], 0, 1.0);
+            sp(ids[MF_ROUND], 0, 1.0);
+            sp(ids[MF_THRES], 0, 0.1);
+            sp(ids[MF_RATIO], 0, 0.1);
+            sp(ids[MF_ATK], 1, 0.1);
+            sp(ids[MF_REL], 1, 1.0);
+        }
         let mut app = AppState::new();
         let pal = params.palette_v2.load(Ordering::Relaxed).max(0) as usize;
         let pal = app.restore_custom(pal, &params.custom_theme.lock().clone());
@@ -366,6 +381,7 @@ impl State {
             eq_tlast: 0.0,
             eq_touch: [0; 2],
             tab: 0,
+            mod_slot: 0,
         }
     }
 
@@ -546,6 +562,25 @@ impl<'a> Widgets<'a> for Gui<'a> {
                 }
                 _ => format!("{:.0}%", v),
             },
+            a if mod_field(a).is_some() => {
+                let f = mod_field(a).unwrap_or(0);
+                match f {
+                    MF_SRC => SRC_NAMES[i.min(3)].to_string(),
+                    MF_DEST => DEST_NAMES[i.min(8)].to_string(),
+                    MF_CYCLE => CYCLE_NAMES[i.min(3)].to_string(),
+                    MF_SHAPE => MOD_SHAPE_NAMES[i.min(8)].to_string(),
+                    MF_DIR => DIR_NAMES[i.min(2)].to_string(),
+                    MF_DIV => DIV_NAMES[i.min(19)].to_string(),
+                    MF_HZ => format!("{:.2}Hz", v),
+                    MF_DEPTH | MF_ROUND => format!("{:.0}%", v),
+                    MF_PHASE => format!("{:.0}°", v),
+                    MF_WIDTH => format!("{:.0}°", v * 1.8),
+                    MF_THRES => format!("{:.1}dB", v),
+                    MF_RATIO => format!("{:.1}:1", v),
+                    MF_ATK | MF_REL => format!("{:.0}ms", v),
+                    _ => format!("{:.0}", v),
+                }
+            }
             // the phaser builds its own (even) stage count from the shared STAGES percentage
             S_FX_STAGES if self.ival(self.sl(S_FX_TYPE)) == 1 => format!("{} st", satdiff_dsp::color::phaser_stages(satdiff_dsp::diffuse::stages_from_pct(v as f64))),
             _ => fmt_slot(aslot(n), v),
@@ -592,6 +627,11 @@ fn family_defaults(fam: i32) -> (f32, [f32; 3]) {
         12 => (0.0, [50.0, 50.0, 50.0]),    // TANK: no low cut
         _ => (0.0, [50.0, 50.0, 50.0]),
     }
+}
+
+/// The modulator field (`MF_*`) a scene-A slot is, if it is one.
+fn mod_field(a: usize) -> Option<usize> {
+    MOD_IDS.iter().find_map(|ids| ids.iter().position(|&x| x == a))
 }
 
 fn fmt_slot(n: usize, v: f32) -> String {
@@ -772,6 +812,7 @@ impl<'a> Gui<'a> {
             if let Some((kind, id)) = chosen {
                 match kind {
                     MenuKind::Pick(n) => self.choose(n, id as f32),
+                    MenuKind::ModSlot(k) => self.mod_slot_action(k, id),
                     MenuKind::Os => self.click_set(S_OS, id as f32),
                     MenuKind::Route => self.click_set(S_ROUTE, id as f32),
                     MenuKind::Preset => self.preset_action(id),
@@ -1123,17 +1164,21 @@ impl<'a> Gui<'a> {
             self.cv.fill(vx, yy, 1.0, 2.0);
             yy += 4.0;
         }
-        // modulation underlay: the sweep range as two dotted lines, the live curve(s) as dim copies shifted to the modulated cutoff
-        if self.sget(self.sl(S_LFO_ON)) > 0.5 {
-            let depth = self.sget(self.sl(S_LFO_DEPTH)) as f64 * 0.04;
+        // modulation underlay: the cutoff slots' sweep range as two dotted lines, the live curve(s) as dim copies shifted to the
+        // modulated cutoff (the engine reports the cutoff offset in octaves per channel)
+        let (lo, hi, wide) = self.cut_range(es);
+        if lo != 0.0 || hi != 0.0 {
             let sh = self.env.shared;
             let lf = if self.eb { &sh.lfo_b } else { &sh.lfo };
             let lv = [lf[0].load(Ordering::Relaxed) as f64, lf[1].load(Ordering::Relaxed) as f64];
             let dk = self.kit.dk;
             self.set_dk(dk * 0.3);
             self.setc(false);
-            for s in [-1.0f64, 1.0] {
-                let f = (cut as f64 * (s * depth).exp2()).clamp(20.0, 20000.0) as f32;
+            for o in [lo, hi] {
+                if o == 0.0 {
+                    continue;
+                }
+                let f = (cut as f64 * o.exp2()).clamp(20.0, 20000.0) as f32;
                 let xx = freq_to_x(f, x0, pw).floor();
                 let mut yy = y + 2.0;
                 while yy < y + h - 2.0 {
@@ -1143,23 +1188,23 @@ impl<'a> Gui<'a> {
             }
             self.set_dk(dk * 0.5);
             self.setc(true);
-            let two = self.sget(self.sl(S_LFO_WIDTH)) > 0.5;
-            for c in 0..if two { 2 } else { 1 } {
-                let f = (cut as f64 * (lv[c] * depth).exp2()).clamp(20.0, 20000.0) as f32;
+            for c in 0..if wide { 2 } else { 1 } {
+                let f = (cut as f64 * lv[c].exp2()).clamp(20.0, 20000.0) as f32;
                 let dx = freq_to_x(f, x0, pw) - freq_to_x(cut, x0, pw);
                 self.curve(es, x0, pw, cy, span, sr, dx, false);
             }
             self.set_dk(dk);
         }
-        // the other scene's curve underneath (dim, riding its own LFO), when the route uses both
+        // the other scene's curve underneath (dim, riding its own modulation), when the route uses both
         if two_scenes {
             let sb = |n: usize| if other == 0 { n } else { bslot(n) };
             let cut_o = self.sget(sb(S_CUTOFF));
             let mut dx = 0.0;
-            if self.sget(sb(S_LFO_ON)) > 0.5 {
+            let (lo_o, hi_o, _) = self.cut_range(other);
+            if lo_o != 0.0 || hi_o != 0.0 {
                 let lf = if other == 1 { &self.env.shared.lfo_b } else { &self.env.shared.lfo };
                 let l0 = lf[0].load(Ordering::Relaxed) as f64;
-                let f = (cut_o as f64 * (l0 * self.sget(sb(S_LFO_DEPTH)) as f64 * 0.04).exp2()).clamp(20.0, 20000.0) as f32;
+                let f = (cut_o as f64 * l0.exp2()).clamp(20.0, 20000.0) as f32;
                 dx = freq_to_x(f, x0, pw) - freq_to_x(cut_o, x0, pw);
             }
             let dk = self.kit.dk;
@@ -1852,6 +1897,11 @@ impl<'a> Gui<'a> {
             12 => vec![(0.0, 0.8), (0.0, 0.2), (0.5, 0.2), (0.5, 0.8), (1.0, 0.8), (1.0, 0.2)],
             13 => vec![(0.0, 0.8), (0.5, 0.2), (0.5, 0.8), (1.0, 0.2)],
             14 => vec![(0.0, 0.2), (0.5, 0.8), (0.5, 0.2), (1.0, 0.8)],
+            // the custom-curve pencil, and the depth directions (down, both ways, up)
+            23 => vec![(0.15, 0.85), (0.2, 0.65), (0.75, 0.1), (0.9, 0.25), (0.35, 0.8), (0.15, 0.85)],
+            24 => vec![(0.0, 0.5), (1.0, 0.5), (0.65, 0.15), (1.0, 0.5), (0.65, 0.85)],
+            25 => vec![(0.5, 0.05), (0.85, 0.5), (0.5, 0.95), (0.15, 0.5), (0.5, 0.05)],
+            26 => vec![(1.0, 0.5), (0.0, 0.5), (0.35, 0.15), (0.0, 0.5), (0.35, 0.85)],
             // wrap modes: off (a plain clip), mirror (folds back), repeat (wraps around)
             20 => vec![(0.0, 0.85), (0.3, 0.85), (0.7, 0.15), (1.0, 0.15)],
             21 => vec![(0.0, 0.85), (0.25, 0.15), (0.5, 0.85), (0.75, 0.15), (1.0, 0.85)],
@@ -2751,34 +2801,279 @@ impl<'a> Gui<'a> {
 
     // ------------------------------------------------------------------ LFO module
     /// The cutoff LFO: power toggle (dims the section) over FREE | SYNC, the six shapes, DEPTH / RATE and WIDTH / PHASE.
-    fn lfo_panel(&mut self) {
-        // the old one-LFO panel, parked in the MODULATE tab until the modulators land (stage 4); on the 4-column grid
-        let ly = TY;
-        let prev = self.kit.dk;
-        let on = self.sget(self.sl(S_LFO_ON)) > 0.5;
-        let sync = self.sget(self.sl(S_LFO_SYNC)) > 0.5;
-        if self.btn(colx(0), ly, KW, ROW_H, "LFO MOD", on as u8) {
-            self.click_set(self.sl(S_LFO_ON), if on { 0.0 } else { 1.0 });
-        }
-        self.set_dk(prev * if on { 1.0 } else { 0.4 });
-        if let Some(i) = self.tab_group(colx(0), ly + ROW_P, KW, &["FREE", "SYNC"], Some(sync as usize)) {
-            self.click_set(self.sl(S_LFO_SYNC), i as f32);
-        }
-        let shape = self.ival(self.sl(S_LFO_SHAPE)).clamp(0, 5);
-        let tiles: [&[u8]; 6] = [&[10], &[11], &[12], &[13], &[14], &[15]];
-        if let Some(i) = self.glyph_group(colx(1), ly, KW, ROW_P + ROW_H, 3, &tiles, Some(shape as usize)) {
-            self.click_set(self.sl(S_LFO_SHAPE), i as f32);
-        }
-        self.help_area("lfo_shape", colx(1), ly, KW, ROW_P + ROW_H);
-        self.cell1(self.sl(S_LFO_DEPTH), colx(2), ly, KW, ROW_H, "DEPTH");
-        if sync {
-            self.cycle_row(self.sl(S_LFO_DIV), colx(2), ly + ROW_P, KW, ROW_H, &DIV_NAMES, false);
+    // ------------------------------------------------------------------ MODULATE tab (stage 4)
+    /// Scene `sc`'s slot of modulator `k`'s field `f`.
+    fn msl(&self, sc: usize, k: usize, f: usize) -> usize {
+        let n = MOD_IDS[k][f];
+        if sc == 1 {
+            bslot(n)
         } else {
-            self.cell1(self.sl(S_LFO_HZ), colx(2), ly + ROW_P, KW, ROW_H, "RATE");
+            n
         }
-        self.cell1(self.sl(S_LFO_WIDTH), colx(3), ly, KW, ROW_H, "WIDTH");
-        self.cell1(self.sl(S_LFO_PHASE), colx(3), ly + ROW_P, KW, ROW_H, "PHASE");
+    }
+
+    /// Does modulator `k` of scene `sc` play now (the engine's rule: MODULATE on, slot on, LFO source, not ENVELOPE)?
+    fn mod_plays(&self, sc: usize, k: usize) -> bool {
+        let on = |n: usize| self.sget(n) > 0.5;
+        let mod_on = on(if sc == 1 { bslot(S_MOD_ON) } else { S_MOD_ON });
+        mod_on && on(self.msl(sc, k, MF_ON)) && self.ival(self.msl(sc, k, MF_SRC)) == 0 && self.ival(self.msl(sc, k, MF_CYCLE)) != 3
+    }
+
+    /// Scene `sc`'s cutoff sweep in octaves (low, high) from its playing CUTOFF slots, and whether any of them spreads L / R.
+    fn cut_range(&self, sc: usize) -> (f64, f64, bool) {
+        let (mut lo, mut hi, mut wide) = (0.0f64, 0.0f64, false);
+        for k in 0..4 {
+            if !self.mod_plays(sc, k) || self.ival(self.msl(sc, k, MF_DEST)) != 0 {
+                continue;
+            }
+            let d = self.sget(self.msl(sc, k, MF_DEPTH)) as f64 * 0.04;
+            match self.ival(self.msl(sc, k, MF_DIR)) {
+                0 => lo -= d,
+                2 => hi += d,
+                _ => {
+                    lo -= d;
+                    hi += d;
+                }
+            }
+            wide |= self.sget(self.msl(sc, k, MF_WIDTH)) > 0.5;
+        }
+        (lo, hi, wide)
+    }
+
+    /// Each frame: mark the edited scene's modulated sliders with their live values (the engine's, per target).
+    fn update_modv(&mut self) {
+        for v in self.kit.modv.iter_mut() {
+            *v = f32::NAN;
+        }
+        let sc = self.eb as usize;
+        let fam = self.family();
+        let fx_ty = self.ival(self.sl(S_FX_TYPE));
+        for d in 0..9 {
+            let v = self.env.shared.mod_live[sc][d].load(Ordering::Relaxed);
+            if v.is_nan() {
+                continue;
+            }
+            let slot = match d {
+                0 => S_CUTOFF,
+                1 => S_RES,
+                2 => S_GAIN,
+                3 => match fam {
+                    Family::Allpass | Family::Comb | Family::Tank => S_P1,
+                    Family::Crush => S_P2,
+                    _ => S_MODE,
+                },
+                4 => S_SAT_DRIVE,
+                5 => S_BIAS,
+                6 => S_SAT_MIX,
+                7 => match fx_ty {
+                    1 | 3 => S_FX_FREQ,
+                    2 => S_FX_DELAY,
+                    4 => S_FX_SHIFT,
+                    _ => S_FX_SPREAD,
+                },
+                _ => S_FX_MIX,
+            };
+            let n = self.sl(slot);
+            self.kit.modv[n] = v;
+        }
+    }
+
+    /// Slot menu: INIT the slot, or copy it over another slot of the same scene.
+    fn mod_slot_action(&mut self, k: usize, id: i32) {
+        let sc = self.eb as usize;
+        for f in 0..16 {
+            let n = self.msl(sc, k, f);
+            if id == 0 {
+                let d = self.kit.meta[n].def;
+                self.click_set(n, d);
+            } else {
+                let t = (id - 1) as usize;
+                let v = self.sget(n);
+                let m = self.msl(sc, t, f);
+                self.click_set(m, v);
+            }
+        }
+    }
+
+    /// The MODULATE tab (pass 5): slot tabs A..D (square = the slot on, right-click = INIT / COPY TO) and MOD SRC in column 0,
+    /// the slot's curve in columns 1-3; under it MOD DEST, the shapes, MOD CYCLE and the detector column (stage 5); DEPTH with
+    /// its direction, RATE (or the division) with PHASE, ROUND with WIDTH.
+    fn mod_panel(&mut self) {
+        let row = |k: f32| TY + k * ROW_P;
+        let tall = ROW_P + ROW_H;
+        let sc = self.eb as usize;
+        let k = self.mod_slot;
+        let prev = self.kit.dk;
+        let mod_on = self.sget(self.sl(S_MOD_ON)) > 0.5;
+        self.set_dk(prev * if mod_on { 1.0 } else { 0.4 });
+        // slot tabs: 2 x 2 in column 0
+        let hw = ((KW + 1.0) * 0.5).floor();
+        for j in 0..4usize {
+            let (cx, cy) = (colx(0) + (j % 2) as f32 * (hw - 1.0), row((j / 2) as f32));
+            let w = if j % 2 == 1 { KW - hw + 1.0 } else { hw };
+            let on_n = self.msl(sc, j, MF_ON);
+            self.sq_tog(on_n, cx + 4.0, cy + 6.0, 8.0);
+            let hv = self.hit(cx, cy, w, ROW_H);
+            if hv && self.kit.rpress && self.menu.is_none() {
+                let mut items = vec![MItem { label: "INIT".into(), id: 0 }];
+                for t in 0..4 {
+                    if t != j {
+                        items.push(MItem { label: format!("COPY TO {}", ["A", "B", "C", "D"][t]), id: 1 + t as i32 });
+                    }
+                }
+                self.menu = Some(Menu { kind: MenuKind::ModSlot(j), x: cx, y: cy + ROW_H, items, checked: -1, scroll: 0 });
+                self.kit.rpress = false;
+            }
+            if self.btn_sel(cx, cy, w, ROW_H, ["  A", "  B", "  C", "  D"][j], (k == j) as u8) {
+                self.mod_slot = j;
+            }
+            let on = self.sget(on_n) > 0.5;
+            self.sqind(cx + 4.0, cy + 6.0, 8.0, on, k == j || hv, false);
+            self.help_area("mod_slot", cx, cy, w, ROW_H);
+        }
+        let id = |s: &Self, f: usize| s.msl(sc, k, f);
+        let plays = self.mod_plays(sc, k);
+        let slot_on = self.sget(id(self, MF_ON)) > 0.5;
+        let dk = self.kit.dk;
+        self.set_dk(dk * if slot_on { 1.0 } else { 0.5 });
+        self.combo(id(self, MF_SRC), colx(0), row(2.0), KW, tall, "MOD SRC", &SRC_NAMES);
+        let (vx, vw) = (colx(1), X0 + LW - colx(1));
+        self.mod_view(sc, k, plays, vx, row(0.0), vw, row(4.0) - 3.0 - row(0.0));
+        self.help_area("mod_view", vx, row(0.0), vw, row(4.0) - 3.0 - row(0.0));
+        self.combo(id(self, MF_DEST), colx(0), row(4.0), KW, tall, "MOD DEST", &DEST_NAMES);
+        // shapes: sine tri square / saw (down; saw up shows here too) random pencil (the drawn curve: stage 6)
+        let shape = self.ival(id(self, MF_SHAPE)).clamp(0, 8);
+        let saw_tile: &[u8] = if shape == 3 { &[13] } else { &[14] };
+        let tiles: [&[u8]; 6] = [&[10], &[11], &[12], saw_tile, &[15], &[23]];
+        let lit = match shape {
+            0..=2 => shape as usize,
+            3 | 4 => 3,
+            6 => 5,
+            _ => 4,
+        };
+        if let Some(i) = self.glyph_group(colx(1), row(4.0), KW, tall, 3, &tiles, Some(lit)) {
+            let v = match i {
+                0..=2 => i as i32,
+                3 => 4,
+                4 => {
+                    if matches!(shape, 5 | 7 | 8) {
+                        shape
+                    } else {
+                        5
+                    }
+                }
+                _ => shape, // the drawn curve arrives with the envelope editor (stage 6)
+            };
+            self.click_set(id(self, MF_SHAPE), v as f32);
+        }
+        self.help_area("mod_shape", colx(1), row(4.0), KW, tall);
+        self.combo(id(self, MF_CYCLE), colx(2), row(4.0), KW, tall, "MOD CYCLE", &CYCLE_NAMES);
+        // the detector column (THRES / RATIO / ATK / REL + GR) arrives with the sidechain sources (stage 5)
+        self.x_cell(colx(3), row(4.0), KW, row(8.0) - 3.0 - row(4.0));
+        self.cell1(id(self, MF_DEPTH), colx(0), row(6.0), KW, ROW_H, "DEPTH");
+        let dir = self.ival(id(self, MF_DIR)).clamp(0, 2) as usize;
+        let dtiles: [&[u8]; 3] = [&[26], &[25], &[24]];
+        if let Some(i) = self.glyph_group(colx(0), row(7.0), KW, ROW_H, 3, &dtiles, Some(dir)) {
+            self.click_set(id(self, MF_DIR), i as f32);
+        }
+        self.help_area("mod_dir", colx(0), row(7.0), KW, ROW_H);
+        if self.ival(id(self, MF_CYCLE)) == 1 {
+            self.cycle_row(id(self, MF_DIV), colx(1), row(6.0), KW, ROW_H, &DIV_NAMES, false);
+        } else {
+            self.cell1(id(self, MF_HZ), colx(1), row(6.0), KW, ROW_H, "RATE");
+        }
+        self.cell1(id(self, MF_PHASE), colx(1), row(7.0), KW, ROW_H, "PHASE");
+        self.cell1(id(self, MF_ROUND), colx(2), row(6.0), KW, ROW_H, "ROUND");
+        self.cell1(id(self, MF_WIDTH), colx(2), row(7.0), KW, ROW_H, "WIDTH");
         self.set_dk(prev);
+    }
+
+    /// The slot's curve: one output cycle of its shape after ROUND and the depth direction (UNI centred, POS / NEG from the
+    /// centre line up / down), the engine's playhead on it, "A LFO > CUTOFF" top left, the random kinds top right.
+    fn mod_view(&mut self, sc: usize, k: usize, plays: bool, x: f32, y: f32, w: f32, h: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let prev = self.kit.dk;
+        let id = |s: &Self, f: usize| s.msl(sc, k, f);
+        let shape = self.ival(id(self, MF_SHAPE)).clamp(0, 8);
+        let dir = self.ival(id(self, MF_DIR)).clamp(0, 2);
+        let pingpong = self.ival(id(self, MF_CYCLE)) == 2;
+        let round = self.sget(id(self, MF_ROUND)) as f64 * 0.01;
+        let (iw, cy, amp) = (w - 2.0, y + (h * 0.5).floor() + 4.0, h * 0.5 - 9.0);
+        // the centre line
+        self.set_dk(prev * 0.3);
+        let mut xx = x + 1.0;
+        while xx < x + w - 1.0 {
+            self.cv.fill(xx, cy, 2.0, 1.0);
+            xx += 4.0;
+        }
+        self.set_dk(prev * if plays { 1.0 } else { 0.5 });
+        // the random shapes preview a few cycles (their values are drawn from the cycle index)
+        let cycles = if matches!(shape, 5 | 7 | 8) { 4.0 } else { 1.0 };
+        let n = iw as usize;
+        let raw = |t: f64| {
+            let ph = t * cycles;
+            let ph = if pingpong {
+                let u = (ph * 2.0).rem_euclid(2.0);
+                if u < 1.0 {
+                    u
+                } else {
+                    2.0 - u
+                }
+            } else {
+                ph
+            };
+            satfilt_dsp::lfo::shape_value(shape, ph.min(cycles - 1e-9), 0)
+        };
+        // ROUND as heard: run the slew over three periods, draw the last
+        let tau = round * round * 0.25 / cycles;
+        let a = if tau > 0.0 { 1.0 - (-1.0 / (tau * n as f64)).exp() } else { 1.0 };
+        let mut st = raw(0.0);
+        let mut pts = vec![0.0f64; n];
+        for pass in 0..3 {
+            for (i, p) in pts.iter_mut().enumerate() {
+                st += (raw(i as f64 / n as f64) - st) * a;
+                if pass == 2 {
+                    *p = st;
+                }
+            }
+        }
+        let directed = |v: f64| match dir {
+            2 => (v + 1.0) * 0.5,
+            0 => -(v + 1.0) * 0.5,
+            _ => v,
+        };
+        let py = |v: f64| cy - (directed(v) as f32 * amp).round();
+        self.setc(false);
+        for i in 1..n {
+            self.cv.line(x + i as f32, py(pts[i - 1]), x + 1.0 + i as f32, py(pts[i]));
+        }
+        if plays {
+            let sh = self.env.shared;
+            let ph = sh.mod_ph[sc][k].load(Ordering::Relaxed).clamp(0.0, 1.0);
+            let v = sh.mod_val[sc][k].load(Ordering::Relaxed) as f64;
+            let px = x + 1.0 + (ph * (iw - 1.0) / cycles as f32).floor();
+            self.setc(true);
+            self.cv.fill(px, y + 1.0, 1.0, h - 2.0);
+            self.cv.fill(px - 2.0, py(v) - 2.0, 5.0, 5.0);
+            self.setc(false);
+        }
+        self.set_dk(prev);
+        self.cv.set_font(1);
+        let src = SRC_NAMES[self.ival(id(self, MF_SRC)).clamp(0, 3) as usize];
+        let dest = DEST_NAMES[self.ival(id(self, MF_DEST)).clamp(0, 8) as usize];
+        self.cv.text(x + 3.0, y + 3.0, &format!("{} {} > {}", ["A", "B", "C", "D"][k], src, dest));
+        if matches!(shape, 5 | 7 | 8) {
+            let labels = [("STEP", 5), ("SMOOTH", 7), ("DRIFT", 8)];
+            let bw = 40.0;
+            for (i, (l, v)) in labels.iter().enumerate() {
+                let bx = x + w - 3.0 - (3 - i) as f32 * (bw - 1.0) - 1.0;
+                if self.btn_sel(bx, y + 2.0, bw, 12.0, l, (shape == *v) as u8) {
+                    self.click_set(id(self, MF_SHAPE), *v as f32);
+                }
+            }
+            self.help_area("mod_rand", x + w - 3.0 - 3.0 * (bw - 1.0), y + 2.0, 3.0 * bw, 12.0);
+        }
     }
 
     // ------------------------------------------------------------------ header
@@ -3390,6 +3685,7 @@ impl<'a> Gui<'a> {
         }
         self.kit.last_my = self.kit.my;
 
+        self.update_modv();
         let byp = self.sget(S_BYPASS) > 0.5;
         self.header(byp);
 
@@ -3432,7 +3728,7 @@ impl<'a> Gui<'a> {
             self.tab_row();
             match self.tab {
                 0 => self.sat_panel(),
-                1 => self.lfo_panel(),
+                1 => self.mod_panel(),
                 _ => self.color_panel(),
             }
         }

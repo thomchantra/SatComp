@@ -23,7 +23,7 @@ pub struct Shared {
     pub tap_dry_s: Arc<TapRing>,
     /// input peaks (L, R), like `opk`
     pub ipk: [AtomicF32; 2],
-    /// the LFO's last value per channel (-1..1)
+    /// scene A's cutoff modulation per channel, octaves (the viewport's underlay)
     pub lfo: [AtomicF32; 2],
     /// scene B's LFO, the same
     pub lfo_b: [AtomicF32; 2],
@@ -45,6 +45,10 @@ pub struct Shared {
     pub tap_fx_s: Arc<TapRing>,
     pub fx_vis_ms: AtomicU64,
     pub fx_sc: AtomicU64,
+    /// per scene: each modulation target's live value (NaN = unmodulated), each modulator slot's position and output
+    pub mod_live: [[AtomicF32; 9]; 2],
+    pub mod_ph: [[AtomicF32; 4]; 2],
+    pub mod_val: [[AtomicF32; 4]; 2],
 }
 
 impl Shared {
@@ -69,6 +73,9 @@ impl Shared {
             tap_fx_s: Arc::new(TapRing::new()),
             fx_vis_ms: AtomicU64::new(0),
             fx_sc: AtomicU64::new(0),
+            mod_live: std::array::from_fn(|_| std::array::from_fn(|_| AtomicF32::new(f32::NAN))),
+            mod_ph: std::array::from_fn(|_| std::array::from_fn(|_| AtomicF32::new(0.0))),
+            mod_val: std::array::from_fn(|_| std::array::from_fn(|_| AtomicF32::new(0.0))),
         }
     }
     pub fn now_ms(&self) -> u64 {
@@ -187,6 +194,15 @@ impl Plugin for SatFilt {
         sh.lfo[1].store(e.lfo_now[1] as f32, Ordering::Relaxed);
         sh.lfo_b[0].store(e.lfo_now_b[0] as f32, Ordering::Relaxed);
         sh.lfo_b[1].store(e.lfo_now_b[1] as f32, Ordering::Relaxed);
+        for sc in 0..2 {
+            for d in 0..9 {
+                sh.mod_live[sc][d].store(e.mod_live[sc][d], Ordering::Relaxed);
+            }
+            for k in 0..4 {
+                sh.mod_ph[sc][k].store(e.mod_ph[sc][k], Ordering::Relaxed);
+                sh.mod_val[sc][k].store(e.mod_val[sc][k], Ordering::Relaxed);
+            }
+        }
         let pk = e.take_sat_pk();
         sh.sat_pk[0].fetch_max(pk[0] as f32, Ordering::Relaxed);
         sh.sat_pk[1].fetch_max(pk[1] as f32, Ordering::Relaxed);

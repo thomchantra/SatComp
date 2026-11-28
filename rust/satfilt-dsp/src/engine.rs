@@ -500,6 +500,9 @@ impl Engine {
         self.eq[0].begin_block(n);
         self.eq[1].begin_block(n);
         let use_b = p.b_in_route();
+        if !use_b {
+            self.mod_live[1] = [f32::NAN; NDEST];
+        }
         let mut i = 0;
         while i < n {
             let m = CHUNK.min(n - i);

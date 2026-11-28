@@ -49,11 +49,6 @@ const ASYM: Help = h(
 const LFO_MOD: Help = h("LFO MOD", "Enables the LFO, which sweeps the cutoff.");
 const FREE_SYNC: Help = h("FREE | SYNC", "[FREE] runs at a rate in Hz. [SYNC] locks the LFO to the host tempo and follows the playback position.");
 const LFO_SHAPE: Help = h("LFO SHAPE", "Selects the LFO waveform.");
-const LFO_DEPTH: Help = h("DEPTH", "Sets how far the LFO sweeps the cutoff.");
-const LFO_RATE: Help = h("RATE", "Sets the LFO speed in Hz.");
-const LFO_DIV: Help = h("DIVISION", "Sets the LFO cycle length as a note value.");
-const LFO_WIDTH: Help = h("WIDTH", "Offsets the LFO between left and right, so the sweep moves across the stereo field.");
-const LFO_PHASE: Help = h("PHASE", "Sets the LFO's starting point in its cycle. In [SYNC], shifts the sweep against the beat.");
 const LIMIT: Help = h("LIMIT", "Enables a limiter on the output that keeps resonant peaks in check. The box below shows its gain reduction.");
 const METERS: Help = h("IN / OUT", "Shows the input and output levels.\n[Click] Cycles the meter range");
 const MIX: Help = h("MIX", "Blends the processed signal with the dry one.");
@@ -81,6 +76,32 @@ const SAT_HP: Help = h("HP", "High-passes the saturated signal, to take out low 
 const SAT_LP: Help = h("LP", "Low-passes the saturated signal, to tame harsh top end. In [LOOP] it filters the filter's output.");
 const SAT_MIX: Help = h("SAT MIX", "Blends the saturated signal with the clean one. In [DELTA], [DELTA-H] and [RESID] it sets how much of the added harmonics you hear.");
 const ROT: Help = h("PHASE", "Rotates the phase of the signal going into the filter and saturator. Peaks change shape, so the same drive clips differently.");
+const MOD_SLOT: Help = h(
+    "MODULATOR A-D",
+    "Selects which of the scene's four modulators is edited. Each one moves its own target; several on one target add up.\n[Click square] Turns the modulator on or off\n[Right-click] INIT, or copy it to another slot",
+);
+const MOD_VIEW: Help = h("MOD VIEW", "Shows one cycle of the modulator as it moves its target, with the playhead. Above the line raises the target, below lowers it.");
+const MOD_SHAPE: Help = h("SHAPE", "Selects the waveform: sine, triangle, square, saw, random. The pencil (a drawn curve) arrives in a later update.");
+const MOD_DIR: Help = h("DIRECTION", "[Down] only lowers the target, [both ways] swings around its setting, [up] only raises it.");
+const MOD_RAND: Help = h("RANDOM", "[STEP] jumps to a new value each cycle, [SMOOTH] glides between them, [DRIFT] wanders slowly. In [SYNC] the pattern repeats with the song.");
+const MOD_FIELDS: [Help; 16] = [
+    h("ON", "Turns the modulator on or off."),
+    h("MOD SRC", "Selects what drives the modulator. [LFO] runs on its own; [MIDI] and the sidechain sources arrive in a later update."),
+    h("MOD DEST", "Selects what the modulator moves: the filter's cutoff, resonance, gain or shape (the family's morph), the saturator's drive, bias or mix, or the color effect's main control or mix."),
+    h("MOD CYCLE", "[FREE] runs at a rate in Hz. [SYNC] locks to the host tempo and follows the playback position. [PINGPONG] runs the shape forward, then backward. [ENVELOPE] (one shot per trigger) arrives with the trigger sources."),
+    h("SHAPE", "Selects the waveform."),
+    h("RATE", "Sets the modulator speed in Hz."),
+    h("DIVISION", "Sets the cycle length as a note value."),
+    h("DEPTH", "Sets how far the modulator moves its target. On cutoff, 100% is four octaves each way."),
+    h("DIRECTION", "Sets which way the modulator moves its target."),
+    h("PHASE", "Sets the starting point in the cycle. In [SYNC], shifts the movement against the beat."),
+    h("WIDTH", "Offsets the modulator between left and right, so the movement spreads across the stereo field."),
+    h("ROUND", "Smooths the waveform: corners round off, so a saw turns into a softer, sine-like wave."),
+    h("THRES", "Sidechain detector threshold (arrives with the sidechain sources)."),
+    h("RATIO", "Sidechain detector ratio (arrives with the sidechain sources)."),
+    h("ATK", "Sidechain detector attack (arrives with the sidechain sources)."),
+    h("REL", "Sidechain detector release (arrives with the sidechain sources)."),
+];
 const FX_TYPE: Help = h(
     "COLOR FX",
     "Selects the color effect. [DIFFUSOR] smears the phase for a softer, wider sound. [PHASER] and [FLANGER] add sweeping movement. [RINGMOD] adds metallic, bell-like tones. [FREQ SHIFT] shifts every frequency by the same amount, for detuned, inharmonic effects. The tab's square turns it on.",
@@ -156,6 +177,11 @@ fn scene_a(n: usize) -> usize {
     aslot(n)
 }
 
+/// A modulator field's bubble (any slot, either scene).
+fn mod_slot_help(a: usize) -> Option<Help> {
+    MOD_IDS.iter().find_map(|ids| ids.iter().position(|&x| x == a)).map(|f| MOD_FIELDS[f])
+}
+
 /// An EQ slot's bubble (both stages share them).
 fn eq_slot(n: usize) -> Option<Help> {
     if !(S_PRE_B1_TYPE..S_PRE_B1_TYPE + 30).contains(&n) {
@@ -186,12 +212,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             20 => DRIVE,
             21 => ASYM,
             22 => c::BIAS,
-            23 => LFO_MOD,
-            26 => LFO_RATE,
-            27 => LFO_DIV,
-            28 => LFO_DEPTH,
-            29 => LFO_WIDTH,
-            30 => LFO_PHASE,
+            23 | 26 | 27 | 28 | 29 | 30 => return mod_slot_help(scene_a(*n)),
             33 | 34 => WET,
             3 => MIX,
             2 => OUT_GAIN,
@@ -204,7 +225,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             S_FX_HP => FX_HP,
             S_FX_LP => FX_LP,
             S_FX_MIX => COLOR_MIX,
-            n => return eq_slot(n),
+            n => return eq_slot(n).or_else(|| mod_slot_help(n)),
         },
         HelpKey::Id(id) => match id.as_str() {
             "?" => c::HELP,
@@ -240,6 +261,11 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "tab_color" => TAB_COLOR,
             "wrap" => WRAP,
             "fx_pos" => FX_POS,
+            "mod_slot" => MOD_SLOT,
+            "mod_view" => MOD_VIEW,
+            "mod_shape" => MOD_SHAPE,
+            "mod_dir" => MOD_DIR,
+            "mod_rand" => MOD_RAND,
             "fx_view" => FX_VIEW,
             s => {
                 if let Some(rest) = s.strip_prefix("fx:") {
@@ -295,7 +321,8 @@ mod tests {
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "A", "B", "A>B", "B>A", "INIT A", "INIT B", "os", "route",
             "view", "icon_side", "icon_diff", "SATURATE", "plot", "draw", "LFO MOD", "FREE", "SYNC", "lfo_shape", "LIMIT", "gr_box", "meters", "in_out",
-            "eq_tab", "eq_view", "eq_stage", "tab_sat", "tab_mod", "tab_color", "wrap", "fx_pos", "fx_view",
+            "eq_tab", "eq_view", "eq_stage", "tab_sat", "tab_mod", "tab_color", "wrap", "fx_pos", "fx_view", "mod_slot", "mod_view",
+            "mod_shape", "mod_dir", "mod_rand",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }
@@ -309,6 +336,11 @@ mod tests {
         for (ty, ls) in cells.iter().enumerate() {
             for l in ls.iter() {
                 assert!(copy(&HelpKey::Id(format!("fx:{ty}:{l}"))).is_some(), "fx {ty} {l}");
+            }
+        }
+        for ids in MOD_IDS.iter() {
+            for &n in ids.iter() {
+                assert!(copy(&HelpKey::Slot(n)).is_some() && copy(&HelpKey::Slot(bslot(n))).is_some(), "mod slot {n}");
             }
         }
         for n in [S_FX_TYPE, S_FX_HP, S_FX_LP, S_FX_MIX] {

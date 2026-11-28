@@ -146,11 +146,11 @@ fn script() -> (u64, Vec<String>) {
     r.click(20.0, 345.0); // and on
     r.drag(380.0, 520.0, 380.0, 500.0); // OUT GAIN
     r.click(380.0, 247.0); // LIMIT on
-    r.click(175.0, 345.0); // MODULATE tab (the old LFO lives there until stage 4)
-    r.click(40.0, 368.0); // LFO MOD on
-    r.click(60.0, 391.0); // SYNC
-    r.click(160.0, 391.0); // shape: noise
-    r.click(250.0, 391.0); // RATE division: next
+    r.click(175.0, 345.0); // MODULATE tab
+    r.click(18.0, 368.0); // slot A's square: on
+    r.drag(216.0, 482.0, 216.0, 445.0); // MOD CYCLE: SYNC
+    r.click(133.0, 482.0); // shape: random
+    r.click(250.0, 506.0); // RATE division (SYNC): next
     r.click(300.0, 345.0); // COLOR tab (placeholder)
     r.click(60.0, 345.0); // back to SATURATE
     r.click(320.0, 40.0); // EQ view
@@ -333,6 +333,58 @@ fn the_color_tab_writes_the_colour_slots() {
     let n0 = r.log().len();
     r.drag(300.0, 515.0, 300.0, 530.0); // down (it starts at 100 %)
     assert!(wrote(&r, n0, "B Color Mix"), "{:?}", &r.log()[n0..]);
+}
+
+/// Stage 4: the MODULATE tab edits the selected slot of the edited scene, the slot menu copies a slot, and a live value from
+/// the engine marks its target's slider.
+#[test]
+fn the_modulate_tab_edits_its_slot_and_marks_the_target() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    let wrote = |r: &Rig, from: usize, name: &str| r.log()[from..].iter().any(|l| l.starts_with(name));
+    r.click(175.0, 345.0);
+    assert_eq!(r.st.tab_open(), 1);
+    let n0 = r.log().len();
+    r.click(18.0, 368.0); // slot A's square
+    assert!(wrote(&r, n0, "Mod 1 On"), "{:?}", &r.log()[n0..]);
+    r.click(70.0, 368.0); // slot B
+    let n0 = r.log().len();
+    r.drag(50.0, 437.0, 50.0, 400.0); // MOD SRC (4 values: a longer drag steps one)
+    r.drag(50.0, 482.0, 50.0, 470.0); // MOD DEST
+    r.click(133.0, 460.0); // shape: tri
+    r.drag(50.0, 506.0, 50.0, 490.0); // DEPTH
+    r.click(76.0, 529.0); // direction: up
+    r.drag(133.0, 506.0, 133.0, 490.0); // RATE
+    r.drag(133.0, 529.0, 133.0, 515.0); // PHASE
+    r.drag(216.0, 506.0, 216.0, 490.0); // ROUND
+    r.drag(216.0, 529.0, 216.0, 515.0); // WIDTH
+    r.drag(216.0, 482.0, 216.0, 445.0); // MOD CYCLE (last: SYNC turns RATE into the division selector)
+    for name in ["Mod 2 Source", "Mod 2 Target", "Mod 2 Shape", "Mod 2 Cycle", "Mod 2 Depth", "Mod 2 Direction", "Mod 2 Rate", "Mod 2 Phase", "Mod 2 Round", "Mod 2 Width"] {
+        assert!(wrote(&r, n0, name), "no write to {name}: {:?}", &r.log()[n0..]);
+    }
+    assert!(!wrote(&r, n0, "Mod 1 ") && !wrote(&r, n0, "B "), "slot B of scene A only: {:?}", &r.log()[n0..]);
+    // right-click slot B: COPY TO C writes slot C's sixteen fields
+    r.rclick(70.0, 368.0);
+    let n0 = r.log().len();
+    r.click(70.0, 408.0);
+    let c: Vec<_> = r.log()[n0..].iter().filter(|l| l.starts_with("Mod 3 ")).cloned().collect();
+    assert_eq!(c.len(), 16, "{:?}", &r.log()[n0..]);
+    // a live value from the engine marks its slider (scene A, RES); none = no mark
+    r.shared.mod_live[0][1].store(70.0, Relaxed);
+    r.frame(vec![]);
+    assert_eq!(r.st.kit.modv[crate::params::S_RES], 70.0);
+    r.shared.mod_live[0][1].store(f32::NAN, Relaxed);
+    r.frame(vec![]);
+    assert!(r.st.kit.modv[crate::params::S_RES].is_nan());
+    // scene B: its own slots
+    r.click(42.0, 40.0);
+    r.click(30.0, 368.0); // slot A of scene B
+    let n0 = r.log().len();
+    r.drag(50.0, 506.0, 50.0, 490.0);
+    assert!(wrote(&r, n0, "B Mod 1 Depth"), "{:?}", &r.log()[n0..]);
 }
 
 /// Hammer the draw view with a long pseudo-random mix of clicks, double clicks and drags in every tool: it must never panic.

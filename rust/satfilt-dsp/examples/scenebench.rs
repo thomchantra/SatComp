@@ -97,6 +97,32 @@ fn main() {
         let t = bench(&p, &x);
         println!("| {name} | {:.0} ({:.2} %) | {:+.0} % |", t, t / 116.1, (t / t0 - 1.0) * 100.0);
     }
+    bench_mods(&x);
+}
+
+/// Draft 4 stage 4: the modulators' cost (A>B, LADDER 1x LOOP, all four slots of both scenes playing).
+fn bench_mods(x: &[f32]) {
+    use satfilt_dsp::lfo::*;
+    println!();
+    println!("| modulators, both scenes (A>B, LADDER 1x LOOP) | us/block | vs none |");
+    println!("|---|---|---|");
+    let mut base = EngineParams::single(FilterParams::new(Family::Ladder, Resp::Lp, 1200.0, 0.5).stage(Stage::Loop).drive(6.0));
+    base.route = ROUTE_AB;
+    base.f.sat_drive_db = 12.0;
+    base.fb.sat_drive_db = 12.0;
+    let t0 = bench(&base, x);
+    println!("| none | {:.0} ({:.2} %) | +0 % |", t0, t0 / 116.1);
+    for (name, dests) in [("4 x CUTOFF", [0usize, 0, 0, 0]), ("CUTOFF RES GAIN SHAPE", [0, 1, 2, 3]), ("DRIVE BIAS SAT MIX COLOR MIX", [4, 5, 6, 8])] {
+        let mut p = base;
+        for sc in 0..2 {
+            for k in 0..4 {
+                p.mods[sc][k] = ModParams { on: true, dest: dests[k] as u8, hz: 0.7 + k as f64, depth: 0.3, depth_oct: 1.2, shape: k as i32, ..ModParams::default() };
+            }
+            p.fx[sc] = satfilt_dsp::DiffParams { fx_on: true, fx_type: 3, ..Default::default() };
+        }
+        let t = bench(&p, x);
+        println!("| {name} | {:.0} ({:.2} %) | {:+.0} % |", t, t / 116.1, (t / t0 - 1.0) * 100.0);
+    }
 }
 
 /// SatDiff's stage count for a STAGES percentage (1..100).
