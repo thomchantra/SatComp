@@ -29,7 +29,16 @@ pub const DIV_BEATS: [f64; 20] = [
     32.0,       // 8 bars
 ];
 pub const DIV_NAMES: [&str; 20] = ["1/32T", "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4", "1/4D", "1/2T", "1/2", "1/2D", "1T", "1 BAR", "1D", "2 BARS", "4 BARS", "8 BARS"];
-pub const SHAPE_NAMES: [&str; 6] = ["SINE", "TRI", "SQUARE", "SAW UP", "SAW DOWN", "NOISE"];
+/// Shape enum (append-only). 0..5 frozen; 6..8 appended for draft 4 (section 18.6), not played yet (the engine clamps to 0..5).
+pub const SHAPE_NAMES: [&str; 9] = ["SINE", "TRI", "SQUARE", "SAW UP", "SAW DOWN", "NOISE", "CUSTOM", "SMOOTH", "DRIFT"];
+/// Modulator cycle (`lfo_sync` / `mN_cycle`): 0 / 1 are the old FREE | SYNC switch.
+pub const CYCLE_NAMES: [&str; 4] = ["FREE", "SYNC", "PINGPONG", "ENVELOPE"];
+/// Modulator source (`mN_src`).
+pub const SRC_NAMES: [&str; 4] = ["LFO", "MIDI", "SC INT", "SC EXT"];
+/// Modulator target (`mN_dest`); 0 = CUTOFF, the old LFO's only target.
+pub const DEST_NAMES: [&str; 9] = ["CUTOFF", "RES", "GAIN", "SHAPE", "DRIVE", "BIAS", "SAT MIX", "COLOR AMOUNT", "COLOR MIX"];
+/// Depth direction (`mN_dir`): NEG subtracts, UNI is centred (+-, the old LFO), POS adds.
+pub const DIR_NAMES: [&str; 3] = ["NEG", "UNI", "POS"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LfoParams {

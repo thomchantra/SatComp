@@ -196,6 +196,59 @@ mod tests {
         assert!(Preset::from_json(&json).unwrap().curves.is_empty());
     }
 
+    /// Draft 4 (spec section 18.8): a preset saved before the EQ / colour / modulator ids existed loads with every new id at
+    /// its neutral default, so it plays as it was saved. There is no migration code: the defaults are the migration. The old
+    /// LFO is modulator slot 1 (`lfo_*`), its SYNC switch (`lfo_sync` 0 / 1) is the cycle FREE / SYNC, saw up stays saw up.
+    #[test]
+    fn a_preset_from_before_draft_4_loads_neutral() {
+        use crate::spec::{Values, S_LFO_SHAPE, S_LFO_SYNC};
+        let old_ids: Vec<&str> = TABLE.iter().take(59).map(|e| e.1).collect();
+        assert_eq!(old_ids.last(), Some(&"b_p4"), "the first 59 ids are the pre-draft-4 table");
+        let mut p = Preset::init();
+        p.params.retain(|id, _| old_ids.contains(&id.as_str()));
+        p.params.insert("lfo_on".into(), 1.0);
+        p.params.insert("lfo_sync".into(), 1.0);
+        p.params.insert("lfo_shape".into(), 3.0); // saw up
+        let p = Preset::from_json(&p.to_json()).unwrap();
+        let mut v = Values::default();
+        for (n, x) in p.writes() {
+            assert!(v.set(n, x));
+        }
+        assert_eq!(v.get(S_LFO_SYNC), Some(1.0), "SYNC = cycle 1");
+        assert_eq!(v.get(S_LFO_SHAPE), Some(3.0), "saw up kept");
+        let d = Values::default();
+        for e in TABLE.iter().skip(59) {
+            assert_eq!(v.get(e.0), d.get(e.0), "{} not at its default", e.1);
+        }
+        // the defaults that keep the sound: EQ off, colour off, saturation filters open, slot 1 = the old LFO, slots 2..4 off
+        for (id, want) in [
+            ("eq_module_bypass", 1.0),
+            ("fx_on", 0.0),
+            ("sat_hp", 20.0),
+            ("sat_lp", 20000.0),
+            ("sat_mix", 100.0),
+            ("tile", 0.0),
+            ("rot", 0.0),
+            ("mod_on", 1.0),
+            ("m1_src", 0.0),
+            ("m1_dest", 0.0),
+            ("m1_dir", 1.0),
+            ("m1_round", 0.0),
+            ("m2_on", 0.0),
+            ("m3_on", 0.0),
+            ("m4_on", 0.0),
+        ] {
+            for sc in ["", "b_"] {
+                if sc == "b_" && id.starts_with("eq_") {
+                    continue; // the EQ is global
+                }
+                let id = format!("{sc}{id}");
+                let n = Values::slot_of(&id).unwrap_or_else(|| panic!("no id {id}"));
+                assert_eq!(v.get(n), Some(want), "{id}");
+            }
+        }
+    }
+
     #[test]
     fn every_factory_preset_parses_and_names_only_known_ids() {
         for p in factory() {

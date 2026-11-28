@@ -175,7 +175,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h1, _) = script();
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
-    for want in ["Cutoff", "Resonance", "Gain", "Sat Drive", "Oversampling", "Family", "Mode", "Shaper", "Stage", "Saturate", "Out Gain", "Limit", "LFO", "LFO Sync", "LFO Shape", "Bypass", "B Cutoff", "Scene Route", "A Wet", "B Wet", "B Family"] {
+    for want in ["Cutoff", "Resonance", "Gain", "Sat Drive", "Oversampling", "Family", "Mode", "Shaper", "Stage", "Saturate", "Out Gain", "Limit", "Mod 1 On", "Mod 1 Cycle", "Mod 1 Shape", "Bypass", "B Cutoff", "Scene Route", "A Wet", "B Wet", "B Family"] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
 }

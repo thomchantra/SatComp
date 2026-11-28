@@ -33,15 +33,15 @@ P = [
     ("sat_drive", "Sat Drive", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),  # shaper intensity only (decoupled from gain)
     ("sat_asym", "Sat Asym", "f", 0.0, 100.0, 100.0, 1.0, " %", "lin"),  # the family's ASYM (0.5.4: was a reserved -100..100 placeholder)
     ("bias", "Bias", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
-    # LFO (one destination: cutoff)
-    ("lfo_on", "LFO", "bool", 0, 1, 0, None, "", "lin"),
-    ("lfo_sync", "LFO Sync", "bool", 0, 1, 0, None, "", "lin"),  # FREE | SYNC (division, phase locked to the host beat)
-    ("lfo_shape", "LFO Shape", "int", 0, 5, 0, None, "", "lin"),  # sine tri square saw-up saw-down noise (stepped random)
-    ("lfo_hz", "LFO Rate", "f", 0.05, 20.0, 1.0, 0.01, " Hz", "lin"),
-    ("lfo_div", "LFO Division", "int", 0, 19, 9, None, "", "lin"),  # 1/32 .. 8 bars with triplet + dotted: one value per entry of satfilt_dsp::lfo::DIV_NAMES (was 0..20, one dead top value)
-    ("lfo_depth", "LFO Depth", "f", 0.0, 100.0, 25.0, 1.0, " %", "lin"),  # 100 % = +-4 octaves of cutoff
-    ("lfo_width", "LFO Width", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),  # L / R phase offset, 100 % = 180 deg
-    ("lfo_phase", "LFO Phase", "f", 0.0, 360.0, 0.0, 1.0, " deg", "lin"),  # start phase
+    # LFO = modulator slot 1 of scene A (spec draft 4, section 18.6: ids kept, names, lfo_sync and lfo_shape widened 2026-11-28)
+    ("lfo_on", "Mod 1 On", "bool", 0, 1, 0, None, "", "lin"),
+    ("lfo_sync", "Mod 1 Cycle", "int", 0, 3, 0, None, "", "lin"),  # FREE SYNC PINGPONG ENVELOPE (was the FREE | SYNC switch: 0 / 1 keep their meaning)
+    ("lfo_shape", "Mod 1 Shape", "int", 0, 8, 0, None, "", "lin"),  # sine tri square saw-up saw-down random-step | appended: custom, random smooth, random drift
+    ("lfo_hz", "Mod 1 Rate", "f", 0.05, 20.0, 1.0, 0.01, " Hz", "lin"),
+    ("lfo_div", "Mod 1 Division", "int", 0, 19, 9, None, "", "lin"),  # 1/32 .. 8 bars with triplet + dotted: one value per entry of satfilt_dsp::lfo::DIV_NAMES (was 0..20, one dead top value)
+    ("lfo_depth", "Mod 1 Depth", "f", 0.0, 100.0, 25.0, 1.0, " %", "lin"),  # cutoff: 100 % = +-4 octaves; other targets: 100 % = their full range
+    ("lfo_width", "Mod 1 Width", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),  # L / R phase offset, 100 % = 180 deg
+    ("lfo_phase", "Mod 1 Phase", "f", 0.0, 360.0, 0.0, 1.0, " deg", "lin"),  # start phase
     ("p4", "Family 4", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),  # appended 2026-11-25: TANK output low-pass
     # scenes (appended 2026-11-26, pass 4): the routing and each scene's filter wet, then scene B = a copy of the scene block above
     ("route", "Scene Route", "int", 0, 3, 0, None, "", "lin"),  # 0 A only, 1 A>B series, 2 B>A series, 3 A||B parallel
@@ -57,6 +57,85 @@ for _i in _scene:
     _a = next(p for p in P if p[0] == _i)
     P.append(("b_" + _i, "B " + _a[1], _a[2], _a[3], _a[4], _a[5], _a[6], _a[7], _a[8]))
     BMAP[_ids.index(_i) + 1] = len(P)
+
+# ---- draft 4 (2026-11-28, SatFilt_spec.md section 18): EQ, saturation additions, colour FX, modulators. Reserved in one go
+# (stage 1), inert until their stage lands. Append only.
+# global: SatComp's two EQ stages (same ids, ranges and decode helpers as satcomp-dsp)
+for _stn in ("Pre", "Post"):
+    _sp = _stn.lower()
+    for _b in range(3):
+        _df = [80.0, 200.0, 6000.0][_b]
+        P.append((f"{_sp}_b{_b+1}_type", f"EQ {_stn} B{_b+1} Type", "int", 0, 2, 0, None, "", "lin"))
+        P.append((f"{_sp}_b{_b+1}_freq", f"EQ {_stn} B{_b+1} Freq", "f", 20.0, 20000.0, _df, 1.0, " Hz", "lin"))
+        P.append((f"{_sp}_b{_b+1}_gain", f"EQ {_stn} B{_b+1} Gain", "f", -18.0, 18.0, 0.0, 0.1, " dB", "lin"))
+        P.append((f"{_sp}_b{_b+1}_q", f"EQ {_stn} B{_b+1} Q", "f", 0.1, 10.0, 0.5, 0.01, "", "lin"))
+    P.append((f"{_sp}_tilt", f"EQ {_stn} Tilt", "f", -12.0, 12.0, 0.0, 0.1, " dB", "lin"))
+    P.append((f"{_sp}_pivot", f"EQ {_stn} Pivot", "f", 20.0, 20000.0, 600.0, 1.0, " Hz", "lin"))
+    P.append((f"{_sp}_out_gain", f"EQ {_stn} Out Gain", "f", -12.0, 12.0, 0.0, 0.1, " dB", "lin"))
+P.append(("eq_pre_bypass", "EQ Pre Bypass", "bool", 0, 1, 0, None, "", "lin"))
+P.append(("eq_post_bypass", "EQ Post Bypass", "bool", 0, 1, 0, None, "", "lin"))
+P.append(("eq_module_bypass", "EQ Module Bypass", "bool", 0, 1, 1, None, "", "lin"))  # the EQ starts off (the tab's square)
+# per scene (scene A here, the b_ twins follow)
+SC4 = [
+    # saturation: output filters at "sat out", mix, SatDiff's wrap, phase rotator
+    ("sat_hp", "Sat HPF", "f", 20.0, 2000.0, 20.0, 1.0, " Hz", "lin"),
+    ("sat_lp", "Sat LPF", "f", 200.0, 20000.0, 20000.0, 1.0, " Hz", "lin"),
+    ("sat_mix", "Sat Mix", "f", 0.0, 100.0, 100.0, 1.0, " %", "lin"),
+    ("tile", "Sat Wrap", "int", 0, 2, 0, None, "", "lin"),
+    ("rot", "Sat Phase", "f", -180.0, 180.0, 0.0, 1.0, " deg", "lin"),
+    # colour FX: SatDiff's ids, ranges and defaults
+    ("fx_on", "Color On", "bool", 0, 1, 0, None, "", "lin"),
+    ("fx_type", "Color Type", "int", 0, 4, 0, None, "", "lin"),  # DIFFUSOR PHASER FLANGER RINGMOD FREQ SHIFT
+    ("fx_pos", "Color Pre/Post", "int", 0, 1, 0, None, "", "lin"),  # PRE-FILT POST-FILT
+    ("fx_freq", "Color Freq", "f", 20.0, 20000.0, 1000.0, 1.0, " Hz", "lin"),
+    ("fx_q", "Color Q", "f", 0.3, 8.0, 0.7, 0.01, "", "lin"),
+    ("fx_stages", "Color Stages", "f", 0.0, 100.0, 20.0, 1.0, " %", "lin"),
+    ("fx_spread", "Color Spread", "f", 0.0, 100.0, 50.0, 1.0, " %", "lin"),
+    ("fx_mix", "Color Mix", "f", 0.0, 100.0, 100.0, 1.0, " %", "lin"),
+    ("fx_rate", "Color Rate", "f", 0.02, 20.0, 0.5, 0.01, " Hz", "lin"),
+    ("fx_depth", "Color Depth", "f", 0.0, 100.0, 50.0, 1.0, " %", "lin"),
+    ("fx_fb", "Color Feedback", "f", -95.0, 95.0, 0.0, 1.0, " %", "lin"),
+    ("fx_delay", "Color Delay", "f", 0.1, 10.0, 2.0, 0.01, " ms", "lin"),
+    ("fx_shape", "Color Shape", "int", 0, 3, 0, None, "", "lin"),
+    ("fx_shift", "Color Shift", "f", -1000.0, 1000.0, 0.0, 0.1, " Hz", "lin"),
+    ("fx_hp", "Color HPF", "f", 20.0, 2000.0, 20.0, 1.0, " Hz", "lin"),
+    ("fx_lp", "Color LPF", "f", 200.0, 20000.0, 20000.0, 1.0, " Hz", "lin"),
+    # modulators: the MODULATE tab's square, then slot 1's new ids (its others are the lfo_* above), then slots 2..4
+    ("mod_on", "Mod On", "bool", 0, 1, 1, None, "", "lin"),
+]
+def _slot_ids(n, full):
+    m = f"m{n}"
+    v = []
+    if full:
+        v += [(f"{m}_on", f"Mod {n} On", "bool", 0, 1, 0, None, "", "lin")]
+    v += [(f"{m}_src", f"Mod {n} Source", "int", 0, 3, 0, None, "", "lin"),  # LFO MIDI SC-INT SC-EXT
+          (f"{m}_dest", f"Mod {n} Target", "int", 0, 8, 0, None, "", "lin")]  # CUTOFF RES GAIN SHAPE DRIVE BIAS SAT-MIX COLOR-AMOUNT COLOR-MIX
+    if full:
+        v += [(f"{m}_cycle", f"Mod {n} Cycle", "int", 0, 3, 0, None, "", "lin"),
+              (f"{m}_shape", f"Mod {n} Shape", "int", 0, 8, 0, None, "", "lin"),
+              (f"{m}_hz", f"Mod {n} Rate", "f", 0.05, 20.0, 1.0, 0.01, " Hz", "lin"),
+              (f"{m}_div", f"Mod {n} Division", "int", 0, 19, 9, None, "", "lin"),
+              (f"{m}_depth", f"Mod {n} Depth", "f", 0.0, 100.0, 25.0, 1.0, " %", "lin")]
+    v += [(f"{m}_dir", f"Mod {n} Direction", "int", 0, 2, 1, None, "", "lin")]  # NEG (subtracts) UNI (centred, +-) POS (adds)
+    if full:
+        v += [(f"{m}_phase", f"Mod {n} Phase", "f", 0.0, 360.0, 0.0, 1.0, " deg", "lin"),
+              (f"{m}_width", f"Mod {n} Width", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin")]
+    v += [(f"{m}_round", f"Mod {n} Round", "f", 0.0, 100.0, 0.0, 1.0, " %", "lin"),
+          (f"{m}_thres", f"Mod {n} Threshold", "f", -60.0, 0.0, -24.0, 0.1, " dB", "lin"),
+          (f"{m}_ratio", f"Mod {n} Ratio", "f", 1.0, 20.0, 4.0, 0.1, "", "lin"),
+          (f"{m}_atk", f"Mod {n} Attack", "f", 0.1, 100.0, 5.0, 0.1, " ms", "lin"),
+          (f"{m}_rel", f"Mod {n} Release", "f", 5.0, 1000.0, 100.0, 1.0, " ms", "lin")]
+    return v
+SC4 += _slot_ids(1, False)
+for _n in (2, 3, 4):
+    SC4 += _slot_ids(_n, True)
+P += SC4
+for _a in SC4:
+    _sa = next(i for i, p in enumerate(P) if p[0] == _a[0]) + 1
+    P.append(("b_" + _a[0], "B " + _a[1], _a[2], _a[3], _a[4], _a[5], _a[6], _a[7], _a[8]))
+    BMAP[_sa] = len(P)
+# scene B's slot-1 renames follow scene A's (the b_lfo_* names were built from the old names above)
+P = [(p[0], "B " + next(q for q in P if q[0] == p[0][2:])[1], *p[2:]) if p[0].startswith("b_lfo_") else p for p in P]
 SLOTS = len(P) + 1
 
 def num(v, kind):
@@ -297,7 +376,12 @@ os.makedirs(os.path.dirname(path), exist_ok=True)
 open(path, "w").write("\n".join(out) + "\n")
 FAM = '&["LADDER", "SVF", "WARP", "K35", "DUAL", "TRIPLE", "ALLPASS", "COMB", "RINGMOD", "FSHIFT", "CRUSH", "FORMANT", "TANK"]'
 BASE_CH = {"os": '&["x1", "x2", "x4", "x8"]', "family": FAM, "slope": '&["6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"]',
-           "stage": '&["PRE", "POST", "LOOP", "DELTA", "DELTA-H", "RESID"]', "shape": "&satcomp_dsp::shapers::SHAPER_NAMES", "lfo_shape": "&crate::lfo::SHAPE_NAMES", "lfo_div": "&crate::lfo::DIV_NAMES"}
+           "stage": '&["PRE", "POST", "LOOP", "DELTA", "DELTA-H", "RESID"]', "shape": "&satcomp_dsp::shapers::SHAPER_NAMES", "lfo_shape": "&crate::lfo::SHAPE_NAMES", "lfo_div": "&crate::lfo::DIV_NAMES",
+           "lfo_sync": "&crate::lfo::CYCLE_NAMES", "tile": '&["OFF", "MIRROR", "REPEAT"]', "fx_type": '&["DIFFUSOR", "PHASER", "FLANGER", "RINGMOD", "FREQ SHIFT"]', "fx_pos": '&["PRE-FILT", "POST-FILT"]'}
+for _n in (1, 2, 3, 4):
+    BASE_CH.update({f"m{_n}_src": "&crate::lfo::SRC_NAMES", f"m{_n}_dest": "&crate::lfo::DEST_NAMES", f"m{_n}_dir": "&crate::lfo::DIR_NAMES"})
+    if _n > 1:
+        BASE_CH.update({f"m{_n}_cycle": "&crate::lfo::CYCLE_NAMES", f"m{_n}_shape": "&crate::lfo::SHAPE_NAMES", f"m{_n}_div": "&crate::lfo::DIV_NAMES"})
 CH = {pid: BASE_CH[pid[2:] if pid.startswith("b_") else pid] for (pid, *_r) in P if (pid[2:] if pid.startswith("b_") else pid) in BASE_CH}
 specgen.write_spec("satfilt-dsp/src/spec.rs", "gen_fparams.py", P2, ["use crate::filter::{Family, Resp, Stage};", "use crate::{EngineParams, FilterParams, LfoParams};", "use satcomp_dsp::shapers::Curve;"], "EngineParams", "curves: [Curve; 2]",
                    ["    engine_params_with(|n| v.get(n).unwrap_or(0.0), curves)"], choices=CH)
