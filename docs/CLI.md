@@ -2,14 +2,14 @@
 
 A command-line renderer for the whole family: SatComp, SatXComp, SatLim, SatDiff, SatEQ and SatFilt, alone or chained, offline, headless. It is written first for agents (and scripts) that cannot listen: every run is deterministic, non-interactive and reports what it did in a form a program can read. Its output for a given input, chain and settings matches what the plug-ins render in a host at the same block size.
 
-Status: spec agreed 2026-11-27. The v0.5.4 tag waits for it.
+Status: **experimental in 0.5.4** (decided 2026-11-28). Steps 1-5 are built and the parity suite passes (17 / 17 bit-identical against the CLAP builds); it ships as source only. Deferred to a later release: CI builds and packaging (step 6), polish (choice names still index-only for a few parameters), MIDI input for SatFilt, signing.
 
 ## Scope of the debut
 
 In:
 - All six plug-ins, alone or as a series chain (the order given, like an FX chain on a REAPER track).
 - Settings from preset files, factory or user presets by name, and `id=value` overrides in real units.
-- An optional external sidechain file for the plug-ins that take one (SatComp, SatXComp, SatEQ).
+- An optional external sidechain file for the plug-ins that take one (SatComp, SatXComp, SatEQ, SatFilt).
 - Input: WAV, FLAC, MP3, AAC (`.m4a` / `.aac`). Mono or stereo, any sample rate.
 - Output: WAV or FLAC. Other formats are left to tools such as ffmpeg (pipe or a second step).
 - Latency compensation, an optional tail, a JSON summary, a log file and verbose console output as opt-ins.
@@ -120,8 +120,8 @@ Block size matters: some engines update their settings once per block or after a
 ## Release
 
 - Versioned with the family (0.5.4). `satcomp --version` also prints each plug-in's version.
-- Built by CI for macOS (universal), Windows and Linux, shipped in the release archive next to the plug-ins (`satcomp` / `satcomp.exe`).
-- The manual gets a CLI page; `docs/releases/v0.5.4.md` announces it.
+- **0.5.4: experimental, built from source** (`cargo build --release -p satcomp-cli`); announced in `docs/releases/v0.5.4.md` and the README.
+- Later: built by CI for macOS (universal), Windows and Linux and shipped in the release archive next to the plug-ins (`satcomp` / `satcomp.exe`), with a manual page.
 
 ## Build order
 
