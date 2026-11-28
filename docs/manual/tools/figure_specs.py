@@ -160,12 +160,14 @@ sf["notes"].append((10, H - 8, 900, "filled = shapes the sound  |  dashed = opti
 FLOWS = {"satcomp": sc, "satxcomp": xc, "satlim": sl, "satdiff": sd, "satfilt": sf}
 
 # =================================================================================================== exploded heroes
-# Targets are SCREENSHOT pixels (what an image editor shows on docs/screenshots/*.png). The drop shadow around the window is
+# Targets are SCREENSHOT pixels (what an image editor shows on docs/screenshots/v054/*.png). The drop shadow around the window is
 # cropped away. Labels: top(...) sits above the window (its line drops down), left(...) / right(...) sit in the side margins.
 import pathlib
 from PIL import Image
 
-_SHOTS = pathlib.Path(__file__).resolve().parent.parent / "screenshots"
+# the screenshots of the release the manuals describe (docs/screenshots/<release>/<plugin>.png)
+SHOTS = pathlib.Path(__file__).resolve().parents[2] / "screenshots" / "v054"
+_SHOTS = SHOTS
 FS = 6.9  # label font, pt (figures.py)
 
 

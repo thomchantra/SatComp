@@ -2,7 +2,7 @@
 title: SatXComp
 version: 0.1.2
 tagline: 4-band compressor with a waveshaping saturator on every band
-screenshot: ../screenshots/satxcomp.png
+screenshot: ../../screenshots/v054/satxcomp.png
 ---
 
 # SatXComp 0.1.1

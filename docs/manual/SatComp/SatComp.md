@@ -2,7 +2,7 @@
 title: SatComp
 version: 0.5.4
 tagline: waveshaping saturator with compressor and 2-stage 3-band EQ
-screenshot: ../screenshots/satcomp.png
+screenshot: ../../screenshots/v054/satcomp.png
 ---
 
 # SatComp 0.5.3

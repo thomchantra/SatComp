@@ -528,10 +528,10 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
         CHANGELOG
     }
     fn manual_pdf(&self) -> Option<(&'static str, &'static [u8])> {
-        // the file must exist for the crate's current version (docs/manual/build.py), or the plug-in does not compile
+        // the file must exist for the crate's current version (docs/manual/tools/build.py), or the plug-in does not compile
         Some((
             concat!("SatFilt-Manual-v", env!("CARGO_PKG_VERSION"), ".pdf"),
-            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/manual/SatFilt-Manual-v", env!("CARGO_PKG_VERSION"), ".pdf")),
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/manual/SatFilt/SatFilt-Manual-v", env!("CARGO_PKG_VERSION"), ".pdf")),
         ))
     }
     fn draw_flow(&mut self, r: Rect, byp: bool) {

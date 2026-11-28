@@ -12,9 +12,8 @@ import pathlib
 from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
-SHOTS = HERE.parent / "screenshots"
-ACC = "#b6ff3b"      # annotation ink (the plug-ins' own white and red stay the UI's)
-BUILD = HERE / ".build"  # cropped screenshots (generated, git-ignored)
+ACC = "#00e5ff"      # annotation ink, cyan (the plug-ins' own white and red stay the UI's)
+BUILD = HERE.parent / ".build"  # cropped screenshots (generated, git-ignored: docs/manual/.build)
 PAGE_W = 178.0       # mm, A4 less the margins
 
 # ---------------------------------------------------------------------------------------------------- hero
@@ -128,7 +127,7 @@ def row(names, x0, y, widths, gap, h=30, styles=None):
     return boxes, arrows, xs
 
 
-from figure_specs import FLOWS, HEROES  # noqa: E402
+from figure_specs import FLOWS, HEROES, SHOTS  # noqa: E402
 
 
 def expand(html):

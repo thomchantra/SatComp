@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the manual PDFs: docs/manual/<Plugin>.md -> docs/manual/<Plugin>-Manual-v<version>.pdf
+"""Build the manual PDFs: docs/manual/<Plugin>/<Plugin>.md -> docs/manual/<Plugin>/<Plugin>-Manual-v<version>.pdf
 
 A4, solid black pages, white Fira Code. Needs `pip install weasyprint markdown` (and pango: `brew install pango`;
 on macOS run with DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib). Usage: build.py [Plugin ...]  (default: all)
@@ -11,8 +11,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import figures
 from weasyprint import HTML
 
-HERE = pathlib.Path(__file__).resolve().parent
-FONTS = HERE.parent.parent / "Fonts" / "Fira_Code_v6.2" / "ttf"
+HERE = pathlib.Path(__file__).resolve().parent  # docs/manual/tools
+MANUAL = HERE.parent  # one folder per plug-in: <Plugin>/<Plugin>.md and its PDFs
+FONTS = MANUAL.parent.parent / "Fonts" / "Fira_Code_v6.2" / "ttf"
 
 CSS = """
 @font-face { font-family: 'Fira Code'; font-weight: 400; src: url('%(f)s/FiraCode-Regular.ttf'); }
@@ -68,4 +69,4 @@ def build(md_path):
 if __name__ == "__main__":
     names = sys.argv[1:] or ["SatComp", "SatXComp", "SatLim", "SatDiff", "SatEQ", "SatFilt"]
     for n in names:
-        build(HERE / (n + ".md"))
+        build(MANUAL / n / (n + ".md"))

@@ -2,7 +2,7 @@
 title: SatDiff
 version: 0.1.1
 tagline: A/B waveshaper saturator with morph and phase colouring
-screenshot: ../screenshots/satdiff.png
+screenshot: ../../screenshots/v054/satdiff.png
 ---
 
 # SatDiff 0.1.0
