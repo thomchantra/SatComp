@@ -1,14 +1,15 @@
 # SatComp
 
-A waveshaping saturator plug-ins suite: a compressor, a 4-band compressor, a clipper-limiter, a phase diffusor and an EQ. Made with bricking intentions.
+A waveshaping saturator plug-ins suite: a compressor, a 4-band compressor, a clipper-limiter, a phase diffusor, an EQ and a filter. Made with bricking intentions.
 
 | Plug-in | Version | Features |
 |---|---|---|
-| [**SatComp**](#satcomp) | 0.5.3 | A waveshaping saturator, compressor and a 2-stage 3-band EQ |
-| [**SatXComp**](#satxcomp) | 0.1.1 | A 4-band multiband compressor with a saturator per band and a 5-band EQ |
-| [**SatLim**](#satlim) | 0.1.1 | A clipper and a true-peak brickwall limiter with a saturator |
-| [**SatDiff**](#satdiff) | 0.1.0 | A dual waveshaping saturator with phase coloration effects |
+| [**SatComp**](#satcomp) | 0.5.4 | A waveshaping saturator, compressor and a 2-stage 3-band EQ |
+| [**SatXComp**](#satxcomp) | 0.1.2 | A 4-band multiband compressor with a saturator per band and a 5-band EQ |
+| [**SatLim**](#satlim) | 0.2.0 | A clipper and a true-peak brickwall limiter with a saturator |
+| [**SatDiff**](#satdiff) | 0.1.1 | A dual waveshaping saturator with phase coloration effects |
 | [**SatEQ**](#sateq) | 0.1.0 | A 7-band EQ with a saturator and dynamics in every band, SUM + SIDE |
+| [**SatFilt**](#satfilt) | 0.1.0 | A creative filter with a saturator in the loop, two scenes, color effects and four modulators each |
 
 VST3 and CLAP for macOS (Apple silicon and Intel), Windows and Linux (experimental: see Install). Free, GPL-3.0-or-later.
 
@@ -16,7 +17,7 @@ VST3 and CLAP for macOS (Apple silicon and Intel), Windows and Linux (experiment
 
 A waveshaping saturator with a compressor and a 2-stage 3-band EQ. Give the compressor more spice to squash.
 
-![SatComp](docs/screenshots/satcomp.png)
+![SatComp](docs/screenshots/v054/satcomp.png)
 
 - **Saturator:** 15 shapers including a **Custom** one you draw yourself (pencil icon), drive, bias, ASYM (how much of the even-order part each shaper keeps, so lopsided curves do not drag DC into the signal), HP/LP split, tone, sat mix, SAT GAIN with auto-match, 1x/2x/4x oversampling.
 - **Sidechain:** external key from a second stereo input, with gain, HP and LP on the key and a SOLO to listen to it.
@@ -32,7 +33,7 @@ A waveshaping saturator with a compressor and a 2-stage 3-band EQ. Give the comp
 
 A 4-band compressor with a waveshaping saturator on every band and a 5-band EQ. For surgical baking: split the signal, then drive each band to taste.
 
-![SatXComp](docs/screenshots/satxcomp.png)
+![SatXComp](docs/screenshots/v054/satxcomp.png)
 
 - **Four bands** (LO, ML, MH, HI) split by three Linkwitz-Riley crossovers, each with a 12, 24, 48 or 96 dB slope. Drag the crossover lines in the spectrum or use the XOV sliders. The bands sum flat.
 - **Per band:** a saturator (same 15 shapers, custom curves with ODD and EVEN mirror tools, band-limited so it only adds harmonics inside the band), a compressor, SOLO and DELTA, and its own SAT GAIN auto-match.
@@ -46,7 +47,7 @@ A 4-band compressor with a waveshaping saturator on every band and a 5-band EQ. 
 
 A 2-stage clipper/limiter with a waveshaping saturator. When you need to nuke it from orbit.
 
-<img src="docs/screenshots/satlim.png" alt="SatLim" width="420">
+<img src="docs/screenshots/v054/satlim.png" alt="SatLim" width="420">
 
 - **Chain:** saturator (x1 to x8 oversampling) into a hard **CLIP** at the ceiling, then a true-peak brickwall limiter, then OUT GAIN. The output gain is after the limiter on purpose.
 - **THRESHOLD** is the input level that lands on the ceiling: lowering it chews the signal deeper. **CLIP** exposes and bricks more transients, **RELEASE** trades density against distortion.
@@ -58,7 +59,7 @@ A 2-stage clipper/limiter with a waveshaping saturator. When you need to nuke it
 
 A dual waveshaping saturator with phase colouring effects. Dedicated to sweet saturated sounds.
 
-<img src="docs/screenshots/satdiff.png" alt="SatDiff" width="340">
+<img src="docs/screenshots/v054/satdiff.png" alt="SatDiff" width="340">
 
 - **Two saturators, A and B:** each scene has its own shaper, drawable curve (up to 30 points with bendable segments), tile, drive, bias, HPF / LPF, tone and ASYM. **MORPH** blends them: a static crossfade, or a compressor-style detector that moves the blend with the input level (shape A on silence, shape B on loud peaks).
 - **TILE** folds or repeats the curve so BIAS walks through copies of it.
@@ -69,11 +70,24 @@ A dual waveshaping saturator with phase colouring effects. Dedicated to sweet sa
 
 A 7-band EQ where every band can saturate and compress on its own, in two sets at once: SUM (or MID) and SIDE.
 
+![SatEQ](docs/screenshots/v054/sateq.png)
+
 - **Seven bands per set:** HPF / LPF with 6 to 48 dB/oct slopes, shelves, bells, notch, band-pass and all-pass (with a WET blend). Drag nodes for frequency and gain, brackets for Q.
 - **A saturator per band** with four stages: DELTA-H, DELTA and RESID add only the harmonics the band makes, and EXCITE keeps what lies above twice the band. Drive, bias, ASYM and a Custom shaper you draw yourself.
 - **Dynamic bands:** downward, upward or both, with threshold, ratio, attack, release and range; keyed from the signal or the host sidechain. GR DELTA lets you hear what the dynamics take away.
 - **TILT** around a pivot, curve-derived **GAIN MATCH** (never pumps), **B.SOLO**, **A | B** scenes and presets.
 - **Spectrum viewport** with the other set hatched underneath, gain-difference shading and RMS / SLOW / MED / FAST speeds (RMS is a slow master view).
+
+## SatFilt
+
+A creative filter with a saturator in the loop. Squelch responsibly.
+
+<img src="docs/screenshots/v054/satfilt.png" alt="SatFilt" width="380">
+
+- **Thirteen filter families:** LADDER, K35, SVF and WARP; DUAL and TRIPLE spreads; ALLPASS, COMB and a TANK reverb; RINGMOD and FSHIFT; CRUSH and FORMANT. Drag the node for cutoff and resonance, the brackets for slope and gain.
+- **A saturator in or around the filter:** before, after, inside the feedback (**LOOP**: a resonance that growls and compresses) or on only what the filter changes. Drawable curve, drive, bias, ASYM, phase rotator, wrap modes, HP / LP and SAT MIX.
+- **Two scenes, A and B,** alone, in series either way or in parallel, each with its own color effect (diffusor, phaser, flanger, ring mod, frequency shifter) and **four modulators**: LFO, MIDI notes or a sidechain; FREE, SYNC or ENVELOPE; nine targets; cycles you can edit or draw.
+- **Pre / post EQ** around both scenes, a safety limiter, presets and a manual.
 
 ## Shared
 
@@ -81,7 +95,7 @@ A 7-band EQ where every band can saturate and compress on its own, in two sets a
 - Resizable window (100% to 250%). Double-click any slider to reset it. Click the title for an About page with the signal flow, Preferences and the changelog.
 
 ## Install
-Download from the [Releases](../../releases) page: `SatComp-Suite-<version>-<platform>.zip` holds all five plug-ins and a joint manual (macOS also has a `.pkg` installer that puts them in place for all users; the joint manual is also attached on its own). Inside are `VST3/` and `CLAP/` folders that mirror the install locations, an `INSTALL.txt` and the manual (PDF; the per-plug-in manuals are also in `docs/manual/`). Copy the bundle (`satcomp`, `satxcomp`, `satlim`, `satdiff` or `sateq`) to:
+Download from the [Releases](../../releases) page: `SatComp-Suite-<version>-<platform>.zip` holds all six plug-ins and a joint manual (macOS also has a `.pkg` installer that puts them in place for all users; the joint manual is also attached on its own). Inside are `VST3/` and `CLAP/` folders that mirror the install locations, an `INSTALL.txt` and the manual (PDF; the per-plug-in manuals are also in `docs/manual/<Plugin>/`). Copy the bundle (`satcomp`, `satxcomp`, `satlim`, `satdiff`, `sateq` or `satfilt`) to:
 
 | | macOS | Windows |
 |---|---|---|
@@ -94,7 +108,7 @@ Then rescan plug-ins in your DAW.
 
 **macOS:** the builds are not notarized. If Gatekeeper blocks one, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/satcomp.vst3` (and the same for the other bundles and the CLAP ones).
 
-User presets are saved to `~/Library/Application Support/<SatComp|SatXComp|SatLim|SatDiff|SatEQ>/Presets` (macOS) or `%APPDATA%\<name>\Presets` (Windows).
+User presets are saved to `~/Library/Application Support/<SatComp|SatXComp|SatLim|SatDiff|SatEQ|SatFilt>/Presets` (macOS) or `%APPDATA%\<name>\Presets` (Windows).
 
 ## Build
 Requires [Rust](https://rustup.rs).
