@@ -669,7 +669,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_MODE | S_P1 | S_P2 | S_P3 | S_P4 => format!("{:.0}%", v),
         S_GAIN => format!("{:.1}dB", v),
         // the saturation drive reads in percent like the family's other drives (36 dB = 100 %)
-        S_SAT_DRIVE => format!("{:.0}%", v / 36.0 * 100.0),
+        S_SAT_DRIVE => format!("{:.0}%", v),
         S_LFO_HZ => format!("{:.2}Hz", v),
         S_LFO_DEPTH => format!("{:.1}oct", v * 0.04),
         S_LFO_WIDTH => format!("{:.0}°", v * 1.8),
@@ -1660,7 +1660,7 @@ impl<'a> Gui<'a> {
         // x drive around the bias point), redrawn as a dimmed accent line over the curve (a line only: a dot would sit on the
         // handles). It shows how much of a detailed curve a low drive actually uses.
         {
-            let (g, b, pk, on): (f64, f64, f64, bool) = { let on = self.sget(self.sl(S_SAT_ON)) > 0.5; let pk = (self.sat_pk[ab] * 10f32.powf(self.sget(self.sl(S_GAIN)) / 20.0)).min(1.0) as f64; (10f64.powf(self.sget(self.sl(S_SAT_DRIVE)) as f64 / 20.0), self.sget(self.sl(S_BIAS)) as f64 * 0.01, pk, on) };
+            let (g, b, pk, on): (f64, f64, f64, bool) = { let on = self.sget(self.sl(S_SAT_ON)) > 0.5; let pk = (self.sat_pk[ab] * 10f32.powf(self.sget(self.sl(S_GAIN)) / 20.0)).min(1.0) as f64; (10f64.powf(self.sget(self.sl(S_SAT_DRIVE)) as f64 * 0.36 / 20.0), self.sget(self.sl(S_BIAS)) as f64 * 0.01, pk, on) };
             if on && pk > 0.0005 {
                 let (lo, hi) = ((b - pk * g).max(-1.0) as f32, (b + pk * g).min(1.0) as f32);
                 if hi > lo {
@@ -2020,7 +2020,8 @@ impl<'a> Gui<'a> {
         let prev = self.kit.dk;
         self.set_dk(prev * if on { 1.0 } else { 0.4 });
         let shape = self.ival(self.sl(S_SHAPE)).clamp(0, satcomp_dsp::shapers::LAST_SHAPER);
-        let (drv, bias) = (self.sget(self.sl(S_SAT_DRIVE)), self.sget(self.sl(S_BIAS)));
+        // DRIVE is stored in percent (100 % = 36 dB); the transfer view takes dB
+        let (drv, bias) = (self.sget(self.sl(S_SAT_DRIVE)) * 0.36, self.sget(self.sl(S_BIAS)));
         let curve = self.env.params.curve_snapshot(self.eb as usize);
         if self.curve_edit {
             self.curve_panel(X0, TY, SATW, vh);

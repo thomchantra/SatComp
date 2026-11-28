@@ -1,6 +1,6 @@
 {
   "format": "satfilt-preset",
-  "version": 1,
+  "version": 2,
   "name": "WahWah",
   "params": {
     "a_wet": 45.0,
@@ -55,7 +55,7 @@
     "res": 30.000002,
     "route": 0.0,
     "sat_asym": 100.0,
-    "sat_drive": 9.2,
+    "sat_drive": 25.6,
     "sat_on": 1.0,
     "shape": 1.0,
     "slope": 3.0,

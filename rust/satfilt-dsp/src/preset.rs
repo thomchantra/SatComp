@@ -20,6 +20,9 @@ pub const EXT: &str = "satfilt";
 /// Never stored in a preset: the bypass switch and the oversampling choice, which belongs to the machine and the project rather than to a sound.
 pub const EXCLUDED: [&str; 2] = ["bypass", "os"];
 
+/// Preset format version: 2 = the saturator DRIVE in percent (version 1 files are converted on load).
+pub const VERSION: u32 = 2;
+
 /// The value a preset gives parameter `id`: its stored one, else the default; `None` = leave the live value alone.
 pub fn value_for(p: &Preset, id: &str, default: f32) -> Option<f32> {
     if EXCLUDED.contains(&id) {
@@ -81,7 +84,7 @@ impl Preset {
     }
 
     pub fn new(name: &str, params: BTreeMap<String, f32>) -> Self {
-        Self { format: "satfilt-preset".into(), version: 1, name: name.into(), params, curves: Vec::new(), curve_ext: Vec::new(), mod_curves: Vec::new() }
+        Self { format: "satfilt-preset".into(), version: VERSION, name: name.into(), params, curves: Vec::new(), curve_ext: Vec::new(), mod_curves: Vec::new() }
     }
 
     /// All defaults.
@@ -91,8 +94,20 @@ impl Preset {
     }
 
     pub fn from_json(s: &str) -> Option<Self> {
-        let p: Preset = serde_json::from_str(s).ok()?;
-        (p.format == "satfilt-preset").then_some(p)
+        let mut p: Preset = serde_json::from_str(s).ok()?;
+        if p.format != "satfilt-preset" {
+            return None;
+        }
+        // version 1 stored the saturator DRIVE in dB (0..36); from version 2 it is the family's percent (100 % = 36 dB)
+        if p.version < 2 {
+            for id in ["sat_drive", "b_sat_drive"] {
+                if let Some(v) = p.params.get_mut(id) {
+                    *v = (*v / 0.36).clamp(0.0, 100.0);
+                }
+            }
+            p.version = 2;
+        }
+        Some(p)
     }
 
     pub fn to_json(&self) -> String {
@@ -186,6 +201,23 @@ mod tests {
         let q = Preset::from_json(&p.to_json()).unwrap();
         assert_eq!(q.params, p.params);
         assert!(Preset::from_json("{\"format\":\"sateq-preset\"}").is_none(), "another plug-in's preset is not ours");
+    }
+
+    #[test]
+    fn version_1_drive_in_db_loads_as_percent_and_factory_presets_are_current() {
+        let v1 = r#"{"format":"satfilt-preset","version":1,"name":"old","params":{"sat_drive":9.0,"b_sat_drive":36.0,"mix":50.0}}"#;
+        let p = Preset::from_json(v1).unwrap();
+        assert_eq!(p.version, VERSION);
+        assert!((p.params["sat_drive"] - 25.0).abs() < 1e-4, "9 dB = 25 %");
+        assert!((p.params["b_sat_drive"] - 100.0).abs() < 1e-4, "36 dB = 100 %");
+        assert_eq!(p.params["mix"], 50.0, "other values untouched");
+        // a current file is read as it is (no second conversion), and a save round trips
+        let q = Preset::from_json(&p.to_json()).unwrap();
+        assert_eq!(q.params, p.params);
+        for f in FACTORY_DIR.files().filter(|f| f.path().extension().map(|e| e == "json").unwrap_or(false)) {
+            let raw: serde_json::Value = serde_json::from_str(f.contents_utf8().unwrap()).unwrap();
+            assert_eq!(raw["version"], VERSION, "{:?} is stored in the current version", f.path());
+        }
     }
 
     #[test]

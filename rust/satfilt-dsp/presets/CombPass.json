@@ -1,6 +1,6 @@
 {
   "format": "satfilt-preset",
-  "version": 1,
+  "version": 2,
   "name": "CombPass",
   "params": {
     "a_wet": 100.0,
@@ -24,7 +24,7 @@
     "b_p4": 0.0,
     "b_res": 50.0,
     "b_sat_asym": 100.0,
-    "b_sat_drive": 2.0,
+    "b_sat_drive": 5.6,
     "b_sat_on": 1.0,
     "b_shape": 1.0,
     "b_slope": 3.0,
@@ -55,7 +55,7 @@
     "res": 41.0,
     "route": 2.0,
     "sat_asym": 100.0,
-    "sat_drive": 2.7999997,
+    "sat_drive": 7.8,
     "sat_on": 1.0,
     "shape": 1.0,
     "slope": 3.0,

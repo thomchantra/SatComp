@@ -34,7 +34,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (17, "sat_on", 0.0, 1.0, 1.0),
     (18, "stage", 0.0, 5.0, 2.0),
     (19, "shape", 0.0, 16.0, 1.0),
-    (20, "sat_drive", 0.0, 36.0, 0.0),
+    (20, "sat_drive", 0.0, 100.0, 0.0),
     (21, "sat_asym", 0.0, 100.0, 100.0),
     (22, "bias", -100.0, 100.0, 0.0),
     (23, "lfo_on", 0.0, 1.0, 0.0),
@@ -62,7 +62,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (45, "b_sat_on", 0.0, 1.0, 1.0),
     (46, "b_stage", 0.0, 5.0, 2.0),
     (47, "b_shape", 0.0, 16.0, 1.0),
-    (48, "b_sat_drive", 0.0, 36.0, 0.0),
+    (48, "b_sat_drive", 0.0, 100.0, 0.0),
     (49, "b_sat_asym", 0.0, 100.0, 100.0),
     (50, "b_bias", -100.0, 100.0, 0.0),
     (51, "b_lfo_on", 0.0, 1.0, 0.0),
@@ -294,7 +294,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 17, id: "sat_on", name: "Saturate", kind: Kind::Bool, min: 0.0, max: 1.0, default: 1.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 18, id: "stage", name: "Stage", kind: Kind::Int, min: 0.0, max: 5.0, default: 2.0, step: 1.0, unit: "", choices: &["PRE", "POST", "LOOP", "DELTA", "DELTA-H", "RESID"] },
     ParamSpec { slot: 19, id: "shape", name: "Shaper", kind: Kind::Int, min: 0.0, max: 16.0, default: 1.0, step: 1.0, unit: "", choices: &satcomp_dsp::shapers::SHAPER_NAMES },
-    ParamSpec { slot: 20, id: "sat_drive", name: "Sat Drive", kind: Kind::Float, min: 0.0, max: 36.0, default: 0.0, step: 0.1, unit: "dB", choices: &[] },
+    ParamSpec { slot: 20, id: "sat_drive", name: "Sat Drive", kind: Kind::Float, min: 0.0, max: 100.0, default: 0.0, step: 0.1, unit: "%", choices: &[] },
     ParamSpec { slot: 21, id: "sat_asym", name: "Sat Asym", kind: Kind::Float, min: 0.0, max: 100.0, default: 100.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 22, id: "bias", name: "Bias", kind: Kind::Float, min: -100.0, max: 100.0, default: 0.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 23, id: "lfo_on", name: "Mod 1 On", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
@@ -322,7 +322,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 45, id: "b_sat_on", name: "B Saturate", kind: Kind::Bool, min: 0.0, max: 1.0, default: 1.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 46, id: "b_stage", name: "B Stage", kind: Kind::Int, min: 0.0, max: 5.0, default: 2.0, step: 1.0, unit: "", choices: &["PRE", "POST", "LOOP", "DELTA", "DELTA-H", "RESID"] },
     ParamSpec { slot: 47, id: "b_shape", name: "B Shaper", kind: Kind::Int, min: 0.0, max: 16.0, default: 1.0, step: 1.0, unit: "", choices: &satcomp_dsp::shapers::SHAPER_NAMES },
-    ParamSpec { slot: 48, id: "b_sat_drive", name: "B Sat Drive", kind: Kind::Float, min: 0.0, max: 36.0, default: 0.0, step: 0.1, unit: "dB", choices: &[] },
+    ParamSpec { slot: 48, id: "b_sat_drive", name: "B Sat Drive", kind: Kind::Float, min: 0.0, max: 100.0, default: 0.0, step: 0.1, unit: "%", choices: &[] },
     ParamSpec { slot: 49, id: "b_sat_asym", name: "B Sat Asym", kind: Kind::Float, min: 0.0, max: 100.0, default: 100.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 50, id: "b_bias", name: "B Bias", kind: Kind::Float, min: -100.0, max: 100.0, default: 0.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 51, id: "b_lfo_on", name: "B Mod 1 On", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
@@ -1346,7 +1346,7 @@ impl Values {
             17 => self.sat_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             18 => self.stage = (((v - 0.0) / (5.0 - 0.0)).clamp(0.0, 1.0) * (5 - 0) as f32).round() as i32 + 0,
             19 => self.shape = (((v - 0.0) / (16.0 - 0.0)).clamp(0.0, 1.0) * (16 - 0) as f32).round() as i32 + 0,
-            20 => self.sat_drive = (((((v - 0.0) / (36.0 - 0.0)).clamp(0.0, 1.0) * (36.0 - 0.0) + 0.0) / 0.1).round() * 0.1).clamp(0.0, 36.0),
+            20 => self.sat_drive = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 0.1).round() * 0.1).clamp(0.0, 100.0),
             21 => self.sat_asym = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 100.0),
             22 => self.bias = (((((v - -100.0) / (100.0 - -100.0)).clamp(0.0, 1.0) * (100.0 - -100.0) + -100.0) / 1.0).round() * 1.0).clamp(-100.0, 100.0),
             23 => self.lfo_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
@@ -1374,7 +1374,7 @@ impl Values {
             45 => self.b_sat_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             46 => self.b_stage = (((v - 0.0) / (5.0 - 0.0)).clamp(0.0, 1.0) * (5 - 0) as f32).round() as i32 + 0,
             47 => self.b_shape = (((v - 0.0) / (16.0 - 0.0)).clamp(0.0, 1.0) * (16 - 0) as f32).round() as i32 + 0,
-            48 => self.b_sat_drive = (((((v - 0.0) / (36.0 - 0.0)).clamp(0.0, 1.0) * (36.0 - 0.0) + 0.0) / 0.1).round() * 0.1).clamp(0.0, 36.0),
+            48 => self.b_sat_drive = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 0.1).round() * 0.1).clamp(0.0, 100.0),
             49 => self.b_sat_asym = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 100.0),
             50 => self.b_bias = (((((v - -100.0) / (100.0 - -100.0)).clamp(0.0, 1.0) * (100.0 - -100.0) + -100.0) / 1.0).round() * 1.0).clamp(-100.0, 100.0),
             51 => self.b_lfo_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
@@ -2249,7 +2249,7 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> FilterPar
     f.mode = g(S_MODE) as f64 * 0.01;
     f.slope = SLOPES[(i(S_SLOPE)).clamp(0, max_slope(family) as i32) as usize];
     f.drive_db = g(S_GAIN) as f64;
-    f.sat_drive_db = g(S_SAT_DRIVE) as f64;
+    f.sat_drive_db = g(S_SAT_DRIVE) as f64 * 0.36; // percent, 100 % = 36 dB as the family's drives
     f.stage = if g(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
     f.shape = i(S_SHAPE).clamp(0, satcomp_dsp::shapers::LAST_SHAPER);
     f.curve = curve;

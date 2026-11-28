@@ -30,7 +30,7 @@ P = [
     ("sat_on", "Saturate", "bool", 0, 1, 1, None, "", "lin"),
     ("stage", "Stage", "int", 0, 5, 2, None, "", "lin"),  # PRE POST LOOP DELTA DELTA-H RESID
     ("shape", "Shaper", "int", 0, 16, 1, None, "", "lin"),  # 0..13 factory, 14 = the drawn curve, 15 / 16 ratio 2:1 / 4:1
-    ("sat_drive", "Sat Drive", "f", 0.0, 36.0, 0.0, 0.1, " dB", "lin"),  # shaper intensity only (decoupled from gain)
+    ("sat_drive", "Sat Drive", "f", 0.0, 100.0, 0.0, 0.1, " %", "lin"),  # shaper intensity only (decoupled from gain); the family's drive: 100 % = 36 dB (was 0..36 dB before 0.5.4 shipped; presets v1 convert on load)
     ("sat_asym", "Sat Asym", "f", 0.0, 100.0, 100.0, 1.0, " %", "lin"),  # the family's ASYM (0.5.4: was a reserved -100..100 placeholder)
     ("bias", "Bias", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
     # LFO = modulator slot 1 of scene A (spec draft 4, section 18.6: ids kept, names, lfo_sync and lfo_shape widened 2026-11-28)
@@ -456,7 +456,7 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> FilterPar
     f.mode = g(S_MODE) as f64 * 0.01;
     f.slope = SLOPES[(i(S_SLOPE)).clamp(0, max_slope(family) as i32) as usize];
     f.drive_db = g(S_GAIN) as f64;
-    f.sat_drive_db = g(S_SAT_DRIVE) as f64;
+    f.sat_drive_db = g(S_SAT_DRIVE) as f64 * 0.36; // percent, 100 % = 36 dB as the family's drives
     f.stage = if g(S_SAT_ON) > 0.5 { stage_of(i(S_STAGE)) } else { Stage::Off };
     f.shape = i(S_SHAPE).clamp(0, satcomp_dsp::shapers::LAST_SHAPER);
     f.curve = curve;

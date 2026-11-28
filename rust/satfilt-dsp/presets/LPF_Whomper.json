@@ -1,6 +1,6 @@
 {
   "format": "satfilt-preset",
-  "version": 1,
+  "version": 2,
   "name": "LPF_Whomper",
   "params": {
     "a_wet": 100.0,
@@ -55,7 +55,7 @@
     "res": 43.0,
     "route": 0.0,
     "sat_asym": 100.0,
-    "sat_drive": 14.2,
+    "sat_drive": 39.4,
     "sat_on": 1.0,
     "shape": 7.0,
     "slope": 2.0,

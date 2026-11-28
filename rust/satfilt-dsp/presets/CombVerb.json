@@ -1,6 +1,6 @@
 {
   "format": "satfilt-preset",
-  "version": 1,
+  "version": 2,
   "name": "CombVerb",
   "params": {
     "a_wet": 100.0,
@@ -55,7 +55,7 @@
     "res": 37.0,
     "route": 1.0,
     "sat_asym": 100.0,
-    "sat_drive": 5.9,
+    "sat_drive": 16.4,
     "sat_on": 1.0,
     "shape": 1.0,
     "slope": 3.0,

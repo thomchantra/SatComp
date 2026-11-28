@@ -286,7 +286,7 @@ impl Scene {
                 live[DEST_RES] = if any[DEST_RES] { (fp.res * 100.0) as f32 } else { f32::NAN };
                 live[DEST_GAIN] = if any[DEST_GAIN] { fp.drive_db as f32 } else { f32::NAN };
                 live[DEST_SHAPE] = if any[DEST_SHAPE] { (shape_value_of(&fp) * 100.0) as f32 } else { f32::NAN };
-                live[DEST_DRIVE] = if any[DEST_DRIVE] { fp.sat_drive_db as f32 } else { f32::NAN };
+                live[DEST_DRIVE] = if any[DEST_DRIVE] { (fp.sat_drive_db / 0.36) as f32 } else { f32::NAN }; // the slider reads percent
                 live[DEST_BIAS] = if any[DEST_BIAS] { (fp.bias * 100.0) as f32 } else { f32::NAN };
                 live[DEST_SAT_MIX] = if any[DEST_SAT_MIX] { (fp.sat_mix * 100.0) as f32 } else { f32::NAN };
             }

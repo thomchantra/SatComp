@@ -1,6 +1,6 @@
 {
   "format": "satfilt-preset",
-  "version": 1,
+  "version": 2,
   "name": "Unknown Caller",
   "params": {
     "a_wet": 25.0,
@@ -55,7 +55,7 @@
     "res": 30.000002,
     "route": 1.0,
     "sat_asym": 100.0,
-    "sat_drive": 5.3,
+    "sat_drive": 14.7,
     "sat_on": 1.0,
     "shape": 1.0,
     "slope": 3.0,

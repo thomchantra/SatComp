@@ -1,6 +1,6 @@
 {
   "format": "satfilt-preset",
-  "version": 1,
+  "version": 2,
   "name": "LPF_Nasty O",
   "params": {
     "a_wet": 100.0,
@@ -24,7 +24,7 @@
     "b_p4": 0.0,
     "b_res": 67.0,
     "b_sat_asym": 100.0,
-    "b_sat_drive": 7.3,
+    "b_sat_drive": 20.3,
     "b_sat_on": 1.0,
     "b_shape": 1.0,
     "b_slope": 3.0,
@@ -55,7 +55,7 @@
     "res": 64.0,
     "route": 3.0,
     "sat_asym": 100.0,
-    "sat_drive": 13.3,
+    "sat_drive": 36.9,
     "sat_on": 1.0,
     "shape": 11.0,
     "slope": 2.0,
