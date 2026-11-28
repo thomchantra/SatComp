@@ -11,7 +11,7 @@ use satcomp_dsp::params::{EqBandParams, EqStageParams};
 use satcomp_dsp::shapers::Curve;
 
 /// Highest UI slot number + 1.
-pub const SLOTS: usize = 249;
+pub const SLOTS: usize = 257;
 
 /// (slot number, id, min, max, default) for every parameter.
 pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
@@ -38,7 +38,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (21, "sat_asym", 0.0, 100.0, 100.0),
     (22, "bias", -100.0, 100.0, 0.0),
     (23, "lfo_on", 0.0, 1.0, 0.0),
-    (24, "lfo_sync", 0.0, 3.0, 0.0),
+    (24, "lfo_sync", 0.0, 2.0, 0.0),
     (25, "lfo_shape", 0.0, 8.0, 0.0),
     (26, "lfo_hz", 0.05, 20.0, 1.0),
     (27, "lfo_div", 0.0, 19.0, 9.0),
@@ -66,7 +66,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (49, "b_sat_asym", 0.0, 100.0, 100.0),
     (50, "b_bias", -100.0, 100.0, 0.0),
     (51, "b_lfo_on", 0.0, 1.0, 0.0),
-    (52, "b_lfo_sync", 0.0, 3.0, 0.0),
+    (52, "b_lfo_sync", 0.0, 2.0, 0.0),
     (53, "b_lfo_shape", 0.0, 8.0, 0.0),
     (54, "b_lfo_hz", 0.05, 20.0, 1.0),
     (55, "b_lfo_div", 0.0, 19.0, 9.0),
@@ -140,7 +140,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (123, "m2_on", 0.0, 1.0, 0.0),
     (124, "m2_src", 0.0, 3.0, 0.0),
     (125, "m2_dest", 0.0, 8.0, 0.0),
-    (126, "m2_cycle", 0.0, 3.0, 0.0),
+    (126, "m2_cycle", 0.0, 2.0, 0.0),
     (127, "m2_shape", 0.0, 8.0, 0.0),
     (128, "m2_hz", 0.05, 20.0, 1.0),
     (129, "m2_div", 0.0, 19.0, 9.0),
@@ -156,7 +156,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (139, "m3_on", 0.0, 1.0, 0.0),
     (140, "m3_src", 0.0, 3.0, 0.0),
     (141, "m3_dest", 0.0, 8.0, 0.0),
-    (142, "m3_cycle", 0.0, 3.0, 0.0),
+    (142, "m3_cycle", 0.0, 2.0, 0.0),
     (143, "m3_shape", 0.0, 8.0, 0.0),
     (144, "m3_hz", 0.05, 20.0, 1.0),
     (145, "m3_div", 0.0, 19.0, 9.0),
@@ -172,7 +172,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (155, "m4_on", 0.0, 1.0, 0.0),
     (156, "m4_src", 0.0, 3.0, 0.0),
     (157, "m4_dest", 0.0, 8.0, 0.0),
-    (158, "m4_cycle", 0.0, 3.0, 0.0),
+    (158, "m4_cycle", 0.0, 2.0, 0.0),
     (159, "m4_shape", 0.0, 8.0, 0.0),
     (160, "m4_hz", 0.05, 20.0, 1.0),
     (161, "m4_div", 0.0, 19.0, 9.0),
@@ -218,7 +218,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (201, "b_m2_on", 0.0, 1.0, 0.0),
     (202, "b_m2_src", 0.0, 3.0, 0.0),
     (203, "b_m2_dest", 0.0, 8.0, 0.0),
-    (204, "b_m2_cycle", 0.0, 3.0, 0.0),
+    (204, "b_m2_cycle", 0.0, 2.0, 0.0),
     (205, "b_m2_shape", 0.0, 8.0, 0.0),
     (206, "b_m2_hz", 0.05, 20.0, 1.0),
     (207, "b_m2_div", 0.0, 19.0, 9.0),
@@ -234,7 +234,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (217, "b_m3_on", 0.0, 1.0, 0.0),
     (218, "b_m3_src", 0.0, 3.0, 0.0),
     (219, "b_m3_dest", 0.0, 8.0, 0.0),
-    (220, "b_m3_cycle", 0.0, 3.0, 0.0),
+    (220, "b_m3_cycle", 0.0, 2.0, 0.0),
     (221, "b_m3_shape", 0.0, 8.0, 0.0),
     (222, "b_m3_hz", 0.05, 20.0, 1.0),
     (223, "b_m3_div", 0.0, 19.0, 9.0),
@@ -250,7 +250,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (233, "b_m4_on", 0.0, 1.0, 0.0),
     (234, "b_m4_src", 0.0, 3.0, 0.0),
     (235, "b_m4_dest", 0.0, 8.0, 0.0),
-    (236, "b_m4_cycle", 0.0, 3.0, 0.0),
+    (236, "b_m4_cycle", 0.0, 2.0, 0.0),
     (237, "b_m4_shape", 0.0, 8.0, 0.0),
     (238, "b_m4_hz", 0.05, 20.0, 1.0),
     (239, "b_m4_div", 0.0, 19.0, 9.0),
@@ -263,6 +263,14 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (246, "b_m4_ratio", 1.0, 20.0, 4.0),
     (247, "b_m4_atk", 0.1, 100.0, 5.0),
     (248, "b_m4_rel", 5.0, 1000.0, 100.0),
+    (249, "m1_pp", 0.0, 1.0, 0.0),
+    (250, "m2_pp", 0.0, 1.0, 0.0),
+    (251, "m3_pp", 0.0, 1.0, 0.0),
+    (252, "m4_pp", 0.0, 1.0, 0.0),
+    (253, "b_m1_pp", 0.0, 1.0, 0.0),
+    (254, "b_m2_pp", 0.0, 1.0, 0.0),
+    (255, "b_m3_pp", 0.0, 1.0, 0.0),
+    (256, "b_m4_pp", 0.0, 1.0, 0.0),
 ];
 
 /// Full metadata of every parameter, in the order of `TABLE`.
@@ -290,7 +298,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 21, id: "sat_asym", name: "Sat Asym", kind: Kind::Float, min: 0.0, max: 100.0, default: 100.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 22, id: "bias", name: "Bias", kind: Kind::Float, min: -100.0, max: 100.0, default: 0.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 23, id: "lfo_on", name: "Mod 1 On", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
-    ParamSpec { slot: 24, id: "lfo_sync", name: "Mod 1 Cycle", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
+    ParamSpec { slot: 24, id: "lfo_sync", name: "Mod 1 Cycle", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
     ParamSpec { slot: 25, id: "lfo_shape", name: "Mod 1 Shape", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SHAPE_NAMES },
     ParamSpec { slot: 26, id: "lfo_hz", name: "Mod 1 Rate", kind: Kind::Float, min: 0.05, max: 20.0, default: 1.0, step: 0.01, unit: "Hz", choices: &[] },
     ParamSpec { slot: 27, id: "lfo_div", name: "Mod 1 Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::lfo::DIV_NAMES },
@@ -318,7 +326,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 49, id: "b_sat_asym", name: "B Sat Asym", kind: Kind::Float, min: 0.0, max: 100.0, default: 100.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 50, id: "b_bias", name: "B Bias", kind: Kind::Float, min: -100.0, max: 100.0, default: 0.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 51, id: "b_lfo_on", name: "B Mod 1 On", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
-    ParamSpec { slot: 52, id: "b_lfo_sync", name: "B Mod 1 Cycle", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
+    ParamSpec { slot: 52, id: "b_lfo_sync", name: "B Mod 1 Cycle", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
     ParamSpec { slot: 53, id: "b_lfo_shape", name: "B Mod 1 Shape", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SHAPE_NAMES },
     ParamSpec { slot: 54, id: "b_lfo_hz", name: "B Mod 1 Rate", kind: Kind::Float, min: 0.05, max: 20.0, default: 1.0, step: 0.01, unit: "Hz", choices: &[] },
     ParamSpec { slot: 55, id: "b_lfo_div", name: "B Mod 1 Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::lfo::DIV_NAMES },
@@ -392,7 +400,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 123, id: "m2_on", name: "Mod 2 On", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 124, id: "m2_src", name: "Mod 2 Source", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SRC_NAMES },
     ParamSpec { slot: 125, id: "m2_dest", name: "Mod 2 Target", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::DEST_NAMES },
-    ParamSpec { slot: 126, id: "m2_cycle", name: "Mod 2 Cycle", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
+    ParamSpec { slot: 126, id: "m2_cycle", name: "Mod 2 Cycle", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
     ParamSpec { slot: 127, id: "m2_shape", name: "Mod 2 Shape", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SHAPE_NAMES },
     ParamSpec { slot: 128, id: "m2_hz", name: "Mod 2 Rate", kind: Kind::Float, min: 0.05, max: 20.0, default: 1.0, step: 0.01, unit: "Hz", choices: &[] },
     ParamSpec { slot: 129, id: "m2_div", name: "Mod 2 Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::lfo::DIV_NAMES },
@@ -408,7 +416,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 139, id: "m3_on", name: "Mod 3 On", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 140, id: "m3_src", name: "Mod 3 Source", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SRC_NAMES },
     ParamSpec { slot: 141, id: "m3_dest", name: "Mod 3 Target", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::DEST_NAMES },
-    ParamSpec { slot: 142, id: "m3_cycle", name: "Mod 3 Cycle", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
+    ParamSpec { slot: 142, id: "m3_cycle", name: "Mod 3 Cycle", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
     ParamSpec { slot: 143, id: "m3_shape", name: "Mod 3 Shape", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SHAPE_NAMES },
     ParamSpec { slot: 144, id: "m3_hz", name: "Mod 3 Rate", kind: Kind::Float, min: 0.05, max: 20.0, default: 1.0, step: 0.01, unit: "Hz", choices: &[] },
     ParamSpec { slot: 145, id: "m3_div", name: "Mod 3 Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::lfo::DIV_NAMES },
@@ -424,7 +432,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 155, id: "m4_on", name: "Mod 4 On", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 156, id: "m4_src", name: "Mod 4 Source", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SRC_NAMES },
     ParamSpec { slot: 157, id: "m4_dest", name: "Mod 4 Target", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::DEST_NAMES },
-    ParamSpec { slot: 158, id: "m4_cycle", name: "Mod 4 Cycle", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
+    ParamSpec { slot: 158, id: "m4_cycle", name: "Mod 4 Cycle", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
     ParamSpec { slot: 159, id: "m4_shape", name: "Mod 4 Shape", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SHAPE_NAMES },
     ParamSpec { slot: 160, id: "m4_hz", name: "Mod 4 Rate", kind: Kind::Float, min: 0.05, max: 20.0, default: 1.0, step: 0.01, unit: "Hz", choices: &[] },
     ParamSpec { slot: 161, id: "m4_div", name: "Mod 4 Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::lfo::DIV_NAMES },
@@ -470,7 +478,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 201, id: "b_m2_on", name: "B Mod 2 On", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 202, id: "b_m2_src", name: "B Mod 2 Source", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SRC_NAMES },
     ParamSpec { slot: 203, id: "b_m2_dest", name: "B Mod 2 Target", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::DEST_NAMES },
-    ParamSpec { slot: 204, id: "b_m2_cycle", name: "B Mod 2 Cycle", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
+    ParamSpec { slot: 204, id: "b_m2_cycle", name: "B Mod 2 Cycle", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
     ParamSpec { slot: 205, id: "b_m2_shape", name: "B Mod 2 Shape", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SHAPE_NAMES },
     ParamSpec { slot: 206, id: "b_m2_hz", name: "B Mod 2 Rate", kind: Kind::Float, min: 0.05, max: 20.0, default: 1.0, step: 0.01, unit: "Hz", choices: &[] },
     ParamSpec { slot: 207, id: "b_m2_div", name: "B Mod 2 Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::lfo::DIV_NAMES },
@@ -486,7 +494,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 217, id: "b_m3_on", name: "B Mod 3 On", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 218, id: "b_m3_src", name: "B Mod 3 Source", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SRC_NAMES },
     ParamSpec { slot: 219, id: "b_m3_dest", name: "B Mod 3 Target", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::DEST_NAMES },
-    ParamSpec { slot: 220, id: "b_m3_cycle", name: "B Mod 3 Cycle", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
+    ParamSpec { slot: 220, id: "b_m3_cycle", name: "B Mod 3 Cycle", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
     ParamSpec { slot: 221, id: "b_m3_shape", name: "B Mod 3 Shape", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SHAPE_NAMES },
     ParamSpec { slot: 222, id: "b_m3_hz", name: "B Mod 3 Rate", kind: Kind::Float, min: 0.05, max: 20.0, default: 1.0, step: 0.01, unit: "Hz", choices: &[] },
     ParamSpec { slot: 223, id: "b_m3_div", name: "B Mod 3 Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::lfo::DIV_NAMES },
@@ -502,7 +510,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 233, id: "b_m4_on", name: "B Mod 4 On", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 234, id: "b_m4_src", name: "B Mod 4 Source", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SRC_NAMES },
     ParamSpec { slot: 235, id: "b_m4_dest", name: "B Mod 4 Target", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::DEST_NAMES },
-    ParamSpec { slot: 236, id: "b_m4_cycle", name: "B Mod 4 Cycle", kind: Kind::Int, min: 0.0, max: 3.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
+    ParamSpec { slot: 236, id: "b_m4_cycle", name: "B Mod 4 Cycle", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::CYCLE_NAMES },
     ParamSpec { slot: 237, id: "b_m4_shape", name: "B Mod 4 Shape", kind: Kind::Int, min: 0.0, max: 8.0, default: 0.0, step: 1.0, unit: "", choices: &crate::lfo::SHAPE_NAMES },
     ParamSpec { slot: 238, id: "b_m4_hz", name: "B Mod 4 Rate", kind: Kind::Float, min: 0.05, max: 20.0, default: 1.0, step: 0.01, unit: "Hz", choices: &[] },
     ParamSpec { slot: 239, id: "b_m4_div", name: "B Mod 4 Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::lfo::DIV_NAMES },
@@ -515,6 +523,14 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 246, id: "b_m4_ratio", name: "B Mod 4 Ratio", kind: Kind::Float, min: 1.0, max: 20.0, default: 4.0, step: 0.1, unit: "", choices: &[] },
     ParamSpec { slot: 247, id: "b_m4_atk", name: "B Mod 4 Attack", kind: Kind::Float, min: 0.1, max: 100.0, default: 5.0, step: 0.1, unit: "ms", choices: &[] },
     ParamSpec { slot: 248, id: "b_m4_rel", name: "B Mod 4 Release", kind: Kind::Float, min: 5.0, max: 1000.0, default: 100.0, step: 1.0, unit: "ms", choices: &[] },
+    ParamSpec { slot: 249, id: "m1_pp", name: "Mod 1 Pingpong", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 250, id: "m2_pp", name: "Mod 2 Pingpong", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 251, id: "m3_pp", name: "Mod 3 Pingpong", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 252, id: "m4_pp", name: "Mod 4 Pingpong", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 253, id: "b_m1_pp", name: "B Mod 1 Pingpong", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 254, id: "b_m2_pp", name: "B Mod 2 Pingpong", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 255, id: "b_m3_pp", name: "B Mod 3 Pingpong", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 256, id: "b_m4_pp", name: "B Mod 4 Pingpong", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
 ];
 
 /// Every parameter's plain value (the unit it is displayed in), named by its id.
@@ -768,6 +784,14 @@ pub struct Values {
     pub b_m4_ratio: f32,
     pub b_m4_atk: f32,
     pub b_m4_rel: f32,
+    pub m1_pp: bool,
+    pub m2_pp: bool,
+    pub m3_pp: bool,
+    pub m4_pp: bool,
+    pub b_m1_pp: bool,
+    pub b_m2_pp: bool,
+    pub b_m3_pp: bool,
+    pub b_m4_pp: bool,
 }
 
 impl Default for Values {
@@ -1022,6 +1046,14 @@ impl Default for Values {
             b_m4_ratio: 4.0f32,
             b_m4_atk: 5.0f32,
             b_m4_rel: 100.0f32,
+            m1_pp: false,
+            m2_pp: false,
+            m3_pp: false,
+            m4_pp: false,
+            b_m1_pp: false,
+            b_m2_pp: false,
+            b_m3_pp: false,
+            b_m4_pp: false,
         }
     }
 }
@@ -1278,6 +1310,14 @@ impl Values {
             246 => self.b_m4_ratio,
             247 => self.b_m4_atk,
             248 => self.b_m4_rel,
+            249 => self.m1_pp as i32 as f32,
+            250 => self.m2_pp as i32 as f32,
+            251 => self.m3_pp as i32 as f32,
+            252 => self.m4_pp as i32 as f32,
+            253 => self.b_m1_pp as i32 as f32,
+            254 => self.b_m2_pp as i32 as f32,
+            255 => self.b_m3_pp as i32 as f32,
+            256 => self.b_m4_pp as i32 as f32,
             _ => return None,
         })
     }
@@ -1310,7 +1350,7 @@ impl Values {
             21 => self.sat_asym = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 100.0),
             22 => self.bias = (((((v - -100.0) / (100.0 - -100.0)).clamp(0.0, 1.0) * (100.0 - -100.0) + -100.0) / 1.0).round() * 1.0).clamp(-100.0, 100.0),
             23 => self.lfo_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
-            24 => self.lfo_sync = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
+            24 => self.lfo_sync = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
             25 => self.lfo_shape = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
             26 => self.lfo_hz = (((((v - 0.05) / (20.0 - 0.05)).clamp(0.0, 1.0) * (20.0 - 0.05) + 0.05) / 0.01).round() * 0.01).clamp(0.05, 20.0),
             27 => self.lfo_div = (((v - 0.0) / (19.0 - 0.0)).clamp(0.0, 1.0) * (19 - 0) as f32).round() as i32 + 0,
@@ -1338,7 +1378,7 @@ impl Values {
             49 => self.b_sat_asym = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 100.0),
             50 => self.b_bias = (((((v - -100.0) / (100.0 - -100.0)).clamp(0.0, 1.0) * (100.0 - -100.0) + -100.0) / 1.0).round() * 1.0).clamp(-100.0, 100.0),
             51 => self.b_lfo_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
-            52 => self.b_lfo_sync = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
+            52 => self.b_lfo_sync = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
             53 => self.b_lfo_shape = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
             54 => self.b_lfo_hz = (((((v - 0.05) / (20.0 - 0.05)).clamp(0.0, 1.0) * (20.0 - 0.05) + 0.05) / 0.01).round() * 0.01).clamp(0.05, 20.0),
             55 => self.b_lfo_div = (((v - 0.0) / (19.0 - 0.0)).clamp(0.0, 1.0) * (19 - 0) as f32).round() as i32 + 0,
@@ -1412,7 +1452,7 @@ impl Values {
             123 => self.m2_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             124 => self.m2_src = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
             125 => self.m2_dest = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
-            126 => self.m2_cycle = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
+            126 => self.m2_cycle = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
             127 => self.m2_shape = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
             128 => self.m2_hz = (((((v - 0.05) / (20.0 - 0.05)).clamp(0.0, 1.0) * (20.0 - 0.05) + 0.05) / 0.01).round() * 0.01).clamp(0.05, 20.0),
             129 => self.m2_div = (((v - 0.0) / (19.0 - 0.0)).clamp(0.0, 1.0) * (19 - 0) as f32).round() as i32 + 0,
@@ -1428,7 +1468,7 @@ impl Values {
             139 => self.m3_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             140 => self.m3_src = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
             141 => self.m3_dest = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
-            142 => self.m3_cycle = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
+            142 => self.m3_cycle = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
             143 => self.m3_shape = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
             144 => self.m3_hz = (((((v - 0.05) / (20.0 - 0.05)).clamp(0.0, 1.0) * (20.0 - 0.05) + 0.05) / 0.01).round() * 0.01).clamp(0.05, 20.0),
             145 => self.m3_div = (((v - 0.0) / (19.0 - 0.0)).clamp(0.0, 1.0) * (19 - 0) as f32).round() as i32 + 0,
@@ -1444,7 +1484,7 @@ impl Values {
             155 => self.m4_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             156 => self.m4_src = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
             157 => self.m4_dest = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
-            158 => self.m4_cycle = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
+            158 => self.m4_cycle = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
             159 => self.m4_shape = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
             160 => self.m4_hz = (((((v - 0.05) / (20.0 - 0.05)).clamp(0.0, 1.0) * (20.0 - 0.05) + 0.05) / 0.01).round() * 0.01).clamp(0.05, 20.0),
             161 => self.m4_div = (((v - 0.0) / (19.0 - 0.0)).clamp(0.0, 1.0) * (19 - 0) as f32).round() as i32 + 0,
@@ -1490,7 +1530,7 @@ impl Values {
             201 => self.b_m2_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             202 => self.b_m2_src = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
             203 => self.b_m2_dest = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
-            204 => self.b_m2_cycle = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
+            204 => self.b_m2_cycle = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
             205 => self.b_m2_shape = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
             206 => self.b_m2_hz = (((((v - 0.05) / (20.0 - 0.05)).clamp(0.0, 1.0) * (20.0 - 0.05) + 0.05) / 0.01).round() * 0.01).clamp(0.05, 20.0),
             207 => self.b_m2_div = (((v - 0.0) / (19.0 - 0.0)).clamp(0.0, 1.0) * (19 - 0) as f32).round() as i32 + 0,
@@ -1506,7 +1546,7 @@ impl Values {
             217 => self.b_m3_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             218 => self.b_m3_src = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
             219 => self.b_m3_dest = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
-            220 => self.b_m3_cycle = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
+            220 => self.b_m3_cycle = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
             221 => self.b_m3_shape = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
             222 => self.b_m3_hz = (((((v - 0.05) / (20.0 - 0.05)).clamp(0.0, 1.0) * (20.0 - 0.05) + 0.05) / 0.01).round() * 0.01).clamp(0.05, 20.0),
             223 => self.b_m3_div = (((v - 0.0) / (19.0 - 0.0)).clamp(0.0, 1.0) * (19 - 0) as f32).round() as i32 + 0,
@@ -1522,7 +1562,7 @@ impl Values {
             233 => self.b_m4_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             234 => self.b_m4_src = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
             235 => self.b_m4_dest = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
-            236 => self.b_m4_cycle = (((v - 0.0) / (3.0 - 0.0)).clamp(0.0, 1.0) * (3 - 0) as f32).round() as i32 + 0,
+            236 => self.b_m4_cycle = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
             237 => self.b_m4_shape = (((v - 0.0) / (8.0 - 0.0)).clamp(0.0, 1.0) * (8 - 0) as f32).round() as i32 + 0,
             238 => self.b_m4_hz = (((((v - 0.05) / (20.0 - 0.05)).clamp(0.0, 1.0) * (20.0 - 0.05) + 0.05) / 0.01).round() * 0.01).clamp(0.05, 20.0),
             239 => self.b_m4_div = (((v - 0.0) / (19.0 - 0.0)).clamp(0.0, 1.0) * (19 - 0) as f32).round() as i32 + 0,
@@ -1535,6 +1575,14 @@ impl Values {
             246 => self.b_m4_ratio = (((((v - 1.0) / (20.0 - 1.0)).clamp(0.0, 1.0) * (20.0 - 1.0) + 1.0) / 0.1).round() * 0.1).clamp(1.0, 20.0),
             247 => self.b_m4_atk = (((((v - 0.1) / (100.0 - 0.1)).clamp(0.0, 1.0) * (100.0 - 0.1) + 0.1) / 0.1).round() * 0.1).clamp(0.1, 100.0),
             248 => self.b_m4_rel = (((((v - 5.0) / (1000.0 - 5.0)).clamp(0.0, 1.0) * (1000.0 - 5.0) + 5.0) / 1.0).round() * 1.0).clamp(5.0, 1000.0),
+            249 => self.m1_pp = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
+            250 => self.m2_pp = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
+            251 => self.m3_pp = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
+            252 => self.m4_pp = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
+            253 => self.b_m1_pp = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
+            254 => self.b_m2_pp = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
+            255 => self.b_m3_pp = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
+            256 => self.b_m4_pp = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             _ => return false,
         }
         true
@@ -1814,6 +1862,14 @@ pub const S_B_M4_THRES: usize = 245;
 pub const S_B_M4_RATIO: usize = 246;
 pub const S_B_M4_ATK: usize = 247;
 pub const S_B_M4_REL: usize = 248;
+pub const S_M1_PP: usize = 249;
+pub const S_M2_PP: usize = 250;
+pub const S_M3_PP: usize = 251;
+pub const S_M4_PP: usize = 252;
+pub const S_B_M1_PP: usize = 253;
+pub const S_B_M2_PP: usize = 254;
+pub const S_B_M3_PP: usize = 255;
+pub const S_B_M4_PP: usize = 256;
 
 pub const SLOPES: [u32; 6] = [6, 12, 18, 24, 36, 48];
 pub const FB_TAPS: [i32; 6] = [-4, -3, -2, 2, 3, 4];
@@ -1978,12 +2034,16 @@ pub fn bslot(n: usize) -> usize {
         168 => 246,
         169 => 247,
         170 => 248,
+        249 => 253,
+        250 => 254,
+        251 => 255,
+        252 => 256,
         _ => n,
     }
 }
 
 /// Scene A's per-scene slots (scene B's twins are `bslot` of these).
-pub const SCENE_SLOTS: &[usize] = &[6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170];
+pub const SCENE_SLOTS: &[usize] = &[6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 249, 250, 251, 252];
 
 /// The A slot a scene B slot twins (any other slot maps to itself).
 pub fn aslot(n: usize) -> usize {
@@ -2091,6 +2151,10 @@ pub fn aslot(n: usize) -> usize {
         246 => 168,
         247 => 169,
         248 => 170,
+        253 => 249,
+        254 => 250,
+        255 => 251,
+        256 => 252,
         _ => n,
     }
 }
@@ -2137,23 +2201,25 @@ pub const MF_THRES: usize = 12;
 pub const MF_RATIO: usize = 13;
 pub const MF_ATK: usize = 14;
 pub const MF_REL: usize = 15;
+pub const MF_PP: usize = 16;
 /// Scene A's slots of modulator 1..4 (fields in `MF_*` order; slot 1 is the old LFO's ids). Scene B: `bslot` of these.
-pub const MOD_IDS: [[usize; 16]; 4] = [
-    [S_LFO_ON, S_M1_SRC, S_M1_DEST, S_LFO_SYNC, S_LFO_SHAPE, S_LFO_HZ, S_LFO_DIV, S_LFO_DEPTH, S_M1_DIR, S_LFO_PHASE, S_LFO_WIDTH, S_M1_ROUND, S_M1_THRES, S_M1_RATIO, S_M1_ATK, S_M1_REL],
-    [S_M2_ON, S_M2_SRC, S_M2_DEST, S_M2_CYCLE, S_M2_SHAPE, S_M2_HZ, S_M2_DIV, S_M2_DEPTH, S_M2_DIR, S_M2_PHASE, S_M2_WIDTH, S_M2_ROUND, S_M2_THRES, S_M2_RATIO, S_M2_ATK, S_M2_REL],
-    [S_M3_ON, S_M3_SRC, S_M3_DEST, S_M3_CYCLE, S_M3_SHAPE, S_M3_HZ, S_M3_DIV, S_M3_DEPTH, S_M3_DIR, S_M3_PHASE, S_M3_WIDTH, S_M3_ROUND, S_M3_THRES, S_M3_RATIO, S_M3_ATK, S_M3_REL],
-    [S_M4_ON, S_M4_SRC, S_M4_DEST, S_M4_CYCLE, S_M4_SHAPE, S_M4_HZ, S_M4_DIV, S_M4_DEPTH, S_M4_DIR, S_M4_PHASE, S_M4_WIDTH, S_M4_ROUND, S_M4_THRES, S_M4_RATIO, S_M4_ATK, S_M4_REL],
+pub const MOD_IDS: [[usize; 17]; 4] = [
+    [S_LFO_ON, S_M1_SRC, S_M1_DEST, S_LFO_SYNC, S_LFO_SHAPE, S_LFO_HZ, S_LFO_DIV, S_LFO_DEPTH, S_M1_DIR, S_LFO_PHASE, S_LFO_WIDTH, S_M1_ROUND, S_M1_THRES, S_M1_RATIO, S_M1_ATK, S_M1_REL, S_M1_PP],
+    [S_M2_ON, S_M2_SRC, S_M2_DEST, S_M2_CYCLE, S_M2_SHAPE, S_M2_HZ, S_M2_DIV, S_M2_DEPTH, S_M2_DIR, S_M2_PHASE, S_M2_WIDTH, S_M2_ROUND, S_M2_THRES, S_M2_RATIO, S_M2_ATK, S_M2_REL, S_M2_PP],
+    [S_M3_ON, S_M3_SRC, S_M3_DEST, S_M3_CYCLE, S_M3_SHAPE, S_M3_HZ, S_M3_DIV, S_M3_DEPTH, S_M3_DIR, S_M3_PHASE, S_M3_WIDTH, S_M3_ROUND, S_M3_THRES, S_M3_RATIO, S_M3_ATK, S_M3_REL, S_M3_PP],
+    [S_M4_ON, S_M4_SRC, S_M4_DEST, S_M4_CYCLE, S_M4_SHAPE, S_M4_HZ, S_M4_DIV, S_M4_DEPTH, S_M4_DIR, S_M4_PHASE, S_M4_WIDTH, S_M4_ROUND, S_M4_THRES, S_M4_RATIO, S_M4_ATK, S_M4_REL, S_M4_PP],
 ];
 
 /// One scene's modulator slots and MODULATE switch.
 fn scene_mods(get: &impl Fn(usize) -> f32, b: bool) -> ([ModParams; 4], bool) {
     let g = |n: usize| get(if b { bslot(n) } else { n });
     let i = |n: usize| (g(n) + 0.5).floor() as i32;
-    let slot = |ids: &[usize; 16]| ModParams {
+    let slot = |ids: &[usize; 17]| ModParams {
         on: g(ids[MF_ON]) > 0.5,
         src: i(ids[MF_SRC]).clamp(0, 3) as u8,
         dest: i(ids[MF_DEST]).clamp(0, 8) as u8,
-        cycle: i(ids[MF_CYCLE]).clamp(0, 3) as u8,
+        cycle: i(ids[MF_CYCLE]).clamp(0, 2) as u8,
+        pingpong: g(ids[MF_PP]) > 0.5,
         shape: i(ids[MF_SHAPE]).clamp(0, 8),
         hz: g(ids[MF_HZ]) as f64,
         div: i(ids[MF_DIV]).clamp(0, 19),

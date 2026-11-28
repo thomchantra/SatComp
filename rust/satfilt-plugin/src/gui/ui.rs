@@ -66,6 +66,13 @@ const TAB_NAMES: [&str; 3] = ["SATURATE", "MODULATE", "COLOR"];
 /// colour FX types (SatDiff's order) and the ring modulator's carrier shapes
 const FX_NAMES: [&str; 5] = ["DIFFUSOR", "PHASER", "FLANGER", "RINGMOD", "FREQ SHIFT"];
 const FX_SHAPE_NAMES: [&str; 4] = ["SINE", "TRI", "SQUARE", "SAW"];
+/// MOD DEST's OFF entry (switches the slot off) and the grouped list (target ids as `DEST_NAMES`)
+const MOD_OFF: i32 = 99;
+const MOD_DEST_GROUPS: [(&str, &[(i32, &str)]); 3] = [
+    ("FILTER", &[(0, "CUTOFF"), (1, "RES"), (2, "GAIN"), (3, "SHAPE")]),
+    ("SATURATE", &[(4, "DRIVE"), (5, "BIAS"), (6, "MIX")]),
+    ("COLOR", &[(7, "AMOUNT"), (8, "MIX")]),
+];
 /// scene routing names: (first line, second line) per route
 const ROUTE_NAMES: [(&str, &str); 4] = [("SINGLE", "A"), ("SERIES", "A>B"), ("SERIES", "A<B"), ("PARALLEL", "A||B")];
 const ROUTE_MENU: [&str; 4] = ["SINGLE  A ONLY", "SERIES  A > B", "SERIES  A < B", "PARALLEL  A || B"];
@@ -113,6 +120,8 @@ enum MenuKind {
     Pick(usize),
     /// right-click on a modulator slot tab: INIT (0) or COPY TO slot (1 + target)
     ModSlot(usize),
+    /// a modulator slot's MOD DEST list: OFF (`MOD_OFF`) or a target (grouped like the family list)
+    ModDest(usize),
     Os,
     Size,
     Route,
@@ -567,7 +576,8 @@ impl<'a> Widgets<'a> for Gui<'a> {
                 match f {
                     MF_SRC => SRC_NAMES[i.min(3)].to_string(),
                     MF_DEST => DEST_NAMES[i.min(8)].to_string(),
-                    MF_CYCLE => CYCLE_NAMES[i.min(3)].to_string(),
+                    MF_CYCLE => CYCLE_NAMES[i.min(2)].to_string(),
+                    MF_PP => ["OFF", "ON"][i.min(1)].to_string(),
                     MF_SHAPE => MOD_SHAPE_NAMES[i.min(8)].to_string(),
                     MF_DIR => DIR_NAMES[i.min(2)].to_string(),
                     MF_DIV => DIV_NAMES[i.min(19)].to_string(),
@@ -813,6 +823,7 @@ impl<'a> Gui<'a> {
                 match kind {
                     MenuKind::Pick(n) => self.choose(n, id as f32),
                     MenuKind::ModSlot(k) => self.mod_slot_action(k, id),
+                    MenuKind::ModDest(k) => self.set_mod_dest(k, id),
                     MenuKind::Os => self.click_set(S_OS, id as f32),
                     MenuKind::Route => self.click_set(S_ROUTE, id as f32),
                     MenuKind::Preset => self.preset_action(id),
@@ -833,7 +844,7 @@ impl<'a> Gui<'a> {
         let Some(m) = self.menu.as_ref() else { return };
         let items: Vec<MItem> = m.items.iter().skip(m.scroll).take(rows).cloned().collect();
         let checked = m.checked;
-        let fam_menu = matches!(m.kind, MenuKind::Pick(n) if aslot(n) == S_FAMILY);
+        let fam_menu = matches!(m.kind, MenuKind::Pick(n) if aslot(n) == S_FAMILY) || matches!(m.kind, MenuKind::ModDest(_));
         self.cv.dk = 1.0;
         self.cv.setbg();
         self.cv.fill(x, y, mw, mh);
@@ -865,7 +876,8 @@ impl<'a> Gui<'a> {
             if it.id == checked {
                 self.cv.fill(x + 5.0, iy + 5.0, 4.0, 4.0);
             }
-            self.cv.text(x + if head || !fam_menu { 14.0 } else { 26.0 }, iy + 1.0, &it.label);
+            let flush = head || !fam_menu || it.id == MOD_OFF;
+            self.cv.text(x + if flush { 14.0 } else { 26.0 }, iy + 1.0, &it.label);
             if head {
                 self.set_dk(1.0);
             }
@@ -2816,7 +2828,7 @@ impl<'a> Gui<'a> {
     fn mod_plays(&self, sc: usize, k: usize) -> bool {
         let on = |n: usize| self.sget(n) > 0.5;
         let mod_on = on(if sc == 1 { bslot(S_MOD_ON) } else { S_MOD_ON });
-        mod_on && on(self.msl(sc, k, MF_ON)) && self.ival(self.msl(sc, k, MF_SRC)) == 0 && self.ival(self.msl(sc, k, MF_CYCLE)) != 3
+        mod_on && on(self.msl(sc, k, MF_ON)) && self.ival(self.msl(sc, k, MF_SRC)) == 0 && self.ival(self.msl(sc, k, MF_CYCLE)) != 2
     }
 
     /// Scene `sc`'s cutoff sweep in octaves (low, high) from its playing CUTOFF slots, and whether any of them spreads L / R.
@@ -2881,7 +2893,7 @@ impl<'a> Gui<'a> {
     /// Slot menu: INIT the slot, or copy it over another slot of the same scene.
     fn mod_slot_action(&mut self, k: usize, id: i32) {
         let sc = self.eb as usize;
-        for f in 0..16 {
+        for f in 0..MOD_IDS[0].len() {
             let n = self.msl(sc, k, f);
             if id == 0 {
                 let d = self.kit.meta[n].def;
@@ -2906,13 +2918,12 @@ impl<'a> Gui<'a> {
         let prev = self.kit.dk;
         let mod_on = self.sget(self.sl(S_MOD_ON)) > 0.5;
         self.set_dk(prev * if mod_on { 1.0 } else { 0.4 });
-        // slot tabs: 2 x 2 in column 0
+        // slot tabs: 2 x 2 in column 0, each a centred letter over a centre-tapped bar of its live output (depth and direction
+        // included, like the I>O readout); a slot is switched by MOD DEST (OFF), right-click = INIT / COPY TO
         let hw = ((KW + 1.0) * 0.5).floor();
         for j in 0..4usize {
             let (cx, cy) = (colx(0) + (j % 2) as f32 * (hw - 1.0), row((j / 2) as f32));
             let w = if j % 2 == 1 { KW - hw + 1.0 } else { hw };
-            let on_n = self.msl(sc, j, MF_ON);
-            self.sq_tog(on_n, cx + 4.0, cy + 6.0, 8.0);
             let hv = self.hit(cx, cy, w, ROW_H);
             if hv && self.kit.rpress && self.menu.is_none() {
                 let mut items = vec![MItem { label: "INIT".into(), id: 0 }];
@@ -2924,11 +2935,41 @@ impl<'a> Gui<'a> {
                 self.menu = Some(Menu { kind: MenuKind::ModSlot(j), x: cx, y: cy + ROW_H, items, checked: -1, scroll: 0 });
                 self.kit.rpress = false;
             }
-            if self.btn_sel(cx, cy, w, ROW_H, ["  A", "  B", "  C", "  D"][j], (k == j) as u8) {
+            let on = self.sget(self.msl(sc, j, MF_ON)) > 0.5;
+            let dk = self.kit.dk;
+            self.set_dk(dk * if on { 1.0 } else { 0.5 });
+            let lit = k == j;
+            if self.btn_sel(cx, cy, w, ROW_H, ["A", "B", "C", "D"][j], lit as u8) {
                 self.mod_slot = j;
             }
-            let on = self.sget(on_n) > 0.5;
-            self.sqind(cx + 4.0, cy + 6.0, 8.0, on, k == j || hv, false);
+            // the bar inside the button's bottom edge (like I>O): the slot's output x depth after the direction, from the centre
+            // (full half-width = full depth), drawn in the background colour on the lit (selected) tab
+            let half = (w * 0.5 - 4.0).floor();
+            let mid = (cx + w * 0.5).floor();
+            let hov = self.hit(cx, cy, w, ROW_H);
+            if lit || hov {
+                self.cv.setbg();
+            } else {
+                self.setc(false);
+            }
+            if self.mod_plays(sc, j) {
+                let v = self.env.shared.mod_val[sc][j].load(Ordering::Relaxed) as f64;
+                let depth = self.sget(self.msl(sc, j, MF_DEPTH)) as f64 * 0.01;
+                let dv = match self.ival(self.msl(sc, j, MF_DIR)) {
+                    2 => (v + 1.0) * 0.5,
+                    0 => -(v + 1.0) * 0.5,
+                    _ => v,
+                } * depth;
+                let bl = ((dv.abs() as f32) * half).floor();
+                if dv >= 0.0 {
+                    self.cv.fill(mid, cy + ROW_H - 4.0, bl, 2.0);
+                } else {
+                    self.cv.fill(mid - bl, cy + ROW_H - 4.0, bl, 2.0);
+                }
+            }
+            self.cv.fill(mid, cy + ROW_H - 5.0, 1.0, 3.0);
+            self.setc(false);
+            self.set_dk(dk);
             self.help_area("mod_slot", cx, cy, w, ROW_H);
         }
         let id = |s: &Self, f: usize| s.msl(sc, k, f);
@@ -2940,7 +2981,7 @@ impl<'a> Gui<'a> {
         let (vx, vw) = (colx(1), X0 + LW - colx(1));
         self.mod_view(sc, k, plays, vx, row(0.0), vw, row(4.0) - 3.0 - row(0.0));
         self.help_area("mod_view", vx, row(0.0), vw, row(4.0) - 3.0 - row(0.0));
-        self.combo(id(self, MF_DEST), colx(0), row(4.0), KW, tall, "MOD DEST", &DEST_NAMES);
+        self.mod_dest(k, colx(0), row(4.0), KW, tall);
         // shapes: sine tri square / saw (down; saw up shows here too) random pencil (the drawn curve: stage 6)
         let shape = self.ival(id(self, MF_SHAPE)).clamp(0, 8);
         let saw_tile: &[u8] = if shape == 3 { &[13] } else { &[14] };
@@ -2977,8 +3018,15 @@ impl<'a> Gui<'a> {
             self.click_set(id(self, MF_DIR), i as f32);
         }
         self.help_area("mod_dir", colx(0), row(7.0), KW, ROW_H);
+        // RATE: Hz, or in SYNC the note division on the same slider (drag steps through them, right-click = the list)
         if self.ival(id(self, MF_CYCLE)) == 1 {
-            self.cycle_row(id(self, MF_DIV), colx(1), row(6.0), KW, ROW_H, &DIV_NAMES, false);
+            let n = id(self, MF_DIV);
+            if self.hit(colx(1), row(6.0), KW, ROW_H) && self.kit.rpress && self.menu.is_none() {
+                let items = DIV_NAMES.iter().enumerate().map(|(i, l)| MItem { label: l.to_string(), id: i as i32 }).collect();
+                self.menu = Some(Menu { kind: MenuKind::Pick(n), x: colx(1), y: row(7.0), items, checked: self.ival(n), scroll: 0 });
+                self.kit.rpress = false;
+            }
+            self.cell1(n, colx(1), row(6.0), KW, ROW_H, "RATE");
         } else {
             self.cell1(id(self, MF_HZ), colx(1), row(6.0), KW, ROW_H, "RATE");
         }
@@ -2986,6 +3034,61 @@ impl<'a> Gui<'a> {
         self.cell1(id(self, MF_ROUND), colx(2), row(6.0), KW, ROW_H, "ROUND");
         self.cell1(id(self, MF_WIDTH), colx(2), row(7.0), KW, ROW_H, "WIDTH");
         self.set_dk(prev);
+    }
+
+    /// MOD DEST: OFF switches the slot off, a target switches it on and aims it (one control for both). Click = the grouped list,
+    /// wheel = steps OFF / CUTOFF .. COLOR MIX.
+    fn mod_dest(&mut self, k: usize, x: f32, y: f32, w: f32, h: f32) {
+        let sc = self.eb as usize;
+        let (on_n, d_n) = (self.msl(sc, k, MF_ON), self.msl(sc, k, MF_DEST));
+        let on = self.sget(on_n) > 0.5;
+        let d = self.ival(d_n).clamp(0, 8);
+        let cur = if on { d } else { MOD_OFF };
+        self.help_slot(d_n, x, y, w, h);
+        let hv = self.hit(x, y, w, h);
+        if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            let mut items = vec![MItem { label: "OFF".into(), id: MOD_OFF }];
+            for (g, ts) in MOD_DEST_GROUPS {
+                items.push(MItem { label: g.to_string(), id: -1 });
+                for &(i, l) in ts {
+                    items.push(MItem { label: l.to_string(), id: i });
+                }
+            }
+            self.menu = Some(Menu { kind: MenuKind::ModDest(k), x, y: y + (h * 0.5).floor(), items, checked: cur, scroll: 0 });
+            self.kit.press = false;
+        }
+        if hv && self.kit.wheel != 0 && self.menu.is_none() {
+            let pos = if on { d + 1 } else { 0 } + if self.kit.wheel > 0 { -1 } else { 1 };
+            let pos = pos.clamp(0, 9);
+            self.set_mod_dest(k, if pos == 0 { MOD_OFF } else { pos - 1 });
+        }
+        let hh = (h * 0.5).floor();
+        self.setc(false);
+        if hv {
+            self.cv.fill(x, y, w, hh);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, hh);
+        }
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor(), "MOD DEST");
+        self.cv.tri((x + w - 12.0, y + 5.0), (x + w - 4.0, y + 5.0), (x + w - 8.0, y + 10.0));
+        self.setc(false);
+        self.cv.boxr(x, y + hh - 1.0, w, h - hh + 1.0);
+        let label = if on { DEST_NAMES[d as usize] } else { "OFF" };
+        self.cv.textc(x, y + hh + ((h - hh - 8.0) * 0.5).floor(), w, label);
+    }
+
+    /// OFF (`MOD_OFF`) switches modulator `k` of the edited scene off; a target id switches it on and aims it there.
+    fn set_mod_dest(&mut self, k: usize, id: i32) {
+        let sc = self.eb as usize;
+        let (on_n, d_n) = (self.msl(sc, k, MF_ON), self.msl(sc, k, MF_DEST));
+        if id == MOD_OFF {
+            self.click_set(on_n, 0.0);
+        } else {
+            self.click_set(d_n, id.clamp(0, 8) as f32);
+            self.click_set(on_n, 1.0);
+        }
     }
 
     /// The slot's curve: one output cycle of its shape after ROUND and the depth direction (UNI centred, POS / NEG from the
@@ -2997,7 +3100,7 @@ impl<'a> Gui<'a> {
         let id = |s: &Self, f: usize| s.msl(sc, k, f);
         let shape = self.ival(id(self, MF_SHAPE)).clamp(0, 8);
         let dir = self.ival(id(self, MF_DIR)).clamp(0, 2);
-        let pingpong = self.ival(id(self, MF_CYCLE)) == 2;
+        let pingpong = self.sget(id(self, MF_PP)) > 0.5;
         let round = self.sget(id(self, MF_ROUND)) as f64 * 0.01;
         let (iw, cy, amp) = (w - 2.0, y + (h * 0.5).floor() + 4.0, h * 0.5 - 9.0);
         // the centre line
@@ -3008,24 +3111,30 @@ impl<'a> Gui<'a> {
             xx += 4.0;
         }
         self.set_dk(prev * if plays { 1.0 } else { 0.5 });
-        // the random shapes preview a few cycles (their values are drawn from the cycle index)
-        let cycles = if matches!(shape, 5 | 7 | 8) { 4.0 } else { 1.0 };
         let n = iw as usize;
+        // the random shapes show a window of four cycles of the very values that play (their values come from the cycle index):
+        // the playhead crosses it and the window moves on by four cycles; the others show one output cycle
+        let random = matches!(shape, 5 | 7 | 8);
+        let pos = f64::from_bits(self.env.shared.mod_pos[sc][k].load(Ordering::Relaxed));
+        let start = if random && plays { (pos / 4.0).floor() * 4.0 } else { 0.0 };
         let raw = |t: f64| {
-            let ph = t * cycles;
+            if random {
+                return satfilt_dsp::lfo::shape_value(shape, start + t * 4.0, 0);
+            }
             let ph = if pingpong {
-                let u = (ph * 2.0).rem_euclid(2.0);
+                let u = (t * 2.0).rem_euclid(2.0);
                 if u < 1.0 {
                     u
                 } else {
                     2.0 - u
                 }
             } else {
-                ph
+                t
             };
-            satfilt_dsp::lfo::shape_value(shape, ph.min(cycles - 1e-9), 0)
+            satfilt_dsp::lfo::shape_value(shape, ph.min(1.0 - 1e-9), 0)
         };
-        // ROUND as heard: run the slew over three periods, draw the last
+        // ROUND as heard: run the slew over three passes, draw the last
+        let cycles = if random { 4.0 } else { 1.0 };
         let tau = round * round * 0.25 / cycles;
         let a = if tau > 0.0 { 1.0 - (-1.0 / (tau * n as f64)).exp() } else { 1.0 };
         let mut st = raw(0.0);
@@ -3050,9 +3159,9 @@ impl<'a> Gui<'a> {
         }
         if plays {
             let sh = self.env.shared;
-            let ph = sh.mod_ph[sc][k].load(Ordering::Relaxed).clamp(0.0, 1.0);
+            let ph = if random { ((pos - start) / 4.0).clamp(0.0, 1.0) as f32 } else { sh.mod_ph[sc][k].load(Ordering::Relaxed).clamp(0.0, 1.0) };
             let v = sh.mod_val[sc][k].load(Ordering::Relaxed) as f64;
-            let px = x + 1.0 + (ph * (iw - 1.0) / cycles as f32).floor();
+            let px = x + 1.0 + (ph * (iw - 1.0)).floor();
             self.setc(true);
             self.cv.fill(px, y + 1.0, 1.0, h - 2.0);
             self.cv.fill(px - 2.0, py(v) - 2.0, 5.0, 5.0);
@@ -3074,6 +3183,13 @@ impl<'a> Gui<'a> {
             }
             self.help_area("mod_rand", x + w - 3.0 - 3.0 * (bw - 1.0), y + 2.0, 3.0 * bw, 12.0);
         }
+        // PINGPONG: its own switch (works with FREE, SYNC and ENVELOPE)
+        let (pw, ph) = (60.0, 12.0);
+        let (px, py) = (x + w - 3.0 - pw, y + h - 3.0 - ph);
+        if self.btn(px, py, pw, ph, "PINGPONG", pingpong as u8) {
+            self.click_set(id(self, MF_PP), if pingpong { 0.0 } else { 1.0 });
+        }
+        self.help_area("mod_pp", px, py, pw, ph);
     }
 
     // ------------------------------------------------------------------ header

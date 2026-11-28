@@ -78,20 +78,21 @@ const SAT_MIX: Help = h("SAT MIX", "Blends the saturated signal with the clean o
 const ROT: Help = h("PHASE", "Rotates the phase of the signal going into the filter and saturator. Peaks change shape, so the same drive clips differently.");
 const MOD_SLOT: Help = h(
     "MODULATOR A-D",
-    "Selects which of the scene's four modulators is edited. Each one moves its own target; several on one target add up.\n[Click square] Turns the modulator on or off\n[Right-click] INIT, or copy it to another slot",
+    "Selects which of the scene's four modulators is edited. The bar under each letter shows its output (depth and direction included). Each moves its own target; several on one target add up. [MOD DEST] turns one on or off.\n[Right-click] INIT, or copy it to another slot",
 );
 const MOD_VIEW: Help = h("MOD VIEW", "Shows one cycle of the modulator as it moves its target, with the playhead. Above the line raises the target, below lowers it.");
 const MOD_SHAPE: Help = h("SHAPE", "Selects the waveform: sine, triangle, square, saw, random. The pencil (a drawn curve) arrives in a later update.");
 const MOD_DIR: Help = h("DIRECTION", "[Down] only lowers the target, [both ways] swings around its setting, [up] only raises it.");
+const MOD_PP: Help = h("PINGPONG", "Runs the shape forward, then backward, so every cycle returns the way it came. Works with every cycle.");
 const MOD_RAND: Help = h("RANDOM", "[STEP] jumps to a new value each cycle, [SMOOTH] glides between them, [DRIFT] wanders slowly. In [SYNC] the pattern repeats with the song.");
-const MOD_FIELDS: [Help; 16] = [
+const MOD_FIELDS: [Help; 17] = [
     h("ON", "Turns the modulator on or off."),
     h("MOD SRC", "Selects what drives the modulator. [LFO] runs on its own; [MIDI] and the sidechain sources arrive in a later update."),
-    h("MOD DEST", "Selects what the modulator moves: the filter's cutoff, resonance, gain or shape (the family's morph), the saturator's drive, bias or mix, or the color effect's main control or mix."),
-    h("MOD CYCLE", "[FREE] runs at a rate in Hz. [SYNC] locks to the host tempo and follows the playback position. [PINGPONG] runs the shape forward, then backward. [ENVELOPE] (one shot per trigger) arrives with the trigger sources."),
+    h("MOD DEST", "Selects what the modulator moves: the filter's cutoff, resonance, gain or shape (the family's morph), the saturator's drive, bias or mix, or the color effect's main control or mix. [OFF] turns the modulator off.\n[Click] Shows the list\n[Wheel] Steps through it"),
+    h("MOD CYCLE", "[FREE] runs at a rate in Hz. [SYNC] locks to the host tempo and follows the playback position. [ENVELOPE] (one shot per trigger) arrives with the trigger sources."),
     h("SHAPE", "Selects the waveform."),
     h("RATE", "Sets the modulator speed in Hz."),
-    h("DIVISION", "Sets the cycle length as a note value."),
+    h("DIVISION", "Sets the cycle length as a note value.\n[Drag] Steps through the values\n[Right-click] Shows the list"),
     h("DEPTH", "Sets how far the modulator moves its target. On cutoff, 100% is four octaves each way."),
     h("DIRECTION", "Sets which way the modulator moves its target."),
     h("PHASE", "Sets the starting point in the cycle. In [SYNC], shifts the movement against the beat."),
@@ -101,6 +102,7 @@ const MOD_FIELDS: [Help; 16] = [
     h("RATIO", "Sidechain detector ratio (arrives with the sidechain sources)."),
     h("ATK", "Sidechain detector attack (arrives with the sidechain sources)."),
     h("REL", "Sidechain detector release (arrives with the sidechain sources)."),
+    h("PINGPONG", "Runs the shape forward, then backward."),
 ];
 const FX_TYPE: Help = h(
     "COLOR FX",
@@ -266,6 +268,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "mod_shape" => MOD_SHAPE,
             "mod_dir" => MOD_DIR,
             "mod_rand" => MOD_RAND,
+            "mod_pp" => MOD_PP,
             "fx_view" => FX_VIEW,
             s => {
                 if let Some(rest) = s.strip_prefix("fx:") {
@@ -322,7 +325,7 @@ mod tests {
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "A", "B", "A>B", "B>A", "INIT A", "INIT B", "os", "route",
             "view", "icon_side", "icon_diff", "SATURATE", "plot", "draw", "LFO MOD", "FREE", "SYNC", "lfo_shape", "LIMIT", "gr_box", "meters", "in_out",
             "eq_tab", "eq_view", "eq_stage", "tab_sat", "tab_mod", "tab_color", "wrap", "fx_pos", "fx_view", "mod_slot", "mod_view",
-            "mod_shape", "mod_dir", "mod_rand",
+            "mod_shape", "mod_dir", "mod_rand", "mod_pp",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }

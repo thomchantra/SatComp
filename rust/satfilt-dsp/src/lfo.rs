@@ -32,8 +32,9 @@ pub const DIV_NAMES: [&str; 20] = ["1/32T", "1/32", "1/16T", "1/16", "1/16D", "1
 /// Shape enum (append-only). 0..5 frozen; 6..8 appended for draft 4 (section 18.6): 6 CUSTOM (the drawn curve, stage 6: plays
 /// as a sine until then), 7 random SMOOTH, 8 random DRIFT.
 pub const SHAPE_NAMES: [&str; 9] = ["SINE", "TRI", "SQUARE", "SAW UP", "SAW DOWN", "NOISE", "CUSTOM", "SMOOTH", "DRIFT"];
-/// Modulator cycle (`lfo_sync` / `mN_cycle`): 0 / 1 are the old FREE | SYNC switch.
-pub const CYCLE_NAMES: [&str; 4] = ["FREE", "SYNC", "PINGPONG", "ENVELOPE"];
+/// Modulator cycle (`lfo_sync` / `mN_cycle`): 0 / 1 are the old FREE | SYNC switch. PINGPONG is its own switch per slot
+/// (`mN_pp`, owner 2026-11-28), so it works with every cycle.
+pub const CYCLE_NAMES: [&str; 3] = ["FREE", "SYNC", "ENVELOPE"];
 /// Modulator source (`mN_src`).
 pub const SRC_NAMES: [&str; 4] = ["LFO", "MIDI", "SC INT", "SC EXT"];
 /// Modulator target (`mN_dest`); 0 = CUTOFF, the old LFO's only target.
@@ -43,8 +44,7 @@ pub const DIR_NAMES: [&str; 3] = ["NEG", "UNI", "POS"];
 
 pub const CYC_FREE: u8 = 0;
 pub const CYC_SYNC: u8 = 1;
-pub const CYC_PINGPONG: u8 = 2;
-pub const CYC_ENVELOPE: u8 = 3;
+pub const CYC_ENVELOPE: u8 = 2;
 pub const SRC_LFO: u8 = 0;
 pub const DIR_NEG: u8 = 0;
 pub const DIR_UNI: u8 = 1;
@@ -71,6 +71,8 @@ pub struct ModParams {
     pub src: u8,
     pub dest: u8,
     pub cycle: u8,
+    /// PINGPONG: the shape runs forward, then backward (with ENVELOPE, from stage 5: out and back once per trigger)
+    pub pingpong: bool,
     pub shape: i32,
     pub hz: f64,
     pub div: i32,
@@ -92,14 +94,14 @@ pub struct ModParams {
 
 impl Default for ModParams {
     fn default() -> Self {
-        Self { on: false, src: SRC_LFO, dest: DEST_CUTOFF as u8, cycle: CYC_FREE, shape: 0, hz: 1.0, div: 9, depth: 0.25, depth_oct: 1.0, dir: DIR_UNI, width_deg: 0.0, phase_deg: 0.0, round: 0.0, thres_db: -24.0, ratio: 4.0, atk_ms: 5.0, rel_ms: 100.0 }
+        Self { on: false, src: SRC_LFO, dest: DEST_CUTOFF as u8, cycle: CYC_FREE, pingpong: false, shape: 0, hz: 1.0, div: 9, depth: 0.25, depth_oct: 1.0, dir: DIR_UNI, width_deg: 0.0, phase_deg: 0.0, round: 0.0, thres_db: -24.0, ratio: 4.0, atk_ms: 5.0, rel_ms: 100.0 }
     }
 }
 
 impl ModParams {
     /// The oscillator's settings.
     pub fn lfo(&self) -> LfoParams {
-        LfoParams { on: self.on, sync: self.cycle == CYC_SYNC, shape: self.shape, hz: self.hz, div: self.div, depth_oct: self.depth_oct, width_deg: self.width_deg, phase_deg: self.phase_deg, pingpong: self.cycle == CYC_PINGPONG }
+        LfoParams { on: self.on, sync: self.cycle == CYC_SYNC, shape: self.shape, hz: self.hz, div: self.div, depth_oct: self.depth_oct, width_deg: self.width_deg, phase_deg: self.phase_deg, pingpong: self.pingpong }
     }
 
     /// Does this slot play now (stage 4: the LFO source, every cycle but ENVELOPE)?
@@ -161,6 +163,9 @@ pub struct Lfo {
     tempo: f64,
     /// the left channel's position in its cycle (0..1) at the last step, for the editor's playhead
     pub last_phase: f64,
+    /// the left channel's position the shape was read at, in cycles (folded in PINGPONG): the random shapes' values are drawn
+    /// from its cycle index, so the editor can show the very values that play
+    pub last_pos: f64,
 }
 
 #[inline]
@@ -208,7 +213,7 @@ pub fn shape_value(shape: i32, phase: f64, ch: u64) -> f64 {
 
 impl Lfo {
     pub fn new(sr: f64) -> Self {
-        Self { free: 0.0, beats: 0.0, locked: false, sr, tempo: 120.0, last_phase: 0.0 }
+        Self { free: 0.0, beats: 0.0, locked: false, sr, tempo: 120.0, last_phase: 0.0, last_pos: 0.0 }
     }
 
     pub fn reset(&mut self) {
@@ -249,9 +254,11 @@ impl Lfo {
                 ph.floor() - ph.floor().rem_euclid(2.0) + if t < 1.0 { t } else { 2.0 - t }.min(0.999_999_999)
             };
             self.last_phase = (b * 0.5).rem_euclid(1.0);
+            self.last_pos = fold(b);
             return [shape_value(p.shape, fold(b), 0), shape_value(p.shape, fold(b + w), decor)];
         }
         self.last_phase = b.rem_euclid(1.0);
+        self.last_pos = b;
         [shape_value(p.shape, b, 0), shape_value(p.shape, b + w, decor)]
     }
 
@@ -352,6 +359,23 @@ mod tests {
             assert!(jump < 0.05, "shape {shape} jumps {jump}");
             assert_eq!(shape_value(shape, 3.7, 1), shape_value(shape, 3.7, 1));
             assert!(v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min) > 0.3, "it moves");
+        }
+    }
+
+    /// The read position the editor gets reproduces the left channel's value exactly (the random shapes' window shows the very
+    /// values that play), in FREE, SYNC and PINGPONG.
+    #[test]
+    fn the_read_position_reproduces_the_value() {
+        for (sync, pingpong) in [(false, false), (true, false), (false, true)] {
+            for shape in [5, 7, 8] {
+                let mut l = Lfo::new(48000.0);
+                l.begin_block(&Transport { playing: true, tempo: Some(128.0), beats: Some(3.3) });
+                let p = LfoParams { on: true, sync, pingpong, shape, hz: 3.7, div: 6, phase_deg: 40.0, ..Default::default() };
+                for _ in 0..200 {
+                    let v = l.step(&p, 77)[0];
+                    assert_eq!(v, shape_value(shape, l.last_pos, 0), "sync {sync} pingpong {pingpong} shape {shape}");
+                }
+            }
         }
     }
 

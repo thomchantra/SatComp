@@ -107,6 +107,8 @@ struct Scene {
     /// each slot's cycle position (0..1) and output (-1..1) at the last chunk (the MODULATE view's playhead)
     mph: [f32; NMOD],
     mval: [f32; NMOD],
+    /// each slot's read position in cycles (the random shapes' window in the editor)
+    mpos: [f64; NMOD],
     /// the colour FX settings of the last block (the colour targets modulate a copy)
     fxp: DiffParams,
     /// does the filter run (false: skipped, bypassing at its latency)
@@ -124,7 +126,7 @@ struct Scene {
 
 impl Scene {
     fn new(sr: f64, p: &FilterParams, wet: f64) -> Self {
-        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: std::array::from_fn(|_| Lfo::new(sr)), slew: [[0.0; 2]; NMOD], live: [f32::NAN; NDEST], mph: [0.0; NMOD], mval: [0.0; NMOD], fxp: DiffParams::default(), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true, pk: 0.0, rot: {
+        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: std::array::from_fn(|_| Lfo::new(sr)), slew: [[0.0; 2]; NMOD], live: [f32::NAN; NDEST], mph: [0.0; NMOD], mval: [0.0; NMOD], mpos: [0.0; NMOD], fxp: DiffParams::default(), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true, pk: 0.0, rot: {
             let mut r = Rotator::new(sr);
             r.set(p.rot, true);
             r
@@ -187,6 +189,7 @@ impl Scene {
                 self.slew[k] = v;
             }
             self.mph[k] = self.lfo[k].last_phase as f32;
+            self.mpos[k] = self.lfo[k].last_pos;
             self.mval[k] = v[0] as f32;
             let d = (mp.dest as usize).min(NDEST - 1);
             any[d] = true;
@@ -375,6 +378,7 @@ pub struct Engine {
     pub mod_live: [[f32; NDEST]; 2],
     pub mod_ph: [[f32; NMOD]; 2],
     pub mod_val: [[f32; NMOD]; 2],
+    pub mod_pos: [[f64; NMOD]; 2],
     /// output peaks per channel since the last time the owner reset them
     pub opk: [f64; 2],
     /// deepest gain reduction (dB, positive) of the limiter since the owner last reset it
@@ -420,6 +424,7 @@ impl Engine {
             mod_live: [[f32::NAN; NDEST]; 2],
             mod_ph: [[0.0; NMOD]; 2],
             mod_val: [[0.0; NMOD]; 2],
+            mod_pos: [[0.0; NMOD]; 2],
             opk: [0.0; 2],
             gr_max: 0.0,
             io_db: 0.0,
@@ -508,11 +513,11 @@ impl Engine {
             let m = CHUNK.min(n - i);
             self.a.chunk(self.sr, &p.f, &p.mods[0], p.mod_on[0], p.wet_a, m);
             self.lfo_now = self.a.lfo_now;
-            (self.mod_live[0], self.mod_ph[0], self.mod_val[0]) = (self.a.live, self.a.mph, self.a.mval);
+            (self.mod_live[0], self.mod_ph[0], self.mod_val[0], self.mod_pos[0]) = (self.a.live, self.a.mph, self.a.mval, self.a.mpos);
             if use_b {
                 self.b.chunk(self.sr, &p.fb, &p.mods[1], p.mod_on[1], p.wet_b, m);
                 self.lfo_now_b = self.b.lfo_now;
-                (self.mod_live[1], self.mod_ph[1], self.mod_val[1]) = (self.b.live, self.b.mph, self.b.mval);
+                (self.mod_live[1], self.mod_ph[1], self.mod_val[1], self.mod_pos[1]) = (self.b.live, self.b.mph, self.b.mval, self.b.mpos);
             }
             let k = 1.0 - (-(m as f64) / (0.01 * self.sr)).exp();
             self.gain += (gt - self.gain) * k;
@@ -1010,7 +1015,7 @@ mod tests {
         let mut p = params(f);
         p.mods[0][0] = ModParams { shape: 3, hz: 20.0, ..slot(DEST_CUTOFF, 0.5) }; // a few cycles inside the render: pingpong comes back
         let free = render2(&p, 8192);
-        p.mods[0][0].cycle = CYC_PINGPONG;
+        p.mods[0][0].pingpong = true;
         assert!(render2(&p, 8192) != free, "pingpong");
         for (label, edit) in [
             ("mod_on", Box::new(|q: &mut EngineParams| q.mod_on[0] = false) as Box<dyn Fn(&mut EngineParams)>),

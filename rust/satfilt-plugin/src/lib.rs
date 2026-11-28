@@ -49,6 +49,8 @@ pub struct Shared {
     pub mod_live: [[AtomicF32; 9]; 2],
     pub mod_ph: [[AtomicF32; 4]; 2],
     pub mod_val: [[AtomicF32; 4]; 2],
+    /// each slot's read position in cycles (f64 bits): the random shapes' window shows the values that play
+    pub mod_pos: [[AtomicU64; 4]; 2],
 }
 
 impl Shared {
@@ -76,6 +78,7 @@ impl Shared {
             mod_live: std::array::from_fn(|_| std::array::from_fn(|_| AtomicF32::new(f32::NAN))),
             mod_ph: std::array::from_fn(|_| std::array::from_fn(|_| AtomicF32::new(0.0))),
             mod_val: std::array::from_fn(|_| std::array::from_fn(|_| AtomicF32::new(0.0))),
+            mod_pos: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
         }
     }
     pub fn now_ms(&self) -> u64 {
@@ -201,6 +204,7 @@ impl Plugin for SatFilt {
             for k in 0..4 {
                 sh.mod_ph[sc][k].store(e.mod_ph[sc][k], Ordering::Relaxed);
                 sh.mod_val[sc][k].store(e.mod_val[sc][k], Ordering::Relaxed);
+                sh.mod_pos[sc][k].store(e.mod_pos[sc][k].to_bits(), Ordering::Relaxed);
             }
         }
         let pk = e.take_sat_pk();

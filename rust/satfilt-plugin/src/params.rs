@@ -539,6 +539,22 @@ pub struct SatFiltParams {
     pub b_m4_atk: FloatParam,
     #[id = "b_m4_rel"]
     pub b_m4_rel: FloatParam,
+    #[id = "m1_pp"]
+    pub m1_pp: BoolParam,
+    #[id = "m2_pp"]
+    pub m2_pp: BoolParam,
+    #[id = "m3_pp"]
+    pub m3_pp: BoolParam,
+    #[id = "m4_pp"]
+    pub m4_pp: BoolParam,
+    #[id = "b_m1_pp"]
+    pub b_m1_pp: BoolParam,
+    #[id = "b_m2_pp"]
+    pub b_m2_pp: BoolParam,
+    #[id = "b_m3_pp"]
+    pub b_m3_pp: BoolParam,
+    #[id = "b_m4_pp"]
+    pub b_m4_pp: BoolParam,
 }
 
 impl Default for SatFiltParams {
@@ -589,7 +605,7 @@ impl SatFiltParams {
             sat_asym: FloatParam::new("Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             bias: FloatParam::new("Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             lfo_on: BoolParam::new("Mod 1 On", false),
-            lfo_sync: IntParam::new("Mod 1 Cycle", 0, IntRange::Linear { min: 0, max: 3 }),
+            lfo_sync: IntParam::new("Mod 1 Cycle", 0, IntRange::Linear { min: 0, max: 2 }),
             lfo_shape: IntParam::new("Mod 1 Shape", 0, IntRange::Linear { min: 0, max: 8 }),
             lfo_hz: FloatParam::new("Mod 1 Rate", 1.0, FloatRange::Linear { min: 0.05, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
             lfo_div: IntParam::new("Mod 1 Division", 9, IntRange::Linear { min: 0, max: 19 }),
@@ -617,7 +633,7 @@ impl SatFiltParams {
             b_sat_asym: FloatParam::new("B Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             b_bias: FloatParam::new("B Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             b_lfo_on: BoolParam::new("B Mod 1 On", false),
-            b_lfo_sync: IntParam::new("B Mod 1 Cycle", 0, IntRange::Linear { min: 0, max: 3 }),
+            b_lfo_sync: IntParam::new("B Mod 1 Cycle", 0, IntRange::Linear { min: 0, max: 2 }),
             b_lfo_shape: IntParam::new("B Mod 1 Shape", 0, IntRange::Linear { min: 0, max: 8 }),
             b_lfo_hz: FloatParam::new("B Mod 1 Rate", 1.0, FloatRange::Linear { min: 0.05, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
             b_lfo_div: IntParam::new("B Mod 1 Division", 9, IntRange::Linear { min: 0, max: 19 }),
@@ -691,7 +707,7 @@ impl SatFiltParams {
             m2_on: BoolParam::new("Mod 2 On", false),
             m2_src: IntParam::new("Mod 2 Source", 0, IntRange::Linear { min: 0, max: 3 }),
             m2_dest: IntParam::new("Mod 2 Target", 0, IntRange::Linear { min: 0, max: 8 }),
-            m2_cycle: IntParam::new("Mod 2 Cycle", 0, IntRange::Linear { min: 0, max: 3 }),
+            m2_cycle: IntParam::new("Mod 2 Cycle", 0, IntRange::Linear { min: 0, max: 2 }),
             m2_shape: IntParam::new("Mod 2 Shape", 0, IntRange::Linear { min: 0, max: 8 }),
             m2_hz: FloatParam::new("Mod 2 Rate", 1.0, FloatRange::Linear { min: 0.05, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
             m2_div: IntParam::new("Mod 2 Division", 9, IntRange::Linear { min: 0, max: 19 }),
@@ -707,7 +723,7 @@ impl SatFiltParams {
             m3_on: BoolParam::new("Mod 3 On", false),
             m3_src: IntParam::new("Mod 3 Source", 0, IntRange::Linear { min: 0, max: 3 }),
             m3_dest: IntParam::new("Mod 3 Target", 0, IntRange::Linear { min: 0, max: 8 }),
-            m3_cycle: IntParam::new("Mod 3 Cycle", 0, IntRange::Linear { min: 0, max: 3 }),
+            m3_cycle: IntParam::new("Mod 3 Cycle", 0, IntRange::Linear { min: 0, max: 2 }),
             m3_shape: IntParam::new("Mod 3 Shape", 0, IntRange::Linear { min: 0, max: 8 }),
             m3_hz: FloatParam::new("Mod 3 Rate", 1.0, FloatRange::Linear { min: 0.05, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
             m3_div: IntParam::new("Mod 3 Division", 9, IntRange::Linear { min: 0, max: 19 }),
@@ -723,7 +739,7 @@ impl SatFiltParams {
             m4_on: BoolParam::new("Mod 4 On", false),
             m4_src: IntParam::new("Mod 4 Source", 0, IntRange::Linear { min: 0, max: 3 }),
             m4_dest: IntParam::new("Mod 4 Target", 0, IntRange::Linear { min: 0, max: 8 }),
-            m4_cycle: IntParam::new("Mod 4 Cycle", 0, IntRange::Linear { min: 0, max: 3 }),
+            m4_cycle: IntParam::new("Mod 4 Cycle", 0, IntRange::Linear { min: 0, max: 2 }),
             m4_shape: IntParam::new("Mod 4 Shape", 0, IntRange::Linear { min: 0, max: 8 }),
             m4_hz: FloatParam::new("Mod 4 Rate", 1.0, FloatRange::Linear { min: 0.05, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
             m4_div: IntParam::new("Mod 4 Division", 9, IntRange::Linear { min: 0, max: 19 }),
@@ -769,7 +785,7 @@ impl SatFiltParams {
             b_m2_on: BoolParam::new("B Mod 2 On", false),
             b_m2_src: IntParam::new("B Mod 2 Source", 0, IntRange::Linear { min: 0, max: 3 }),
             b_m2_dest: IntParam::new("B Mod 2 Target", 0, IntRange::Linear { min: 0, max: 8 }),
-            b_m2_cycle: IntParam::new("B Mod 2 Cycle", 0, IntRange::Linear { min: 0, max: 3 }),
+            b_m2_cycle: IntParam::new("B Mod 2 Cycle", 0, IntRange::Linear { min: 0, max: 2 }),
             b_m2_shape: IntParam::new("B Mod 2 Shape", 0, IntRange::Linear { min: 0, max: 8 }),
             b_m2_hz: FloatParam::new("B Mod 2 Rate", 1.0, FloatRange::Linear { min: 0.05, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
             b_m2_div: IntParam::new("B Mod 2 Division", 9, IntRange::Linear { min: 0, max: 19 }),
@@ -785,7 +801,7 @@ impl SatFiltParams {
             b_m3_on: BoolParam::new("B Mod 3 On", false),
             b_m3_src: IntParam::new("B Mod 3 Source", 0, IntRange::Linear { min: 0, max: 3 }),
             b_m3_dest: IntParam::new("B Mod 3 Target", 0, IntRange::Linear { min: 0, max: 8 }),
-            b_m3_cycle: IntParam::new("B Mod 3 Cycle", 0, IntRange::Linear { min: 0, max: 3 }),
+            b_m3_cycle: IntParam::new("B Mod 3 Cycle", 0, IntRange::Linear { min: 0, max: 2 }),
             b_m3_shape: IntParam::new("B Mod 3 Shape", 0, IntRange::Linear { min: 0, max: 8 }),
             b_m3_hz: FloatParam::new("B Mod 3 Rate", 1.0, FloatRange::Linear { min: 0.05, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
             b_m3_div: IntParam::new("B Mod 3 Division", 9, IntRange::Linear { min: 0, max: 19 }),
@@ -801,7 +817,7 @@ impl SatFiltParams {
             b_m4_on: BoolParam::new("B Mod 4 On", false),
             b_m4_src: IntParam::new("B Mod 4 Source", 0, IntRange::Linear { min: 0, max: 3 }),
             b_m4_dest: IntParam::new("B Mod 4 Target", 0, IntRange::Linear { min: 0, max: 8 }),
-            b_m4_cycle: IntParam::new("B Mod 4 Cycle", 0, IntRange::Linear { min: 0, max: 3 }),
+            b_m4_cycle: IntParam::new("B Mod 4 Cycle", 0, IntRange::Linear { min: 0, max: 2 }),
             b_m4_shape: IntParam::new("B Mod 4 Shape", 0, IntRange::Linear { min: 0, max: 8 }),
             b_m4_hz: FloatParam::new("B Mod 4 Rate", 1.0, FloatRange::Linear { min: 0.05, max: 20.0 }).with_unit(" Hz").with_step_size(0.01),
             b_m4_div: IntParam::new("B Mod 4 Division", 9, IntRange::Linear { min: 0, max: 19 }),
@@ -814,6 +830,14 @@ impl SatFiltParams {
             b_m4_ratio: FloatParam::new("B Mod 4 Ratio", 4.0, FloatRange::Linear { min: 1.0, max: 20.0 }).with_step_size(0.1),
             b_m4_atk: FloatParam::new("B Mod 4 Attack", 5.0, FloatRange::Linear { min: 0.1, max: 100.0 }).with_unit(" ms").with_step_size(0.1),
             b_m4_rel: FloatParam::new("B Mod 4 Release", 100.0, FloatRange::Linear { min: 5.0, max: 1000.0 }).with_unit(" ms").with_step_size(1.0),
+            m1_pp: BoolParam::new("Mod 1 Pingpong", false),
+            m2_pp: BoolParam::new("Mod 2 Pingpong", false),
+            m3_pp: BoolParam::new("Mod 3 Pingpong", false),
+            m4_pp: BoolParam::new("Mod 4 Pingpong", false),
+            b_m1_pp: BoolParam::new("B Mod 1 Pingpong", false),
+            b_m2_pp: BoolParam::new("B Mod 2 Pingpong", false),
+            b_m3_pp: BoolParam::new("B Mod 3 Pingpong", false),
+            b_m4_pp: BoolParam::new("B Mod 4 Pingpong", false),
         }
     }
 
@@ -1067,6 +1091,14 @@ impl SatFiltParams {
             246 => self.b_m4_ratio.as_ptr(),
             247 => self.b_m4_atk.as_ptr(),
             248 => self.b_m4_rel.as_ptr(),
+            249 => self.m1_pp.as_ptr(),
+            250 => self.m2_pp.as_ptr(),
+            251 => self.m3_pp.as_ptr(),
+            252 => self.m4_pp.as_ptr(),
+            253 => self.b_m1_pp.as_ptr(),
+            254 => self.b_m2_pp.as_ptr(),
+            255 => self.b_m3_pp.as_ptr(),
+            256 => self.b_m4_pp.as_ptr(),
             _ => return None,
         })
     }
@@ -1322,6 +1354,14 @@ impl SatFiltParams {
             b_m4_ratio: self.b_m4_ratio.value(),
             b_m4_atk: self.b_m4_atk.value(),
             b_m4_rel: self.b_m4_rel.value(),
+            m1_pp: self.m1_pp.value(),
+            m2_pp: self.m2_pp.value(),
+            m3_pp: self.m3_pp.value(),
+            m4_pp: self.m4_pp.value(),
+            b_m1_pp: self.b_m1_pp.value(),
+            b_m2_pp: self.b_m2_pp.value(),
+            b_m3_pp: self.b_m3_pp.value(),
+            b_m4_pp: self.b_m4_pp.value(),
         }
     }
 
@@ -1576,6 +1616,14 @@ impl SatFiltParams {
             246 => self.b_m4_ratio.value(),
             247 => self.b_m4_atk.value(),
             248 => self.b_m4_rel.value(),
+            249 => self.m1_pp.value() as i32 as f32,
+            250 => self.m2_pp.value() as i32 as f32,
+            251 => self.m3_pp.value() as i32 as f32,
+            252 => self.m4_pp.value() as i32 as f32,
+            253 => self.b_m1_pp.value() as i32 as f32,
+            254 => self.b_m2_pp.value() as i32 as f32,
+            255 => self.b_m3_pp.value() as i32 as f32,
+            256 => self.b_m4_pp.value() as i32 as f32,
             _ => 0.0,
         }
     }

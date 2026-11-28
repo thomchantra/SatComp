@@ -35,7 +35,7 @@ P = [
     ("bias", "Bias", "f", -100.0, 100.0, 0.0, 1.0, " %", "lin"),
     # LFO = modulator slot 1 of scene A (spec draft 4, section 18.6: ids kept, names, lfo_sync and lfo_shape widened 2026-11-28)
     ("lfo_on", "Mod 1 On", "bool", 0, 1, 0, None, "", "lin"),
-    ("lfo_sync", "Mod 1 Cycle", "int", 0, 3, 0, None, "", "lin"),  # FREE SYNC PINGPONG ENVELOPE (was the FREE | SYNC switch: 0 / 1 keep their meaning)
+    ("lfo_sync", "Mod 1 Cycle", "int", 0, 2, 0, None, "", "lin"),  # FREE SYNC ENVELOPE (was the FREE | SYNC switch: 0 / 1 keep their meaning; PINGPONG moved to mN_pp 2026-11-28)
     ("lfo_shape", "Mod 1 Shape", "int", 0, 8, 0, None, "", "lin"),  # sine tri square saw-up saw-down random-step | appended: custom, random smooth, random drift
     ("lfo_hz", "Mod 1 Rate", "f", 0.05, 20.0, 1.0, 0.01, " Hz", "lin"),
     ("lfo_div", "Mod 1 Division", "int", 0, 19, 9, None, "", "lin"),  # 1/32 .. 8 bars with triplet + dotted: one value per entry of satfilt_dsp::lfo::DIV_NAMES (was 0..20, one dead top value)
@@ -111,7 +111,7 @@ def _slot_ids(n, full):
     v += [(f"{m}_src", f"Mod {n} Source", "int", 0, 3, 0, None, "", "lin"),  # LFO MIDI SC-INT SC-EXT
           (f"{m}_dest", f"Mod {n} Target", "int", 0, 8, 0, None, "", "lin")]  # CUTOFF RES GAIN SHAPE DRIVE BIAS SAT-MIX COLOR-AMOUNT COLOR-MIX
     if full:
-        v += [(f"{m}_cycle", f"Mod {n} Cycle", "int", 0, 3, 0, None, "", "lin"),
+        v += [(f"{m}_cycle", f"Mod {n} Cycle", "int", 0, 2, 0, None, "", "lin"),
               (f"{m}_shape", f"Mod {n} Shape", "int", 0, 8, 0, None, "", "lin"),
               (f"{m}_hz", f"Mod {n} Rate", "f", 0.05, 20.0, 1.0, 0.01, " Hz", "lin"),
               (f"{m}_div", f"Mod {n} Division", "int", 0, 19, 9, None, "", "lin"),
@@ -131,6 +131,13 @@ for _n in (2, 3, 4):
     SC4 += _slot_ids(_n, True)
 P += SC4
 for _a in SC4:
+    _sa = next(i for i, p in enumerate(P) if p[0] == _a[0]) + 1
+    P.append(("b_" + _a[0], "B " + _a[1], _a[2], _a[3], _a[4], _a[5], _a[6], _a[7], _a[8]))
+    BMAP[_sa] = len(P)
+# PINGPONG as its own switch per slot (owner, 2026-11-28; was a value of the cycle), appended with its b_ twins
+SC5 = [(f"m{n}_pp", f"Mod {n} Pingpong", "bool", 0, 1, 0, None, "", "lin") for n in (1, 2, 3, 4)]
+P += SC5
+for _a in SC5:
     _sa = next(i for i, p in enumerate(P) if p[0] == _a[0]) + 1
     P.append(("b_" + _a[0], "B " + _a[1], _a[2], _a[3], _a[4], _a[5], _a[6], _a[7], _a[8]))
     BMAP[_sa] = len(P)
@@ -363,23 +370,25 @@ pub const MF_THRES: usize = 12;
 pub const MF_RATIO: usize = 13;
 pub const MF_ATK: usize = 14;
 pub const MF_REL: usize = 15;
+pub const MF_PP: usize = 16;
 /// Scene A's slots of modulator 1..4 (fields in `MF_*` order; slot 1 is the old LFO's ids). Scene B: `bslot` of these.
-pub const MOD_IDS: [[usize; 16]; 4] = [
-    [S_LFO_ON, S_M1_SRC, S_M1_DEST, S_LFO_SYNC, S_LFO_SHAPE, S_LFO_HZ, S_LFO_DIV, S_LFO_DEPTH, S_M1_DIR, S_LFO_PHASE, S_LFO_WIDTH, S_M1_ROUND, S_M1_THRES, S_M1_RATIO, S_M1_ATK, S_M1_REL],
-    [S_M2_ON, S_M2_SRC, S_M2_DEST, S_M2_CYCLE, S_M2_SHAPE, S_M2_HZ, S_M2_DIV, S_M2_DEPTH, S_M2_DIR, S_M2_PHASE, S_M2_WIDTH, S_M2_ROUND, S_M2_THRES, S_M2_RATIO, S_M2_ATK, S_M2_REL],
-    [S_M3_ON, S_M3_SRC, S_M3_DEST, S_M3_CYCLE, S_M3_SHAPE, S_M3_HZ, S_M3_DIV, S_M3_DEPTH, S_M3_DIR, S_M3_PHASE, S_M3_WIDTH, S_M3_ROUND, S_M3_THRES, S_M3_RATIO, S_M3_ATK, S_M3_REL],
-    [S_M4_ON, S_M4_SRC, S_M4_DEST, S_M4_CYCLE, S_M4_SHAPE, S_M4_HZ, S_M4_DIV, S_M4_DEPTH, S_M4_DIR, S_M4_PHASE, S_M4_WIDTH, S_M4_ROUND, S_M4_THRES, S_M4_RATIO, S_M4_ATK, S_M4_REL],
+pub const MOD_IDS: [[usize; 17]; 4] = [
+    [S_LFO_ON, S_M1_SRC, S_M1_DEST, S_LFO_SYNC, S_LFO_SHAPE, S_LFO_HZ, S_LFO_DIV, S_LFO_DEPTH, S_M1_DIR, S_LFO_PHASE, S_LFO_WIDTH, S_M1_ROUND, S_M1_THRES, S_M1_RATIO, S_M1_ATK, S_M1_REL, S_M1_PP],
+    [S_M2_ON, S_M2_SRC, S_M2_DEST, S_M2_CYCLE, S_M2_SHAPE, S_M2_HZ, S_M2_DIV, S_M2_DEPTH, S_M2_DIR, S_M2_PHASE, S_M2_WIDTH, S_M2_ROUND, S_M2_THRES, S_M2_RATIO, S_M2_ATK, S_M2_REL, S_M2_PP],
+    [S_M3_ON, S_M3_SRC, S_M3_DEST, S_M3_CYCLE, S_M3_SHAPE, S_M3_HZ, S_M3_DIV, S_M3_DEPTH, S_M3_DIR, S_M3_PHASE, S_M3_WIDTH, S_M3_ROUND, S_M3_THRES, S_M3_RATIO, S_M3_ATK, S_M3_REL, S_M3_PP],
+    [S_M4_ON, S_M4_SRC, S_M4_DEST, S_M4_CYCLE, S_M4_SHAPE, S_M4_HZ, S_M4_DIV, S_M4_DEPTH, S_M4_DIR, S_M4_PHASE, S_M4_WIDTH, S_M4_ROUND, S_M4_THRES, S_M4_RATIO, S_M4_ATK, S_M4_REL, S_M4_PP],
 ];
 
 /// One scene's modulator slots and MODULATE switch.
 fn scene_mods(get: &impl Fn(usize) -> f32, b: bool) -> ([ModParams; 4], bool) {
     let g = |n: usize| get(if b { bslot(n) } else { n });
     let i = |n: usize| (g(n) + 0.5).floor() as i32;
-    let slot = |ids: &[usize; 16]| ModParams {
+    let slot = |ids: &[usize; 17]| ModParams {
         on: g(ids[MF_ON]) > 0.5,
         src: i(ids[MF_SRC]).clamp(0, 3) as u8,
         dest: i(ids[MF_DEST]).clamp(0, 8) as u8,
-        cycle: i(ids[MF_CYCLE]).clamp(0, 3) as u8,
+        cycle: i(ids[MF_CYCLE]).clamp(0, 2) as u8,
+        pingpong: g(ids[MF_PP]) > 0.5,
         shape: i(ids[MF_SHAPE]).clamp(0, 8),
         hz: g(ids[MF_HZ]) as f64,
         div: i(ids[MF_DIV]).clamp(0, 19),
