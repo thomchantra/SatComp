@@ -1750,16 +1750,40 @@ impl<'a> Gui<'a> {
         self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, DRAW_PTS));
     }
 
+    /// The 4 x 4 dashed grid of the plots (MODULATE view, transfer view): horizontals at `cy` and `cy -+ amp / 2`, verticals at
+    /// the quarters of `x0..x0 + iw`, running `pt..pb`; dashes 2 on 2 off, the centre lines at `dk`, the inner ones at 30 %.
+    fn dash_grid(&mut self, x0: f32, iw: f32, pt: f32, pb: f32, cy: f32, amp: f32, dk: f32) {
+        for (v, centre) in [(0.5f32, false), (-0.5, false), (0.0, true)] {
+            self.set_dk(dk * if centre { 1.0 } else { 0.3 });
+            self.setc(false);
+            let yy = (cy - v * amp).floor();
+            let mut xx = x0;
+            while xx < x0 + iw {
+                self.cv.fill(xx, yy, 2.0f32.min(x0 + iw - xx), 1.0);
+                xx += 4.0;
+            }
+        }
+        for (t, centre) in [(0.25f32, false), (0.75, false), (0.5, true)] {
+            self.set_dk(dk * if centre { 1.0 } else { 0.3 });
+            self.setc(false);
+            let xx = (x0 + t * (iw - 1.0)).floor();
+            let mut yy = pt;
+            while yy < pb {
+                self.cv.fill(xx, yy, 1.0, 2.0f32.min(pb - yy));
+                yy += 4.0;
+            }
+        }
+        self.set_dk(dk);
+    }
+
     // ------------------------------------------------------------------ saturation panel
     /// Transfer curve of the shaper (preview: drive as pre-gain, bias as offset) with the drive readout.
     fn shaper_view(&mut self, shape: i32, curve: &Curve, drive_db: f32, bias_pct: f32, pk: f32, x: f32, y: f32, w: f32, h: f32) {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         let prev = self.kit.dk;
-        self.set_dk(prev * 0.4);
-        self.setc(false);
-        self.cv.fill(x + (w * 0.5).floor(), y + 1.0, 1.0, h - 2.0);
-        self.cv.fill(x + 1.0, y + (h * 0.5).floor(), w - 2.0, 1.0);
+        // the MODULATE view's 4 x 4 dashed grid: the centre lines (0 in, 0 out) full, the +-0.5 ones dimmed
+        self.dash_grid(x + 1.0, w - 2.0, y + 1.0, y + h - 1.0, y + 1.0 + ((h - 2.0) * 0.5).floor(), (h - 2.0) * 0.5, prev);
         self.set_dk(prev);
         let g = 10f64.powf(drive_db as f64 / 20.0);
         let b = bias_pct as f64 * 0.01;
@@ -1815,6 +1839,7 @@ impl<'a> Gui<'a> {
     /// Dropdown / stepped-slider combo for a choice slot: the top button shows the label and opens the list, the bottom is a
     /// stepped slider (drag or wheel steps, a line below shows the position like any slider) that reads the current value.
     fn combo(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, label: &str, names: &[&str]) {
+        self.help_slot(n, x, y, w, h);
         let hh = (h * 0.5).floor();
         let sel = self.ival(n).clamp(0, names.len() as i32 - 1);
         let hv = self.hit(x, y, w, hh);
@@ -3190,26 +3215,7 @@ impl<'a> Gui<'a> {
         let amp = ((pb - pt) * 0.5 - 3.0).floor();
         let (x0, iw) = (x + 1.0, w - 2.0);
         // the grid: 4 x 4, dashed; the centre lines full, the inner ones dimmed
-        for (v, centre) in [(0.5f32, false), (-0.5, false), (0.0, true)] {
-            self.set_dk(prev * if centre { 1.0 } else { 0.3 });
-            self.setc(false);
-            let yy = cy - v * amp;
-            let mut xx = x0;
-            while xx < x0 + iw {
-                self.cv.fill(xx, yy, 2.0, 1.0);
-                xx += 4.0;
-            }
-        }
-        for (t, centre) in [(0.25f32, false), (0.75, false), (0.5, true)] {
-            self.set_dk(prev * if centre { 1.0 } else { 0.3 });
-            self.setc(false);
-            let xx = (x0 + t * (iw - 1.0)).floor();
-            let mut yy = pt;
-            while yy < pb {
-                self.cv.fill(xx, yy, 1.0, 2.0);
-                yy += 4.0;
-            }
-        }
+        self.dash_grid(x0, iw, pt, pb, cy, amp, prev);
         self.set_dk(prev * if plays { 1.0 } else { 0.5 });
         // the right-hand buttons of the top row: the random kinds or CRV, then PINGPONG (none for the follower)
         let (bh, by) = (12.0, y + 1.0);

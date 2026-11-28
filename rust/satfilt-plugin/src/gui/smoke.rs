@@ -672,6 +672,22 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 60.0, 345.0, HelpKey::Id("tab_sat".into()));
     hover(&mut r, 196.0, 506.0, HelpKey::Slot(crate::params::S_SAT_HP));
     hover(&mut r, 258.0, 483.0, HelpKey::Id("wrap".into()));
+    // the drop-down cells (label + value): STAGE, then COLOR FX, MOD SRC and MOD CYCLE on their tabs
+    let titled = |r: &mut Rig, x: f32, y: f32, want: &str| {
+        r.frame(vec![Event::PointerMoved(Rig::at(x, y))]);
+        let key = r.st.kit.help_hit.clone();
+        assert_eq!(key.as_ref().and_then(|k| super::ui::help_copy(k)).map(|h| h.title), Some(want), "at ({x}, {y}): {key:?}");
+    };
+    titled(&mut r, 290.0, 365.0, "STAGE");
+    titled(&mut r, 290.0, 390.0, "STAGE");
+    r.click(300.0, 345.0); // COLOR tab
+    titled(&mut r, 40.0, 365.0, "COLOR FX");
+    titled(&mut r, 40.0, 390.0, "COLOR FX");
+    r.click(175.0, 345.0); // MODULATE tab
+    titled(&mut r, 40.0, 412.0, "MOD SRC");
+    titled(&mut r, 200.0, 458.0, "MOD CYCLE");
+    titled(&mut r, 200.0, 484.0, "MOD CYCLE");
+    r.click(60.0, 345.0); // back to SATURATE
     r.click(41.0, 40.0); // edit scene B: the scene cells report B's slots
     hover(&mut r, 40.0, 253.0, HelpKey::Slot(38));
     r.click(402.0, 16.0);

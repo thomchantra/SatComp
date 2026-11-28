@@ -9,7 +9,7 @@ use crate::params::*;
 use satcomp_ui::help::{common as c, h, Help, HelpKey};
 use satcomp_ui::kit::Widgets;
 
-const AB: Help = h("A | B", "Selects which scene is edited. Each scene has its own filter, saturator and LFO. B is dimmed while the routing plays scene A alone.");
+const AB: Help = h("A | B", "Selects which scene is edited. Each scene has its own filter, saturator, modulators and color effect; the EQ is shared. B is dimmed while the routing plays scene A alone.");
 const COPY: Help = h("A>B", "Copies the edited scene over the other one.");
 const INIT: Help = h("INIT", "Resets the edited scene to its defaults.");
 const FAMILY: Help = h(
