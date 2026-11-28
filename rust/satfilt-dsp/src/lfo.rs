@@ -46,6 +46,9 @@ pub const CYC_FREE: u8 = 0;
 pub const CYC_SYNC: u8 = 1;
 pub const CYC_ENVELOPE: u8 = 2;
 pub const SRC_LFO: u8 = 0;
+pub const SRC_MIDI: u8 = 1;
+pub const SRC_SC_INT: u8 = 2;
+pub const SRC_SC_EXT: u8 = 3;
 pub const DIR_NEG: u8 = 0;
 pub const DIR_UNI: u8 = 1;
 pub const DIR_POS: u8 = 2;
@@ -63,8 +66,10 @@ pub const NDEST: usize = 9;
 /// Modulator slots per scene.
 pub const NMOD: usize = 4;
 
-/// One modulator slot (draft 4, section 18.6). Stage 4 plays the LFO source; MIDI and the sidechain detector (stage 5) are inert
-/// until then, as is ENVELOPE (it needs a trigger).
+/// One modulator slot (draft 4, section 18.6). Sources: LFO (runs on its own), MIDI (note-ons trigger), SC INT / SC EXT (the
+/// slot's detector on the scene's input / the aux input: in FREE its output is the modulation, otherwise its threshold
+/// crossings trigger). A trigger restarts SYNC (at the division rate, no longer locked to the beat) and fires ENVELOPE (one shot);
+/// FREE ignores triggers. ENVELOPE with the LFO source has no trigger and does not play.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModParams {
     pub on: bool,
@@ -101,12 +106,22 @@ impl Default for ModParams {
 impl ModParams {
     /// The oscillator's settings.
     pub fn lfo(&self) -> LfoParams {
-        LfoParams { on: self.on, sync: self.cycle == CYC_SYNC, shape: self.shape, hz: self.hz, div: self.div, depth_oct: self.depth_oct, width_deg: self.width_deg, phase_deg: self.phase_deg, pingpong: self.pingpong }
+        LfoParams { on: self.on, sync: self.cycle == CYC_SYNC, shape: self.shape, hz: self.hz, div: self.div, depth_oct: self.depth_oct, width_deg: self.width_deg, phase_deg: self.phase_deg, pingpong: self.pingpong, free_sync: self.triggered(), env: self.cycle == CYC_ENVELOPE }
     }
 
-    /// Does this slot play now (stage 4: the LFO source, every cycle but ENVELOPE)?
+    /// Does this slot play (every source; ENVELOPE needs a trigger source)?
     pub fn plays(&self) -> bool {
-        self.on && self.src == SRC_LFO && self.cycle != CYC_ENVELOPE
+        self.on && (self.src != SRC_LFO || self.cycle != CYC_ENVELOPE)
+    }
+
+    /// A trigger-driven source (MIDI or a detector).
+    pub fn triggered(&self) -> bool {
+        self.src != SRC_LFO
+    }
+
+    /// The detector's output is the modulation itself (a sidechain source in FREE: a follower).
+    pub fn follows(&self) -> bool {
+        matches!(self.src, SRC_SC_INT | SRC_SC_EXT) && self.cycle == CYC_FREE
     }
 
     /// The output for an oscillator value `v` (-1..1) after the depth direction: UNI as is, POS 0..1 up, NEG 0..1 down.
@@ -136,11 +151,15 @@ pub struct LfoParams {
     pub phase_deg: f64,
     /// PINGPONG: the shape runs forward then backward (one cycle out, one back)
     pub pingpong: bool,
+    /// SYNC at the division rate from its own phase, never locked to the beat (a trigger source restarts it)
+    pub free_sync: bool,
+    /// ENVELOPE: one shot per trigger, then it rests at its end
+    pub env: bool,
 }
 
 impl Default for LfoParams {
     fn default() -> Self {
-        Self { on: false, sync: false, shape: 0, hz: 1.0, div: 9, depth_oct: 1.0, width_deg: 0.0, phase_deg: 0.0, pingpong: false }
+        Self { on: false, sync: false, shape: 0, hz: 1.0, div: 9, depth_oct: 1.0, width_deg: 0.0, phase_deg: 0.0, pingpong: false, free_sync: false, env: false }
     }
 }
 
@@ -166,6 +185,8 @@ pub struct Lfo {
     /// the left channel's position the shape was read at, in cycles (folded in PINGPONG): the random shapes' values are drawn
     /// from its cycle index, so the editor can show the very values that play
     pub last_pos: f64,
+    /// ENVELOPE: cycles since the last trigger (starts at rest, past the end)
+    env_t: f64,
 }
 
 #[inline]
@@ -213,12 +234,19 @@ pub fn shape_value(shape: i32, phase: f64, ch: u64) -> f64 {
 
 impl Lfo {
     pub fn new(sr: f64) -> Self {
-        Self { free: 0.0, beats: 0.0, locked: false, sr, tempo: 120.0, last_phase: 0.0, last_pos: 0.0 }
+        Self { free: 0.0, beats: 0.0, locked: false, sr, tempo: 120.0, last_phase: 0.0, last_pos: 0.0, env_t: 1.0e9 }
     }
 
     pub fn reset(&mut self) {
         self.free = 0.0;
         self.locked = false;
+        self.env_t = 1.0e9;
+    }
+
+    /// A trigger: the cycle restarts from its start phase, an envelope fires.
+    pub fn trigger(&mut self) {
+        self.free = 0.0;
+        self.env_t = 0.0;
     }
 
     /// Start of a block: the host's time. SYNC locks while the transport plays and a beat position is known.
@@ -243,7 +271,25 @@ impl Lfo {
         let hz = if p.sync { self.tempo / 60.0 / bpc } else { p.hz.max(0.001) };
         self.free = (self.free + hz * secs) % 1.0e6;
         self.beats += self.tempo / 60.0 * secs;
-        let base = if p.sync && self.locked { self.beats / bpc } else { self.free };
+        if p.env {
+            // one shot: out (and back with PINGPONG) once per trigger, then the rest value at the end
+            let end = if p.pingpong { 2.0 } else { 1.0 };
+            self.env_t = (self.env_t + hz * secs).min(1.0e9);
+            let t = self.env_t.min(end - 1e-9);
+            self.last_phase = t / end;
+            let read = |off: f64| {
+                let u = (t + off).clamp(0.0, end - 1e-9);
+                if p.pingpong && u >= 1.0 {
+                    (2.0 - u).min(1.0 - 1e-9)
+                } else {
+                    u
+                }
+            };
+            let (o, w) = (p.phase_deg / 360.0, p.width_deg / 360.0);
+            self.last_pos = read(o);
+            return [shape_value(p.shape, read(o), 0), shape_value(p.shape, read(o + w), (w > 0.0) as u64)];
+        }
+        let base = if p.sync && self.locked && !p.free_sync { self.beats / bpc } else { self.free };
         let b = base + p.phase_deg / 360.0;
         let w = p.width_deg / 360.0;
         let decor = (p.width_deg > 0.0) as u64;
@@ -270,6 +316,79 @@ impl Lfo {
         } else {
             one
         }
+    }
+}
+
+/// A modulator slot's sidechain detector: a peak follower (attack / release) on the key, its threshold crossings (3 dB of
+/// hysteresis, no retrigger sooner than the attack time, so a held loud note fires once) and its compressor-style gain reduction
+/// (threshold, ratio), which in FREE is the modulation (0 = nothing over the threshold, 1 = all the way down).
+#[derive(Clone, Copy, Debug)]
+pub struct Det {
+    env: f64,
+    armed: bool,
+    hold: u32,
+    /// a threshold crossing since the owner last took it
+    pub trig: bool,
+    att: f64,
+    rel: f64,
+    thr: f64,
+    thr_lo: f64,
+    gap: u32,
+    thres_db: f64,
+    ratio: f64,
+}
+
+impl Default for Det {
+    fn default() -> Self {
+        Self { env: 0.0, armed: true, hold: 0, trig: false, att: 0.0, rel: 0.0, thr: 1.0, thr_lo: 0.7, gap: 1, thres_db: 0.0, ratio: 4.0 }
+    }
+}
+
+impl Det {
+    pub fn set(&mut self, p: &ModParams, sr: f64) {
+        let a = (p.atk_ms.max(0.05) * 1e-3 * sr).max(1.0);
+        self.att = (-1.0 / a).exp();
+        self.rel = (-1.0 / (p.rel_ms.max(1.0) * 1e-3 * sr)).exp();
+        self.thres_db = p.thres_db;
+        self.thr = 10f64.powf(p.thres_db / 20.0);
+        self.thr_lo = self.thr * 0.707_945_784;
+        self.gap = a as u32;
+        self.ratio = p.ratio.max(1.0);
+    }
+
+    pub fn reset(&mut self) {
+        self.env = 0.0;
+        self.armed = true;
+        self.hold = 0;
+        self.trig = false;
+    }
+
+    #[inline]
+    pub fn tick(&mut self, key: f64) {
+        let c = if key > self.env { self.att } else { self.rel };
+        self.env = key + (self.env - key) * c;
+        if self.hold > 0 {
+            self.hold -= 1;
+        }
+        if self.armed && self.env > self.thr && self.hold == 0 {
+            self.trig = true;
+            self.armed = false;
+            self.hold = self.gap;
+        } else if !self.armed && self.env < self.thr_lo {
+            self.armed = true;
+        }
+    }
+
+    /// Gain reduction in dB (positive) for the current level.
+    pub fn gr_db(&self) -> f64 {
+        let lvl = 20.0 * (self.env + 1e-12).log10();
+        (lvl - self.thres_db).max(0.0) * (1.0 - 1.0 / self.ratio)
+    }
+
+    /// The follower's output, -1..1 (0..1 of the way down, as the LFO's -1..1 so the depth direction works the same).
+    pub fn follow(&self) -> f64 {
+        let m = 1.0 - 10f64.powf(-self.gr_db() / 20.0);
+        2.0 * m - 1.0
     }
 }
 
@@ -377,6 +496,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn envelope_fires_once_per_trigger_and_rests_at_its_end() {
+        // saw down at 2 Hz: rests at its end (-1) until triggered, runs 1 -> -1 over 0.5 s, then rests again
+        let p = LfoParams { on: true, hz: 2.0, shape: 4, env: true, ..Default::default() };
+        let mut l = Lfo::new(1000.0);
+        assert!((l.step(&p, 10)[0] + 1.0).abs() < 1e-6, "at rest before any trigger");
+        l.trigger();
+        let v: Vec<f64> = (0..800).map(|_| l.step(&p, 1)[0]).collect();
+        assert!(v[0] > 0.98 && v[250].abs() < 0.02 && v[490] < -0.95 && (v[700] + 1.0).abs() < 1e-6, "{} {} {} {}", v[0], v[250], v[490], v[700]);
+        // with PINGPONG it comes back: out and back over two periods, resting at the start value
+        let q = LfoParams { pingpong: true, ..p };
+        let mut l = Lfo::new(1000.0);
+        l.trigger();
+        let v: Vec<f64> = (0..1200).map(|_| l.step(&q, 1)[0]).collect();
+        assert!(v[490] < -0.95 && v[990] > 0.95 && v[1150] > 0.95, "{} {} {}", v[490], v[990], v[1150]);
+    }
+
+    #[test]
+    fn detector_triggers_once_per_hit_and_follows_the_level() {
+        let p = ModParams { thres_db: -20.0, ratio: 4.0, atk_ms: 1.0, rel_ms: 50.0, ..Default::default() };
+        let mut d = Det::default();
+        d.set(&p, 48000.0);
+        let mut trigs = 0;
+        // two hits of 0.2 s at -6 dB with silence between, a held hit counts once
+        for hit in 0..2 {
+            for i in 0..19200 {
+                d.tick(if i < 9600 { 0.5 } else { 0.0 });
+                if d.trig {
+                    d.trig = false;
+                    trigs += 1;
+                }
+                if i == 4800 && hit == 0 {
+                    assert!((d.gr_db() - 14.0 * 0.75).abs() < 0.2, "gr {}", d.gr_db());
+                    assert!(d.follow() > 0.0, "a deep follower value");
+                }
+            }
+        }
+        assert_eq!(trigs, 2);
+        assert!(d.follow() < -0.99, "back at rest in silence");
     }
 
     #[test]

@@ -109,6 +109,10 @@ struct Scene {
     mval: [f32; NMOD],
     /// each slot's read position in cycles (the random shapes' window in the editor)
     mpos: [f64; NMOD],
+    /// each slot's sidechain detector, which key feeds it (0 none, 1 the scene's input, 2 the aux input), its gain reduction (dB)
+    det: [Det; NMOD],
+    det_src: [u8; NMOD],
+    mgr: [f32; NMOD],
     /// the colour FX settings of the last block (the colour targets modulate a copy)
     fxp: DiffParams,
     /// does the filter run (false: skipped, bypassing at its latency)
@@ -126,7 +130,7 @@ struct Scene {
 
 impl Scene {
     fn new(sr: f64, p: &FilterParams, wet: f64) -> Self {
-        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: std::array::from_fn(|_| Lfo::new(sr)), slew: [[0.0; 2]; NMOD], live: [f32::NAN; NDEST], mph: [0.0; NMOD], mval: [0.0; NMOD], mpos: [0.0; NMOD], fxp: DiffParams::default(), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true, pk: 0.0, rot: {
+        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: std::array::from_fn(|_| Lfo::new(sr)), slew: [[0.0; 2]; NMOD], live: [f32::NAN; NDEST], mph: [0.0; NMOD], mval: [0.0; NMOD], mpos: [0.0; NMOD], det: [Det::default(); NMOD], det_src: [0; NMOD], mgr: [0.0; NMOD], fxp: DiffParams::default(), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true, pk: 0.0, rot: {
             let mut r = Rotator::new(sr);
             r.set(p.rot, true);
             r
@@ -164,19 +168,45 @@ impl Scene {
     /// Start of a chunk of `m` samples: ramp the cutoff, step the modulators, hand the filters their (modulated) parameters,
     /// smooth the wet. Each playing slot adds its directed, depth-scaled output to its target; the sum moves the target from its
     /// base value and is clamped to the target's range. A target no slot plays is left exactly as set.
-    fn chunk(&mut self, sr: f64, f: &FilterParams, mods: &[ModParams; NMOD], mod_on: bool, wet_target: f64, m: usize) {
+    fn chunk(&mut self, sr: f64, f: &FilterParams, mods: &[ModParams; NMOD], mod_on: bool, midi_trig: bool, wet_target: f64, m: usize) {
         self.cut *= (f.cutoff / self.cut).powf((m as f64 / (sr * 0.004)).min(1.0));
         let mut oct = [0.0f64; 2];
         let mut off = [[0.0f64; 2]; NDEST];
         let mut any = [false; NDEST];
         for k in 0..NMOD {
             let mp = &mods[k];
-            if !(mod_on && mp.plays()) {
+            let live = mod_on && mp.plays();
+            // the detector runs (in `tick`) for a playing sidechain slot; its crossings since the last chunk trigger now
+            let ds = if live { match mp.src { SRC_SC_INT => 1, SRC_SC_EXT => 2, _ => 0 } } else { 0 };
+            if ds != self.det_src[k] {
+                self.det[k].reset();
+                self.det_src[k] = ds;
+            }
+            if ds != 0 {
+                self.det[k].set(mp, sr);
+                self.mgr[k] = self.det[k].gr_db() as f32;
+            } else {
+                self.mgr[k] = 0.0;
+            }
+            if !live {
                 self.mval[k] = 0.0;
                 continue;
             }
+            let trig = match mp.src {
+                SRC_MIDI => midi_trig,
+                SRC_SC_INT | SRC_SC_EXT => std::mem::take(&mut self.det[k].trig),
+                _ => false,
+            };
             let lp = mp.lfo();
-            let mut v = self.lfo[k].step(&lp, m);
+            let mut v = if mp.follows() {
+                let f = self.det[k].follow();
+                [f, f]
+            } else {
+                if trig && mp.cycle != CYC_FREE {
+                    self.lfo[k].trigger();
+                }
+                self.lfo[k].step(&lp, m)
+            };
             if mp.round > 0.0 {
                 // ROUND: a one-pole slew, its time a share of the cycle (100 % turns a saw into a rounded wave)
                 let tau = mp.round * mp.round * self.lfo[k].period(&lp) * 0.25;
@@ -286,8 +316,16 @@ impl Scene {
 
     /// One sample in: the filter output `y` and the input `d`, both at this scene's latency `lat`.
     #[inline]
-    fn tick(&mut self, x: [f64; 2], lat: usize) -> ([f64; 2], [f64; 2]) {
-        self.pk = self.pk.max(x[0].abs().max(x[1].abs()));
+    fn tick(&mut self, x: [f64; 2], lat: usize, ext: f64) -> ([f64; 2], [f64; 2]) {
+        let lvl = x[0].abs().max(x[1].abs());
+        self.pk = self.pk.max(lvl);
+        for k in 0..NMOD {
+            match self.det_src[k] {
+                1 => self.det[k].tick(lvl),
+                2 => self.det[k].tick(ext),
+                _ => {}
+            }
+        }
         self.dly.advance();
         self.dly.put(x);
         let d = self.dly.tap(lat);
@@ -379,6 +417,11 @@ pub struct Engine {
     pub mod_ph: [[f32; NMOD]; 2],
     pub mod_val: [[f32; NMOD]; 2],
     pub mod_pos: [[f64; NMOD]; 2],
+    /// per scene: each slot's detector gain reduction (dB), the GR meter
+    pub mod_gr: [[f32; NMOD]; 2],
+    /// note-on sample offsets in the coming block (MIDI triggers), fixed capacity: no allocation on the audio thread
+    notes: [u32; 64],
+    nnotes: usize,
     /// output peaks per channel since the last time the owner reset them
     pub opk: [f64; 2],
     /// deepest gain reduction (dB, positive) of the limiter since the owner last reset it
@@ -425,6 +468,9 @@ impl Engine {
             mod_ph: [[0.0; NMOD]; 2],
             mod_val: [[0.0; NMOD]; 2],
             mod_pos: [[0.0; NMOD]; 2],
+            mod_gr: [[0.0; NMOD]; 2],
+            notes: [0; 64],
+            nnotes: 0,
             opk: [0.0; 2],
             gr_max: 0.0,
             io_db: 0.0,
@@ -491,7 +537,20 @@ impl Engine {
         self.p = *p;
     }
 
+    /// A note-on at `offset` samples into the next block (MIDI triggers).
+    pub fn note_on(&mut self, offset: u32) {
+        if self.nnotes < self.notes.len() {
+            self.notes[self.nnotes] = offset;
+            self.nnotes += 1;
+        }
+    }
+
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        self.process_sc(l, r, None);
+    }
+
+    /// `sc`: the aux (sidechain) input, the SC EXT key; none = silence.
+    pub fn process_sc(&mut self, l: &mut [f32], r: &mut [f32], sc: Option<(&[f32], &[f32])>) {
         let n = l.len().min(r.len());
         let p = self.p;
         let (la, lb) = (os_latency(p.f.eff_os()), os_latency(p.fb.eff_os()));
@@ -511,19 +570,25 @@ impl Engine {
         let mut i = 0;
         while i < n {
             let m = CHUNK.min(n - i);
-            self.a.chunk(self.sr, &p.f, &p.mods[0], p.mod_on[0], p.wet_a, m);
+            // a note-on inside this chunk triggers the MIDI slots at its start (at most a chunk early)
+            let midi = self.notes[..self.nnotes].iter().any(|&o| (o as usize) >= i && (o as usize) < i + m) || (i == 0 && self.notes[..self.nnotes].iter().any(|&o| o as usize >= n));
+            self.a.chunk(self.sr, &p.f, &p.mods[0], p.mod_on[0], midi, p.wet_a, m);
             self.lfo_now = self.a.lfo_now;
-            (self.mod_live[0], self.mod_ph[0], self.mod_val[0], self.mod_pos[0]) = (self.a.live, self.a.mph, self.a.mval, self.a.mpos);
+            (self.mod_live[0], self.mod_ph[0], self.mod_val[0], self.mod_pos[0], self.mod_gr[0]) = (self.a.live, self.a.mph, self.a.mval, self.a.mpos, self.a.mgr);
             if use_b {
-                self.b.chunk(self.sr, &p.fb, &p.mods[1], p.mod_on[1], p.wet_b, m);
+                self.b.chunk(self.sr, &p.fb, &p.mods[1], p.mod_on[1], midi, p.wet_b, m);
                 self.lfo_now_b = self.b.lfo_now;
-                (self.mod_live[1], self.mod_ph[1], self.mod_val[1], self.mod_pos[1]) = (self.b.live, self.b.mph, self.b.mval, self.b.mpos);
+                (self.mod_live[1], self.mod_ph[1], self.mod_val[1], self.mod_pos[1], self.mod_gr[1]) = (self.b.live, self.b.mph, self.b.mval, self.b.mpos, self.b.mgr);
             }
             let k = 1.0 - (-(m as f64) / (0.01 * self.sr)).exp();
             self.gain += (gt - self.gain) * k;
             self.mixv += (mt - self.mixv) * k;
             for j in i..i + m {
                 let x = [l[j] as f64, r[j] as f64];
+                let ext = match sc {
+                    Some((a, b)) if j < a.len() && j < b.len() => (a[j] as f64).abs().max((b[j] as f64).abs()),
+                    _ => 0.0,
+                };
                 self.ipk[0] = self.ipk[0].max(x[0].abs());
                 self.ipk[1] = self.ipk[1].max(x[1].abs());
                 self.dly.advance();
@@ -535,26 +600,26 @@ impl Engine {
                 self.dly_e.put(x);
                 let z = match p.route {
                     ROUTE_A => {
-                        let (y, dd) = self.a.tick(x, la);
+                        let (y, dd) = self.a.tick(x, la, ext);
                         self.a.blend(y, dd)
                     }
                     ROUTE_AB => {
-                        let (y, dd) = self.a.tick(x, la);
+                        let (y, dd) = self.a.tick(x, la, ext);
                         let za = self.a.blend(y, dd);
-                        let (y, dd) = self.b.tick(za, lb);
+                        let (y, dd) = self.b.tick(za, lb, ext);
                         self.b.blend(y, dd)
                     }
                     ROUTE_BA => {
-                        let (y, dd) = self.b.tick(x, lb);
+                        let (y, dd) = self.b.tick(x, lb, ext);
                         let zb = self.b.blend(y, dd);
-                        let (y, dd) = self.a.tick(zb, la);
+                        let (y, dd) = self.a.tick(zb, la, ext);
                         self.a.blend(y, dd)
                     }
                     _ => {
                         // side by side: each filter's output scaled by its wet plus the dry input for what the wets leave under 100 %
                         // (A alone at w is the usual dry / wet, both at 100 % add, both at 50 % of the same filter is that filter)
-                        let (ya, _) = self.a.tick(x, la);
-                        let (yb, _) = self.b.tick(x, lb);
+                        let (ya, _) = self.a.tick(x, la, ext);
+                        let (yb, _) = self.b.tick(x, lb, ext);
                         self.a.out.advance();
                         self.a.out.put(ya);
                         self.b.out.advance();
@@ -621,6 +686,7 @@ impl Engine {
             }
             i += m;
         }
+        self.nnotes = 0;
         self.io_db = if self.pin > 1e-10 && self.pout > 1e-14 { (10.0 * (self.pout / self.pin).log10()).clamp(-48.0, 48.0) as f32 } else { 0.0 };
     }
 }
@@ -1020,8 +1086,7 @@ mod tests {
         for (label, edit) in [
             ("mod_on", Box::new(|q: &mut EngineParams| q.mod_on[0] = false) as Box<dyn Fn(&mut EngineParams)>),
             ("slot off", Box::new(|q: &mut EngineParams| q.mods[0][0].on = false)),
-            ("midi", Box::new(|q: &mut EngineParams| q.mods[0][0].src = 1)),
-            ("envelope", Box::new(|q: &mut EngineParams| q.mods[0][0].cycle = CYC_ENVELOPE)),
+            ("envelope with the LFO source (no trigger)", Box::new(|q: &mut EngineParams| q.mods[0][0].cycle = CYC_ENVELOPE)),
         ] {
             let mut q = p;
             edit(&mut q);
@@ -1035,6 +1100,78 @@ mod tests {
             v.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max)
         };
         assert!(step(0.8) < step(0.0) * 0.5, "{} vs {}", step(0.8), step(0.0));
+    }
+
+    /// Runs blocks of `p` with a per-block input level (`loud[i]`) and an aux level, calling `note` before block i when it says so;
+    /// returns scene A's live value of `dest` and slot 0's GR per block.
+    fn drive(p: &EngineParams, dest: usize, loud: &[f32], aux: f32, note: impl Fn(usize) -> bool) -> (Vec<f32>, Vec<f32>) {
+        let mut e = Engine::new(48000.0, *p);
+        e.set_params(p);
+        let (mut v, mut g) = (Vec::new(), Vec::new());
+        for (i, &a) in loud.iter().enumerate() {
+            if note(i) {
+                e.note_on(0);
+            }
+            let (mut l, mut r) = ((0..512).map(|k| a * ((k as f32) * 0.3).sin()).collect::<Vec<_>>(), vec![0.0f32; 512]);
+            let (sl, sr) = (vec![aux; 512], vec![aux; 512]);
+            e.process_sc(&mut l, &mut r, Some((&sl, &sr)));
+            v.push(e.mod_live[0][dest]);
+            g.push(e.mod_gr[0][0]);
+        }
+        (v, g)
+    }
+
+    fn sc_slot(src: u8, cycle: u8) -> ModParams {
+        ModParams { on: true, src, cycle, dest: DEST_RES as u8, dir: DIR_POS, depth: 0.5, thres_db: -30.0, ratio: 8.0, atk_ms: 1.0, rel_ms: 30.0, hz: 2.0, shape: 4, ..ModParams::default() }
+    }
+
+    /// Stage 5: SC INT in FREE follows the scene's input (the target rises with the level, the GR meter shows it); SC EXT
+    /// listens to the aux input only.
+    #[test]
+    fn the_detector_follows_its_key() {
+        let f = FilterParams::new(Family::Svf, Resp::Lp, 1000.0, 0.2).stage(Stage::Post);
+        let mut p = params(f);
+        p.mods[0][0] = sc_slot(SRC_SC_INT, CYC_FREE);
+        let loud: Vec<f32> = (0..60).map(|i| if (20..40).contains(&i) { 0.7 } else { 0.0 }).collect();
+        let (v, g) = drive(&p, DEST_RES, &loud, 0.0, |_| false);
+        assert!(v[10] < 21.0 && v[35] > 35.0 && v[58] < 25.0, "quiet {} loud {} after {}", v[10], v[35], v[58]);
+        assert!(g[35] > 10.0 && g[10] == 0.0, "GR {} {}", g[10], g[35]);
+        // SC EXT: the main input alone does nothing, the aux key does
+        p.mods[0][0] = sc_slot(SRC_SC_EXT, CYC_FREE);
+        let (v, _) = drive(&p, DEST_RES, &loud, 0.0, |_| false);
+        assert!(v.iter().all(|&x| x < 21.0), "the main input is not the key");
+        let (v, g) = drive(&p, DEST_RES, &vec![0.0; 30], 0.7, |_| false);
+        assert!(v[25] > 35.0 && g[25] > 10.0, "the aux key moves it: {} {}", v[25], g[25]);
+    }
+
+    /// A detector hit restarts SYNC at its start (from then on at the division rate, its own phase); MIDI fires ENVELOPE once
+    /// per note-on and it rests at its end between them; FREE ignores triggers.
+    #[test]
+    fn triggers_restart_sync_and_fire_the_envelope() {
+        let f = FilterParams::new(Family::Svf, Resp::Lp, 1000.0, 0.2).stage(Stage::Post);
+        // ENVELOPE from MIDI: saw down (1 -> -1) at 2 Hz, POS at 50 % depth: rests at the base (RES 20 %), jumps to 70 % at the
+        // note, decays back
+        let mut p = params(f);
+        p.mods[0][0] = ModParams { src: SRC_MIDI, cycle: CYC_ENVELOPE, ..sc_slot(SRC_MIDI, CYC_ENVELOPE) };
+        let (v, _) = drive(&p, DEST_RES, &vec![0.1; 80], 0.0, |i| i == 20);
+        assert!((v[10] - 20.0).abs() < 0.5, "at rest before the note: {}", v[10]);
+        assert!(v[21] > 65.0, "fires at the note: {}", v[21]);
+        assert!(v[40] < v[30] && v[30] < v[22], "decays: {} {} {}", v[22], v[30], v[40]);
+        assert!((v[79] - 20.0).abs() < 0.5, "rests again: {}", v[79]);
+        // SYNC from the detector: each hit restarts the saw at its top
+        let mut q = params(f);
+        q.mods[0][0] = sc_slot(SRC_SC_INT, CYC_SYNC);
+        q.mods[0][0].div = 15; // one bar: slow, so a restart shows
+        let loud: Vec<f32> = (0..90).map(|i| if (30..33).contains(&i) || (60..63).contains(&i) { 0.7 } else { 0.0 }).collect();
+        let (v, _) = drive(&q, DEST_RES, &loud, 0.0, |_| false);
+        assert!(v[31] > 65.0 && v[61] > 65.0, "restarts at the top: {} {}", v[31], v[61]);
+        assert!(v[29] < v[31] && v[59] < v[61], "it had fallen before each hit");
+        // FREE with MIDI is the plain LFO
+        let mut r = params(f);
+        r.mods[0][0] = ModParams { src: SRC_MIDI, cycle: CYC_FREE, ..sc_slot(SRC_MIDI, CYC_FREE) };
+        let mut s = r;
+        s.mods[0][0].src = SRC_LFO;
+        assert_eq!(drive(&r, DEST_RES, &vec![0.1; 30], 0.0, |i| i == 10).0, drive(&s, DEST_RES, &vec![0.1; 30], 0.0, |_| false).0);
     }
 
     #[test]
