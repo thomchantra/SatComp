@@ -174,9 +174,9 @@ Squelch responsibly ;)
 
 [LADDER], [K35], [SVF] and [WARP] cores, plus [DUAL] and [TRIPLE] spreads, [ALLPASS], [COMB], [RINGMOD], [FSHIFT], [CRUSH], [FORMANT] and a [TANK] reverb.
 
-Two scenes, [A] and [B], each with its own filter, drawn waveshaper and cutoff LFO. Run them alone ([SINGLE]), in series either way ([SERIES]) or side by side ([PARALLEL]); each scene has its own filter wet.
+Two scenes, [A] and [B], each with its own filter, drawn waveshaper, color effect and four modulators. Run them alone ([SINGLE]), in series either way ([SERIES]) or side by side ([PARALLEL]); each scene has its own filter wet. A three-band [EQ] wraps both, before and after the filter.
 
-Put the saturator in the [LOOP] for a resonance that growls and compresses, or before ([PRE]) or after ([POST]) the filter. [LFO MOD] sweeps the cutoff, [FREE] or locked to the host ([SYNC]).
+Put the saturator in the [LOOP] for a resonance that growls and compresses, or before ([PRE]) or after ([POST]) the filter. The modulators move nine targets from an [LFO], [MIDI] notes or a sidechain ([SC INT], [SC EXT]): [FREE], locked to the host ([SYNC]) or once per hit ([ENVELOPE]), with cycles you can draw.
 [Drag] the node for cutoff and resonance
 [Drag] the side brackets for slope (closed = steep, open = broad)
 [Drag] the top bracket for gain

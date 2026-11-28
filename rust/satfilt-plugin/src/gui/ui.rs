@@ -460,15 +460,15 @@ pub struct Gui<'a> {
 const ABOUT_TEXT: &[&[&str]] = &[
     &["A creative filter with a saturator in the loop.", "Squelch responsibly ;)"],
     &["[LADDER], [K35], [SVF] and [WARP] cores, plus [DUAL] and [TRIPLE] spreads, [ALLPASS], [COMB], [RINGMOD], [FSHIFT], [CRUSH], [FORMANT] and a [TANK] reverb."],
-    &["Two scenes, [A] and [B], each with its own filter, drawn waveshaper and cutoff LFO. Run them alone ([SINGLE]), in series either way ([SERIES]) or side by side ([PARALLEL]); each scene has its own filter wet."],
-    &["Put the saturator in the [LOOP] for a resonance that growls and compresses, or before ([PRE]) or after ([POST]) the filter. [LFO MOD] sweeps the cutoff, [FREE] or locked to the host ([SYNC]).", "[Drag] the node for cutoff and resonance", "[Drag] the side brackets for slope (closed = steep, open = broad)", "[Drag] the top bracket for gain", "[Click] the pencil on the saturator curve to open the draw view for a custom waveshape"],
+    &["Two scenes, [A] and [B], each with its own filter, drawn waveshaper, color effect and four modulators. Run them alone ([SINGLE]), in series either way ([SERIES]) or side by side ([PARALLEL]); each scene has its own filter wet. A three-band [EQ] wraps both, before and after the filter."],
+    &["Put the saturator in the [LOOP] for a resonance that growls and compresses, or before ([PRE]) or after ([POST]) the filter. The modulators move nine targets from an [LFO], [MIDI] notes or a sidechain ([SC INT], [SC EXT]): [FREE], locked to the host ([SYNC]) or once per hit ([ENVELOPE]), with cycles you can draw.", "[Drag] the node for cutoff and resonance", "[Drag] the side brackets for slope (closed = steep, open = broad)", "[Drag] the top bracket for gain", "[Click] the pencil on the saturator curve to open the draw view for a custom waveshape"],
 ];
 /// Lines under the shared Misc Controls block on the About page.
 const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range"];
 
 const CHANGELOG: &[(&str, &[&str])] = &[("v0.1.0", &[
-    "First release: thirteen filter families, a saturator with seven stages, a drawable waveshape, a cutoff LFO with FREE and SYNC rates per scene.",
-    "Two scenes with routing (single, A > B, B > A, A || B), per-scene filter wet, presets, a limiter, and a spectrum viewport with the side channel as an underlay.",
+    "First release: thirteen filter families, a saturator with six stages and a drawable waveshape, a color effect and four modulators per scene (LFO, MIDI or sidechain; FREE, SYNC or ENVELOPE; drawable cycles), and a pre / post EQ.",
+    "Two scenes with routing (single, A > B, B > A, A || B), per-scene filter wet, MIDI and sidechain inputs, presets, a limiter, a spectrum viewport with the side channel as an underlay, and a manual (OPEN MANUAL on this page).",
     "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.",
     "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.",
 ])];
