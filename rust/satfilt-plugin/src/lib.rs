@@ -100,8 +100,8 @@ pub struct SatFilt {
     shared: Arc<Shared>,
     engine: Engine,
     last_latency: u32,
-    /// the drawn waveshapes as the audio thread last saw them (a locked one keeps the previous)
-    last_curve: [satcomp_dsp::shapers::Curve; 2],
+    /// everything drawn as the audio thread last saw it (a locked one keeps the previous)
+    last_curve: satfilt_dsp::Drawn,
 }
 
 impl SatFilt {
@@ -128,7 +128,7 @@ impl Default for SatFilt {
         engine.tap_dry_s = shared.tap_dry_s.clone();
         engine.tap_fx_m = shared.tap_fx_m.clone();
         engine.tap_fx_s = shared.tap_fx_s.clone();
-        Self { params, shared, engine, last_latency: u32::MAX, last_curve: [satcomp_dsp::shapers::Curve::linear(); 2] }
+        Self { params, shared, engine, last_latency: u32::MAX, last_curve: satfilt_dsp::Drawn::plain() }
     }
 }
 

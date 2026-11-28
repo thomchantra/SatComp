@@ -423,6 +423,76 @@ fn mod_dest_drags_and_a_sidechain_source_shows_the_detector() {
     }
 }
 
+/// Stage 6: the cycle editor. Dragging a point of the (unedited) sine gives the slot its own edited sine; the pencil starts
+/// CUSTOM from it; on CUSTOM a click adds a point and a double-click removes it.
+#[test]
+fn the_cycle_editor_edits_the_slots_curve() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(175.0, 345.0); // MODULATE
+    assert_eq!(r.params.mod_curves_snapshot()[0][0].base, -1, "nothing drawn yet");
+    // the sine's top point (phase 0.25, value 1) sits at (155, 370): drag it down
+    r.drag(155.0, 370.0, 155.0, 388.0);
+    let m = r.params.mod_curves_snapshot()[0][0];
+    assert_eq!(m.base, 0, "the sine now plays its edit");
+    assert!(m.curve.p[1].1 < 0.8 && m.curve.n == 5, "{:?}", &m.curve.p[..m.curve.n]);
+    // the pencil: CUSTOM from the edited sine
+    r.click(160.0, 482.0);
+    let c = r.params.mod_curves_snapshot()[0][0];
+    assert_eq!(c.base, 6);
+    assert_eq!(c.curve.p[1], m.curve.p[1], "CUSTOM starts from the cycle that was playing");
+    // a click on the empty plot adds a point, a double-click on it removes it
+    r.click(290.0, 395.0);
+    let n1 = r.params.mod_curves_snapshot()[0][0].curve.n;
+    assert_eq!(n1, 6, "a point added");
+    r.click(290.0, 395.0);
+    r.click(290.0, 395.0);
+    assert_eq!(r.params.mod_curves_snapshot()[0][0].curve.n, 5, "and removed");
+    // scene copy takes the cycles along
+    r.click(70.0, 40.0); // A>B
+    assert_eq!(r.params.mod_curves_snapshot()[1][0], r.params.mod_curves_snapshot()[0][0]);
+}
+
+/// Hammer the cycle editor with clicks, double clicks and drags (stock shapes and CUSTOM): it must never panic, and the curve
+/// stays valid.
+#[test]
+fn the_cycle_editor_survives_a_storm() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(175.0, 345.0);
+    let mut s = 0x2468_ace1u32;
+    let mut rnd = |lo: f32, hi: f32| {
+        s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+        lo + (hi - lo) * ((s >> 8) as f32 / (1u32 << 24) as f32)
+    };
+    for k in 0..160 {
+        if k % 40 == 0 {
+            r.click(160.0, 482.0); // the pencil (CUSTOM shows for a while: the fake host does not echo)
+        }
+        let (x0, y0) = (rnd(94.0, 340.0), rnd(370.0, 444.0));
+        match k % 4 {
+            0 => r.click(x0, y0),
+            1 => {
+                r.click(x0, y0);
+                r.click(x0, y0);
+            }
+            2 => r.drag(x0, y0, rnd(80.0, 350.0), rnd(350.0, 460.0)),
+            _ => r.click(rnd(270.0, 340.0), 438.0), // CRV / PINGPONG
+        }
+    }
+    for sc in r.params.mod_curves_snapshot() {
+        for m in sc {
+            let c = m.curve;
+            assert!(c.n >= 2 && c.p[0].0 == -1.0 && c.p[c.n - 1].0 == 1.0);
+            assert!(c.pts().windows(2).all(|w| w[1].0 > w[0].0), "sorted");
+        }
+    }
+}
+
 /// Hammer the draw view with a long pseudo-random mix of clicks, double clicks and drags in every tool: it must never panic.
 #[test]
 fn the_draw_view_survives_a_storm_of_clicks_and_drags() {

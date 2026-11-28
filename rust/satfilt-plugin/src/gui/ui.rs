@@ -60,6 +60,9 @@ const ACT_EQ_TILT: i32 = 1211;
 const ACT_EQ_Q: i32 = 1212;
 /// MOD DEST's value half dragged vertically: steps OFF / CUTOFF .. COLOR MIX
 const ACT_MOD_DEST: i32 = 1220;
+/// modulator cycle editor: a point / a bend handle dragged
+const ACT_MCV_PT: i32 = 1230;
+const ACT_MCV_H: i32 = 1231;
 /// Q bracket distance from its node: closed (max Q) .. open (min Q), as SatComp's
 const EQ_QB_MIN: f32 = 8.0;
 const EQ_QB_SPAN: f32 = 40.0;
@@ -243,6 +246,8 @@ pub struct State {
     mod_slot: usize,
     /// MOD DEST drag: its position (0 OFF, 1.. targets) and the pointer y at the press
     mdrag: (i32, f32),
+    /// modulator cycle editor: the point / handle being dragged
+    mcv_i: usize,
 }
 
 impl Deref for State {
@@ -396,6 +401,7 @@ impl State {
             tab: 0,
             mod_slot: 0,
             mdrag: (0, 0.0),
+            mcv_i: 0,
         }
     }
 
@@ -590,7 +596,7 @@ impl<'a> Widgets<'a> for Gui<'a> {
                     MF_DEPTH | MF_ROUND => format!("{:.0}%", v),
                     MF_PHASE => format!("{:.0}°", v),
                     MF_WIDTH => format!("{:.0}°", v * 1.8),
-                    MF_THRES => format!("{:.1}dB", v),
+                    MF_THRES => format!("{:.1}", v), // no unit: it would clip in the column
                     MF_RATIO => format!("{:.1}:1", v),
                     MF_ATK | MF_REL => format!("{:.0}ms", v),
                     _ => format!("{:.0}", v),
@@ -654,7 +660,9 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_CUTOFF => hz(v),
         S_RES | S_MIX | S_A_WET | S_B_WET => format!("{:.0}%", v),
         S_MODE | S_P1 | S_P2 | S_P3 | S_P4 => format!("{:.0}%", v),
-        S_GAIN | S_SAT_DRIVE => format!("{:.1}dB", v),
+        S_GAIN => format!("{:.1}dB", v),
+        // the saturation drive reads in percent like the family's other drives (36 dB = 100 %)
+        S_SAT_DRIVE => format!("{:.0}%", v / 36.0 * 100.0),
         S_LFO_HZ => format!("{:.2}Hz", v),
         S_LFO_DEPTH => format!("{:.1}oct", v * 0.04),
         S_LFO_WIDTH => format!("{:.0}°", v * 1.8),
@@ -698,7 +706,10 @@ impl<'a> Gui<'a> {
     }
 
     fn snapshot(&self) -> EngineParams {
-        engine_params_with(|n| self.sget(n), [self.env.params.curve_snapshot(0), self.env.params.curve_snapshot(1)])
+        let d = self.env.params.drawn();
+        let mut p = engine_params_with(|n| self.sget(n), d.shaper);
+        satfilt_dsp::apply_mod_curves(&mut p, &d.mods);
+        p
     }
 
     // ------------------------------------------------------------------ choices and presets
@@ -1786,7 +1797,7 @@ impl<'a> Gui<'a> {
         }
         self.setc(false);
         self.cv.set_font(1);
-        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("DRIVE +{:.1}dB", drive_db));
+        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("DRIVE {:.0}%", drive_db / 36.0 * 100.0));
     }
 
     // ------------------------------------------------------------------ small components (pass 3)
@@ -2899,6 +2910,9 @@ impl<'a> Gui<'a> {
     /// Slot menu: INIT the slot, or copy it over another slot of the same scene.
     fn mod_slot_action(&mut self, k: usize, id: i32) {
         let sc = self.eb as usize;
+        let mut m = self.env.params.mod_curves_snapshot();
+        m[sc][if id == 0 { k } else { (id - 1) as usize }] = if id == 0 { satfilt_dsp::ModCurve::default() } else { m[sc][k] };
+        self.env.params.store_mod_curves(&m);
         for f in 0..MOD_IDS[0].len() {
             let n = self.msl(sc, k, f);
             if id == 0 {
@@ -3008,7 +3022,13 @@ impl<'a> Gui<'a> {
         if let Some(i) = self.glyph_group(colx(1), row(4.0), KW, tall, 3, &tiles, Some(lit)) {
             let v = match i {
                 0..=2 => i as i32,
-                3 => 4,
+                3 => {
+                    if shape == 3 {
+                        3
+                    } else {
+                        4
+                    }
+                }
                 4 => {
                     if matches!(shape, 5 | 7 | 8) {
                         shape
@@ -3016,8 +3036,20 @@ impl<'a> Gui<'a> {
                         5
                     }
                 }
-                _ => shape, // the drawn curve arrives with the envelope editor (stage 6)
+                _ => 6,
             };
+            let mut m = self.env.params.mod_curves_snapshot();
+            if self.dbl(9500 + i as i32) && i != 4 {
+                // double-click: back to the shape's own cycle (the pencil: CUSTOM starts over from the sine)
+                m[sc][k] = if i == 5 { satfilt_dsp::ModCurve { curve: satfilt_dsp::lfo::template(0), base: 6 } } else { satfilt_dsp::ModCurve::default() };
+                self.env.params.store_mod_curves(&m);
+                self.kit.last_clk_n = 0;
+            } else if i == 5 && m[sc][k].base != 6 {
+                // the pencil: CUSTOM starts from the cycle that was playing (a stock shape, edited or not; the sine otherwise)
+                let from = if (0..=4).contains(&shape) { if m[sc][k].plays_for(shape) { m[sc][k].curve } else { satfilt_dsp::lfo::template(shape) } } else { satfilt_dsp::lfo::template(0) };
+                m[sc][k] = satfilt_dsp::ModCurve { curve: from, base: 6 };
+                self.env.params.store_mod_curves(&m);
+            }
             self.click_set(id(self, MF_SHAPE), v as f32);
         }
         self.help_area("mod_shape", colx(1), row(4.0), KW, tall);
@@ -3189,22 +3221,23 @@ impl<'a> Gui<'a> {
         let random = matches!(shape, 5 | 7 | 8);
         let pos = f64::from_bits(self.env.shared.mod_pos[sc][k].load(Ordering::Relaxed));
         let start = if random && plays { (pos / 4.0).floor() * 4.0 } else { 0.0 };
+        let mcs = self.env.params.mod_curves_snapshot();
+        let mc = mcs[sc][k];
+        let owns = !random && mc.plays_for(shape);
+        let curve = if owns { mc.curve } else { satfilt_dsp::lfo::template(shape) };
         let raw = |t: f64| {
             if random {
                 return satfilt_dsp::lfo::shape_value(shape, start + t * 4.0, 0);
             }
-            let ph = if pingpong {
-                let u = (t * 2.0).rem_euclid(2.0);
-                if u < 1.0 {
-                    u
-                } else {
-                    2.0 - u
-                }
+            // one cycle as it is read (PINGPONG reads it there and back: the playhead shows where)
+            let t = t.min(1.0 - 1e-9);
+            if owns {
+                curve.eval(2.0 * t - 1.0)
             } else {
-                t
-            };
-            satfilt_dsp::lfo::shape_value(shape, ph.min(1.0 - 1e-9), 0)
+                satfilt_dsp::lfo::shape_value(shape, t, 0)
+            }
         };
+        let _ = pingpong;
         // ROUND as heard: run the slew over three passes, draw the last
         let cycles = if random { 4.0 } else { 1.0 };
         let tau = round * round * 0.25 / cycles;
@@ -3219,19 +3252,21 @@ impl<'a> Gui<'a> {
                 }
             }
         }
-        let directed = |v: f64| match dir {
-            2 => (v + 1.0) * 0.5,
-            0 => -(v + 1.0) * 0.5,
-            _ => v,
-        };
-        let py = |v: f64| cy - (directed(v) as f32 * amp).round();
+        // the editor (every stock shape and CUSTOM): drag the points and the bend handles; CUSTOM adds a point on a click and
+        // removes one on a double-click. The first edit of a stock shape gives the slot its own copy of it.
+        if !random {
+            self.mod_curve_edit(sc, k, shape, curve, owns, x, y, w, h, cy, amp);
+        }
+        // the cycle is drawn as read (centre line = 0); DIR and DEPTH show on the slot's bar and the target's mark
+        let _ = dir;
+        let py = |v: f64| cy - (v as f32 * amp).round();
         self.setc(false);
         for i in 1..n {
             self.cv.line(x + i as f32, py(pts[i - 1]), x + 1.0 + i as f32, py(pts[i]));
         }
-        // the start phase: a dotted line (one output cycle; PINGPONG's covers out and back)
+        // the start phase: a dotted line
         if !random {
-            let p0 = self.sget(id(self, MF_PHASE)) / 360.0 / if pingpong { 2.0 } else { 1.0 };
+            let p0 = self.sget(id(self, MF_PHASE)) / 360.0;
             let px = x + 1.0 + (p0 * (iw - 1.0)).floor();
             self.set_dk(prev * 0.5);
             self.setc(false);
@@ -3244,7 +3279,7 @@ impl<'a> Gui<'a> {
         }
         if plays {
             let sh = self.env.shared;
-            let ph = if random { ((pos - start) / 4.0).clamp(0.0, 1.0) as f32 } else { sh.mod_ph[sc][k].load(Ordering::Relaxed).clamp(0.0, 1.0) };
+            let ph = if random { ((pos - start) / 4.0).clamp(0.0, 1.0) as f32 } else { (pos - pos.floor()) as f32 };
             let v = sh.mod_val[sc][k].load(Ordering::Relaxed) as f64;
             let px = x + 1.0 + (ph * (iw - 1.0)).floor();
             self.setc(true);
@@ -3279,6 +3314,131 @@ impl<'a> Gui<'a> {
             self.click_set(id(self, MF_PP), if pingpong { 0.0 } else { 1.0 });
         }
         self.help_area("mod_pp", px, py, pw, ph);
+        // CRV: smooth segments (lit) or straight ones, for the drawn cycle
+        if !random {
+            let (cx2, cw2) = (px - 33.0, 32.0);
+            if self.btn(cx2, py, cw2, ph, "CRV", (!curve.linear) as u8) {
+                let mut m = self.env.params.mod_curves_snapshot();
+                let mut c = curve;
+                c.linear = !c.linear;
+                m[sc][k] = satfilt_dsp::ModCurve { curve: c, base: if shape == 6 { 6 } else { shape } };
+                self.env.params.store_mod_curves(&m);
+            }
+            self.help_area("mod_crv", cx2, py, cw2, ph);
+        }
+    }
+
+    /// The cycle editor inside the MODULATE view: points (filled) and bend handles (open) of the slot's cycle. Drag a point (the
+    /// end points move up / down only), drag a handle to bend its segment, double-click a handle to straighten it; on CUSTOM a
+    /// click on the empty plot adds a point and a double-click on one removes it. A stock shape's first edit copies it into
+    /// the slot (from then on that shape plays the edit; double-click its tile to go back).
+    fn mod_curve_edit(&mut self, sc: usize, k: usize, shape: i32, curve: Curve, owns: bool, x: f32, y: f32, w: f32, h: f32, cy: f32, amp: f32) {
+        let (x0, pw) = (x + 1.0, w - 3.0);
+        let px = |cx: f32| x0 + (cx + 1.0) * 0.5 * pw;
+        let py = |v: f32| cy - v * amp;
+        let xv = |mx: f32| ((mx - x0) / pw * 2.0 - 1.0).clamp(-1.0, 1.0);
+        let yv = |my: f32| ((cy - my) / amp).clamp(-1.0, 1.0);
+        let custom = shape == 6;
+        let (mx, my) = (self.kit.mx, self.kit.my);
+        // the plot minus its label row and the button row
+        let inside = self.hit(x, y + 12.0, w, h - 28.0) && self.menu.is_none();
+        let n = curve.n;
+        let near_pt = (0..n).find(|&i| (mx - px(curve.p[i].0)).abs() <= 4.0 && (my - py(curve.p[i].1)).abs() <= 4.0);
+        let handle = |i: usize| {
+            let (hx, hy) = curve.handle_base(i);
+            (px(hx), py(hy + curve.bend[i]))
+        };
+        let near_h = if near_pt.is_none() { (0..n - 1).find(|&i| (mx - handle(i).0).abs() <= 4.0 && (my - handle(i).1).abs() <= 4.0) } else { None };
+        let own = |c: Curve| satfilt_dsp::ModCurve { curve: c, base: if custom { 6 } else { shape } };
+        let store = |g: &mut Self, c: Curve| {
+            let mut m = g.env.params.mod_curves_snapshot();
+            m[sc][k] = own(c);
+            g.env.params.store_mod_curves(&m);
+        };
+        if inside && self.kit.press && self.kit.act == 0 {
+            if let Some(i) = near_pt {
+                if custom && i > 0 && i + 1 < n && self.dbl(9600 + i as i32) {
+                    let mut pts: Vec<(f32, f32)> = curve.pts().to_vec();
+                    let mut bs: Vec<f32> = curve.bend[..n].to_vec();
+                    pts.remove(i);
+                    bs.remove(i);
+                    bs[i - 1] = 0.0; // the merged segment is straight again
+                    store(self, Curve::from_points_bends(&pts, &bs, curve.linear));
+                    self.kit.last_clk_n = 0;
+                } else {
+                    self.kit.act = ACT_MCV_PT;
+                    self.mcv_i = i;
+                    if !owns {
+                        store(self, curve);
+                    }
+                }
+                self.kit.press = false;
+            } else if let Some(i) = near_h {
+                if self.dbl(9700 + i as i32) {
+                    let mut c = curve;
+                    c.bend[i] = 0.0;
+                    store(self, c);
+                    self.kit.last_clk_n = 0;
+                } else {
+                    self.kit.act = ACT_MCV_H;
+                    self.mcv_i = i;
+                    if !owns {
+                        store(self, curve);
+                    }
+                }
+                self.kit.press = false;
+            } else if custom && n < PT_CAP {
+                // a new point where the click is, dragged from there
+                let (nx, ny) = (xv(mx), yv(my));
+                let mut pts: Vec<(f32, f32)> = curve.pts().to_vec();
+                let mut bs: Vec<f32> = curve.bend[..n].to_vec();
+                let at = pts.iter().position(|p| p.0 > nx).unwrap_or(n - 1).max(1);
+                if nx - pts[at - 1].0 >= MIN_GAP && pts[at].0 - nx >= MIN_GAP {
+                    pts.insert(at, (nx, ny));
+                    bs.insert(at, 0.0);
+                    store(self, Curve::from_points_bends(&pts, &bs, curve.linear));
+                    self.kit.act = ACT_MCV_PT;
+                    self.mcv_i = at;
+                }
+                self.kit.press = false;
+            }
+        }
+        let act = self.kit.act;
+        if (act == ACT_MCV_PT || act == ACT_MCV_H) && self.kit.down {
+            let mut c = self.env.params.mod_curves_snapshot()[sc][k].curve;
+            let i = self.mcv_i.min(c.n.saturating_sub(1));
+            if act == ACT_MCV_PT {
+                let nx = if i == 0 {
+                    -1.0
+                } else if i + 1 == c.n {
+                    1.0
+                } else {
+                    xv(mx).clamp(c.p[i - 1].0 + MIN_GAP, c.p[i + 1].0 - MIN_GAP)
+                };
+                c.p[i] = (nx, yv(my));
+            } else if i + 1 < c.n {
+                let base = c.handle_base(i).1;
+                c.bend[i] = ((cy - my) / amp - base).clamp(-MAX_BEND, MAX_BEND);
+            }
+            store(self, c);
+        }
+        // the points and handles
+        let c = if owns { curve } else { curve };
+        let prev = self.kit.dk;
+        for i in 0..c.n {
+            let hot = act == ACT_MCV_PT && self.mcv_i == i;
+            self.setc(hot || near_pt == Some(i));
+            self.cv.fill(px(c.p[i].0).floor() - 1.0, py(c.p[i].1).floor() - 1.0, 3.0, 3.0);
+        }
+        self.set_dk(prev * 0.7);
+        for i in 0..c.n.saturating_sub(1) {
+            let (hx, hy) = handle(i);
+            let hot = act == ACT_MCV_H && self.mcv_i == i;
+            self.setc(hot || near_h == Some(i));
+            self.cv.boxr(hx.floor() - 2.0, hy.floor() - 2.0, 5.0, 5.0);
+        }
+        self.set_dk(prev);
+        self.setc(false);
     }
 
     // ------------------------------------------------------------------ header
@@ -3490,9 +3650,11 @@ impl<'a> Gui<'a> {
         for (n, v) in p.writes() {
             self.click_set(n, v);
         }
-        for (sc, c) in p.drawn().iter().enumerate() {
+        let d = p.drawn();
+        for (sc, c) in d.shaper.iter().enumerate() {
             self.env.params.store_curve(sc, c);
         }
+        self.env.params.store_mod_curves(&d.mods);
         self.set_preset_name(&p.name);
         self.base = None;
         self.hold_until = self.kit.now + 0.6;
@@ -3518,13 +3680,12 @@ impl<'a> Gui<'a> {
                 return true;
             }
         }
-        (0..2).any(|sc| Curve::from_parts(b.curve(sc), b.curve_ext(sc)) != self.env.params.curve_snapshot(sc))
+        (0..2).any(|sc| Curve::from_parts(b.curve(sc), b.curve_ext(sc)) != self.env.params.curve_snapshot(sc)) || b.drawn().mods != self.env.params.mod_curves_snapshot()
     }
 
     fn capture(&self, name: &str) -> Preset {
         // the shared layer decides what a preset keeps (the CLI's --save-preset writes the same)
-        let curves = [self.env.params.curve_snapshot(0), self.env.params.curve_snapshot(1)];
-        Preset::capture(name, |n| self.sget(n), &curves)
+        Preset::capture(name, |n| self.sget(n), &self.env.params.drawn())
     }
 
     fn preset_count(&self) -> usize {
@@ -3735,6 +3896,10 @@ impl<'a> Gui<'a> {
             let v = self.sget(if from { bslot(n) } else { n });
             self.click_set(if to { bslot(n) } else { n }, v);
         }
+        // the modulator cycles go with the scene
+        let mut m = self.env.params.mod_curves_snapshot();
+        m[to as usize] = m[from as usize];
+        self.env.params.store_mod_curves(&m);
     }
 
     /// The edited scene back to the factory sound.
@@ -3744,6 +3909,9 @@ impl<'a> Gui<'a> {
             let s = self.sl(n);
             self.click_set(s, d);
         }
+        let mut m = self.env.params.mod_curves_snapshot();
+        m[self.eb as usize] = [satfilt_dsp::ModCurve::default(); 4];
+        self.env.params.store_mod_curves(&m);
     }
 
     /// The routing cell: the two lines name the route, a click steps A only > A>B > A<B > A||B, right-click lists them.

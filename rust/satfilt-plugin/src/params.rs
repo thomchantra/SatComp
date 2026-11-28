@@ -3,7 +3,7 @@
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use satcomp_dsp::shapers::Curve;
-use satfilt_dsp::EngineParams;
+use satfilt_dsp::{Drawn, EngineParams, ModCurve};
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
@@ -40,6 +40,10 @@ pub struct SatFiltParams {
     pub custom_curve_b: Arc<parking_lot::Mutex<Vec<(f32, f32)>>>,
     #[persist = "custom-curve-ext-b"]
     pub custom_curve_ext_b: Arc<parking_lot::Mutex<Vec<f32>>>,
+    /// The modulator slots' drawn cycles (stage 6): scene A slots 1..4 then scene B's, each (points, `Curve::ext`, base shape;
+    /// -1 = none). Empty = none drawn.
+    #[persist = "mod-curves"]
+    pub mod_curves: Arc<parking_lot::Mutex<Vec<(Vec<(f32, f32)>, Vec<f32>, i32)>>>,
     /// Name of the loaded preset (empty = INIT).
     #[persist = "preset-name"]
     pub preset_name: Arc<parking_lot::Mutex<String>>,
@@ -581,6 +585,7 @@ impl SatFiltParams {
             custom_curve_ext: Arc::new(parking_lot::Mutex::new(Vec::new())),
             custom_curve_b: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
             custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
+            mod_curves: Arc::new(parking_lot::Mutex::new(Vec::new())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
             os: IntParam::new("Oversampling", 0, IntRange::Linear { min: 0, max: 3 }),
             out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
@@ -1641,20 +1646,58 @@ impl SatFiltParams {
         *e.lock() = c.ext();
     }
 
-    /// Engine snapshot of the current parameter values (UI side: may wait briefly for the curve locks).
-    pub fn to_dsp(&self) -> EngineParams {
-        engine_params_with(|n| self.value(n), [self.curve_snapshot(0), self.curve_snapshot(1)])
+    /// The modulator cycles from their persisted form (missing entries = none drawn).
+    pub fn mod_curves_from(v: &[(Vec<(f32, f32)>, Vec<f32>, i32)]) -> [[ModCurve; 4]; 2] {
+        std::array::from_fn(|sc| std::array::from_fn(|k| match v.get(sc * 4 + k) {
+            Some((p, e, b)) if *b >= 0 => ModCurve { curve: Curve::from_parts(p, e), base: (*b).min(6) },
+            _ => ModCurve::default(),
+        }))
     }
 
-    /// Audio-thread snapshot: never blocks on a curve lock. While the UI holds one the previous curve is reused.
-    pub fn to_dsp_rt(&self, last: &mut [Curve; 2]) -> EngineParams {
+    /// The modulator cycles (UI side: waits for the lock).
+    pub fn mod_curves_snapshot(&self) -> [[ModCurve; 4]; 2] {
+        Self::mod_curves_from(&self.mod_curves.lock())
+    }
+
+    /// Store all eight modulator cycles.
+    pub fn store_mod_curves(&self, m: &[[ModCurve; 4]; 2]) {
+        let mut v = Vec::with_capacity(8);
+        for sc in 0..2 {
+            for k in 0..4 {
+                let c = &m[sc][k];
+                v.push((c.curve.pts().to_vec(), c.curve.ext(), c.base));
+            }
+        }
+        *self.mod_curves.lock() = if m.iter().flatten().all(|c| c.base < 0) { Vec::new() } else { v };
+    }
+
+    /// Everything drawn (UI side).
+    pub fn drawn(&self) -> Drawn {
+        Drawn { shaper: [self.curve_snapshot(0), self.curve_snapshot(1)], mods: self.mod_curves_snapshot() }
+    }
+
+    /// Engine snapshot of the current parameter values (UI side: may wait briefly for the curve locks).
+    pub fn to_dsp(&self) -> EngineParams {
+        let d = self.drawn();
+        let mut p = engine_params_with(|n| self.value(n), d.shaper);
+        satfilt_dsp::apply_mod_curves(&mut p, &d.mods);
+        p
+    }
+
+    /// Audio-thread snapshot: never blocks on a curve lock. While the UI holds one the previous curves are reused.
+    pub fn to_dsp_rt(&self, last: &mut Drawn) -> EngineParams {
         if let (Some(p), Some(e)) = (self.custom_curve.try_lock(), self.custom_curve_ext.try_lock()) {
-            last[0] = Curve::from_parts(&p, &e);
+            last.shaper[0] = Curve::from_parts(&p, &e);
         }
         if let (Some(p), Some(e)) = (self.custom_curve_b.try_lock(), self.custom_curve_ext_b.try_lock()) {
-            last[1] = Curve::from_parts(&p, &e);
+            last.shaper[1] = Curve::from_parts(&p, &e);
         }
-        engine_params_with(|n| self.value(n), *last)
+        if let Some(m) = self.mod_curves.try_lock() {
+            last.mods = Self::mod_curves_from(&m);
+        }
+        let mut p = engine_params_with(|n| self.value(n), last.shaper);
+        satfilt_dsp::apply_mod_curves(&mut p, &last.mods);
+        p
     }
 }
 

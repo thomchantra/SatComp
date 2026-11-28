@@ -80,8 +80,15 @@ const MOD_SLOT: Help = h(
     "MODULATOR A-D",
     "Selects which of the scene's four modulators is edited. The bar under each letter shows its output (depth and direction included). Each moves its own target; several on one target add up. [MOD DEST] turns one on or off.\n[Right-click] INIT, or copy it to another slot",
 );
-const MOD_VIEW: Help = h("MOD VIEW", "Shows one cycle of the modulator as it moves its target, with the playhead. Above the line raises the target, below lowers it.");
-const MOD_SHAPE: Help = h("SHAPE", "Selects the waveform: sine, triangle, square, saw, random. The pencil (a drawn curve) arrives in a later update.");
+const MOD_VIEW: Help = h(
+    "MOD VIEW",
+    "Shows one cycle of the modulator with its playhead and its start phase (dotted). Above the line raises the target, below lowers it.\n[Drag point] Moves it (the end points move up and down)\n[Drag open handle] Bends its segment\n[Double-click handle] Straightens it\n[Click] (custom) Adds a point\n[Double-click point] (custom) Removes it",
+);
+const MOD_CRV: Help = h("CRV", "Draws the cycle with smooth segments (lit) or straight ones.");
+const MOD_SHAPE: Help = h(
+    "SHAPE",
+    "Selects the waveform: sine, triangle, square, saw, random, or the pencil (a cycle you draw, starting from the current one). Editing a shape in the view keeps the edit for that shape.\n[Double-click] Resets the shape to its original cycle",
+);
 const MOD_DIR: Help = h("DIRECTION", "[Down] only lowers the target, [both ways] swings around its setting, [up] only raises it.");
 const MOD_GR: Help = h("DETECTOR", "Shows the detector's gain reduction (full width = 24 dB): how much the sidechain is pushing the modulation.");
 const MOD_PP: Help = h("PINGPONG", "Runs the shape forward, then backward, so every cycle returns the way it came. Works with every cycle.");
@@ -271,6 +278,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "mod_rand" => MOD_RAND,
             "mod_pp" => MOD_PP,
             "mod_gr" => MOD_GR,
+            "mod_crv" => MOD_CRV,
             "fx_view" => FX_VIEW,
             s => {
                 if let Some(rest) = s.strip_prefix("fx:") {
@@ -327,7 +335,7 @@ mod tests {
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "A", "B", "A>B", "B>A", "INIT A", "INIT B", "os", "route",
             "view", "icon_side", "icon_diff", "SATURATE", "plot", "draw", "LFO MOD", "FREE", "SYNC", "lfo_shape", "LIMIT", "gr_box", "meters", "in_out",
             "eq_tab", "eq_view", "eq_stage", "tab_sat", "tab_mod", "tab_color", "wrap", "fx_pos", "fx_view", "mod_slot", "mod_view",
-            "mod_shape", "mod_dir", "mod_rand", "mod_pp", "mod_gr",
+            "mod_shape", "mod_dir", "mod_rand", "mod_pp", "mod_gr", "mod_crv",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }
