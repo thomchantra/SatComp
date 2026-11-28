@@ -115,7 +115,49 @@ sd["notes"].append((12, cy + 54, 190, "COLOR FX: before or after the", "l"))
 sd["notes"].append((12, cy + 66, 190, "saturators (PRE-SAT / POST-SAT)", "l"))
 sd["notes"].append((12, H - 12, 760, "filled = shapes the sound  |  dashed = optional, can be switched off  |  SAT MIX blends clean and saturated", "l"))
 
-FLOWS = {"satcomp": sc, "satxcomp": xc, "satlim": sl, "satdiff": sd}
+# ---- SatFilt
+H = 200
+sf = {"size": (920, H), "boxes": {}, "arrows": [], "notes": []}
+cy = 98
+sf["boxes"]["in"] = (10, cy - 15, 40, 30, "IN", 0)
+sf["boxes"]["peq"] = (68, cy - 15, 66, 30, "PRE EQ", 2)
+sf["arrows"].append(([(50, cy), (68, cy)], False, ""))
+# the two scenes, one row each: PHASE > COLOR (pre) > FILTER + SAT > COLOR (post)
+sx, ra, rb = 172, cy - 44, cy + 16
+seq = [("PHASE", 54, 0), ("COLOR\nPRE", 58, 2), ("FILTER + SAT", 120, 1), ("COLOR\nPOST", 58, 2)]
+for tag, ry in [("A", ra), ("B", rb)]:
+    x, last = sx, None
+    for nm, w, st in seq:
+        sf["boxes"][tag + nm] = (x, ry, w, 28, nm, st)
+        if last is not None:
+            sf["arrows"].append(([(last, ry + 14), (x, ry + 14)], False, ""))
+        last = x + w
+        x += w + 12
+    sf["notes"].append((sx - 16, ry + (9 if tag == "A" else 27), 10, "SCENE " + tag, "r"))
+    send = last
+xs1 = 150
+sf["arrows"].append(([(134, cy), (xs1, cy), (xs1, ra + 14), (sx, ra + 14)], False, ""))
+sf["arrows"].append(([(xs1, cy), (xs1, rb + 14), (sx, rb + 14)], False, ""))
+xm = send + 20
+sf["boxes"]["route"] = (xm, cy - 15, 60, 30, "ROUTE", 0)
+sf["arrows"].append(([(send, ra + 14), (xm - 10, ra + 14), (xm - 10, cy), (xm, cy)], False, ""))
+sf["arrows"].append(([(send, rb + 14), (xm - 10, rb + 14), (xm - 10, cy), (xm, cy)], False, ""))
+x, last = xm + 60 + 14, xm + 60
+for nm, w, st in [("POST EQ", 64, 2), ("MIX", 40, 0), ("OUT GAIN", 72, 0), ("LIMIT", 50, 2), ("OUT", 36, 0)]:
+    sf["boxes"]["t" + nm] = (x, cy - 15, w, 30, nm, st)
+    sf["arrows"].append(([(last, cy), (x, cy)], False, ""))
+    last = x + w
+    x += w + 14
+# modulators: four per scene, each with its own source
+mx = sx + 54 + 12 + 58 + 12 - 10
+sf["boxes"]["mod"] = (mx, 8, 140, 26, "MOD A-D (x2)", 2)
+sf["arrows"].append(([(mx + 70, 34), (mx + 70, ra)], True, ""))
+sf["notes"].append((mx + 150, 18, 300, "LFO / MIDI / SC INT / SC EXT", "l"))
+sf["notes"].append((mx + 150, 30, 300, "-&gt; 9 targets in filter, sat, color", "l"))
+sf["notes"].append((xm - 4, rb + 44, 300, "SINGLE | SERIES A&gt;B, A&lt;B | PARALLEL", "l"))
+sf["notes"].append((10, H - 8, 900, "filled = shapes the sound  |  dashed = optional, can be switched off  |  EQ shared, everything in a row is per scene", "l"))
+
+FLOWS = {"satcomp": sc, "satxcomp": xc, "satlim": sl, "satdiff": sd, "satfilt": sf}
 
 # =================================================================================================== exploded heroes
 # Targets are SCREENSHOT pixels (what an image editor shows on docs/screenshots/*.png). The drop shadow around the window is
