@@ -6,7 +6,7 @@
 
 use satcomp_dsp::paramspec::{Kind, ParamSpec};
 use crate::filter::{Family, Resp, Stage};
-use crate::{DiffParams, EngineParams, FilterParams, LfoParams};
+use crate::{DiffParams, EngineParams, FilterParams, ModParams};
 use satcomp_dsp::params::{EqBandParams, EqStageParams};
 use satcomp_dsp::shapers::Curve;
 
@@ -2120,8 +2120,59 @@ fn scene_fx(get: &impl Fn(usize) -> f32, b: bool) -> DiffParams {
     }
 }
 
-/// One scene's filter and LFO from the slot values (`b`: read scene B's slots).
-fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterParams, LfoParams) {
+/// Modulator slot fields, the column order of `MOD_IDS`.
+pub const MF_ON: usize = 0;
+pub const MF_SRC: usize = 1;
+pub const MF_DEST: usize = 2;
+pub const MF_CYCLE: usize = 3;
+pub const MF_SHAPE: usize = 4;
+pub const MF_HZ: usize = 5;
+pub const MF_DIV: usize = 6;
+pub const MF_DEPTH: usize = 7;
+pub const MF_DIR: usize = 8;
+pub const MF_PHASE: usize = 9;
+pub const MF_WIDTH: usize = 10;
+pub const MF_ROUND: usize = 11;
+pub const MF_THRES: usize = 12;
+pub const MF_RATIO: usize = 13;
+pub const MF_ATK: usize = 14;
+pub const MF_REL: usize = 15;
+/// Scene A's slots of modulator 1..4 (fields in `MF_*` order; slot 1 is the old LFO's ids). Scene B: `bslot` of these.
+pub const MOD_IDS: [[usize; 16]; 4] = [
+    [S_LFO_ON, S_M1_SRC, S_M1_DEST, S_LFO_SYNC, S_LFO_SHAPE, S_LFO_HZ, S_LFO_DIV, S_LFO_DEPTH, S_M1_DIR, S_LFO_PHASE, S_LFO_WIDTH, S_M1_ROUND, S_M1_THRES, S_M1_RATIO, S_M1_ATK, S_M1_REL],
+    [S_M2_ON, S_M2_SRC, S_M2_DEST, S_M2_CYCLE, S_M2_SHAPE, S_M2_HZ, S_M2_DIV, S_M2_DEPTH, S_M2_DIR, S_M2_PHASE, S_M2_WIDTH, S_M2_ROUND, S_M2_THRES, S_M2_RATIO, S_M2_ATK, S_M2_REL],
+    [S_M3_ON, S_M3_SRC, S_M3_DEST, S_M3_CYCLE, S_M3_SHAPE, S_M3_HZ, S_M3_DIV, S_M3_DEPTH, S_M3_DIR, S_M3_PHASE, S_M3_WIDTH, S_M3_ROUND, S_M3_THRES, S_M3_RATIO, S_M3_ATK, S_M3_REL],
+    [S_M4_ON, S_M4_SRC, S_M4_DEST, S_M4_CYCLE, S_M4_SHAPE, S_M4_HZ, S_M4_DIV, S_M4_DEPTH, S_M4_DIR, S_M4_PHASE, S_M4_WIDTH, S_M4_ROUND, S_M4_THRES, S_M4_RATIO, S_M4_ATK, S_M4_REL],
+];
+
+/// One scene's modulator slots and MODULATE switch.
+fn scene_mods(get: &impl Fn(usize) -> f32, b: bool) -> ([ModParams; 4], bool) {
+    let g = |n: usize| get(if b { bslot(n) } else { n });
+    let i = |n: usize| (g(n) + 0.5).floor() as i32;
+    let slot = |ids: &[usize; 16]| ModParams {
+        on: g(ids[MF_ON]) > 0.5,
+        src: i(ids[MF_SRC]).clamp(0, 3) as u8,
+        dest: i(ids[MF_DEST]).clamp(0, 8) as u8,
+        cycle: i(ids[MF_CYCLE]).clamp(0, 3) as u8,
+        shape: i(ids[MF_SHAPE]).clamp(0, 8),
+        hz: g(ids[MF_HZ]) as f64,
+        div: i(ids[MF_DIV]).clamp(0, 19),
+        depth: g(ids[MF_DEPTH]) as f64 * 0.01,
+        depth_oct: g(ids[MF_DEPTH]) as f64 * 0.04,
+        dir: i(ids[MF_DIR]).clamp(0, 2) as u8,
+        width_deg: g(ids[MF_WIDTH]) as f64 * 1.8,
+        phase_deg: g(ids[MF_PHASE]) as f64,
+        round: g(ids[MF_ROUND]) as f64 * 0.01,
+        thres_db: g(ids[MF_THRES]) as f64,
+        ratio: g(ids[MF_RATIO]) as f64,
+        atk_ms: g(ids[MF_ATK]) as f64,
+        rel_ms: g(ids[MF_REL]) as f64,
+    };
+    (std::array::from_fn(|k| slot(&MOD_IDS[k])), g(S_MOD_ON) > 0.5)
+}
+
+/// One scene's filter from the slot values (`b`: read scene B's slots).
+fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> FilterParams {
     let g = |n: usize| get(if b { bslot(n) } else { n });
     let i = |n: usize| (g(n) + 0.5).floor() as i32;
     let family = family_of(i(S_FAMILY));
@@ -2151,17 +2202,7 @@ fn scene_params(get: &impl Fn(usize) -> f32, b: bool, curve: Curve) -> (FilterPa
     f.sat_mix = g(S_SAT_MIX) as f64 * 0.01;
     f.curve.tile = if satcomp_dsp::shapers::tile_applies(f.shape) { i(S_TILE).clamp(0, 2) as u8 } else { 0 };
     f.rot = g(S_ROT) as f64;
-    let lfo = LfoParams {
-        on: g(S_LFO_ON) > 0.5,
-        sync: g(S_LFO_SYNC) > 0.5,
-        shape: i(S_LFO_SHAPE).clamp(0, 5),
-        hz: g(S_LFO_HZ) as f64,
-        div: i(S_LFO_DIV).clamp(0, 19),
-        depth_oct: g(S_LFO_DEPTH) as f64 * 0.04,
-        width_deg: g(S_LFO_WIDTH) as f64 * 1.8,
-        phase_deg: g(S_LFO_PHASE) as f64,
-    };
-    (f, lfo)
+    f
 }
 
 /// The one mapping from slot values to the engine's parameters (the audio thread reads the parameters, the editor reads the
@@ -2173,8 +2214,10 @@ pub fn engine_params(get: impl Fn(usize) -> f32) -> EngineParams {
 
 /// The same with the two scenes' drawn waveshapes.
 pub fn engine_params_with(get: impl Fn(usize) -> f32, curves: [Curve; 2]) -> EngineParams {
-    let (f, lfo) = scene_params(&get, false, curves[0]);
-    let (fb, lfo_b) = scene_params(&get, true, curves[1]);
+    let f = scene_params(&get, false, curves[0]);
+    let fb = scene_params(&get, true, curves[1]);
+    let (ma, oa) = scene_mods(&get, false);
+    let (mb, ob) = scene_mods(&get, true);
     let stage = |base: usize| {
         let mut st = EqStageParams::default();
         for b in 0..3 {
@@ -2188,5 +2231,5 @@ pub fn engine_params_with(get: impl Fn(usize) -> f32, curves: [Curve; 2]) -> Eng
     };
     let module = get(S_EQ_MODULE_BYPASS) < 0.5;
     let eq_en = [module && get(S_EQ_PRE_BYPASS) < 0.5, module && get(S_EQ_POST_BYPASS) < 0.5];
-    EngineParams { f, lfo, fb, lfo_b, eq: [stage(S_PRE_B1_TYPE), stage(S_POST_B1_TYPE)], eq_en, fx: [scene_fx(&get, false), scene_fx(&get, true)], route: ((get(S_ROUTE) + 0.5).floor() as i32).clamp(0, 3) as u8, wet_a: get(S_A_WET) as f64, wet_b: get(S_B_WET) as f64, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
+    EngineParams { f, fb, mods: [ma, mb], mod_on: [oa, ob], eq: [stage(S_PRE_B1_TYPE), stage(S_POST_B1_TYPE)], eq_en, fx: [scene_fx(&get, false), scene_fx(&get, true)], route: ((get(S_ROUTE) + 0.5).floor() as i32).clamp(0, 3) as u8, wet_a: get(S_A_WET) as f64, wet_b: get(S_B_WET) as f64, out_gain_db: get(S_OUT_GAIN) as f64, mix: get(S_MIX) as f64, bypass: get(S_BYPASS) > 0.5, limit: get(S_LIMIT_ON) > 0.5 }
 }

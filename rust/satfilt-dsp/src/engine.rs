@@ -3,7 +3,8 @@
 //! response probe the viewport draws.
 
 use crate::filter::{Filter, FilterParams, Stage};
-use crate::lfo::{Lfo, LfoParams, Transport};
+use crate::filter::Family;
+use crate::lfo::*;
 use sateq_dsp::analysis::fft;
 use satcomp_dsp::delay::StereoDelay;
 use satcomp_dsp::eq::EqSection;
@@ -25,11 +26,11 @@ pub const ROUTE_PAR: u8 = 3;
 pub struct EngineParams {
     /// scene A
     pub f: FilterParams,
-    /// scene A's cutoff LFO
-    pub lfo: LfoParams,
     /// scene B (runs only when the route uses it)
     pub fb: FilterParams,
-    pub lfo_b: LfoParams,
+    /// each scene's four modulator slots and its MODULATE switch: [A, B]
+    pub mods: [[ModParams; NMOD]; 2],
+    pub mod_on: [bool; 2],
     /// ROUTE_A / ROUTE_AB / ROUTE_BA / ROUTE_PAR
     pub route: u8,
     /// each scene's filter wet, 0..100 % (the dry / wet around that one filter; the global MIX is separate)
@@ -51,7 +52,7 @@ pub struct EngineParams {
 impl EngineParams {
     /// Scene A only, everything else at its default (B parked, 100 % wet, unity).
     pub fn single(f: FilterParams) -> Self {
-        Self { f, lfo: LfoParams::default(), fb: f, lfo_b: LfoParams::default(), route: ROUTE_A, wet_a: 100.0, wet_b: 100.0, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false, eq: [EqStageParams::default(); 2], eq_en: [false; 2], fx: [DiffParams::default(); 2] }
+        Self { f, fb: f, mods: [[ModParams::default(); NMOD]; 2], mod_on: [true; 2], route: ROUTE_A, wet_a: 100.0, wet_b: 100.0, out_gain_db: 0.0, mix: 100.0, bypass: false, limit: false, eq: [EqStageParams::default(); 2], eq_en: [false; 2], fx: [DiffParams::default(); 2] }
     }
 
     /// Does the route run scene B?
@@ -89,7 +90,9 @@ const WET_OFF: f64 = 0.0005;
 /// output aligned (the input at the scene's own latency, the output at the parallel path's).
 struct Scene {
     filt: [Filter; 2],
-    lfo: Lfo,
+    /// the modulator slots' oscillators and their ROUND slew state (per channel)
+    lfo: [Lfo; NMOD],
+    slew: [[f64; 2]; NMOD],
     cut: f64,
     /// smoothed wet 0..1
     wet: f64,
@@ -97,8 +100,15 @@ struct Scene {
     dly: StereoDelay<64>,
     /// the output, delayed to match a longer parallel path
     out: StereoDelay<64>,
-    /// the LFO's last value per channel (-1..1)
+    /// the cutoff modulation at the last chunk, octaves per channel (the viewport's underlay)
     lfo_now: [f64; 2],
+    /// every target's modulated value at the last chunk in the slot's own units (the editor's slider marks); NaN = unmodulated
+    live: [f32; NDEST],
+    /// each slot's cycle position (0..1) and output (-1..1) at the last chunk (the MODULATE view's playhead)
+    mph: [f32; NMOD],
+    mval: [f32; NMOD],
+    /// the colour FX settings of the last block (the colour targets modulate a copy)
+    fxp: DiffParams,
     /// does the filter run (false: skipped, bypassing at its latency)
     run: bool,
     /// peak of what was fed to the scene since the editor last took it (the saturator view's signal marker)
@@ -114,7 +124,7 @@ struct Scene {
 
 impl Scene {
     fn new(sr: f64, p: &FilterParams, wet: f64) -> Self {
-        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: Lfo::new(sr), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true, pk: 0.0, rot: {
+        Self { filt: [Filter::new(sr, *p), Filter::new(sr, *p)], lfo: std::array::from_fn(|_| Lfo::new(sr)), slew: [[0.0; 2]; NMOD], live: [f32::NAN; NDEST], mph: [0.0; NMOD], mval: [0.0; NMOD], fxp: DiffParams::default(), cut: p.cutoff, wet: wet * 0.01, dly: StereoDelay::new(), out: StereoDelay::new(), lfo_now: [0.0; 2], run: true, pk: 0.0, rot: {
             let mut r = Rotator::new(sr);
             r.set(p.rot, true);
             r
@@ -140,6 +150,7 @@ impl Scene {
 
     /// The colour FX's settings (once per block). Moving between PRE and POST starts its state clean (SatDiff's rule).
     fn set_fx(&mut self, p: &DiffParams, snap: bool) {
+        self.fxp = *p;
         self.fx.set(p, snap);
         let pos = p.fx_pos.clamp(0, 1);
         if pos != self.fx_pos {
@@ -148,19 +159,116 @@ impl Scene {
         }
     }
 
-    /// Start of a chunk of `m` samples: ramp the cutoff, step the LFO, hand the filters their parameters, smooth the wet.
-    fn chunk(&mut self, sr: f64, f: &FilterParams, lfo: &LfoParams, wet_target: f64, m: usize) {
+    /// Start of a chunk of `m` samples: ramp the cutoff, step the modulators, hand the filters their (modulated) parameters,
+    /// smooth the wet. Each playing slot adds its directed, depth-scaled output to its target; the sum moves the target from its
+    /// base value and is clamped to the target's range. A target no slot plays is left exactly as set.
+    fn chunk(&mut self, sr: f64, f: &FilterParams, mods: &[ModParams; NMOD], mod_on: bool, wet_target: f64, m: usize) {
         self.cut *= (f.cutoff / self.cut).powf((m as f64 / (sr * 0.004)).min(1.0));
-        self.rot.set(f.rot, false);
-        let lv = if lfo.on { self.lfo.step(lfo, m) } else { [0.0; 2] };
-        self.lfo_now = lv;
+        let mut oct = [0.0f64; 2];
+        let mut off = [[0.0f64; 2]; NDEST];
+        let mut any = [false; NDEST];
+        for k in 0..NMOD {
+            let mp = &mods[k];
+            if !(mod_on && mp.plays()) {
+                self.mval[k] = 0.0;
+                continue;
+            }
+            let lp = mp.lfo();
+            let mut v = self.lfo[k].step(&lp, m);
+            if mp.round > 0.0 {
+                // ROUND: a one-pole slew, its time a share of the cycle (100 % turns a saw into a rounded wave)
+                let tau = mp.round * mp.round * self.lfo[k].period(&lp) * 0.25;
+                let a = 1.0 - (-(m as f64) / (tau * sr).max(1e-9)).exp();
+                for c in 0..2 {
+                    self.slew[k][c] += (v[c] - self.slew[k][c]) * a;
+                    v[c] = self.slew[k][c];
+                }
+            } else {
+                self.slew[k] = v;
+            }
+            self.mph[k] = self.lfo[k].last_phase as f32;
+            self.mval[k] = v[0] as f32;
+            let d = (mp.dest as usize).min(NDEST - 1);
+            any[d] = true;
+            for c in 0..2 {
+                let mv = mp.directed(v[c]);
+                if d == DEST_CUTOFF {
+                    oct[c] += mv * mp.depth_oct;
+                } else {
+                    off[d][c] += mv * mp.depth;
+                }
+            }
+        }
+        self.lfo_now = oct;
         let top = (sr * 0.45).min(20000.0);
+        let mut live = [f32::NAN; NDEST];
         for c in 0..2 {
             let mut fp = *f;
-            fp.cutoff = (self.cut * (lv[c] * lfo.depth_oct).exp2()).clamp(20.0, top);
+            fp.cutoff = (self.cut * oct[c].exp2()).clamp(20.0, top);
+            if any[DEST_RES] {
+                fp.res = (f.res + off[DEST_RES][c]).clamp(0.0, 1.0);
+            }
+            if any[DEST_GAIN] {
+                fp.drive_db = (f.drive_db + off[DEST_GAIN][c] * 60.0).clamp(-24.0, 36.0);
+            }
+            if any[DEST_SHAPE] {
+                *shape_slot(&mut fp) = (shape_value_of(f) + off[DEST_SHAPE][c]).clamp(0.0, 1.0);
+            }
+            if any[DEST_DRIVE] {
+                fp.sat_drive_db = (f.sat_drive_db + off[DEST_DRIVE][c] * 36.0).clamp(0.0, 36.0);
+            }
+            if any[DEST_BIAS] {
+                fp.bias = (f.bias + off[DEST_BIAS][c] * 2.0).clamp(-1.0, 1.0);
+            }
+            if any[DEST_SAT_MIX] {
+                fp.sat_mix = (f.sat_mix + off[DEST_SAT_MIX][c]).clamp(0.0, 1.0);
+            }
+            if c == 0 {
+                // what the editor marks on the sliders (left channel), in each slider's own units
+                live[DEST_CUTOFF] = if any[DEST_CUTOFF] { fp.cutoff as f32 } else { f32::NAN };
+                live[DEST_RES] = if any[DEST_RES] { (fp.res * 100.0) as f32 } else { f32::NAN };
+                live[DEST_GAIN] = if any[DEST_GAIN] { fp.drive_db as f32 } else { f32::NAN };
+                live[DEST_SHAPE] = if any[DEST_SHAPE] { (shape_value_of(&fp) * 100.0) as f32 } else { f32::NAN };
+                live[DEST_DRIVE] = if any[DEST_DRIVE] { fp.sat_drive_db as f32 } else { f32::NAN };
+                live[DEST_BIAS] = if any[DEST_BIAS] { (fp.bias * 100.0) as f32 } else { f32::NAN };
+                live[DEST_SAT_MIX] = if any[DEST_SAT_MIX] { (fp.sat_mix * 100.0) as f32 } else { f32::NAN };
+            }
             fp.ch = c as u8;
             self.filt[c].set(&fp);
         }
+        // the colour targets: one stereo effect, so the mid of the two channels' offsets
+        if any[DEST_COLOR_AMOUNT] || any[DEST_COLOR_MIX] {
+            let mut q = self.fxp;
+            let mid = |d: usize| (off[d][0] + off[d][1]) * 0.5;
+            if any[DEST_COLOR_AMOUNT] {
+                let a = mid(DEST_COLOR_AMOUNT);
+                let v = match q.fx_type {
+                    1 | 3 => {
+                        q.fx_freq = (q.fx_freq * (a * 10.0).exp2()).clamp(20.0, 20000.0);
+                        q.fx_freq
+                    }
+                    2 => {
+                        q.fx_delay = (q.fx_delay * (a * 6.64).exp2()).clamp(0.1, 10.0);
+                        q.fx_delay
+                    }
+                    4 => {
+                        q.fx_shift = (q.fx_shift + a * 2000.0).clamp(-1000.0, 1000.0);
+                        q.fx_shift
+                    }
+                    _ => {
+                        q.fx_spread = (q.fx_spread + a * 100.0).clamp(0.0, 100.0);
+                        q.fx_spread
+                    }
+                };
+                live[DEST_COLOR_AMOUNT] = v as f32;
+            }
+            if any[DEST_COLOR_MIX] {
+                q.fx_mix = (q.fx_mix + mid(DEST_COLOR_MIX) * 100.0).clamp(0.0, 100.0);
+                live[DEST_COLOR_MIX] = q.fx_mix as f32;
+            }
+            self.fx.set(&q, false);
+        }
+        self.live = live;
         let k = 1.0 - (-(m as f64) / (0.01 * sr)).exp();
         let was = self.run;
         self.wet += (wet_target * 0.01 - self.wet) * k;
@@ -209,6 +317,26 @@ impl Scene {
     }
 }
 
+/// The family control the SHAPE target moves (0..1): the LP-BP-HP / pair / vowel / ring-AM / up-down morph, ALLPASS's spread,
+/// COMB's damping, TANK's size, CRUSH's jitter.
+fn shape_slot(f: &mut FilterParams) -> &mut f64 {
+    match f.family {
+        Family::Allpass | Family::Comb | Family::Tank => &mut f.p1,
+        Family::Crush => &mut f.p2,
+        _ => &mut f.mode,
+    }
+}
+
+fn shape_value_of(f: &FilterParams) -> f64 {
+    let mut g = *f;
+    *shape_slot(&mut g)
+}
+
+/// Whether the family has a continuous control for the SHAPE target (all of them do today).
+pub fn shape_target_of(_f: Family) -> bool {
+    true
+}
+
 pub struct Engine {
     sr: f64,
     a: Scene,
@@ -240,9 +368,13 @@ pub struct Engine {
     pub tap_on: bool,
     /// input peaks per channel since the owner last reset them
     pub ipk: [f64; 2],
-    /// each scene's LFO last value (-1..1) per channel, for the viewport's modulation underlay
+    /// each scene's cutoff modulation (octaves per channel) at the last chunk, for the viewport's modulation underlay
     pub lfo_now: [f64; 2],
     pub lfo_now_b: [f64; 2],
+    /// per scene: every target's modulated value (NaN = unmodulated), each slot's cycle position and output
+    pub mod_live: [[f32; NDEST]; 2],
+    pub mod_ph: [[f32; NMOD]; 2],
+    pub mod_val: [[f32; NMOD]; 2],
     /// output peaks per channel since the last time the owner reset them
     pub opk: [f64; 2],
     /// deepest gain reduction (dB, positive) of the limiter since the owner last reset it
@@ -285,6 +417,9 @@ impl Engine {
             ipk: [0.0; 2],
             lfo_now: [0.0; 2],
             lfo_now_b: [0.0; 2],
+            mod_live: [[f32::NAN; NDEST]; 2],
+            mod_ph: [[0.0; NMOD]; 2],
+            mod_val: [[0.0; NMOD]; 2],
             opk: [0.0; 2],
             gr_max: 0.0,
             io_db: 0.0,
@@ -358,19 +493,23 @@ impl Engine {
         let lat = p.latency();
         let (gt, mt) = (10f64.powf(p.out_gain_db / 20.0), p.mix * 0.01);
         let bt = if p.bypass { 1.0 } else { 0.0 };
-        self.a.lfo.begin_block(&self.tr);
-        self.b.lfo.begin_block(&self.tr);
+        for k in 0..NMOD {
+            self.a.lfo[k].begin_block(&self.tr);
+            self.b.lfo[k].begin_block(&self.tr);
+        }
         self.eq[0].begin_block(n);
         self.eq[1].begin_block(n);
         let use_b = p.b_in_route();
         let mut i = 0;
         while i < n {
             let m = CHUNK.min(n - i);
-            self.a.chunk(self.sr, &p.f, &p.lfo, p.wet_a, m);
+            self.a.chunk(self.sr, &p.f, &p.mods[0], p.mod_on[0], p.wet_a, m);
             self.lfo_now = self.a.lfo_now;
+            (self.mod_live[0], self.mod_ph[0], self.mod_val[0]) = (self.a.live, self.a.mph, self.a.mval);
             if use_b {
-                self.b.chunk(self.sr, &p.fb, &p.lfo_b, p.wet_b, m);
+                self.b.chunk(self.sr, &p.fb, &p.mods[1], p.mod_on[1], p.wet_b, m);
                 self.lfo_now_b = self.b.lfo_now;
+                (self.mod_live[1], self.mod_ph[1], self.mod_val[1]) = (self.b.live, self.b.mph, self.b.mval);
             }
             let k = 1.0 - (-(m as f64) / (0.01 * self.sr)).exp();
             self.gain += (gt - self.gain) * k;
@@ -797,6 +936,99 @@ mod tests {
         assert_eq!(e.tap_fx_m.w.load(std::sync::atomic::Ordering::Relaxed).wrapping_sub(w0), 1024);
     }
 
+    /// Runs `p` over a stereo signal in 512-sample blocks and returns, per block, scene A's live value of `dest`.
+    fn live_of(p: &EngineParams, dest: usize, blocks: usize) -> Vec<f32> {
+        let mut e = Engine::new(48000.0, *p);
+        e.set_params(p);
+        (0..blocks)
+            .map(|i| {
+                let (mut l, mut r) = (vec![0.1f32 * (i as f32).sin(); 512], vec![0.1f32; 512]);
+                e.process(&mut l, &mut r);
+                e.mod_live[0][dest]
+            })
+            .collect()
+    }
+
+    fn slot(dest: usize, depth: f64) -> ModParams {
+        ModParams { on: true, dest: dest as u8, hz: 3.0, depth, depth_oct: depth * 4.0, ..ModParams::default() }
+    }
+
+    /// Stage 4: every target moves its parameter (the output changes, the live value leaves the base), an unplayed target stays
+    /// exactly as set.
+    #[test]
+    fn every_target_modulates_its_parameter() {
+        let mut f = FilterParams::new(Family::Svf, Resp::Lp, 1200.0, 0.4).stage(Stage::Post);
+        f.sat_drive_db = 12.0;
+        f.mode = 0.3;
+        let mut base = params(f);
+        base.fx[0] = DiffParams { fx_on: true, fx_type: 1, fx_mix: 50.0, ..DiffParams::default() };
+        let plain = render2(&base, 16384);
+        for d in 0..NDEST {
+            let mut p = base;
+            p.mods[0][0] = slot(d, 0.5);
+            assert!(render2(&p, 16384) != plain, "target {d} changes the output");
+            let live = live_of(&p, d, 40);
+            let (lo, hi) = live.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+            assert!(hi - lo > 1e-3, "target {d} moves: {lo} .. {hi}");
+            for e in 0..NDEST {
+                if e != d {
+                    assert!(live_of(&p, e, 3).iter().all(|v| v.is_nan()), "target {e} untouched by a slot on {d}");
+                }
+            }
+        }
+    }
+
+    /// POS only raises, NEG only lowers, UNI goes both ways; two slots on one target add up and stay inside its range.
+    #[test]
+    fn direction_summing_and_clamping() {
+        let f = FilterParams::new(Family::Svf, Resp::Lp, 1000.0, 0.5).stage(Stage::Post);
+        let run = |dir: u8| {
+            let mut p = params(f);
+            p.mods[0][0] = ModParams { dir, ..slot(DEST_RES, 0.4) };
+            live_of(&p, DEST_RES, 60)
+        };
+        assert!(run(DIR_POS).iter().all(|&v| v >= 50.0 - 1e-3) && run(DIR_POS).iter().any(|&v| v > 60.0));
+        assert!(run(DIR_NEG).iter().all(|&v| v <= 50.0 + 1e-3) && run(DIR_NEG).iter().any(|&v| v < 40.0));
+        let u = run(DIR_UNI);
+        assert!(u.iter().any(|&v| v > 60.0) && u.iter().any(|&v| v < 40.0));
+        let mut p = params(f);
+        p.mods[0][0] = slot(DEST_RES, 1.0);
+        p.mods[0][1] = ModParams { hz: 1.7, ..slot(DEST_RES, 1.0) };
+        let v = live_of(&p, DEST_RES, 80);
+        assert!(v.iter().all(|&x| (0.0..=100.0).contains(&x)), "clamped");
+        assert!(v.iter().any(|&x| x == 100.0) && v.iter().any(|&x| x == 0.0), "the sum reaches both ends");
+    }
+
+    /// PINGPONG differs from FREE; MODULATE off, an off slot and the stage-5 sources / ENVELOPE are inert; ROUND smooths.
+    #[test]
+    fn cycles_switches_and_round() {
+        let f = FilterParams::new(Family::Svf, Resp::Lp, 1000.0, 0.5).stage(Stage::Post);
+        let plain = render2(&params(f), 8192);
+        let mut p = params(f);
+        p.mods[0][0] = ModParams { shape: 3, hz: 20.0, ..slot(DEST_CUTOFF, 0.5) }; // a few cycles inside the render: pingpong comes back
+        let free = render2(&p, 8192);
+        p.mods[0][0].cycle = CYC_PINGPONG;
+        assert!(render2(&p, 8192) != free, "pingpong");
+        for (label, edit) in [
+            ("mod_on", Box::new(|q: &mut EngineParams| q.mod_on[0] = false) as Box<dyn Fn(&mut EngineParams)>),
+            ("slot off", Box::new(|q: &mut EngineParams| q.mods[0][0].on = false)),
+            ("midi", Box::new(|q: &mut EngineParams| q.mods[0][0].src = 1)),
+            ("envelope", Box::new(|q: &mut EngineParams| q.mods[0][0].cycle = CYC_ENVELOPE)),
+        ] {
+            let mut q = p;
+            edit(&mut q);
+            assert!(render2(&q, 8192) == plain, "{label} is inert");
+        }
+        // ROUND: a square's jumps become ramps (smaller steps between blocks)
+        let step = |round: f64| {
+            let mut q = params(f);
+            q.mods[0][0] = ModParams { shape: 2, round, ..slot(DEST_RES, 0.5) };
+            let v = live_of(&q, DEST_RES, 120);
+            v.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max)
+        };
+        assert!(step(0.8) < step(0.0) * 0.5, "{} vs {}", step(0.8), step(0.0));
+    }
+
     #[test]
     fn mix_zero_and_bypass_are_the_delay_matched_input_and_latency_is_reported() {
         let x: Vec<f32> = (0..4096).map(|i| ((i as f32) * 0.05).sin() * 0.5).collect();
@@ -848,7 +1080,7 @@ mod tests {
         let run = |on: bool| {
             let fp = FilterParams::new(Family::Svf, Resp::Lp, 500.0, 0.0);
             let mut p = params(fp);
-            p.lfo = LfoParams { on, hz: 4.0, depth_oct: 3.0, shape: 0, ..LfoParams::default() };
+            p.mods[0][0] = ModParams { on, hz: 4.0, depth_oct: 3.0, shape: 0, ..ModParams::default() };
             let mut e = Engine::new(48000.0, p);
             let (mut l, mut r) = (x.clone(), x.clone());
             for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) {

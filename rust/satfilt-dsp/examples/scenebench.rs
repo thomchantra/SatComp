@@ -18,8 +18,8 @@ fn main() {
             for (k, route) in [ROUTE_A, ROUTE_AB, ROUTE_PAR].into_iter().enumerate() {
                 let mut p = EngineParams::single(f);
                 p.route = route;
-                p.lfo.on = true;
-                p.lfo_b.on = true;
+                p.mods[0][0].on = true;
+                p.mods[1][0].on = true;
                 let mut e = Engine::new(44100.0, p);
                 let (mut l, mut r) = (x.clone(), x.clone());
                 for _ in 0..200 {

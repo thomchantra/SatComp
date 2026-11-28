@@ -29,7 +29,8 @@ pub const DIV_BEATS: [f64; 20] = [
     32.0,       // 8 bars
 ];
 pub const DIV_NAMES: [&str; 20] = ["1/32T", "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4", "1/4D", "1/2T", "1/2", "1/2D", "1T", "1 BAR", "1D", "2 BARS", "4 BARS", "8 BARS"];
-/// Shape enum (append-only). 0..5 frozen; 6..8 appended for draft 4 (section 18.6), not played yet (the engine clamps to 0..5).
+/// Shape enum (append-only). 0..5 frozen; 6..8 appended for draft 4 (section 18.6): 6 CUSTOM (the drawn curve, stage 6: plays
+/// as a sine until then), 7 random SMOOTH, 8 random DRIFT.
 pub const SHAPE_NAMES: [&str; 9] = ["SINE", "TRI", "SQUARE", "SAW UP", "SAW DOWN", "NOISE", "CUSTOM", "SMOOTH", "DRIFT"];
 /// Modulator cycle (`lfo_sync` / `mN_cycle`): 0 / 1 are the old FREE | SYNC switch.
 pub const CYCLE_NAMES: [&str; 4] = ["FREE", "SYNC", "PINGPONG", "ENVELOPE"];
@@ -39,6 +40,83 @@ pub const SRC_NAMES: [&str; 4] = ["LFO", "MIDI", "SC INT", "SC EXT"];
 pub const DEST_NAMES: [&str; 9] = ["CUTOFF", "RES", "GAIN", "SHAPE", "DRIVE", "BIAS", "SAT MIX", "COLOR AMOUNT", "COLOR MIX"];
 /// Depth direction (`mN_dir`): NEG subtracts, UNI is centred (+-, the old LFO), POS adds.
 pub const DIR_NAMES: [&str; 3] = ["NEG", "UNI", "POS"];
+
+pub const CYC_FREE: u8 = 0;
+pub const CYC_SYNC: u8 = 1;
+pub const CYC_PINGPONG: u8 = 2;
+pub const CYC_ENVELOPE: u8 = 3;
+pub const SRC_LFO: u8 = 0;
+pub const DIR_NEG: u8 = 0;
+pub const DIR_UNI: u8 = 1;
+pub const DIR_POS: u8 = 2;
+/// Modulation targets (`mN_dest`), see `DEST_NAMES`.
+pub const DEST_CUTOFF: usize = 0;
+pub const DEST_RES: usize = 1;
+pub const DEST_GAIN: usize = 2;
+pub const DEST_SHAPE: usize = 3;
+pub const DEST_DRIVE: usize = 4;
+pub const DEST_BIAS: usize = 5;
+pub const DEST_SAT_MIX: usize = 6;
+pub const DEST_COLOR_AMOUNT: usize = 7;
+pub const DEST_COLOR_MIX: usize = 8;
+pub const NDEST: usize = 9;
+/// Modulator slots per scene.
+pub const NMOD: usize = 4;
+
+/// One modulator slot (draft 4, section 18.6). Stage 4 plays the LFO source; MIDI and the sidechain detector (stage 5) are inert
+/// until then, as is ENVELOPE (it needs a trigger).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModParams {
+    pub on: bool,
+    pub src: u8,
+    pub dest: u8,
+    pub cycle: u8,
+    pub shape: i32,
+    pub hz: f64,
+    pub div: i32,
+    /// 0..1 of the target's full range
+    pub depth: f64,
+    /// the same depth as octaves of cutoff (100 % = 4), computed as the old LFO did (depth % x 0.04): slot 1 on CUTOFF plays
+    /// bit for bit what the old LFO played
+    pub depth_oct: f64,
+    pub dir: u8,
+    pub width_deg: f64,
+    pub phase_deg: f64,
+    /// 0..1: slew on the output, a share of the cycle
+    pub round: f64,
+    pub thres_db: f64,
+    pub ratio: f64,
+    pub atk_ms: f64,
+    pub rel_ms: f64,
+}
+
+impl Default for ModParams {
+    fn default() -> Self {
+        Self { on: false, src: SRC_LFO, dest: DEST_CUTOFF as u8, cycle: CYC_FREE, shape: 0, hz: 1.0, div: 9, depth: 0.25, depth_oct: 1.0, dir: DIR_UNI, width_deg: 0.0, phase_deg: 0.0, round: 0.0, thres_db: -24.0, ratio: 4.0, atk_ms: 5.0, rel_ms: 100.0 }
+    }
+}
+
+impl ModParams {
+    /// The oscillator's settings.
+    pub fn lfo(&self) -> LfoParams {
+        LfoParams { on: self.on, sync: self.cycle == CYC_SYNC, shape: self.shape, hz: self.hz, div: self.div, depth_oct: self.depth_oct, width_deg: self.width_deg, phase_deg: self.phase_deg, pingpong: self.cycle == CYC_PINGPONG }
+    }
+
+    /// Does this slot play now (stage 4: the LFO source, every cycle but ENVELOPE)?
+    pub fn plays(&self) -> bool {
+        self.on && self.src == SRC_LFO && self.cycle != CYC_ENVELOPE
+    }
+
+    /// The output for an oscillator value `v` (-1..1) after the depth direction: UNI as is, POS 0..1 up, NEG 0..1 down.
+    #[inline]
+    pub fn directed(&self, v: f64) -> f64 {
+        match self.dir {
+            DIR_POS => (v + 1.0) * 0.5,
+            DIR_NEG => -(v + 1.0) * 0.5,
+            _ => v,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LfoParams {
@@ -54,11 +132,13 @@ pub struct LfoParams {
     pub width_deg: f64,
     /// start phase, degrees 0..360
     pub phase_deg: f64,
+    /// PINGPONG: the shape runs forward then backward (one cycle out, one back)
+    pub pingpong: bool,
 }
 
 impl Default for LfoParams {
     fn default() -> Self {
-        Self { on: false, sync: false, shape: 0, hz: 1.0, div: 9, depth_oct: 1.0, width_deg: 0.0, phase_deg: 0.0 }
+        Self { on: false, sync: false, shape: 0, hz: 1.0, div: 9, depth_oct: 1.0, width_deg: 0.0, phase_deg: 0.0, pingpong: false }
     }
 }
 
@@ -79,6 +159,8 @@ pub struct Lfo {
     locked: bool,
     sr: f64,
     tempo: f64,
+    /// the left channel's position in its cycle (0..1) at the last step, for the editor's playhead
+    pub last_phase: f64,
 }
 
 #[inline]
@@ -90,11 +172,25 @@ fn hash01(cycle: i64, ch: u64) -> f64 {
     (z >> 11) as f64 / (1u64 << 53) as f64
 }
 
+/// Smoothed value noise: the cycle hashes joined by a cosine ease (random SMOOTH).
+#[inline]
+fn smooth_noise(phase: f64, ch: u64) -> f64 {
+    let cyc = phase.floor();
+    let f = phase - cyc;
+    let (a, b) = (hash01(cyc as i64, ch), hash01(cyc as i64 + 1, ch));
+    let e = 0.5 - 0.5 * (f * std::f64::consts::PI).cos();
+    (a + (b - a) * e) * 2.0 - 1.0
+}
+
 /// One oscillator value in -1..1 for the (unwrapped) phase in cycles.
 pub fn shape_value(shape: i32, phase: f64, ch: u64) -> f64 {
     let cyc = phase.floor();
     let f = phase - cyc;
     match shape {
+        6 => (f * TAU).sin(), // CUSTOM until the drawn curve lands (stage 6)
+        7 => smooth_noise(phase, ch),
+        // DRIFT: three octaves of smoothed noise (a slow wander with some movement in it), seeded like the others
+        8 => (smooth_noise(phase * 0.25, ch ^ 0x51) * 0.57 + smooth_noise(phase * 0.5, ch ^ 0xa3) * 0.29 + smooth_noise(phase, ch ^ 0x3c) * 0.14) / 1.0,
         0 => (f * TAU).sin(),
         1 => 1.0 - 4.0 * (f - 0.5).abs(),
         2 => {
@@ -112,7 +208,7 @@ pub fn shape_value(shape: i32, phase: f64, ch: u64) -> f64 {
 
 impl Lfo {
     pub fn new(sr: f64) -> Self {
-        Self { free: 0.0, beats: 0.0, locked: false, sr, tempo: 120.0 }
+        Self { free: 0.0, beats: 0.0, locked: false, sr, tempo: 120.0, last_phase: 0.0 }
     }
 
     pub fn reset(&mut self) {
@@ -146,7 +242,27 @@ impl Lfo {
         let b = base + p.phase_deg / 360.0;
         let w = p.width_deg / 360.0;
         let decor = (p.width_deg > 0.0) as u64;
+        if p.pingpong {
+            // forward through one cycle, back through the next: the shape is read at the folded position (period two cycles)
+            let fold = |ph: f64| {
+                let t = ph.rem_euclid(2.0);
+                ph.floor() - ph.floor().rem_euclid(2.0) + if t < 1.0 { t } else { 2.0 - t }.min(0.999_999_999)
+            };
+            self.last_phase = (b * 0.5).rem_euclid(1.0);
+            return [shape_value(p.shape, fold(b), 0), shape_value(p.shape, fold(b + w), decor)];
+        }
+        self.last_phase = b.rem_euclid(1.0);
         [shape_value(p.shape, b, 0), shape_value(p.shape, b + w, decor)]
+    }
+
+    /// Seconds per cycle of the output (SYNC: the division at the current tempo; PINGPONG: there and back).
+    pub fn period(&self, p: &LfoParams) -> f64 {
+        let one = if p.sync { DIV_BEATS[p.div.clamp(0, 19) as usize] * 60.0 / self.tempo } else { 1.0 / p.hz.max(0.001) };
+        if p.pingpong {
+            2.0 * one
+        } else {
+            one
+        }
     }
 }
 
@@ -213,6 +329,30 @@ mod tests {
         // reproducible and decorrelated across channels
         assert_eq!(shape_value(5, 3.4, 0), shape_value(5, 3.4, 0));
         assert_ne!(shape_value(5, 3.4, 0), shape_value(5, 3.4, 1));
+    }
+
+    #[test]
+    fn pingpong_runs_the_shape_there_and_back() {
+        // saw up at 1 Hz in PINGPONG: up over the first second, down over the next (a triangle of period 2 s)
+        let p = LfoParams { on: true, hz: 1.0, shape: 3, pingpong: true, ..Default::default() };
+        let mut l = Lfo::new(1000.0);
+        let v: Vec<f64> = (0..2000).map(|_| l.step(&p, 1)[0]).collect();
+        assert!(v[250] < v[500] && v[500] < v[750], "rising first");
+        assert!(v[1250] > v[1500] && v[1500] > v[1750], "falling back");
+        assert!((v[500] - v[1499]).abs() < 0.01, "mirror image");
+        assert!((l.period(&p) - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn smooth_and_drift_are_continuous_bounded_and_repeatable() {
+        for shape in [7, 8] {
+            let v: Vec<f64> = (0..4000).map(|i| shape_value(shape, i as f64 * 0.002, 0)).collect();
+            assert!(v.iter().all(|x| (-1.0..=1.0).contains(x)), "shape {shape}");
+            let jump = v.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f64::max);
+            assert!(jump < 0.05, "shape {shape} jumps {jump}");
+            assert_eq!(shape_value(shape, 3.7, 1), shape_value(shape, 3.7, 1));
+            assert!(v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min) > 0.3, "it moves");
+        }
     }
 
     #[test]

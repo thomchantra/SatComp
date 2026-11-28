@@ -79,11 +79,14 @@ pub struct Shaper {
     tile: u8,
     /// SAT MIX inside the loop: the in-loop element blends the shaped with the linear path (1 = shaped only)
     mix: f64,
+    /// the bias the level normaliser (`slope0`) was measured at: a modulated bias re-measures only after it moved 0.02 (the
+    /// measurement is 2048 table reads), and exactly once it settles
+    norm_bias: f64,
 }
 
 impl Shaper {
     pub fn new() -> Self {
-        let mut s = Self { lut: ShaperLut::new(1), sel: 1, curve: Curve::linear(), bias: 0.0, f0: 0.0, f0a: 0.0, r: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false, ct: vec![1.0; CT_LEN], ct_ok: false, ct_wait: 0, inv_s0: 1.0, tile: 0, mix: 1.0 };
+        let mut s = Self { lut: ShaperLut::new(1), sel: 1, curve: Curve::linear(), bias: 0.0, f0: 0.0, f0a: 0.0, r: 0.0, slope0: 1.0, g: 1.0, keyed: false, on: false, ct: vec![1.0; CT_LEN], ct_ok: false, ct_wait: 0, inv_s0: 1.0, tile: 0, mix: 1.0, norm_bias: f64::NAN };
         s.set(1, 0.0, &Curve::linear());
         s
     }
@@ -94,7 +97,11 @@ impl Shaper {
     pub fn set(&mut self, sel: i32, bias: f64, curve: &Curve) {
         let custom = sel == CUSTOM;
         if sel == self.sel && bias == self.bias && self.keyed && curve.tile == self.tile && !(custom && self.curve != *curve) {
-            // settled: the in-loop element gets its conductance table once nothing has moved for a few chunks
+            // settled: the normaliser catches up with a bias that moved in small steps, the in-loop element gets its conductance
+            // table once nothing has moved for a few chunks
+            if self.norm_bias != self.bias {
+                self.normalize();
+            }
             if self.on && !self.ct_ok && table_safe(self.sel) {
                 self.ct_wait += 1;
                 if self.ct_wait >= CT_SETTLE {
@@ -105,19 +112,31 @@ impl Shaper {
         }
         self.ct_ok = false;
         self.ct_wait = 0;
+        let mut rebuilt = !self.keyed;
         if custom {
+            rebuilt |= self.sel != CUSTOM || self.curve != *curve;
             self.lut.build_custom(curve);
             self.curve = *curve;
             self.sel = sel;
         } else if sel != self.sel || curve.tile != self.tile {
             self.lut.build_tiled(sel, curve.tile);
             self.sel = sel;
+            rebuilt = true;
         }
         self.tile = curve.tile;
         self.bias = bias;
         self.f0 = self.lut.eval(bias);
         self.f0a = self.f0 * (1.0 - 2.0 * self.r);
         self.keyed = true;
+        if rebuilt || !((bias - self.norm_bias).abs() < 0.02) {
+            self.normalize();
+        }
+    }
+
+    /// The level normaliser at the current bias (small-signal slope, or the RMS gain at the reference level).
+    fn normalize(&mut self) {
+        let bias = self.bias;
+        self.norm_bias = bias;
         let e = 1e-3;
         let sl = (self.lut.eval(bias + e) - self.lut.eval(bias - e)) / (2.0 * e);
         // RMS gain of the shaper on a fixed noise at a reference level (sigma ~0.1, -20 dBFS), the audit's level reference
