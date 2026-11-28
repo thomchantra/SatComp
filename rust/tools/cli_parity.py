@@ -32,19 +32,19 @@ SUITE = [
     ["satlim", "ceiling=-1.04", "drive=33.33", "release=81.6", "rel_auto=0"],  # off the step grid
     ["satdiff", "drive=55", "shape=4", "os=2", "fx_on=1", "fx_type=1", "fx_freq=800", "morph_depth=40", "ab=1", "drive_b=70"],
     ["sateq", "s1_b1_on=1", "s1_b1_gain=4.5", "s1_b4_on=1", "s1_b4_sat_on=1", "s1_b4_drive=60", "s1_b4_gain=-3", "s1_b2_on=1", "s1_b2_dyn_on=1", "s1_b2_thres=-24", "os=1", "s2_b7_on=1", "s2_b7_gain=2"],
-    ["satfilt", "family=1", "cutoff=800", "res=55", "slope=2", "sat_on=1", "sat_drive=12", "os=2", "lfo_on=1", "lfo_hz=2.5", "lfo_depth=40", "route=1", "b_family=4", "b_cutoff=2400"],
+    ["satfilt", "family=1", "cutoff=800", "res=55", "slope=2", "sat_on=1", "sat_drive=33.3", "os=2", "lfo_on=1", "lfo_hz=2.5", "lfo_depth=40", "route=1", "b_family=4", "b_cutoff=2400"],
     # draft 4 stage 2: EQ, sat out, SAT MIX, phase rotator, wrap
-    ["satfilt", "eq_module_bypass=0", "pre_b2_gain=4.5", "pre_tilt=2", "post_b3_gain=-3", "stage=1", "sat_drive=12", "sat_hp=150", "sat_lp=8000", "sat_mix=70", "rot=45", "tile=1"],
+    ["satfilt", "eq_module_bypass=0", "pre_b2_gain=4.5", "pre_tilt=2", "post_b3_gain=-3", "stage=1", "sat_drive=33.3", "sat_hp=150", "sat_lp=8000", "sat_mix=70", "rot=45", "tile=1"],
     # draft 4 stage 3: colour FX per scene (diffusor before A's filter, ringmod after B's), HP / LP on every type
     ["satfilt", "fx_on=1", "fx_stages=40", "fx_hp=200", "fx_lp=7000", "fx_mix=80", "route=1", "b_fx_on=1", "b_fx_type=3", "b_fx_pos=1", "b_fx_freq=440", "b_fx_depth=70"],
     # draft 4 stage 4: modulators (slot 1 POS + ROUND on cutoff, slot 2 RES, slot 3 PINGPONG (its own switch) on DRIVE, slot 4 SMOOTH on COLOR MIX)
     ["satfilt", "lfo_on=1", "lfo_depth=30", "m1_dir=2", "m1_round=40", "m2_on=1", "m2_dest=1", "m2_depth=40", "m2_hz=3", "m2_shape=1",
-     "m3_on=1", "m3_dest=4", "m3_depth=30", "m3_pp=1", "m3_shape=3", "sat_drive=6", "fx_on=1", "fx_type=1", "m4_on=1", "m4_dest=8", "m4_shape=7", "m4_depth=50"],
+     "m3_on=1", "m3_dest=4", "m3_depth=30", "m3_pp=1", "m3_shape=3", "sat_drive=16.7", "fx_on=1", "fx_type=1", "m4_on=1", "m4_dest=8", "m4_shape=7", "m4_depth=50"],
     # draft 4 stage 5: detectors on the scene's input (FREE = follower on RES, SYNC = retriggered saw on cutoff, ENVELOPE on DRIVE)
     # and SC EXT with no key (the aux bus fed silence, as a host feeds an unrouted sidechain)
     ["satfilt", "lfo_on=1", "m1_src=2", "lfo_depth=40", "m1_dir=2", "m1_thres=-24", "m2_on=1", "m2_src=2", "m2_dest=1", "m2_depth=50",
      "m2_thres=-30", "m2_ratio=8", "m3_on=1", "m3_src=2", "m3_cycle=2", "m3_dest=4", "m3_depth=40", "m3_shape=4", "m3_hz=4", "m3_thres=-18",
-     "m4_on=1", "m4_src=3", "m4_dest=5", "m4_depth=60", "sat_drive=6"],
+     "m4_on=1", "m4_src=3", "m4_dest=5", "m4_depth=60", "sat_drive=16.7"],
 ]
 
 
