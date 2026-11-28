@@ -51,6 +51,8 @@ pub struct Shared {
     pub mod_val: [[AtomicF32; 4]; 2],
     /// each slot's read position in cycles (f64 bits): the random shapes' window shows the values that play
     pub mod_pos: [[AtomicU64; 4]; 2],
+    /// each slot's detector gain reduction (dB), the GR meter
+    pub mod_gr: [[AtomicF32; 4]; 2],
 }
 
 impl Shared {
@@ -79,6 +81,7 @@ impl Shared {
             mod_ph: std::array::from_fn(|_| std::array::from_fn(|_| AtomicF32::new(0.0))),
             mod_val: std::array::from_fn(|_| std::array::from_fn(|_| AtomicF32::new(0.0))),
             mod_pos: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
+            mod_gr: std::array::from_fn(|_| std::array::from_fn(|_| AtomicF32::new(0.0))),
         }
     }
     pub fn now_ms(&self) -> u64 {
@@ -136,11 +139,23 @@ impl Plugin for SatFilt {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
-        main_input_channels: NonZeroU32::new(2),
-        main_output_channels: NonZeroU32::new(2),
-        ..AudioIOLayout::const_default()
-    }];
+    // First layout = stereo + stereo sidechain (the modulators' SC EXT key); hosts without sidechain support fall back to the second.
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            aux_input_ports: &[new_nonzero_u32(2)],
+            names: PortNames { aux_inputs: &["Sidechain"], ..PortNames::const_default() },
+            ..AudioIOLayout::const_default()
+        },
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            ..AudioIOLayout::const_default()
+        },
+    ];
+    /// Note-ons trigger the modulators whose source is MIDI.
+    const MIDI_INPUT: MidiConfig = MidiConfig::Basic;
 
     type SysExMessage = ();
     type BackgroundTask = ();
@@ -167,7 +182,7 @@ impl Plugin for SatFilt {
         self.engine = self.new_engine(sr);
     }
 
-    fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
+    fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
         self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         let t = context.transport();
@@ -180,8 +195,18 @@ impl Plugin for SatFilt {
         self.engine.tap_on = sh.now_ms().saturating_sub(sh.spec_vis_ms.load(Ordering::Relaxed)) < 300;
         self.engine.fx_tap_on = sh.now_ms().saturating_sub(sh.fx_vis_ms.load(Ordering::Relaxed)) < 300;
         self.engine.fx_tap_sc = sh.fx_sc.load(Ordering::Relaxed) as usize;
+        while let Some(ev) = context.next_event() {
+            if let NoteEvent::NoteOn { timing, .. } = ev {
+                self.engine.note_on(timing);
+            }
+        }
+        let sc_in = aux.inputs.first_mut().map(|b| b.as_slice_immutable());
+        let sc_pair = match sc_in {
+            Some([a, b]) => Some((&a[..], &b[..])),
+            _ => None,
+        };
         if let [l, r] = buffer.as_slice() {
-            self.engine.process(l, r);
+            self.engine.process_sc(l, r, sc_pair);
         }
         let e = &mut self.engine;
         sh.opk[0].fetch_max(e.opk[0] as f32, Ordering::Relaxed);
@@ -205,6 +230,7 @@ impl Plugin for SatFilt {
                 sh.mod_ph[sc][k].store(e.mod_ph[sc][k], Ordering::Relaxed);
                 sh.mod_val[sc][k].store(e.mod_val[sc][k], Ordering::Relaxed);
                 sh.mod_pos[sc][k].store(e.mod_pos[sc][k].to_bits(), Ordering::Relaxed);
+                sh.mod_gr[sc][k].store(e.mod_gr[sc][k], Ordering::Relaxed);
             }
         }
         let pk = e.take_sat_pk();

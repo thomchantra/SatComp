@@ -58,6 +58,8 @@ const ACT_EQ_NODE: i32 = 1200;
 const ACT_EQ_PIVOT: i32 = 1210;
 const ACT_EQ_TILT: i32 = 1211;
 const ACT_EQ_Q: i32 = 1212;
+/// MOD DEST's value half dragged vertically: steps OFF / CUTOFF .. COLOR MIX
+const ACT_MOD_DEST: i32 = 1220;
 /// Q bracket distance from its node: closed (max Q) .. open (min Q), as SatComp's
 const EQ_QB_MIN: f32 = 8.0;
 const EQ_QB_SPAN: f32 = 40.0;
@@ -239,6 +241,8 @@ pub struct State {
     tab: usize,
     /// the modulator slot the MODULATE tab edits (0..3 = A..D)
     mod_slot: usize,
+    /// MOD DEST drag: its position (0 OFF, 1.. targets) and the pointer y at the press
+    mdrag: (i32, f32),
 }
 
 impl Deref for State {
@@ -391,6 +395,7 @@ impl State {
             eq_touch: [0; 2],
             tab: 0,
             mod_slot: 0,
+            mdrag: (0, 0.0),
         }
     }
 
@@ -2828,7 +2833,8 @@ impl<'a> Gui<'a> {
     fn mod_plays(&self, sc: usize, k: usize) -> bool {
         let on = |n: usize| self.sget(n) > 0.5;
         let mod_on = on(if sc == 1 { bslot(S_MOD_ON) } else { S_MOD_ON });
-        mod_on && on(self.msl(sc, k, MF_ON)) && self.ival(self.msl(sc, k, MF_SRC)) == 0 && self.ival(self.msl(sc, k, MF_CYCLE)) != 2
+        // the engine's rule: ENVELOPE needs a trigger source (MIDI or a detector)
+        mod_on && on(self.msl(sc, k, MF_ON)) && (self.ival(self.msl(sc, k, MF_SRC)) != 0 || self.ival(self.msl(sc, k, MF_CYCLE)) != 2)
     }
 
     /// Scene `sc`'s cutoff sweep in octaves (low, high) from its playing CUTOFF slots, and whether any of them spreads L / R.
@@ -2975,13 +2981,14 @@ impl<'a> Gui<'a> {
         let id = |s: &Self, f: usize| s.msl(sc, k, f);
         let plays = self.mod_plays(sc, k);
         let slot_on = self.sget(id(self, MF_ON)) > 0.5;
+        // MOD SRC / MOD DEST stay lit (they pick and switch the slot); the rest dims while the slot is off
         let dk = self.kit.dk;
-        self.set_dk(dk * if slot_on { 1.0 } else { 0.5 });
         self.combo(id(self, MF_SRC), colx(0), row(2.0), KW, tall, "MOD SRC", &SRC_NAMES);
+        self.mod_dest(k, colx(0), row(4.0), KW, tall);
+        self.set_dk(dk * if slot_on { 1.0 } else { 0.5 });
         let (vx, vw) = (colx(1), X0 + LW - colx(1));
         self.mod_view(sc, k, plays, vx, row(0.0), vw, row(4.0) - 3.0 - row(0.0));
         self.help_area("mod_view", vx, row(0.0), vw, row(4.0) - 3.0 - row(0.0));
-        self.mod_dest(k, colx(0), row(4.0), KW, tall);
         // shapes: sine tri square / saw (down; saw up shows here too) random pencil (the drawn curve: stage 6)
         let shape = self.ival(id(self, MF_SHAPE)).clamp(0, 8);
         let saw_tile: &[u8] = if shape == 3 { &[13] } else { &[14] };
@@ -2992,6 +2999,12 @@ impl<'a> Gui<'a> {
             6 => 5,
             _ => 4,
         };
+        let src = self.ival(id(self, MF_SRC)).clamp(0, 3);
+        let follows = src >= 2 && self.ival(id(self, MF_CYCLE)) == 0;
+        let dk2 = self.kit.dk;
+        if follows {
+            self.set_dk(dk2 * 0.4); // a sidechain in FREE follows the detector: the shape does not apply
+        }
         if let Some(i) = self.glyph_group(colx(1), row(4.0), KW, tall, 3, &tiles, Some(lit)) {
             let v = match i {
                 0..=2 => i as i32,
@@ -3008,9 +3021,26 @@ impl<'a> Gui<'a> {
             self.click_set(id(self, MF_SHAPE), v as f32);
         }
         self.help_area("mod_shape", colx(1), row(4.0), KW, tall);
+        self.set_dk(dk2);
         self.combo(id(self, MF_CYCLE), colx(2), row(4.0), KW, tall, "MOD CYCLE", &CYCLE_NAMES);
-        // the detector column (THRES / RATIO / ATK / REL + GR) arrives with the sidechain sources (stage 5)
-        self.x_cell(colx(3), row(4.0), KW, row(8.0) - 3.0 - row(4.0));
+        // the detector column for a sidechain source: THRES, RATIO, the GR meter in the gap under it, ATK, REL; else an X
+        if src >= 2 {
+            self.cell1(id(self, MF_THRES), colx(3), row(4.0), KW, ROW_H, "THRES");
+            self.cell1(id(self, MF_RATIO), colx(3), row(5.0), KW, ROW_H, "RATIO");
+            let gr = self.env.shared.mod_gr[sc][k].load(Ordering::Relaxed);
+            let gy = row(6.0) - 3.0;
+            self.setc(true);
+            let gw = ((gr / 24.0).clamp(0.0, 1.0) * KW).floor();
+            if gw > 0.0 {
+                self.cv.fill(colx(3), gy + 1.0, gw, 2.0);
+            }
+            self.setc(false);
+            self.help_area("mod_gr", colx(3), gy, KW, 3.0);
+            self.cell1(id(self, MF_ATK), colx(3), row(6.0), KW, ROW_H, "ATK");
+            self.cell1(id(self, MF_REL), colx(3), row(7.0), KW, ROW_H, "REL");
+        } else {
+            self.x_cell(colx(3), row(4.0), KW, row(8.0) - 3.0 - row(4.0));
+        }
         self.cell1(id(self, MF_DEPTH), colx(0), row(6.0), KW, ROW_H, "DEPTH");
         let dir = self.ival(id(self, MF_DIR)).clamp(0, 2) as usize;
         let dtiles: [&[u8]; 3] = [&[26], &[25], &[24]];
@@ -3045,7 +3075,21 @@ impl<'a> Gui<'a> {
         let d = self.ival(d_n).clamp(0, 8);
         let cur = if on { d } else { MOD_OFF };
         self.help_slot(d_n, x, y, w, h);
+        let hh = (h * 0.5).floor();
         let hv = self.hit(x, y, w, h);
+        let pos_now = if on { d + 1 } else { 0 };
+        // the value half drags (steps OFF / targets like a slider), the label half opens the list
+        if self.hit(x, y + hh, w, h - hh) && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
+            self.kit.act = ACT_MOD_DEST;
+            self.mdrag = (pos_now, self.kit.my);
+            self.kit.press = false;
+        }
+        if self.kit.act == ACT_MOD_DEST && self.kit.down && self.mod_slot == k {
+            let pos = (self.mdrag.0 as f32 + (self.mdrag.1 - self.kit.my) / 8.0).round().clamp(0.0, 9.0) as i32;
+            if pos != pos_now {
+                self.set_mod_dest(k, if pos == 0 { MOD_OFF } else { pos - 1 });
+            }
+        }
         if hv && self.kit.press && self.kit.act == 0 && self.menu.is_none() {
             let mut items = vec![MItem { label: "OFF".into(), id: MOD_OFF }];
             for (g, ts) in MOD_DEST_GROUPS {
@@ -3062,9 +3106,9 @@ impl<'a> Gui<'a> {
             let pos = pos.clamp(0, 9);
             self.set_mod_dest(k, if pos == 0 { MOD_OFF } else { pos - 1 });
         }
-        let hh = (h * 0.5).floor();
+        let hl = self.hit(x, y, w, hh);
         self.setc(false);
-        if hv {
+        if hl {
             self.cv.fill(x, y, w, hh);
             self.cv.setbg();
         } else {
@@ -3074,9 +3118,11 @@ impl<'a> Gui<'a> {
         self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor(), "MOD DEST");
         self.cv.tri((x + w - 12.0, y + 5.0), (x + w - 4.0, y + 5.0), (x + w - 8.0, y + 10.0));
         self.setc(false);
+        self.setc(self.kit.act == ACT_MOD_DEST && self.mod_slot == k);
         self.cv.boxr(x, y + hh - 1.0, w, h - hh + 1.0);
         let label = if on { DEST_NAMES[d as usize] } else { "OFF" };
         self.cv.textc(x, y + hh + ((h - hh - 8.0) * 0.5).floor(), w, label);
+        self.setc(false);
     }
 
     /// OFF (`MOD_OFF`) switches modulator `k` of the edited scene off; a target id switches it on and aims it there.
@@ -3102,6 +3148,32 @@ impl<'a> Gui<'a> {
         let dir = self.ival(id(self, MF_DIR)).clamp(0, 2);
         let pingpong = self.sget(id(self, MF_PP)) > 0.5;
         let round = self.sget(id(self, MF_ROUND)) as f64 * 0.01;
+        let src = self.ival(id(self, MF_SRC)).clamp(0, 3);
+        let cycle = self.ival(id(self, MF_CYCLE)).clamp(0, 2);
+        if src >= 2 && cycle == 0 {
+            // a sidechain in FREE: the detector's output is the modulation (no shape): its live value as a level line
+            let (cy, amp) = (y + (h * 0.5).floor() + 4.0, h * 0.5 - 9.0);
+            let v = self.env.shared.mod_val[sc][k].load(Ordering::Relaxed) as f64;
+            let dv = match dir {
+                2 => (v + 1.0) * 0.5,
+                0 => -(v + 1.0) * 0.5,
+                _ => v,
+            };
+            self.set_dk(prev * 0.3);
+            let mut xx = x + 1.0;
+            while xx < x + w - 1.0 {
+                self.cv.fill(xx, cy, 2.0, 1.0);
+                xx += 4.0;
+            }
+            self.set_dk(prev * if plays { 1.0 } else { 0.5 });
+            self.setc(plays);
+            self.cv.fill(x + 1.0, cy - (dv as f32 * amp).round(), w - 2.0, 1.0);
+            self.setc(false);
+            self.cv.set_font(1);
+            self.cv.text(x + 3.0, y + 3.0, &format!("{} SIDECHAIN FOLLOWER", ["A", "B", "C", "D"][k]));
+            self.set_dk(prev);
+            return;
+        }
         let (iw, cy, amp) = (w - 2.0, y + (h * 0.5).floor() + 4.0, h * 0.5 - 9.0);
         // the centre line
         self.set_dk(prev * 0.3);
@@ -3157,6 +3229,19 @@ impl<'a> Gui<'a> {
         for i in 1..n {
             self.cv.line(x + i as f32, py(pts[i - 1]), x + 1.0 + i as f32, py(pts[i]));
         }
+        // the start phase: a dotted line (one output cycle; PINGPONG's covers out and back)
+        if !random {
+            let p0 = self.sget(id(self, MF_PHASE)) / 360.0 / if pingpong { 2.0 } else { 1.0 };
+            let px = x + 1.0 + (p0 * (iw - 1.0)).floor();
+            self.set_dk(prev * 0.5);
+            self.setc(false);
+            let mut yy = y + 14.0;
+            while yy < y + h - 2.0 {
+                self.cv.fill(px, yy, 1.0, 1.0);
+                yy += 3.0;
+            }
+            self.set_dk(prev * if plays { 1.0 } else { 0.5 });
+        }
         if plays {
             let sh = self.env.shared;
             let ph = if random { ((pos - start) / 4.0).clamp(0.0, 1.0) as f32 } else { sh.mod_ph[sc][k].load(Ordering::Relaxed).clamp(0.0, 1.0) };
@@ -3169,11 +3254,15 @@ impl<'a> Gui<'a> {
         }
         self.set_dk(prev);
         self.cv.set_font(1);
-        let src = SRC_NAMES[self.ival(id(self, MF_SRC)).clamp(0, 3) as usize];
+        let src_n = SRC_NAMES[src as usize];
         let dest = DEST_NAMES[self.ival(id(self, MF_DEST)).clamp(0, 8) as usize];
-        self.cv.text(x + 3.0, y + 3.0, &format!("{} {} > {}", ["A", "B", "C", "D"][k], src, dest));
+        self.cv.text(x + 3.0, y + 3.0, &format!("{} {} > {}", ["A", "B", "C", "D"][k], src_n, dest));
+        if src == 0 && cycle == 2 {
+            self.cv.text(x + 3.0, y + 13.0, "ENVELOPE: PICK MIDI OR SC");
+        }
         if matches!(shape, 5 | 7 | 8) {
-            let labels = [("STEP", 5), ("SMOOTH", 7), ("DRIFT", 8)];
+            // SINE is the eased random (the shape list calls it SMOOTH, kept distinct from the SINE shape)
+            let labels = [("STEP", 5), ("SINE", 7), ("DRIFT", 8)];
             let bw = 40.0;
             for (i, (l, v)) in labels.iter().enumerate() {
                 let bx = x + w - 3.0 - (3 - i) as f32 * (bw - 1.0) - 1.0;

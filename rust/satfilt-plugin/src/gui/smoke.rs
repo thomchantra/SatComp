@@ -396,6 +396,33 @@ fn the_modulate_tab_edits_its_slot_and_marks_the_target() {
     assert!(wrote(&r, n0, "B Mod 1 Depth"), "{:?}", &r.log()[n0..]);
 }
 
+/// Stage 5: MOD DEST's value half drags like a slider (switching the slot on), a sidechain source brings the detector column.
+#[test]
+fn mod_dest_drags_and_a_sidechain_source_shows_the_detector() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    let wrote = |r: &Rig, from: usize, name: &str| r.log()[from..].iter().any(|l| l.starts_with(name));
+    r.click(175.0, 345.0);
+    let n0 = r.log().len();
+    r.drag(50.0, 482.0, 50.0, 466.0); // MOD DEST value half: OFF -> CUTOFF -> RES
+    assert!(wrote(&r, n0, "Mod 1 On 1.000") && wrote(&r, n0, "Mod 1 Target"), "{:?}", &r.log()[n0..]);
+    let n0 = r.log().len();
+    r.drag(50.0, 437.0, 50.0, 352.0); // MOD SRC: up to SC INT
+    assert!(wrote(&r, n0, "Mod 1 Source 0.667"), "{:?}", &r.log()[n0..]);
+    let n0 = r.log().len();
+    r.drag(300.0, 460.0, 300.0, 445.0); // THRES
+    r.drag(300.0, 483.0, 300.0, 470.0); // RATIO
+    // the fake host does not echo writes: the editor shows a written value for a moment only, so pick the source again
+    r.drag(50.0, 437.0, 50.0, 352.0);
+    r.drag(300.0, 506.0, 300.0, 495.0); // ATK
+    r.drag(300.0, 529.0, 300.0, 518.0); // REL
+    for name in ["Mod 1 Threshold", "Mod 1 Ratio", "Mod 1 Attack", "Mod 1 Release"] {
+        assert!(wrote(&r, n0, name), "no write to {name}: {:?}", &r.log()[n0..]);
+    }
+}
+
 /// Hammer the draw view with a long pseudo-random mix of clicks, double clicks and drags in every tool: it must never panic.
 #[test]
 fn the_draw_view_survives_a_storm_of_clicks_and_drags() {

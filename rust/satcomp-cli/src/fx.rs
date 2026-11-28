@@ -403,6 +403,10 @@ pub struct SatFilt {
 }
 impl Unit for SatFilt {
     common!(satfilt_dsp, "satfilt");
+    /// the modulators' SC EXT key (no switch: a slot picks it as its source)
+    fn has_sidechain(&self) -> bool {
+        true
+    }
     fn start(&mut self, sr: f64) {
         self.e = Some(satfilt_dsp::Engine::new(
             sr,
@@ -416,7 +420,7 @@ impl Unit for SatFilt {
         &mut self,
         l: &mut [f32],
         r: &mut [f32],
-        _sc: Option<(&[f32], &[f32])>,
+        sc: Option<(&[f32], &[f32])>,
         t: Transport,
     ) {
         let e = self.e.as_mut().expect("started");
@@ -426,7 +430,7 @@ impl Unit for SatFilt {
             tempo: Some(t.tempo),
             beats: Some(t.beats),
         });
-        e.process(l, r);
+        e.process_sc(l, r, sc);
     }
 }
 

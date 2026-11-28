@@ -83,13 +83,14 @@ const MOD_SLOT: Help = h(
 const MOD_VIEW: Help = h("MOD VIEW", "Shows one cycle of the modulator as it moves its target, with the playhead. Above the line raises the target, below lowers it.");
 const MOD_SHAPE: Help = h("SHAPE", "Selects the waveform: sine, triangle, square, saw, random. The pencil (a drawn curve) arrives in a later update.");
 const MOD_DIR: Help = h("DIRECTION", "[Down] only lowers the target, [both ways] swings around its setting, [up] only raises it.");
+const MOD_GR: Help = h("DETECTOR", "Shows the detector's gain reduction (full width = 24 dB): how much the sidechain is pushing the modulation.");
 const MOD_PP: Help = h("PINGPONG", "Runs the shape forward, then backward, so every cycle returns the way it came. Works with every cycle.");
-const MOD_RAND: Help = h("RANDOM", "[STEP] jumps to a new value each cycle, [SMOOTH] glides between them, [DRIFT] wanders slowly. In [SYNC] the pattern repeats with the song.");
+const MOD_RAND: Help = h("RANDOM", "[STEP] jumps to a new value each cycle, [SINE] glides between them, [DRIFT] wanders slowly. In [SYNC] the pattern repeats with the song.");
 const MOD_FIELDS: [Help; 17] = [
     h("ON", "Turns the modulator on or off."),
-    h("MOD SRC", "Selects what drives the modulator. [LFO] runs on its own; [MIDI] and the sidechain sources arrive in a later update."),
+    h("MOD SRC", "Selects what drives the modulator. [LFO] runs on its own. [MIDI] restarts it at every note. [SC INT] / [SC EXT] listen to the scene's input / the sidechain input: in [FREE] the detector's level is the modulation, otherwise every hit over [THRES] restarts it."),
     h("MOD DEST", "Selects what the modulator moves: the filter's cutoff, resonance, gain or shape (the family's morph), the saturator's drive, bias or mix, or the color effect's main control or mix. [OFF] turns the modulator off.\n[Click] Shows the list\n[Wheel] Steps through it"),
-    h("MOD CYCLE", "[FREE] runs at a rate in Hz. [SYNC] locks to the host tempo and follows the playback position. [ENVELOPE] (one shot per trigger) arrives with the trigger sources."),
+    h("MOD CYCLE", "[FREE] runs at a rate in Hz. [SYNC] runs at a note value: locked to the playback position, or restarted by [MIDI] / sidechain hits. [ENVELOPE] plays the shape once per note or hit, then rests (needs [MIDI] or a sidechain source)."),
     h("SHAPE", "Selects the waveform."),
     h("RATE", "Sets the modulator speed in Hz."),
     h("DIVISION", "Sets the cycle length as a note value.\n[Drag] Steps through the values\n[Right-click] Shows the list"),
@@ -98,10 +99,10 @@ const MOD_FIELDS: [Help; 17] = [
     h("PHASE", "Sets the starting point in the cycle. In [SYNC], shifts the movement against the beat."),
     h("WIDTH", "Offsets the modulator between left and right, so the movement spreads across the stereo field."),
     h("ROUND", "Smooths the waveform: corners round off, so a saw turns into a softer, sine-like wave."),
-    h("THRES", "Sidechain detector threshold (arrives with the sidechain sources)."),
-    h("RATIO", "Sidechain detector ratio (arrives with the sidechain sources)."),
-    h("ATK", "Sidechain detector attack (arrives with the sidechain sources)."),
-    h("REL", "Sidechain detector release (arrives with the sidechain sources)."),
+    h("THRES", "Sets the detector threshold: hits above it trigger, and in [FREE] the level above it is the modulation."),
+    h("RATIO", "Sets how strongly the level over [THRES] turns into modulation in [FREE] (like a compressor's gain reduction). The bar under it shows it."),
+    h("ATK", "Sets how fast the detector reacts to a hit. Also the shortest time between two triggers."),
+    h("REL", "Sets how fast the detector lets go after a hit."),
     h("PINGPONG", "Runs the shape forward, then backward."),
 ];
 const FX_TYPE: Help = h(
@@ -269,6 +270,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "mod_dir" => MOD_DIR,
             "mod_rand" => MOD_RAND,
             "mod_pp" => MOD_PP,
+            "mod_gr" => MOD_GR,
             "fx_view" => FX_VIEW,
             s => {
                 if let Some(rest) = s.strip_prefix("fx:") {
@@ -325,7 +327,7 @@ mod tests {
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "A", "B", "A>B", "B>A", "INIT A", "INIT B", "os", "route",
             "view", "icon_side", "icon_diff", "SATURATE", "plot", "draw", "LFO MOD", "FREE", "SYNC", "lfo_shape", "LIMIT", "gr_box", "meters", "in_out",
             "eq_tab", "eq_view", "eq_stage", "tab_sat", "tab_mod", "tab_color", "wrap", "fx_pos", "fx_view", "mod_slot", "mod_view",
-            "mod_shape", "mod_dir", "mod_rand", "mod_pp",
+            "mod_shape", "mod_dir", "mod_rand", "mod_pp", "mod_gr",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }

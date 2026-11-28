@@ -40,6 +40,11 @@ SUITE = [
     # draft 4 stage 4: modulators (slot 1 POS + ROUND on cutoff, slot 2 RES, slot 3 PINGPONG (its own switch) on DRIVE, slot 4 SMOOTH on COLOR MIX)
     ["satfilt", "lfo_on=1", "lfo_depth=30", "m1_dir=2", "m1_round=40", "m2_on=1", "m2_dest=1", "m2_depth=40", "m2_hz=3", "m2_shape=1",
      "m3_on=1", "m3_dest=4", "m3_depth=30", "m3_pp=1", "m3_shape=3", "sat_drive=6", "fx_on=1", "fx_type=1", "m4_on=1", "m4_dest=8", "m4_shape=7", "m4_depth=50"],
+    # draft 4 stage 5: detectors on the scene's input (FREE = follower on RES, SYNC = retriggered saw on cutoff, ENVELOPE on DRIVE)
+    # and SC EXT with no key (the aux bus fed silence, as a host feeds an unrouted sidechain)
+    ["satfilt", "lfo_on=1", "m1_src=2", "lfo_depth=40", "m1_dir=2", "m1_thres=-24", "m2_on=1", "m2_src=2", "m2_dest=1", "m2_depth=50",
+     "m2_thres=-30", "m2_ratio=8", "m3_on=1", "m3_src=2", "m3_cycle=2", "m3_dest=4", "m3_depth=40", "m3_shape=4", "m3_hz=4", "m3_thres=-18",
+     "m4_on=1", "m4_src=3", "m4_dest=5", "m4_depth=60", "sat_drive=6"],
 ]
 
 
