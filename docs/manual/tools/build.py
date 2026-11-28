@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the manual PDFs: docs/manual/<Plugin>/<Plugin>.md -> docs/manual/<Plugin>/<Plugin>-Manual-v<version>.pdf
 
-A4, solid black pages, white Fira Code. Needs `pip install weasyprint markdown` (and pango: `brew install pango`;
+A4, solid black pages, white Fira Sans (Fonts/Fira_Sans). Needs `pip install weasyprint markdown` (and pango: `brew install pango`;
 on macOS run with DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib). Usage: build.py [Plugin ...]  (default: all)
 The section "## Notes to check ..." is the author's review list and is dropped from the PDF.
 """
@@ -13,18 +13,18 @@ from weasyprint import HTML
 
 HERE = pathlib.Path(__file__).resolve().parent  # docs/manual/tools
 MANUAL = HERE.parent  # one folder per plug-in: <Plugin>/<Plugin>.md and its PDFs
-FONTS = MANUAL.parent.parent / "Fonts" / "Fira_Code_v6.2" / "ttf"
+FONTS = MANUAL.parent.parent / "Fonts" / "Fira_Sans"  # the help bubbles' face: easier to read than the mono UI font in a document
 
 CSS = """
-@font-face { font-family: 'Fira Code'; font-weight: 400; src: url('%(f)s/FiraCode-Regular.ttf'); }
-@font-face { font-family: 'Fira Code'; font-weight: 700; src: url('%(f)s/FiraCode-Bold.ttf'); }
+@font-face { font-family: 'Fira Sans'; font-weight: 400; src: url('%(f)s/FiraSans-Regular.ttf'); }
+@font-face { font-family: 'Fira Sans'; font-weight: 700; src: url('%(f)s/FiraSans-Bold.ttf'); }
 @page {
   size: A4; margin: 18mm 16mm 20mm 16mm; background: #000;
-  @bottom-left { content: '%(title)s %(version)s'; font: 7.5pt 'Fira Code'; color: #888; }
-  @bottom-right { content: counter(page); font: 7.5pt 'Fira Code'; color: #888; }
+  @bottom-left { content: '%(title)s %(version)s'; font: 7.5pt 'Fira Sans'; color: #888; }
+  @bottom-right { content: counter(page); font: 7.5pt 'Fira Sans'; color: #888; }
 }
 @page :first { @bottom-left { content: ''; } @bottom-right { content: ''; } }
-html { background: #000; color: #fff; font: 8.6pt/1.5 'Fira Code', monospace; }
+html { background: #000; color: #fff; font: 9.4pt/1.5 'Fira Sans', sans-serif; }
 body { margin: 0; }
 h1 { font-size: 22pt; margin: 0 0 4mm; padding: 2mm 3mm; background: #fff; color: #000; }
 h2 { font-size: 11.5pt; margin: 8mm 0 2.5mm; padding-bottom: 1mm; border-bottom: 1.5px solid #fff; page-break-after: avoid; }

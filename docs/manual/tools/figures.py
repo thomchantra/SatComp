@@ -12,7 +12,7 @@ import pathlib
 from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
-ACC = "#00e5ff"      # annotation ink, cyan (the plug-ins' own white and red stay the UI's)
+ACC = "#00ffff"      # annotation ink, cyan (the plug-ins' own white and red stay the UI's)
 BUILD = HERE.parent / ".build"  # cropped screenshots (generated, git-ignored: docs/manual/.build)
 PAGE_W = 178.0       # mm, A4 less the margins
 
@@ -103,13 +103,13 @@ def flow(spec):
         lines = lab.split("\n")
         for i, ln in enumerate(lines):
             ty = y + h / 2 + (i - (len(lines) - 1) / 2) * 12 + 4
-            out.append(f'<text x="{x + w / 2}" y="{ty}" fill="{col}" text-anchor="middle" font-family="Fira Code" font-size="10.5" font-weight="700">{ln}</text>')
+            out.append(f'<text x="{x + w / 2}" y="{ty}" fill="{col}" text-anchor="middle" font-family="Fira Sans" font-size="11.5" font-weight="700">{ln}</text>')
     for x, y, w, text, al in spec.get("notes", []):
         lines = text.split("\n")
         for i, ln in enumerate(lines):
             tx = x + (w / 2 if al == "c" else (w if al == "r" else 0))
             anchor = {"l": "start", "c": "middle", "r": "end"}[al]
-            out.append(f'<text x="{tx}" y="{y + i * 11.5}" fill="#bbb" text-anchor="{anchor}" font-family="Fira Code" font-size="8.6">{ln}</text>')
+            out.append(f'<text x="{tx}" y="{y + i * 11.5}" fill="#bbb" text-anchor="{anchor}" font-family="Fira Sans" font-size="9.4">{ln}</text>')
     return f'<div class="flow" style="width:{PAGE_W}mm;height:{PAGE_W * H / W:.2f}mm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" style="width:100%;height:100%">{"".join(out)}</svg></div>'
 
 
