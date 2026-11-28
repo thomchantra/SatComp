@@ -355,3 +355,22 @@ mod shared_layer_tests {
         }
     }
 }
+
+/// Windows gives a host's thread 1 MB of stack (REAPER scans plug-ins on it); macOS gives 8 MB, so an oversized stack
+/// temporary only shows up there. SatEQ 0.1.0 failed to load on Windows that way (its engine built ~225 KB of bands on the
+/// stack, several times over). Built on a 1 MB thread here: an overflow aborts the test run.
+#[cfg(test)]
+mod stack_budget_tests {
+    #[test]
+    fn the_plugin_builds_within_a_windows_thread_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let p = <super::SatDiff as Default>::default();
+                std::hint::black_box(&p);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}
