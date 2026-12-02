@@ -2538,6 +2538,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "satgate"
+version = "0.1.0"
+dependencies = [
+ "nih_plug",
+ "nih_plug_egui",
+ "parking_lot",
+ "rfd",
+ "satcomp-dsp",
+ "satcomp-ui",
+ "satgate-dsp",
+]
+
+[[package]]
 name = "satgate-dsp"
 version = "0.1.0"
 dependencies = [

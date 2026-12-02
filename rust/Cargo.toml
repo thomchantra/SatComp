@@ -1,5 +1,5 @@
 [workspace]
-members = ["satcomp-dsp", "satcomp-ui", "satcomp-plugin", "satxcomp-dsp", "satxcomp-plugin", "satlim-dsp", "satlim-plugin", "satdiff-dsp", "satdiff-plugin", "sateq-dsp", "sateq-plugin", "satfilt-dsp", "satfilt-plugin", "satgate-dsp", "satcomp-cli", "xtask"]
+members = ["satcomp-dsp", "satcomp-ui", "satcomp-plugin", "satxcomp-dsp", "satxcomp-plugin", "satlim-dsp", "satlim-plugin", "satdiff-dsp", "satdiff-plugin", "sateq-dsp", "sateq-plugin", "satfilt-dsp", "satfilt-plugin", "satgate-dsp", "satgate-plugin", "satcomp-cli", "xtask"]
 exclude = ["vendor"]
 resolver = "2"
 
