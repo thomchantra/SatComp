@@ -1,0 +1,6 @@
+{
+  "format": "satgate-preset",
+  "version": 1,
+  "name": "Dirty_Hits",
+  "params": { "thresh": -28.0, "lookahead": 2.0, "attack": 0.5, "hold": 40.0, "release": 180.0, "reduction": -18.0, "stage": 0.0, "shape": 1.0, "drive": 10.0, "shape_b": 4.0, "drive_b": 60.0, "sat_mode": 0.0, "morph": 0.0, "morph_depth": 100.0, "morph_speed": 85.0, "sat_mix": 100.0 }
+}

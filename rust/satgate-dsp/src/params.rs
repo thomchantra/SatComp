@@ -29,6 +29,47 @@ pub const OUT_MIDI: i32 = 1;
 /// REDUCTION at or below this is -inf (a fully closed gate).
 pub const REDUCTION_INF_DB: f64 = -80.0;
 
+/// `env_mode` values.
+pub const ENV_OFF: i32 = 0;
+pub const ENV_ONESHOT: i32 = 1;
+pub const ENV_CYCLE: i32 = 2;
+
+/// ENV SYNC divisions (`env_div`), SatFilt's table (satfilt-dsp/src/lfo.rs): keep the two identical.
+pub const DIV_NAMES: [&str; 20] = ["1/32T", "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4", "1/4D", "1/2T", "1/2", "1/2D", "1T", "1 BAR", "1D", "2 BARS", "4 BARS", "8 BARS"];
+/// Length of each division in beats.
+pub const DIV_BEATS: [f64; 20] = [
+    1.0 / 12.0,
+    0.125,
+    1.0 / 6.0,
+    0.25,
+    0.375,
+    1.0 / 3.0,
+    0.5,
+    0.75,
+    2.0 / 3.0,
+    1.0,
+    1.5,
+    4.0 / 3.0,
+    2.0,
+    3.0,
+    8.0 / 3.0,
+    4.0,
+    6.0,
+    8.0,
+    16.0,
+    32.0,
+];
+
+/// The drawn envelope a new instance starts with: a fast rise, then a decay that falls quickly at first (x -1..1 = the
+/// envelope's LENGTH, y -1..1 = closed..open).
+pub fn default_env_curve() -> Curve {
+    Curve::from_points_bends(&DEFAULT_ENV_PTS, &DEFAULT_ENV_BENDS, true)
+}
+
+/// The default envelope's points and segment bends (the plug-in persists them in this form).
+pub const DEFAULT_ENV_PTS: [(f32, f32); 3] = [(-1.0, -1.0), (-0.92, 1.0), (1.0, -1.0)];
+pub const DEFAULT_ENV_BENDS: [f32; 2] = [0.0, -0.8];
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct GateParams {
     // INPUT / DETECTOR
@@ -88,8 +129,12 @@ pub struct GateParams {
     pub sustain: f64,
     /// duck instead of gate: open and closed gains swap
     pub invert: bool,
-    // ENVELOPE (build step 5)
+    // ENVELOPE
+    /// 0 OFF (the ATTACK / HOLD / RELEASE gate), 1 ONE-SHOT (the drawn envelope once per trigger), 2 CYCLE (it repeats while the
+    /// gate is open)
     pub env_mode: i32,
+    /// the drawn envelope: x -1..1 = 0..LENGTH, y -1..1 = closed..open
+    pub env_curve: Curve,
     pub env_cycle: i32,
     pub env_len: f64,
     pub env_div: i32,
@@ -108,7 +153,7 @@ pub struct GateParams {
 
 impl Default for GateParams {
     fn default() -> Self {
-        crate::spec::to_dsp(&crate::spec::Values::default(), Curve::linear(), Curve::linear())
+        crate::spec::to_dsp(&crate::spec::Values::default(), [Curve::linear(), Curve::linear(), default_env_curve()])
     }
 }
 

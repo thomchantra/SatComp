@@ -71,14 +71,14 @@ MAP = [
     "        source: self.source.value(), cue: self.cue.value(), thresh: self.thresh.value() as f64, rms_ms: self.rms_ms.value() as f64,",
     "        sc_hp: self.sc_hp.value() as f64, sc_lp: self.sc_lp.value() as f64, midi_note: self.midi_note.value(), midi_ch: self.midi_ch.value(),",
     "        stage: self.stage.value(), ab: self.ab.value(),",
-    "        shape: self.shape.value(), curve, drive: self.drive.value() as f64, bias: self.bias.value() as f64, asym: self.asym.value() as f64,",
-    "        shape_b: self.shape_b.value(), curve_b, drive_b: self.drive_b.value() as f64, bias_b: self.bias_b.value() as f64, asym_b: self.asym_b.value() as f64,",
+    "        shape: self.shape.value(), curve: curves[0], drive: self.drive.value() as f64, bias: self.bias.value() as f64, asym: self.asym.value() as f64,",
+    "        shape_b: self.shape_b.value(), curve_b: curves[1], drive_b: self.drive_b.value() as f64, bias_b: self.bias_b.value() as f64, asym_b: self.asym_b.value() as f64,",
     "        sat_mix: self.sat_mix.value() as f64, os: self.os.value(),",
     "        sat_mode: self.sat_mode.value(), morph: self.morph.value() as f64, morph_depth: self.morph_depth.value() as f64, morph_speed: self.morph_speed.value() as f64,",
     "        lookahead: self.lookahead.value() as f64, attack: self.attack.value() as f64, hold: self.hold.value() as f64, release: self.release.value() as f64,",
     "        reduction: self.reduction.value() as f64, hyst: self.hyst.value() as f64, punch: self.punch.value() as f64, sustain: self.sustain.value() as f64,",
     "        invert: self.invert.value(),",
-    "        env_mode: self.env_mode.value(), env_cycle: self.env_cycle.value(), env_len: self.env_len.value() as f64, env_div: self.env_div.value(),",
+    "        env_mode: self.env_mode.value(), env_curve: curves[2], env_cycle: self.env_cycle.value(), env_len: self.env_len.value() as f64, env_div: self.env_div.value(),",
     "        env_smooth: self.env_smooth.value() as f64, env_offset: self.env_offset.value() as f64,",
     "        out_mode: self.out_mode.value(), out_note: self.out_note.value(), out_ch: self.out_ch.value(),",
     "        mix: self.mix.value() as f64, out_gain: self.out_gain.value() as f64, bypass: self.bypass.value(),",
@@ -86,10 +86,10 @@ MAP = [
 ]
 
 specgen.write_spec("satgate-dsp/src/spec.rs", "gen_gparams.py", P, ["use crate::GateParams;", "use satcomp_dsp::shapers::Curve;"], "GateParams",
-                   "curve: Curve, curve_b: Curve", MAP,
+                   "curves: [Curve; 3]", MAP,
                    choices={"source": "&crate::params::SOURCES", "stage": "&crate::params::STAGES", "ab": '&["A", "B"]',
                             "shape": "&satcomp_dsp::shapers::SHAPER_NAMES", "shape_b": "&satcomp_dsp::shapers::SHAPER_NAMES",
                             "os": '&["x1", "x2", "x4", "x8"]', "sat_mode": "&crate::params::SAT_MODES",
                             "env_mode": "&crate::params::ENV_MODES", "env_cycle": "&crate::params::ENV_CYCLES",
-                            "out_mode": "&crate::params::OUT_MODES"})
+                            "out_mode": "&crate::params::OUT_MODES", "env_div": "&crate::params::DIV_NAMES"})
 print(len(P), "params")

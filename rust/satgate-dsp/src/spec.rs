@@ -98,7 +98,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 34, id: "env_mode", name: "Envelope Mode", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::params::ENV_MODES },
     ParamSpec { slot: 35, id: "env_cycle", name: "Envelope Cycle", kind: Kind::Int, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &crate::params::ENV_CYCLES },
     ParamSpec { slot: 36, id: "env_len", name: "Env Length", kind: Kind::Float, min: 1.0, max: 4000.0, default: 250.0, step: 1.0, unit: "ms", choices: &[] },
-    ParamSpec { slot: 37, id: "env_div", name: "Env Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 37, id: "env_div", name: "Env Division", kind: Kind::Int, min: 0.0, max: 19.0, default: 9.0, step: 1.0, unit: "", choices: &crate::params::DIV_NAMES },
     ParamSpec { slot: 38, id: "env_smooth", name: "Env Smooth", kind: Kind::Float, min: 0.0, max: 100.0, default: 0.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 39, id: "env_offset", name: "Env Offset", kind: Kind::Float, min: -10.0, max: 200.0, default: 0.0, step: 0.1, unit: "ms", choices: &[] },
     ParamSpec { slot: 43, id: "out_mode", name: "Output Mode", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::params::OUT_MODES },
@@ -327,19 +327,19 @@ impl Values {
 }
 
 /// The engine's settings for `v`: the one mapping (the plug-in calls it with its parameters' current values).
-pub fn to_dsp(v: &Values, curve: Curve, curve_b: Curve) -> GateParams {
+pub fn to_dsp(v: &Values, curves: [Curve; 3]) -> GateParams {
     GateParams {
         source: v.source, cue: v.cue, thresh: v.thresh as f64, rms_ms: v.rms_ms as f64,
         sc_hp: v.sc_hp as f64, sc_lp: v.sc_lp as f64, midi_note: v.midi_note, midi_ch: v.midi_ch,
         stage: v.stage, ab: v.ab,
-        shape: v.shape, curve, drive: v.drive as f64, bias: v.bias as f64, asym: v.asym as f64,
-        shape_b: v.shape_b, curve_b, drive_b: v.drive_b as f64, bias_b: v.bias_b as f64, asym_b: v.asym_b as f64,
+        shape: v.shape, curve: curves[0], drive: v.drive as f64, bias: v.bias as f64, asym: v.asym as f64,
+        shape_b: v.shape_b, curve_b: curves[1], drive_b: v.drive_b as f64, bias_b: v.bias_b as f64, asym_b: v.asym_b as f64,
         sat_mix: v.sat_mix as f64, os: v.os,
         sat_mode: v.sat_mode, morph: v.morph as f64, morph_depth: v.morph_depth as f64, morph_speed: v.morph_speed as f64,
         lookahead: v.lookahead as f64, attack: v.attack as f64, hold: v.hold as f64, release: v.release as f64,
         reduction: v.reduction as f64, hyst: v.hyst as f64, punch: v.punch as f64, sustain: v.sustain as f64,
         invert: v.invert,
-        env_mode: v.env_mode, env_cycle: v.env_cycle, env_len: v.env_len as f64, env_div: v.env_div,
+        env_mode: v.env_mode, env_curve: curves[2], env_cycle: v.env_cycle, env_len: v.env_len as f64, env_div: v.env_div,
         env_smooth: v.env_smooth as f64, env_offset: v.env_offset as f64,
         out_mode: v.out_mode, out_note: v.out_note, out_ch: v.out_ch,
         mix: v.mix as f64, out_gain: v.out_gain as f64, bypass: v.bypass,

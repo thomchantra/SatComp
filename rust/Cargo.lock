@@ -2541,8 +2541,11 @@ dependencies = [
 name = "satgate-dsp"
 version = "0.1.0"
 dependencies = [
+ "include_dir",
  "satcomp-dsp",
  "satdiff-dsp",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

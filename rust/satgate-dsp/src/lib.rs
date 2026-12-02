@@ -2,8 +2,10 @@
 //! the shared `satcomp-dsp` blocks. Design: docs/internal/SatGate_spec.md.
 
 pub mod engine;
+pub mod env;
 pub mod gate;
 pub mod params;
+pub mod preset;
 pub mod spec;
 
 pub use engine::{GateEngine, NoteEvent};

@@ -1,0 +1,6 @@
+{
+  "format": "satgate-preset",
+  "version": 1,
+  "name": "Drum_Tight",
+  "params": { "thresh": -30.0, "rms_ms": 0.0, "sc_hp": 60.0, "lookahead": 2.0, "attack": 0.2, "hold": 30.0, "release": 120.0, "hyst": 4.0, "reduction": -80.0 }
+}
