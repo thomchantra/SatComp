@@ -2538,6 +2538,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "satgate-dsp"
+version = "0.1.0"
+dependencies = [
+ "satcomp-dsp",
+ "satdiff-dsp",
+]
+
+[[package]]
 name = "satlim"
 version = "0.2.0"
 dependencies = [

@@ -1,0 +1,10 @@
+[package]
+name = "satgate-dsp"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+satcomp-dsp = { path = "../satcomp-dsp" }
+# the morph follower (LEVEL mode), used as it is so it stays identical to SatDiff's
+satdiff-dsp = { path = "../satdiff-dsp" }
