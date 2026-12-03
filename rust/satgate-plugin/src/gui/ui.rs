@@ -45,8 +45,8 @@ const S_OUT_GAIN: usize = 22;
 const S_SAT_ON: usize = 23;
 const S_SAT_MIX: usize = 25;
 const S_BYPASS: usize = 26;
-const S_PUNCH: usize = 28;
-const S_SUSTAIN: usize = 29;
+const S_VEL_GATE: usize = 28;
+const S_VEL_SAT: usize = 29;
 const S_INVERT: usize = 30;
 const S_STAGE: usize = 31;
 const S_MODE: usize = 32;
@@ -251,8 +251,6 @@ impl State {
         sp(S_RELEASE, 1, 0, 1.0);
         sp(S_RED, 0, 0, 0.1);
         sp(S_HYST, 0, 0, 0.1);
-        sp(S_PUNCH, 0, 0, 0.1);
-        sp(S_SUSTAIN, 0, 0, 0.1);
         sp(S_ENV_LEN, 1, 0, 1.0);
         sp(S_ENV_OFFSET, 0, 0, 0.1);
         sp(S_OUT_GAIN, 0, 0, 0.1);
@@ -575,7 +573,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
     };
     match n {
         1 => shaper_name((v + 0.5).floor() as i32).to_uppercase(),
-        2 | 62 | S_SAT_MIX | S_MORPH | S_SPEED | S_ENV_SMOOTH | S_MIX => format!("{:.0}%", v),
+        2 | 62 | S_SAT_MIX | S_MORPH | S_SPEED | S_ENV_SMOOTH | S_MIX | S_VEL_GATE | S_VEL_SAT => format!("{:.0}%", v),
         3 | S_DEPTH => format!("{:+.0}%", v),
         S_OS => format!("{}x", 1 << ((v + 0.5).floor().clamp(0.0, 3.0) as i32)),
         S_SOURCE => choice(&SOURCE_NAMES, v),
@@ -633,7 +631,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
                 format!("{:.1}dB", v)
             }
         }
-        S_PUNCH | S_SUSTAIN | S_OUT_GAIN => format!("{:+.1}dB", v),
+        S_OUT_GAIN => format!("{:+.1}dB", v),
         S_STAGE => choice(&satgate_dsp::params::STAGES, v),
         S_MODE => choice(&SAT_MODES, v),
         S_ENV_MODE => choice(&ENV_MODES, v),
@@ -2833,24 +2831,27 @@ impl<'a> Gui<'a> {
                 self.cell(S_RELEASE, hx(3), R1, CW, CH, "RELEASE");
                 self.set_dk(bd);
                 self.cell2(S_RED, S_HYST, hx(0), R2, 136.0, CH, "REDUCTION", "HYSTERESIS");
-                // PUNCH / SUSTAIN: the transient shaper comes in build step 6
-                self.set_dk(bd * 0.35);
-                self.cell(S_PUNCH, hx(2), R2, CW, CH, "PUNCH");
-                self.cell(S_SUSTAIN, hx(3), R2, CW, CH, "SUSTAIN");
+                // VEL>GATE / VEL>SAT: the note-on velocity, so only with the MIDI source (VEL>SAT also needs the sat and a push)
+                self.dim_if(!midi, bd);
+                self.cell(S_VEL_GATE, hx(2), R2, CW, CH, "VEL>GATE");
+                self.dim_if(!midi || !d.sat_on || d.morph_depth == 0.0, bd);
+                self.cell(S_VEL_SAT, hx(3), R2, CW, CH, "VEL>SAT");
                 self.set_dk(bd);
             }
             1 => {
+                // ENV MODE over ENV CYCLE at the left (ENV MODE is the tab's on / off), one split cell: drag / wheel steps,
+                // right-click = the list. The dimmed row is drawn first so the lit row's edge stays on top.
+                let hh = (CH * 0.5).floor();
+                self.dim_if(!env_on, bd);
+                self.choice_row(S_ENV_CYCLE, hx(0), R1 + hh, 136.0, CH - hh, "ENV CYCLE", &ENV_CYCLES);
+                self.set_dk(bd);
+                self.choice_row(S_ENV_MODE, hx(0), R1, 136.0, hh + 1.0, "ENV MODE", &ENV_MODES);
                 // SHAPE presets + their preview come in draft 3 step 4: their two cells hold the place, dimmed
                 self.set_dk(bd * 0.35);
                 self.setc(false);
-                self.cv.boxr(hx(0), R1, CW, CH);
-                self.cv.boxr(hx(1), R1, CW, CH);
-                self.set_dk(bd);
-                // ENV MODE over ENV CYCLE, one split cell: drag / wheel steps, right-click = the list
-                let hh = (CH * 0.5).floor();
-                self.choice_row(S_ENV_MODE, hx(2), R1, 136.0, hh + 1.0, "ENV MODE", &ENV_MODES);
+                self.cv.boxr(hx(2), R1, CW, CH);
+                self.cv.boxr(hx(3), R1, CW, CH);
                 self.dim_if(!env_on, bd);
-                self.choice_row(S_ENV_CYCLE, hx(2), R1 + hh, 136.0, CH - hh, "ENV CYCLE", &ENV_CYCLES);
                 if d.env_cycle == 1 {
                     self.combo(S_ENV_DIV, hx(0), R2, CW, CH, "LENGTH", &DIV_NAMES);
                 } else {
@@ -2890,7 +2891,7 @@ impl<'a> Gui<'a> {
 
         // ---------- OUTPUT: MIDI out (step 7) over NOTE | CH, INV GATE over MIX, OUT GAIN
         let audio_only = d.out_mode == OUT_AUDIO;
-        self.drop(S_OUT_MODE, COL_OUT, R1, 68.0, hh + 1.0, "", &OUT_MODES, false);
+        // the dimmed note / channel row first, so the output-mode row's edge stays on top
         self.dim_if(audio_only, bd);
         for (n, x, w) in [(S_OUT_NOTE, COL_OUT, 35.0), (S_OUT_CH, COL_OUT + 34.0, 34.0)] {
             self.rclick_list(n, x, R1 + hh, w, CH - hh, None);
@@ -2898,6 +2899,7 @@ impl<'a> Gui<'a> {
             self.cell1(n, x, R1 + hh, w, CH - hh, "");
         }
         self.set_dk(bd);
+        self.drop(S_OUT_MODE, COL_OUT, R1, 68.0, hh + 1.0, "", &OUT_MODES, false);
         let inv = self.sget(S_INVERT) > 0.5;
         if self.hbtn(COL_OUT, R2, 68.0, hh + 1.0, "INV GATE", inv as u8) {
             self.click_set(S_INVERT, if inv { 0.0 } else { 1.0 });
