@@ -178,8 +178,9 @@ impl Plugin for SatGate {
                 continue;
             }
             match ev {
-                NoteEvent::NoteOn { timing, channel, note, .. } => {
-                    self.events.push(satgate_dsp::NoteEvent::On { at: timing as usize, note, ch: channel + 1 });
+                NoteEvent::NoteOn { timing, channel, note, velocity, .. } => {
+                    let vel = (velocity * 127.0).round().clamp(1.0, 127.0) as u8;
+                    self.events.push(satgate_dsp::NoteEvent::On { at: timing as usize, note, ch: channel + 1, vel });
                 }
                 NoteEvent::NoteOff { timing, channel, note, .. } => {
                     self.events.push(satgate_dsp::NoteEvent::Off { at: timing as usize, note, ch: channel + 1 });

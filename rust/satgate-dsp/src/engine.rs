@@ -32,7 +32,8 @@ const RING: usize = 4096;
 /// A MIDI note event at a sample offset in the block. `ch` 1..16.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NoteEvent {
-    On { at: usize, note: u8, ch: u8 },
+    /// `vel` 1..127 (VEL>GATE / VEL>SAT)
+    On { at: usize, note: u8, ch: u8, vel: u8 },
     Off { at: usize, note: u8, ch: u8 },
 }
 
@@ -92,6 +93,9 @@ pub struct GateEngine {
     /// MIDI: held notes, one bit per channel per note
     held: [u16; 128],
     n_held: u32,
+    /// the latest note-on velocity 0..1: target and the value in use (SOURCE MIDI: VEL>GATE / VEL>SAT)
+    vel_t: f64,
+    vel_s: f64,
     /// host tempo, BPM (ENV SYNC, step 5)
     pub tempo: f64,
     pub scope: Arc<ScopeRing>,
@@ -161,6 +165,8 @@ impl GateEngine {
             byp_c: 1.0,
             held: [0; 128],
             n_held: 0,
+            vel_t: 1.0,
+            vel_s: 1.0,
             tempo: 120.0,
             scope: Arc::new(ScopeRing::new()),
             meter: Arc::new(MeterRing::new()),
@@ -309,13 +315,20 @@ impl GateEngine {
         self.p.cue && self.p.source != SRC_MIDI
     }
 
-    fn note(&mut self, on: bool, note: u8, ch: u8) {
+    fn note(&mut self, on: bool, note: u8, ch: u8, vel: u8) {
         let p = &self.p;
         if (p.midi_note >= 0 && p.midi_note != note as i32) || (p.midi_ch > 0 && p.midi_ch != ch as i32) || note > 127 || !(1..=16).contains(&ch) {
             return;
         }
         let bit = 1u16 << (ch - 1);
         let was = self.held[note as usize] & bit != 0;
+        if on {
+            // the latest note-on sets the velocity; from a closed gate it applies at once, over held notes it glides (no click)
+            self.vel_t = (vel.clamp(1, 127) as f64) / 127.0;
+            if self.n_held == 0 {
+                self.vel_s = self.vel_t;
+            }
+        }
         if on && !was {
             self.held[note as usize] |= bit;
             self.n_held += 1;
@@ -349,8 +362,8 @@ impl GateEngine {
         for i in 0..n {
             while ev < events.len() && events[ev].at() <= i {
                 match events[ev] {
-                    NoteEvent::On { note, ch, .. } => self.note(true, note, ch),
-                    NoteEvent::Off { note, ch, .. } => self.note(false, note, ch),
+                    NoteEvent::On { note, ch, vel, .. } => self.note(true, note, ch, vel),
+                    NoteEvent::Off { note, ch, .. } => self.note(false, note, ch, 0),
                 }
                 ev += 1;
             }
@@ -361,8 +374,8 @@ impl GateEngine {
         }
         while ev < events.len() {
             match events[ev] {
-                NoteEvent::On { note, ch, .. } => self.note(true, note, ch),
-                NoteEvent::Off { note, ch, .. } => self.note(false, note, ch),
+                NoteEvent::On { note, ch, vel, .. } => self.note(true, note, ch, vel),
+                NoteEvent::Off { note, ch, .. } => self.note(false, note, ch, 0),
             }
             ev += 1;
         }
@@ -420,7 +433,16 @@ impl GateEngine {
             self.floor_s += (self.floor_t - self.floor_s) * self.sm_c;
         }
         let fl = self.floor_s;
-        let g = if invert { 1.0 - (1.0 - fl) * e } else { fl + (1.0 - fl) * e };
+        // VEL>GATE / VEL>SAT (SOURCE MIDI): the open level and the morph push follow the note's velocity
+        let (vg, vs) = if midi {
+            self.vel_s = if sm { self.vel_s + (self.vel_t - self.vel_s) * self.sm_c } else { self.vel_t };
+            let v = self.vel_s;
+            (1.0 + (v - 1.0) * self.p.vel_gate * 0.01, 1.0 + (v - 1.0) * self.p.vel_sat * 0.01)
+        } else {
+            (1.0, 1.0)
+        };
+        let eg = e * vg;
+        let g = if invert { 1.0 - (1.0 - fl) * eg } else { fl + (1.0 - fl) * eg };
 
         // the A / B blend: MORPH at rest, DEPTH x the envelope on top
         if blending {
@@ -433,7 +455,8 @@ impl GateEngine {
             } else if sat_mode == MODE_PHASE {
                 0.0
             } else {
-                self.u_s += (e - self.u_s) * self.u_c;
+                // the gate's shape before VEL>GATE, so the two velocity amounts stay independent
+                self.u_s += (e * vs - self.u_s) * self.u_c;
                 self.u_s
             };
             self.m_t = (self.morph_s + self.depth_s * u).clamp(0.0, 1.0);
@@ -647,7 +670,7 @@ mod tests {
     fn midi_notes_open_the_gate_with_the_note_and_channel_filter() {
         let x = sine(9600, 200.0, 0.001); // under the threshold: only MIDI can open it
         let p = GateParams { source: SRC_MIDI, midi_ch: 4, midi_note: 60, hold: 0.0, release: 1.0, attack: 0.01, os: 0, ..GateParams::default() };
-        let on = |at, note, ch| NoteEvent::On { at, note, ch };
+        let on = |at, note, ch| NoteEvent::On { at, note, ch, vel: 100 };
         let off = |at, note, ch| NoteEvent::Off { at, note, ch };
         let (y, _) = run(&p, &x, None, &[on(1000, 60, 4), off(5000, 60, 4)]);
         assert!(y[..1000].iter().all(|v| v.abs() < 1e-9));
@@ -660,6 +683,52 @@ mod tests {
         // ANY note, ANY channel
         let (y, _) = run(&GateParams { midi_ch: 0, midi_note: -1, ..p }, &x, None, &[on(1000, 61, 3)]);
         assert_eq!(y[2000], x[2000]);
+    }
+
+    #[test]
+    fn vel_gate_sets_the_open_level_from_the_velocity() {
+        let x = sine(9600, 200.0, 0.001);
+        let p = GateParams { source: SRC_MIDI, hold: 0.0, release: 1.0, attack: 0.01, os: 0, ..GateParams::default() };
+        let on = |vel| [NoteEvent::On { at: 1000, note: 60, ch: 1, vel }];
+        let gain = |y: &[f32]| y[2000] / x[2000];
+        // VEL>GATE 0: velocity ignored
+        let (y, _) = run(&p, &x, None, &on(32));
+        assert_eq!(gain(&y), 1.0);
+        // VEL>GATE 100: the open level = velocity / 127; 50 %: halfway to it
+        let (y, _) = run(&GateParams { vel_gate: 100.0, ..p }, &x, None, &on(32));
+        assert!((gain(&y) - 32.0 / 127.0).abs() < 1e-4, "{}", gain(&y));
+        let (y, _) = run(&GateParams { vel_gate: 50.0, ..p }, &x, None, &on(32));
+        assert!((gain(&y) - (1.0 + 0.5 * (32.0 / 127.0 - 1.0))).abs() < 1e-4, "{}", gain(&y));
+        // full velocity opens fully at any amount
+        let (y, _) = run(&GateParams { vel_gate: 100.0, ..p }, &x, None, &on(127));
+        assert!((gain(&y) - 1.0).abs() < 1e-6);
+        // an audio source never sees a velocity
+        let (y, _) = run(&GateParams { source: SRC_INT, vel_gate: 100.0, reduction: 0.0, ..p }, &x, None, &[]);
+        assert!((y[2000] - x[2000]).abs() < 1e-9);
+    }
+
+    #[test]
+    fn vel_sat_scales_the_morph_push_but_not_the_gate() {
+        let x = sine(9600, 200.0, 0.001);
+        let p = GateParams {
+            source: SRC_MIDI,
+            hold: 0.0,
+            release: 1.0,
+            attack: 0.01,
+            morph_depth: 100.0,
+            morph_speed: 100.0,
+            sat_mode: MODE_GATE,
+            ..scenes()
+        };
+        let on = |vel| [NoteEvent::On { at: 1000, note: 60, ch: 1, vel }];
+        let (_, e) = run(&p, &x, None, &on(32));
+        assert!((e.morph_pos() - 1.0).abs() < 1e-3, "VEL>SAT 0: the full push");
+        let (y, e) = run(&GateParams { vel_sat: 100.0, ..p }, &x, None, &on(32));
+        assert!((e.morph_pos() - 32.0 / 127.0).abs() < 2e-3, "{}", e.morph_pos());
+        // the gate itself stays fully open (VEL>GATE 0), and VEL>GATE does not reach the morph
+        assert!(y[5000].abs() > 0.0);
+        let (_, e) = run(&GateParams { vel_gate: 100.0, ..p }, &x, None, &on(32));
+        assert!((e.morph_pos() - 1.0).abs() < 1e-3, "{}", e.morph_pos());
     }
 
     #[test]

@@ -126,9 +126,10 @@ pub struct GateParams {
     pub reduction: f64,
     /// dB: the gate closes at THRESHOLD - HYSTERESIS
     pub hyst: f64,
-    /// dB: transient shaper (build step 6)
-    pub punch: f64,
-    pub sustain: f64,
+    /// 0..100 %, SOURCE MIDI only: the open level follows the note-on velocity this much (0 = velocity ignored)
+    pub vel_gate: f64,
+    /// 0..100 %, SOURCE MIDI only: the morph push (DEPTH x the envelope) follows the velocity this much
+    pub vel_sat: f64,
     /// duck instead of gate: open and closed gains swap
     pub invert: bool,
     // ENVELOPE

@@ -46,8 +46,8 @@ add(18, "hold", "Hold", "f", 0, 1000, 20, 1, " ms")
 add(19, "release", "Release", "f", 1, 2000, 100, 1, " ms")
 add(20, "reduction", "Reduction", "f", -80, 0, -80, 0.1, " dB")  # the closed-gate floor; -80 = -inf
 add(21, "hyst", "Hysteresis", "f", 0, 12, 3, 0.1, " dB")
-add(28, "punch", "Punch", "f", -12, 12, 0, 0.1, " dB")
-add(29, "sustain", "Sustain", "f", -12, 12, 0, 0.1, " dB")
+add(28, "vel_gate", "Velocity > Gate", "f", 0, 100, 0, 1, " %")  # SOURCE MIDI: how far velocity sets the open level (draft 3)
+add(29, "vel_sat", "Velocity > Sat", "f", 0, 100, 0, 1, " %")    # SOURCE MIDI: how far velocity scales the morph push
 add(30, "invert", "Invert Gate", "bool", 0, 1, 0)
 # ENVELOPE (ENV tab; DSP in build step 5)
 add(34, "env_mode", "Envelope Mode", "int", 0, 2, 0)           # OFF, ONE-SHOT, CYCLE
@@ -77,7 +77,7 @@ MAP = [
     "        sat_on: self.sat_on.value(), sat_mix: self.sat_mix.value() as f64, os: self.os.value(),",
     "        sat_mode: self.sat_mode.value(), morph: self.morph.value() as f64, morph_depth: self.morph_depth.value() as f64, morph_speed: self.morph_speed.value() as f64,",
     "        lookahead: self.lookahead.value() as f64, attack: self.attack.value() as f64, hold: self.hold.value() as f64, release: self.release.value() as f64,",
-    "        reduction: self.reduction.value() as f64, hyst: self.hyst.value() as f64, punch: self.punch.value() as f64, sustain: self.sustain.value() as f64,",
+    "        reduction: self.reduction.value() as f64, hyst: self.hyst.value() as f64, vel_gate: self.vel_gate.value() as f64, vel_sat: self.vel_sat.value() as f64,",
     "        invert: self.invert.value(),",
     "        env_mode: self.env_mode.value(), env_curve: curves[2], env_cycle: self.env_cycle.value(), env_len: self.env_len.value() as f64, env_div: self.env_div.value(),",
     "        env_smooth: self.env_smooth.value() as f64, env_offset: self.env_offset.value() as f64,",

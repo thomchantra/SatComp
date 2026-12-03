@@ -121,10 +121,10 @@ pub struct SatGateParams {
     pub reduction: FloatParam,
     #[id = "hyst"]
     pub hyst: FloatParam,
-    #[id = "punch"]
-    pub punch: FloatParam,
-    #[id = "sustain"]
-    pub sustain: FloatParam,
+    #[id = "vel_gate"]
+    pub vel_gate: FloatParam,
+    #[id = "vel_sat"]
+    pub vel_sat: FloatParam,
     #[id = "invert"]
     pub invert: BoolParam,
     #[id = "env_mode"]
@@ -213,8 +213,8 @@ impl SatGateParams {
             release: FloatParam::new("Release", 100.0, FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             reduction: FloatParam::new("Reduction", -80.0, FloatRange::Linear { min: -80.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             hyst: FloatParam::new("Hysteresis", 3.0, FloatRange::Linear { min: 0.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            punch: FloatParam::new("Punch", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            sustain: FloatParam::new("Sustain", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            vel_gate: FloatParam::new("Velocity > Gate", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            vel_sat: FloatParam::new("Velocity > Sat", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             invert: BoolParam::new("Invert Gate", false),
             env_mode: IntParam::new("Envelope Mode", 0, IntRange::Linear { min: 0, max: 2 }),
             env_cycle: IntParam::new("Envelope Cycle", 0, IntRange::Linear { min: 0, max: 1 }),
@@ -331,8 +331,8 @@ impl SatGateParams {
             release: FloatParam::new("Release", over(19).unwrap_or(self.release.value()), FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             reduction: FloatParam::new("Reduction", over(20).unwrap_or(self.reduction.value()), FloatRange::Linear { min: -80.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             hyst: FloatParam::new("Hysteresis", over(21).unwrap_or(self.hyst.value()), FloatRange::Linear { min: 0.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            punch: FloatParam::new("Punch", over(28).unwrap_or(self.punch.value()), FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            sustain: FloatParam::new("Sustain", over(29).unwrap_or(self.sustain.value()), FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            vel_gate: FloatParam::new("Velocity > Gate", over(28).unwrap_or(self.vel_gate.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            vel_sat: FloatParam::new("Velocity > Sat", over(29).unwrap_or(self.vel_sat.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             invert: BoolParam::new("Invert Gate", over(30).map(|v| v > 0.5).unwrap_or(self.invert.value())),
             env_mode: IntParam::new("Envelope Mode", over(34).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.env_mode.value()), IntRange::Linear { min: 0, max: 2 }),
             env_cycle: IntParam::new("Envelope Cycle", over(35).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.env_cycle.value()), IntRange::Linear { min: 0, max: 1 }),
@@ -402,8 +402,8 @@ impl SatGateParams {
             release: self.release.value(),
             reduction: self.reduction.value(),
             hyst: self.hyst.value(),
-            punch: self.punch.value(),
-            sustain: self.sustain.value(),
+            vel_gate: self.vel_gate.value(),
+            vel_sat: self.vel_sat.value(),
             invert: self.invert.value(),
             env_mode: self.env_mode.value(),
             env_cycle: self.env_cycle.value(),
@@ -458,8 +458,8 @@ impl SatGateParams {
             19 => self.release.as_ptr(),
             20 => self.reduction.as_ptr(),
             21 => self.hyst.as_ptr(),
-            28 => self.punch.as_ptr(),
-            29 => self.sustain.as_ptr(),
+            28 => self.vel_gate.as_ptr(),
+            29 => self.vel_sat.as_ptr(),
             30 => self.invert.as_ptr(),
             34 => self.env_mode.as_ptr(),
             35 => self.env_cycle.as_ptr(),

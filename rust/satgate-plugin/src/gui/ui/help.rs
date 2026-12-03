@@ -36,7 +36,8 @@ const HOLD: Help = h("HOLD", "How long the gate stays fully open after the key f
 const RELEASE: Help = h("RELEASE", "How fast the gate closes, to [REDUCTION].");
 const REDUCTION: Help = h("REDUCTION", "How far a closed gate turns the signal down. [-INF] closes it fully; a few dB only lowers the spill between hits.");
 const HYST: Help = h("HYSTERESIS", "The gate closes this far under [THRESHOLD], so a signal hovering around it does not chatter.");
-const PUNCH: Help = h("PUNCH / SUSTAIN", "A transient shaper on the gated signal. Not built yet: coming in a later pass.");
+const VEL_GATE: Help = h("VEL>GATE", "With the MIDI source: how much the note's velocity sets how far the gate opens. 0 = every note opens fully; 100 = a soft note opens it only a little.");
+const VEL_SAT: Help = h("VEL>SAT", "With the MIDI source: how much the note's velocity scales the push of [DEPTH], so hard notes get more of the other scene. [SPEED] still sets how fast the blend gets there.");
 const INVERT: Help = h("INV GATE", "Turns the gate into a ducker: the signal drops while the key is over the threshold.");
 const MIX: Help = h("MIX", "Blends the processed signal with the dry input (latency-aligned).");
 const OUT_GAIN: Help = h("OUT GAIN", "Sets the final output level.");
@@ -92,7 +93,8 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             19 => RELEASE,
             20 => REDUCTION,
             21 => HYST,
-            28 | 29 => PUNCH,
+            28 => VEL_GATE,
+            29 => VEL_SAT,
             34 => ENV_MODE,
             35 => ENV_CYCLE,
             36 | 37 => ENV_LEN,

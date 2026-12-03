@@ -165,8 +165,8 @@ fn script() -> (u64, Vec<String>) {
     r.click(200.0, 16.0); // oversampling list
     r.click(205.0, 75.0); // 8x
     r.click(458.0, 40.0); // ENV tab
-    r.rclick(420.0, 208.0); // ENV MODE: right-click = the list
-    r.click(400.0, 242.0); // ONE-SHOT
+    r.rclick(300.0, 208.0); // ENV MODE: right-click = the list
+    r.click(260.0, 242.0); // ONE-SHOT
     r.click(430.0, 100.0); // a point in the envelope
     r.click(494.0, 40.0); // MAP tab
     r.click(422.0, 40.0); // GTE tab
