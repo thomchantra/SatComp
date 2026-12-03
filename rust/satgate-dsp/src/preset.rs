@@ -2,6 +2,7 @@
 //! drawn curves (scene A, scene B, the envelope). Factory bank = every `presets/*.json` embedded at build time (+ built-in INIT).
 //! User presets = `*.satgate` files in `user_dir()`.
 
+use crate::env_shapes::{EnvBank, EnvEdit, ENV_CUSTOM};
 use crate::params::default_env_curve;
 use crate::spec::TABLE;
 use include_dir::{include_dir, Dir};
@@ -37,6 +38,19 @@ pub struct Preset {
     pub env: Vec<(f32, f32)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env_ext: Vec<f32>,
+    /// The ENV SHAPE the envelope belongs to (absent = CUSTOM) and the other shapes' edits (absent = factory forms).
+    #[serde(default = "custom_shape", skip_serializing_if = "is_custom")]
+    pub env_shape: i32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_bank: Vec<EnvEdit>,
+}
+
+fn custom_shape() -> i32 {
+    ENV_CUSTOM
+}
+
+fn is_custom(k: &i32) -> bool {
+    *k == ENV_CUSTOM
 }
 
 impl Preset {
@@ -69,6 +83,18 @@ impl Preset {
             .collect()
     }
 
+    /// Adds the ENV shape bank to a captured preset.
+    pub fn with_env_bank(mut self, b: &EnvBank) -> Self {
+        self.env_shape = b.shape;
+        self.env_bank = b.parts();
+        self
+    }
+
+    /// The ENV shape bank a load stores.
+    pub fn env_bank(&self) -> EnvBank {
+        EnvBank::from_parts(self.env_shape, &self.env_bank)
+    }
+
     /// The drawn curves a load stores (absent = the default; a load never keeps the previous preset's curves).
     pub fn drawn(&self) -> [Curve; 3] {
         let env = if self.env.is_empty() { default_env_curve() } else { Curve::from_parts(&self.env, &self.env_ext) };
@@ -87,6 +113,8 @@ impl Preset {
             curve_ext_b: Vec::new(),
             env: Vec::new(),
             env_ext: Vec::new(),
+            env_shape: ENV_CUSTOM,
+            env_bank: Vec::new(),
         }
     }
 
@@ -190,6 +218,21 @@ mod tests {
         let c = Preset::capture("x", |_| 0.0, &[Curve::linear(), b, env]);
         let r = Preset::from_json(&c.to_json()).unwrap().drawn();
         assert_eq!((r[1], r[2]), (b, env));
+    }
+
+    #[test]
+    fn the_env_shape_bank_roundtrips_and_old_presets_load_as_custom() {
+        let p = Preset::init();
+        assert!(!p.to_json().contains("env_shape") && !p.to_json().contains("env_bank"));
+        assert_eq!(p.env_bank(), EnvBank::default());
+        let mut bank = EnvBank::default();
+        let edited = Curve::from_points_bends(&[(-1.0, -1.0), (1.0, 0.25)], &[], true);
+        bank.select(0, default_env_curve());
+        bank.select(3, edited);
+        let c = Preset::capture("x", |_| 0.0, &[Curve::linear(), Curve::linear(), crate::env_shapes::template(3)]).with_env_bank(&bank);
+        let r = Preset::from_json(&c.to_json()).unwrap();
+        assert_eq!(r.env_bank(), bank);
+        assert_eq!(r.env_bank().stored(0), edited);
     }
 
     #[test]

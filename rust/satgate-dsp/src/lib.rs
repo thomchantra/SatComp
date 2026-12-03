@@ -3,6 +3,7 @@
 
 pub mod engine;
 pub mod env;
+pub mod env_shapes;
 pub mod gate;
 pub mod params;
 pub mod preset;
