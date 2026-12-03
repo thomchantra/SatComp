@@ -43,6 +43,8 @@ const S_RED: usize = 20;
 const S_HYST: usize = 21;
 const S_OUT_GAIN: usize = 22;
 const S_SAT_ON: usize = 23;
+const S_FLIP: usize = 24;
+const S_DRIFT: usize = 27;
 const S_SAT_MIX: usize = 25;
 const S_BYPASS: usize = 26;
 const S_VEL_GATE: usize = 28;
@@ -98,6 +100,8 @@ enum MenuKind {
     Grid,
     /// the octave list of a note slot: picking an octave opens its notes (id -1 = ANY)
     NoteOct(usize),
+    /// right-click on SAT MODE / MORPH: the modes (id 0..2) and the polarity (10 A>B, 11 B>A)
+    SatOpts,
 }
 
 /// kind: 0 selectable item, 1 header (dim, not selectable), 2 separator
@@ -180,6 +184,8 @@ pub struct State {
     vu_ri: usize,
     /// I>O as displayed (eased)
     io_disp: f32,
+    /// a second checked item in the open menu (SatOpts: the polarity), -1 = none
+    menu_check2: i32,
     /// GRID drag start: (mouse y, grid index)
     grid_drag: (f32, usize),
     /// lowest gate gain since the last readout refresh, and the readout
@@ -295,6 +301,7 @@ impl State {
             clip_lat: false,
             vu_ri: 0,
             io_disp: 0.0,
+            menu_check2: -1,
             grid_drag: (0.0, 0),
             g_acc: 1.0,
             rd_g: 1.0,
@@ -574,7 +581,8 @@ fn fmt_slot(n: usize, v: f32) -> String {
     match n {
         1 => shaper_name((v + 0.5).floor() as i32).to_uppercase(),
         2 | 62 | S_SAT_MIX | S_MORPH | S_SPEED | S_ENV_SMOOTH | S_MIX | S_VEL_GATE | S_VEL_SAT => format!("{:.0}%", v),
-        3 | S_DEPTH => format!("{:+.0}%", v),
+        3 | S_DRIFT => format!("{:+.0}%", v),
+        S_DEPTH => format!("{:.0}%", v),
         S_OS => format!("{}x", 1 << ((v + 0.5).floor().clamp(0.0, 3.0) as i32)),
         S_SOURCE => choice(&SOURCE_NAMES, v),
         S_THRESH | S_HYST => format!("{:.1}dB", v),
@@ -894,6 +902,58 @@ impl<'a> Gui<'a> {
         self.cv.textc(x, by + ((bh - 8.0) * 0.5).floor() - 1.0, w, names[sel as usize]);
         self.cv.fill(x + 2.0, by + bh - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
         self.setc(false);
+    }
+
+    /// Right-click on the SAT MODE / MORPH cell: the modes and the polarity.
+    fn sat_opts_menu(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if !(self.hit(x, y, w, h) && self.rpress && self.menu.is_none()) {
+            return;
+        }
+        self.rpress = false;
+        let mut items = vec![MItem { label: "SAT MODE".into(), kind: 1, id: -1 }];
+        items.extend(SAT_MODES.iter().enumerate().map(|(i, s)| MItem { label: s.to_string(), kind: 0, id: i as i32 }));
+        items.push(MItem { label: String::new(), kind: 2, id: -2 });
+        items.push(MItem { label: "POLARITY".into(), kind: 1, id: -1 });
+        items.push(MItem { label: "A>B".into(), kind: 0, id: 10 });
+        items.push(MItem { label: "B>A".into(), kind: 0, id: 11 });
+        let mode = (self.sget(S_MODE) + 0.5).floor() as i32;
+        self.menu_check2 = if self.sget(S_FLIP) > 0.5 { 11 } else { 10 };
+        self.menu = Some(Menu { kind: MenuKind::SatOpts, x, y: y + h, items, checked: mode, scroll: 0 });
+    }
+
+    /// MORPH row: the label is the polarity switch (click = A>B / B>A, lit while hovered), the rest drags MORPH.
+    fn morph_row(&mut self, x: f32, y: f32, w: f32, h: f32, flip: bool) {
+        let lw = 66.0;
+        let on_lbl = self.hit(x, y, lw, h);
+        if on_lbl && self.press && self.act == 0 && self.menu.is_none() {
+            self.click_set(S_FLIP, if flip { 0.0 } else { 1.0 });
+            self.press = false;
+        }
+        let lbl = if flip { "MORPH B>A" } else { "MORPH A>B" };
+        self.cell1(S_MORPH, x, y, w, h, lbl);
+        self.help_area("flip", x, y, lw, h);
+        if on_lbl && self.act == 0 {
+            self.setc(false);
+            self.cv.fill(x + 1.0, y + 1.0, lw, h - 3.0);
+            self.cv.setbg();
+            self.cv.set_font(1);
+            self.cv.text(x + 3.0, y + ((h - 8.0) * 0.5).floor(), lbl);
+            self.setc(false);
+        }
+    }
+
+    /// ENV CYCLE: FREE | SYNC as a two-way toggle inside its row.
+    fn env_cycle_row(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let cur = ((self.sget(S_ENV_CYCLE) + 0.5).floor() as usize).min(1);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + ((h - 8.0) * 0.5).floor(), "ENV CYCLE");
+        if let Some(i) = self.seg(x + w - 76.0, y + 2.0, 74.0, h - 4.0, &ENV_CYCLES, cur) {
+            self.click_set(S_ENV_CYCLE, i as f32);
+            self.press = false;
+        }
+        self.help_slot(S_ENV_CYCLE, x, y, w, h);
     }
 
     /// Accent-filled cell while `on` (DEPTH away from 0); `centred` = the bar grows from the middle (bipolar).
@@ -2201,6 +2261,8 @@ impl<'a> Gui<'a> {
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
                     MenuKind::Grid => self.env.params.env_grid.store(GRIDS[(id as usize).min(GRIDS.len() - 1)], Ordering::Relaxed),
                     MenuKind::Preset => self.preset_action(id),
+                    MenuKind::SatOpts if id >= 10 => self.click_set(S_FLIP, (id - 10) as f32),
+                    MenuKind::SatOpts => self.click_set(S_MODE, id as f32),
                     MenuKind::NoteOct(n) if id < 0 => self.click_set(n, -1.0),
                     MenuKind::NoteOct(n) => {
                         // the octave's notes, in place of the octave list
@@ -2228,6 +2290,7 @@ impl<'a> Gui<'a> {
         let Some(m) = self.menu.as_ref() else { return };
         let items: Vec<MItem> = m.items.iter().skip(m.scroll).take(rows).cloned().collect();
         let checked = m.checked;
+        let check2 = if matches!(m.kind, MenuKind::SatOpts) { self.menu_check2 } else { -1 };
         let (more_up, more_down) = (m.scroll > 0, m.scroll + rows < m.items.len());
         self.cv.dk = 1.0;
         self.cv.setbg();
@@ -2256,7 +2319,7 @@ impl<'a> Gui<'a> {
                         self.cv.fill(x + 1.0, iy, mw - 2.0, MENU_ROW_H);
                         self.cv.setbg();
                     }
-                    if it.id == checked {
+                    if it.id == checked || it.id == check2 {
                         self.cv.fill(x + 5.0, iy + 5.0, 4.0, 4.0);
                     }
                     self.cv.text(x + 14.0, iy + 1.0, &it.label);
@@ -2715,7 +2778,10 @@ impl<'a> Gui<'a> {
         let env_on = d.env_mode != ENV_OFF;
         let tab = self.env.params.hub_tab.load(Ordering::Relaxed).clamp(0, 2) as usize;
         // the live A / B blend shows on MORPH's value bar (accent, with a mark at the blend in use)
-        self.kit.modv[S_MORPH] = if d.blending() && d.sat_mode != MODE_PHASE { self.mval(1).clamp(0.0, 1.0) * 100.0 } else { f32::NAN };
+        // (with FLIP, MORPH reads from scene B: the live mark too)
+        let pos = self.mval(1).clamp(0.0, 1.0);
+        let pos = if d.morph_flip { 1.0 - pos } else { pos };
+        self.kit.modv[S_MORPH] = if d.blending() && d.sat_mode != MODE_PHASE { pos * 100.0 } else { f32::NAN };
 
         // ---------- row 2: CUE | A B, A>B, INIT | SOURCE, the hub tabs | the gate readout
         self.dim_if(midi, bd);
@@ -2843,7 +2909,7 @@ impl<'a> Gui<'a> {
                 // right-click = the list. The dimmed row is drawn first so the lit row's edge stays on top.
                 let hh = (CH * 0.5).floor();
                 self.dim_if(!env_on, bd);
-                self.choice_row(S_ENV_CYCLE, hx(0), R1 + hh, 136.0, CH - hh, "ENV CYCLE", &ENV_CYCLES);
+                self.env_cycle_row(hx(0), R1 + hh, 136.0, CH - hh);
                 self.set_dk(bd);
                 self.choice_row(S_ENV_MODE, hx(0), R1, 136.0, hh + 1.0, "ENV MODE", &ENV_MODES);
                 // SHAPE presets + their preview come in draft 3 step 4: their two cells hold the place, dimmed
@@ -2880,13 +2946,14 @@ impl<'a> Gui<'a> {
         let hh = (CH * 0.5).floor();
         let bd_sat = if sat_on { bd } else { bd * 0.35 };
         self.set_dk(bd_sat);
+        self.sat_opts_menu(hx(0), R3, 136.0, CH);
         self.drop(S_MODE, hx(0), R3, 136.0, hh + 1.0, "SAT MODE", &SAT_MODES, false);
-        self.cell1(S_MORPH, hx(0), R3 + hh, 136.0, CH - hh, "MORPH A>B");
+        self.morph_row(hx(0), R3 + hh, 136.0, CH - hh, d.morph_flip);
         self.dim_if(phase, bd_sat);
         let depth_on = d.morph_depth != 0.0 && !phase && sat_on;
-        self.cell_acc(S_DEPTH, hx(2), R3, CW, CH, "DEPTH", depth_on, true);
+        self.cell_acc(S_DEPTH, hx(2), R3, CW, CH, "DEPTH", depth_on, false);
         self.dim_if(phase || d.morph_depth == 0.0, bd_sat);
-        self.cell(S_SPEED, hx(3), R3, CW, CH, "SPEED");
+        self.cell2(S_SPEED, S_DRIFT, hx(3), R3, CW, CH, "SPEED", "DRIFT");
         self.set_dk(bd);
 
         // ---------- OUTPUT: MIDI out (step 7) over NOTE | CH, INV GATE over MIX, OUT GAIN

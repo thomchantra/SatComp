@@ -25,10 +25,12 @@ const STAGE: Help = h("PRE-GTE / POST-GTE", "Where the saturator sits. [PRE-GTE]
 const SAT_MIX: Help = h("SAT MIX", "Blends the saturated signal with the clean one, for both scenes. At 0 there is no saturation.");
 const SAT_MODE: Help = h(
     "SAT MODE",
-    "What moves the A / B blend away from [MORPH A>B]: [GATE] the gate's opening (or the drawn envelope), [LEVEL] the key level (with MIDI it follows the gate), [PHASE] reserved for phase distortion (for now the blend rests at MORPH).",
+    "What moves the A / B blend away from [MORPH A>B]: [GATE] the gate's opening (or the drawn envelope), [LEVEL] the key level (with MIDI it follows the gate), [PHASE] reserved for phase distortion (for now the blend rests at MORPH).\n[Right-click] SAT MODE and POLARITY",
 );
-const MORPH: Help = h("MORPH A>B", "The resting blend between the scenes: 0 = scene A, 100 = scene B. While the blend moves, the bar shows where it is.");
-const DEPTH: Help = h("DEPTH", "How far the envelope pushes the blend away from [MORPH A>B]: positive towards B as the gate opens, negative towards A. 0 = a static blend.");
+const MORPH: Help = h("MORPH A>B", "The resting blend between the scenes: 0 = scene A, 100 = scene B (with [B>A] the other way round). While the blend moves, the bar shows where it is.\n[Right-click] SAT MODE and POLARITY");
+const FLIP: Help = h("POLARITY", "Which scene the hits push towards. [A>B]: the blend rests at MORPH and moves towards B; [B>A]: the scenes swap roles.\n[Click] Flips it\n[Right-click] SAT MODE and POLARITY");
+const DRIFT: Help = h("DRIFT", "Moves the blend in time against the hit as heard: positive, the dirt comes in after the hit (up to 200 ms); negative, before it, by up to [L.AHEAD] (no effect without lookahead).");
+const DEPTH: Help = h("DEPTH", "How far the envelope pushes the blend away from [MORPH A>B], towards the other scene as the gate opens. 0 = a static blend.");
 const SPEED: Help = h("SPEED", "How fast the blend follows its envelope. Dimmed while [DEPTH] is 0.");
 const LOOKAHEAD: Help = h("L.AHEAD", "Delays the audio (not the key) so the gate is already open when a hit arrives: no clipped attacks. Adds latency.");
 const ATTACK: Help = h("ATTACK", "How fast the gate opens. Dimmed while [ENV MODE] draws the shape.");
@@ -87,6 +89,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             33 => MORPH,
             40 => DEPTH,
             41 => SPEED,
+            27 => DRIFT,
             16 => LOOKAHEAD,
             17 => ATTACK,
             18 => HOLD,
@@ -120,6 +123,8 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "A>B" | "B>A" => COPY,
             "*A" | "*B" => INIT,
             "SAT" => SAT_ON,
+            "flip" => FLIP,
+            "FREE" | "SYNC" => ENV_CYCLE,
             "in_out" => IN_OUT,
             "PRE-GTE" | "POST-GTE" => STAGE,
             "INV GATE" => INVERT,
@@ -165,13 +170,13 @@ mod tests {
     fn every_param_on_screen_and_every_named_widget_has_copy() {
         for &(n, id, ..) in crate::params::TABLE {
             // A / B is the switch (an id), BYPASS / CUE / STAGE / INVERT are buttons, OS the header dropdown
-            if ["ab", "bypass", "cue", "stage", "invert", "os", "sat_on"].contains(&id) {
+            if ["ab", "bypass", "cue", "stage", "invert", "os", "sat_on", "morph_flip"].contains(&id) {
                 continue;
             }
             assert!(copy(&HelpKey::Slot(n)).is_some(), "slot {n} ({id})");
         }
         for id in [
-            "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "CUE", "ab", "A>B", "B>A", "*A", "*B", "SAT", "PRE-GTE",
+            "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "CUE", "ab", "A>B", "B>A", "*A", "*B", "SAT", "flip", "FREE", "SYNC", "PRE-GTE",
             "POST-GTE", "INV GATE", "GTE", "ENV", "MAP", "grid", "env", "LIN", "CRV", "scope", "SRC", "WAVE", "WIN", "CEIL", "plot", "draw",
             "in_meter", "key_meter", "gate_meter", "in_out", "out_meter", "map",
         ] {

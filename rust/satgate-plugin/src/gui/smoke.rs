@@ -160,6 +160,10 @@ fn script() -> (u64, Vec<String>) {
     r.click(387.0, 40.0); // SOURCE: next
     r.drag(300.0, 322.0, 300.0, 305.0); // MORPH A>B
     r.drag(408.0, 311.0, 408.0, 296.0); // DEPTH
+    r.click(250.0, 322.0); // the MORPH label: polarity B>A
+    r.drag(460.0, 324.0, 460.0, 310.0); // DRIFT
+    r.rclick(300.0, 300.0); // SAT MODE: right-click = modes + polarity
+    r.click(300.0, 330.0); // (inside the menu, pushed up to the canvas bottom: any row)
     r.click(556.0, 255.0); // INV GATE
     r.drag(556.0, 312.0, 556.0, 300.0); // OUT GAIN
     r.click(200.0, 16.0); // oversampling list
@@ -192,7 +196,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h1, _) = script();
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
-    for want in ["Drive", "Stage", "Scene A/B", "Saturate", "Source", "Morph A>B", "Morph Depth", "Invert Gate", "Out Gain", "Oversampling", "Envelope Mode", "Bypass"] {
+    for want in ["Drive", "Stage", "Scene A/B", "Saturate", "Morph Flip", "Morph Drift", "Source", "Morph A>B", "Morph Depth", "Invert Gate", "Out Gain", "Oversampling", "Envelope Mode", "Bypass"] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
 }
@@ -291,4 +295,21 @@ fn the_note_list_goes_through_the_octaves() {
     let log = r.log();
     // the rig logs host writes (normalised): C3 = 48 on -1..127 = 49 / 128
     assert!(log.iter().any(|l| l == "MIDI Note 0.383"), "{log:?}");
+}
+
+/// Right-click on SAT MODE / MORPH: the modes and the polarity; the MORPH label flips the polarity too.
+#[test]
+fn the_sat_options_menu_sets_mode_and_polarity() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    // 8 rows (SAT MODE header, GATE, LEVEL, PHASE, separator, POLARITY header, A>B, B>A) = 114 high, pushed up to y = 226
+    r.rclick(300.0, 300.0);
+    r.click(300.0, 227.0 + 14.0 * 7.0 + 7.0); // B>A
+    r.rclick(300.0, 300.0);
+    r.click(300.0, 227.0 + 14.0 * 2.0 + 7.0); // LEVEL
+    r.click(250.0, 322.0); // the MORPH label: back to A>B
+    let log = r.log();
+    assert_eq!(log, vec!["Morph Flip 1.000", "Saturate Mode 0.500", "Morph Flip 0.000"].iter().map(|s| s.to_string()).collect::<Vec<_>>());
 }
