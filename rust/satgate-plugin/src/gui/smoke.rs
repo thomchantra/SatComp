@@ -154,7 +154,9 @@ fn script() -> (u64, Vec<String>) {
     }
     r.drag(190.0, 220.0, 190.0, 200.0); // DRIVE
     r.click(116.0, 322.0); // POST-GTE
-    r.click(114.0, 40.0); // scene B
+    r.click(145.0, 40.0); // scene B
+    r.click(99.0, 40.0); // SAT off
+    r.click(99.0, 40.0); // and on
     r.click(387.0, 40.0); // SOURCE: next
     r.drag(300.0, 322.0, 300.0, 305.0); // MORPH A>B
     r.drag(408.0, 311.0, 408.0, 296.0); // DEPTH
@@ -163,8 +165,8 @@ fn script() -> (u64, Vec<String>) {
     r.click(200.0, 16.0); // oversampling list
     r.click(205.0, 75.0); // 8x
     r.click(458.0, 40.0); // ENV tab
-    r.click(300.0, 215.0); // ENV MODE list
-    r.click(280.0, 260.0); // ONE-SHOT
+    r.rclick(420.0, 208.0); // ENV MODE: right-click = the list
+    r.click(400.0, 242.0); // ONE-SHOT
     r.click(430.0, 100.0); // a point in the envelope
     r.click(494.0, 40.0); // MAP tab
     r.click(422.0, 40.0); // GTE tab
@@ -190,7 +192,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h1, _) = script();
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
-    for want in ["Drive", "Stage", "Scene A/B", "Source", "Morph A>B", "Morph Depth", "Invert Gate", "Out Gain", "Oversampling", "Envelope Mode", "Bypass"] {
+    for want in ["Drive", "Stage", "Scene A/B", "Saturate", "Source", "Morph A>B", "Morph Depth", "Invert Gate", "Out Gain", "Oversampling", "Envelope Mode", "Bypass"] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
 }
@@ -253,10 +255,12 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 30.0, 120.0, HelpKey::Id("in_meter".into()));
     hover(&mut r, 556.0, 16.0, HelpKey::Id("BYPASS".into()));
     hover(&mut r, 300.0, 40.0, HelpKey::Slot(8)); // SOURCE
-    r.click(114.0, 40.0); // edit scene B: the scene cells report B's slots
+    r.click(145.0, 40.0); // edit scene B: the scene cells report B's slots
     hover(&mut r, 190.0, 220.0, HelpKey::Slot(51));
     r.click(240.0, 40.0); // SOURCE: previous = MIDI (shown at once from the pending write)
     hover(&mut r, 42.0, 210.0, HelpKey::Slot(14)); // NOTE
+    hover(&mut r, 99.0, 40.0, HelpKey::Id("SAT".into()));
+    hover(&mut r, 556.0, 40.0, HelpKey::Id("in_out".into()));
     r.click(439.0, 16.0);
     assert!(!r.st.kit.help_on);
 }
@@ -267,4 +271,24 @@ fn help_mode_reports_what_is_under_the_pointer() {
 #[ignore]
 fn editor_frame_cost() {
     satcomp_ui::bench::frame_cost("satgate", Rig::new, |r| r.frame(vec![]));
+}
+
+/// Right-click on NOTE (SOURCE MIDI) opens the octave list; an octave opens its notes; a note sets the parameter.
+#[test]
+fn the_note_list_goes_through_the_octaves() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(240.0, 40.0); // SOURCE: previous = MIDI
+    r.frame(vec![]);
+    r.rclick(42.0, 208.0); // NOTE
+    // 13 rows of 14 (ANY, separator, 11 octaves) do not fit under the cell: the menu is pushed up to end at the canvas bottom
+    // (y = 340 - 184 = 156); row 6 = C3 .. B3
+    r.click(40.0, 157.0 + 14.0 * 6.0 + 7.0);
+    // the octave's 12 notes open at the same anchor (y = 340 - 170 = 170); row 0 = C3 = 48
+    r.click(40.0, 171.0 + 7.0);
+    let log = r.log();
+    // the rig logs host writes (normalised): C3 = 48 on -1..127 = 49 / 128
+    assert!(log.iter().any(|l| l == "MIDI Note 0.383"), "{log:?}");
 }

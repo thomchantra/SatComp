@@ -15,10 +15,12 @@ const CUE: Help = h("CUE", "Listens to the key (after [HPF] / [LPF]) instead of 
 const THRESH: Help = h("THRESHOLD", "Sets the key level that opens the gate. It is marked on the [IN] and [K] meters and on the scope.");
 const RMS: Help = h("RMS SIZE", "Sets the detector's averaging window. [PEAK] reacts to every peak; a longer window ignores short spikes and follows the body of the sound.");
 const KEY_FILTERS: Help = h("HPF / LPF", "Filters the key, not the audio: raise [HPF] so a bass line does not open a hi-hat gate, lower [LPF] to ignore cymbals on a kick.");
-const NOTE: Help = h("NOTE / CH", "With the MIDI source: the note and channel that open the gate ([ANY] = every note or channel). The gate stays open while a note is held.");
+const NOTE: Help = h("NOTE / CH", "With the MIDI source: the note and channel that open the gate ([ANY] = every note or channel). The gate stays open while a note is held.\n[Drag] Steps\n[Right-click] The list (notes by octave)");
 const AB: Help = h("A | B", "Selects which saturator scene is shown and edited. It does not change what is heard: [MORPH A>B] and [DEPTH] decide the blend.");
 const COPY: Help = h("A>B", "Copies the edited scene (its shape, drawn curve and settings) over the other scene.");
-const INIT: Help = h("INIT", "Resets the edited scene to its defaults, with a straight curve.");
+const INIT: Help = h("*A / *B", "Resets the edited scene to its defaults, with a straight curve.");
+const SAT_ON: Help = h("SAT", "Switches the whole saturation stage on or off (both scenes and the morph). Off, the signal passes clean at the same latency.");
+const IN_OUT: Help = h("I>O", "The output level against the input level over the last moment, in dB: how much the gate (and the saturator) changed the loudness.");
 const STAGE: Help = h("PRE-GTE / POST-GTE", "Where the saturator sits. [PRE-GTE] saturates first, so the gate also cuts the distortion's tail. [POST-GTE] gates first, so the saturator shapes the gated hits. [SAT MIX] at 0 takes the saturator out.");
 const SAT_MIX: Help = h("SAT MIX", "Blends the saturated signal with the clean one, for both scenes. At 0 there is no saturation.");
 const SAT_MODE: Help = h(
@@ -38,12 +40,12 @@ const PUNCH: Help = h("PUNCH / SUSTAIN", "A transient shaper on the gated signal
 const INVERT: Help = h("INV GATE", "Turns the gate into a ducker: the signal drops while the key is over the threshold.");
 const MIX: Help = h("MIX", "Blends the processed signal with the dry input (latency-aligned).");
 const OUT_GAIN: Help = h("OUT GAIN", "Sets the final output level.");
-const OUT_MIDI: Help = h("MIDI OUT", "Sends a note when the gate opens ([MIDI] or [BOTH]). Not built yet: coming in a later pass.");
+const OUT_MIDI: Help = h("MIDI OUT", "Sends a note when the gate opens ([MIDI] or [BOTH]). Not built yet: coming in a later pass.\n[Right-click] Note / channel list");
 const ENV_MODE: Help = h(
     "ENV MODE",
-    "Draws the gate's shape: [OFF] uses ATTACK / HOLD / RELEASE, [ONE-SHOT] plays the drawing once per trigger, [CYCLE] repeats it while the gate is open. The threshold still decides when it fires.",
+    "Draws the gate's shape: [OFF] uses ATTACK / HOLD / RELEASE, [ONE-SHOT] plays the drawing once per trigger, [CYCLE] repeats it while the gate is open. The threshold still decides when it fires.\n[Drag] Steps\n[Right-click] The list",
 );
-const ENV_CYCLE: Help = h("ENV CYCLE", "[FREE] sets the drawing's length in ms, [SYNC] in note divisions at the host tempo.");
+const ENV_CYCLE: Help = h("ENV CYCLE", "[FREE] sets the drawing's length in ms, [SYNC] in note divisions at the host tempo.\n[Drag] Steps\n[Right-click] The list");
 const ENV_LEN: Help = h("LENGTH", "How long the drawing takes to play once.");
 const ENV_SMOOTH: Help = h("SMOOTH", "Rounds off the drawing's sharp corners, against clicks.");
 const ENV_OFFSET: Help = h("OFFSET", "Shifts the drawing's start against the hit as heard: positive starts it later, negative (with [L.AHEAD]) before the hit.");
@@ -61,8 +63,7 @@ const PLOT: Help = h("SATURATOR", "The edited scene's curve, the other scene fai
 const TAB: Help = h("GTE / ENV / MAP", "Switches the hub between the gate ([GTE]), the drawn envelope ([ENV]; a dot while it is on) and the MIDI map ([MAP], not built yet). The bottom row stays on every tab.");
 const IN_METER: Help = h("IN", "The input level, left and right. The accent line is [THRESHOLD], the faint one the close level. The lamp lights after an over.\n[Click] Cycles the meter range");
 const KEY_METER: Help = h("K", "The key level after its filters (the gate's view of the signal). The lamp lights while the gate is open.");
-const GATE_METER: Help = h("GTE", "How far the gate turns the signal down right now. The lamp lights while the gate is open.");
-const GATE_READOUT: Help = h("GTE", "The gate's deepest reduction over the last moment, in dB.");
+const GATE_METER: Help = h("GTE", "How far the gate turns the signal down right now. The lamp reads the deepest reduction over the last moment, in dB, and lights while the gate is open.");
 const OUT_METER: Help = h("OUT", "The output level, left and right. The lamp latches after an over.\n[Click lamp] Resets it");
 const MAP: Help = h("MAP", "The MIDI out mapping. Not built yet: it comes with the finishing pass.");
 const OS: Help = h("OVERSAMPLING", "Sets the oversampling of the saturator. Higher settings reduce aliasing at a higher CPU cost (and a little more latency).");
@@ -115,7 +116,9 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "CUE" => CUE,
             "ab" | "A" | "B" => AB,
             "A>B" | "B>A" => COPY,
-            "INIT A" | "INIT B" => INIT,
+            "*A" | "*B" => INIT,
+            "SAT" => SAT_ON,
+            "in_out" => IN_OUT,
             "PRE-GTE" | "POST-GTE" => STAGE,
             "INV GATE" => INVERT,
             "GTE" | "ENV" | "MAP" => TAB,
@@ -132,7 +135,6 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "in_meter" => IN_METER,
             "key_meter" => KEY_METER,
             "gate_meter" => GATE_METER,
-            "gate_readout" => GATE_READOUT,
             "out_meter" => OUT_METER,
             "map" => MAP,
             _ => return None,
@@ -161,15 +163,15 @@ mod tests {
     fn every_param_on_screen_and_every_named_widget_has_copy() {
         for &(n, id, ..) in crate::params::TABLE {
             // A / B is the switch (an id), BYPASS / CUE / STAGE / INVERT are buttons, OS the header dropdown
-            if ["ab", "bypass", "cue", "stage", "invert", "os"].contains(&id) {
+            if ["ab", "bypass", "cue", "stage", "invert", "os", "sat_on"].contains(&id) {
                 continue;
             }
             assert!(copy(&HelpKey::Slot(n)).is_some(), "slot {n} ({id})");
         }
         for id in [
-            "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "CUE", "ab", "A>B", "B>A", "INIT A", "INIT B", "PRE-GTE",
+            "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "CUE", "ab", "A>B", "B>A", "*A", "*B", "SAT", "PRE-GTE",
             "POST-GTE", "INV GATE", "GTE", "ENV", "MAP", "grid", "env", "LIN", "CRV", "scope", "SRC", "WAVE", "WIN", "CEIL", "plot", "draw",
-            "in_meter", "key_meter", "gate_meter", "gate_readout", "out_meter", "map",
+            "in_meter", "key_meter", "gate_meter", "in_out", "out_meter", "map",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }

@@ -19,6 +19,9 @@ use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+/// `act` while the GRID cell's value row is dragged (viewport range: released by the frame's act >= 100 branch).
+const ACT_GRID: i32 = 180;
+
 /// Points the drawn curves may have.
 const DRAW_PTS: usize = PT_CAP;
 
@@ -39,6 +42,7 @@ const S_RELEASE: usize = 19;
 const S_RED: usize = 20;
 const S_HYST: usize = 21;
 const S_OUT_GAIN: usize = 22;
+const S_SAT_ON: usize = 23;
 const S_SAT_MIX: usize = 25;
 const S_BYPASS: usize = 26;
 const S_PUNCH: usize = 28;
@@ -92,6 +96,8 @@ enum MenuKind {
     Size,
     Preset,
     Grid,
+    /// the octave list of a note slot: picking an octave opens its notes (id -1 = ANY)
+    NoteOct(usize),
 }
 
 /// kind: 0 selectable item, 1 header (dim, not selectable), 2 separator
@@ -172,6 +178,10 @@ pub struct State {
     hl_r_t: f64,
     clip_lat: bool,
     vu_ri: usize,
+    /// I>O as displayed (eased)
+    io_disp: f32,
+    /// GRID drag start: (mouse y, grid index)
+    grid_drag: (f32, usize),
     /// lowest gate gain since the last readout refresh, and the readout
     g_acc: f32,
     rd_g: f32,
@@ -286,6 +296,8 @@ impl State {
             hl_r_t: 0.0,
             clip_lat: false,
             vu_ri: 0,
+            io_disp: 0.0,
+            grid_drag: (0.0, 0),
             g_acc: 1.0,
             rd_g: 1.0,
             rd_last: 0.0,
@@ -786,11 +798,103 @@ impl<'a> Gui<'a> {
                 self.cv.set_font(1);
             }
             self.cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, s);
+        } else if lbl.is_empty() {
+            self.cv.textc(x, y + ((h - 8.0) * 0.5).floor(), w - 10.0, s);
         } else {
             let ty = y + ((h - 8.0) * 0.5).floor();
             self.cv.text(x + 3.0, ty, lbl);
             self.cv.textr(x, ty, w - 14.0, s);
         }
+        self.setc(false);
+    }
+
+    /// Wheel over a choice / note slot: one step per notch (the kit's wheel moves 3 % of travel, which a short list never
+    /// reaches). Consumes the wheel so the cell drawn next does not step it again.
+    fn wheel_int(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
+        if self.hit(x, y, w, h) && self.wheel != 0 && self.menu.is_none() {
+            let (mn, mx) = (self.meta[n].min, self.meta[n].max);
+            let v = ((self.sget(n) + 0.5).floor() + if self.wheel > 0 { 1.0 } else { -1.0 }).clamp(mn, mx);
+            self.click_set(n, v);
+            self.wheel = 0;
+        }
+    }
+
+    /// Right-click over a choice / note / channel slot opens its list: notes go through an octave list first.
+    fn rclick_list(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: Option<&[&str]>) {
+        if !(self.hit(x, y, w, h) && self.rpress && self.menu.is_none()) {
+            return;
+        }
+        self.rpress = false;
+        let mn = self.meta[n].min as i32;
+        let cur = (self.sget(n) + 0.5).floor() as i32;
+        if n == S_NOTE || n == S_OUT_NOTE {
+            let mut items = Vec::new();
+            if mn < 0 {
+                items.push(MItem { label: "ANY".into(), kind: 0, id: -1 });
+                items.push(MItem { label: String::new(), kind: 2, id: -2 });
+            }
+            items.extend((0..11).map(|o| MItem { label: format!("{} .. {}", note_name(o * 12), note_name((o * 12 + 11).min(127))), kind: 0, id: o }));
+            let checked = if cur < 0 { -1 } else { cur / 12 };
+            self.menu = Some(Menu { kind: MenuKind::NoteOct(n), x, y: y + h, items, checked, scroll: 0 });
+            return;
+        }
+        let items: Vec<MItem> = match names {
+            Some(names) => names.iter().enumerate().map(|(i, s)| MItem { label: s.to_string(), kind: 0, id: i as i32 }).collect(),
+            None => (mn..=self.meta[n].max as i32).map(|v| MItem { label: fmt_slot(n, v as f32), kind: 0, id: v - mn }).collect(),
+        };
+        self.menu = Some(Menu { kind: MenuKind::Param(n), x, y: y + h, items, checked: cur - mn, scroll: 0 });
+    }
+
+    /// A choice slot in one short row (label left, value right): drag or wheel steps, right-click = the list.
+    #[allow(clippy::too_many_arguments)]
+    fn choice_row(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str, names: &[&str]) {
+        self.rclick_list(n, x, y, w, h, Some(names));
+        self.wheel_int(n, x, y, w, h);
+        self.cell1(n, x, y, w, h, lbl);
+    }
+
+    /// Dropdown / stepped-slider combo for a choice slot (SatFilt's): the top button shows the label and opens the list, the
+    /// bottom is a stepped slider (drag or wheel steps) that reads the current value. Right-click anywhere = the list.
+    #[allow(clippy::too_many_arguments)]
+    fn combo(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, label: &str, names: &[&str]) {
+        self.help_slot(n, x, y, w, h);
+        self.rclick_list(n, x, y, w, h, Some(names));
+        let hh = (h * 0.5).floor();
+        let mn = self.meta[n].min;
+        let last = names.len() as i32 - 1;
+        let sel = ((self.sget(n) - mn + 0.5).floor() as i32).clamp(0, last);
+        let hv = self.hit(x, y, w, hh);
+        if hv && self.press && self.act == 0 && self.menu.is_none() {
+            let items = names.iter().map(|s| s.to_string()).collect();
+            self.open_menu(MenuKind::Param(n), x, y + hh, items, sel as usize);
+            self.press = false;
+        }
+        self.setc(false);
+        if hv {
+            self.cv.fill(x, y, w, hh);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, hh);
+        }
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor(), label);
+        self.cv.tri((x + w - 12.0, y + 6.0), (x + w - 4.0, y + 6.0), (x + w - 8.0, y + 11.0));
+        self.setc(false);
+        let (by, bh) = (y + hh - 1.0, h - hh + 1.0);
+        let hv2 = self.hit(x, by + 1.0, w, bh - 1.0);
+        self.wheel_int(n, x, by + 1.0, w, bh - 1.0);
+        if hv2 && self.press && self.act == 0 && self.menu.is_none() {
+            self.begin_drag(n);
+        }
+        let v = self.sget(n);
+        let t = self.n2t(n, v);
+        let isact = self.act == n as i32;
+        self.setc(isact);
+        let sel = ((v - mn + 0.5).floor() as i32).clamp(0, last);
+        self.cv.boxr(x, by, w, bh);
+        self.cv.set_font(1);
+        self.cv.textc(x, by + ((bh - 8.0) * 0.5).floor() - 1.0, w, names[sel as usize]);
+        self.cv.fill(x + 2.0, by + bh - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
         self.setc(false);
     }
 
@@ -834,41 +938,49 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// The edited scene's shaper as a dropdown cell: click = the shaper list, wheel = steps. Drawn inverted while scene B is
-    /// the one being edited (as SatDiff's selector).
-    fn shape_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
+    /// SHAPE + DRIVE in one 2 x 1 cell (the owner's CROSSOVER mock): `< NAME >` over the edited scene's shaper (arrows step in
+    /// menu order, the name opens the list, right-click too, wheel steps), drawn inverted while scene B is edited; the DRIVE
+    /// slider row under it.
+    fn shape_combo(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let n = self.sc_shape();
-        self.help_slot(n, x, y, w, h);
-        let hv = self.hit(x, y, w, h);
+        let hh = (h * 0.5).floor();
+        let aw = 18.0;
+        let cy = y + hh * 0.5 + 0.5;
+        self.help_slot(n, x, y, w, hh);
+        let hv = self.hit(x, y, w, hh);
         let sel = (self.sget(n) + 0.5).floor() as i32;
-        if hv && self.wheel != 0 {
+        if hv && self.wheel != 0 && self.menu.is_none() {
             self.click_set(n, shaper_step_clamped(sel, if self.wheel > 0 { -1 } else { 1 }) as f32);
+            self.wheel = 0;
         }
-        if hv && self.press && self.act == 0 {
+        let open = (hv && self.rpress) || (hv && self.press && self.act == 0 && self.mx >= x + aw && self.mx < x + w - aw);
+        if open && self.menu.is_none() {
             let items = MENU_ORDER.iter().map(|&i| MItem { label: SHAPER_NAMES[i as usize].to_string(), kind: 0, id: i }).collect();
-            self.menu = Some(Menu { kind: MenuKind::Param(n), x, y: y + h, items, checked: sel, scroll: 0 });
+            self.menu = Some(Menu { kind: MenuKind::Param(n), x: x + aw, y: y + hh, items, checked: sel, scroll: 0 });
+            self.press = false;
+            self.rpress = false;
+        } else if hv && self.press && self.act == 0 && self.menu.is_none() {
+            self.click_set(n, shaper_step_clamped(sel, if self.mx < x + aw { -1 } else { 1 }) as f32);
             self.press = false;
         }
         let sel = (self.sget(n) + 0.5).floor() as i32;
         let inv = self.ab() == 1;
         self.setc(false);
         if inv {
-            self.cv.fill(x, y, w, h);
+            self.cv.fill(x, y, w, hh);
             self.cv.setbg();
         } else {
-            self.cv.boxr(x, y, w, h);
+            self.cv.boxr(x, y, w, hh);
         }
+        self.cv.fill(x + aw, y, 1.0, hh);
+        self.cv.fill(x + w - aw - 1.0, y, 1.0, hh);
+        self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
+        self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
         self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + 3.0, if inv { "SHAPE B" } else { "SHAPE A" });
-        let (tx, ty) = (x + w - 9.0, y + 5.0);
-        self.cv.tri((tx - 3.0, ty), (tx + 3.0, ty), (tx, ty + 4.0));
-        let name = shaper_name(sel).to_uppercase();
-        self.cv.set_font(2);
-        if self.cv.text_w(&name) > w - 4.0 {
-            self.cv.set_font(1);
-        }
-        self.cv.textc(x, y + (h * 0.4 + 1.0).floor(), w, &name);
+        self.cv.textc(x + aw, y + ((hh - 8.0) * 0.5).floor() + 1.0, w - 2.0 * aw, &shaper_name(sel).to_uppercase());
         self.setc(false);
+        let d = self.sc(2);
+        self.cell1(d, x, y + hh - 1.0, w, h - hh + 1.0, "DRIVE");
     }
 
     /// PRE-GTE / POST-GTE: where the saturator sits, a two-way radio stacked in one cell.
@@ -920,30 +1032,61 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// The ENV editor's snap grid (UI only, saved with the project): click = the list, wheel = steps.
+    /// The ENV editor's snap grid (UI only, saved with the project), in the combo look: the top opens the list, the bottom
+    /// steps (drag, one step per 12 px; wheel); right-click = the list.
     fn grid_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.help_id("grid", x, y, w, h);
+        let hh = (h * 0.5).floor();
         let g = self.env.params.env_grid.load(Ordering::Relaxed);
         let cur = GRIDS.iter().position(|&v| v == g).unwrap_or(5);
-        let hv = self.hit(x, y, w, h);
-        if hv && self.press && self.act == 0 {
+        let last = GRIDS.len() - 1;
+        let open = |s: &mut Self, yy: f32| {
             let items = GRIDS.iter().map(|&v| if v == 0 { "OFF".to_string() } else { format!("{v} STEPS") }).collect();
-            self.open_menu(MenuKind::Grid, x, y + h, items, cur);
+            s.open_menu(MenuKind::Grid, x, yy, items, cur);
+        };
+        let hv = self.hit(x, y, w, hh);
+        let (by, bh) = (y + hh - 1.0, h - hh + 1.0);
+        let hv2 = self.hit(x, by + 1.0, w, bh - 1.0);
+        if (hv || hv2) && self.rpress && self.menu.is_none() {
+            open(self, y + h);
+            self.rpress = false;
+        }
+        if hv && self.press && self.act == 0 && self.menu.is_none() {
+            open(self, y + hh);
             self.press = false;
         }
-        if hv && self.wheel != 0 {
-            let nx = (cur as i32 + if self.wheel > 0 { -1 } else { 1 }).clamp(0, GRIDS.len() as i32 - 1) as usize;
-            self.env.params.env_grid.store(GRIDS[nx], Ordering::Relaxed);
+        if hv2 && self.press && self.act == 0 && self.menu.is_none() {
+            self.act = ACT_GRID;
+            self.grid_drag = (self.my, cur);
+            self.press = false;
+        }
+        let set = |s: &mut Self, i: usize| s.env.params.env_grid.store(GRIDS[i.min(last)], Ordering::Relaxed);
+        if hv2 && self.wheel != 0 && self.menu.is_none() {
+            set(self, (cur as i32 + if self.wheel > 0 { 1 } else { -1 }).clamp(0, last as i32) as usize);
+            self.wheel = 0;
+        }
+        let dragging = self.act == ACT_GRID;
+        if dragging && self.down {
+            let p = (self.grid_drag.1 as i32 + ((self.grid_drag.0 - self.my) / 12.0).round() as i32).clamp(0, last as i32);
+            set(self, p as usize);
         }
         let g = self.env.params.env_grid.load(Ordering::Relaxed);
+        let cur = GRIDS.iter().position(|&v| v == g).unwrap_or(5);
         self.setc(false);
-        self.cv.boxr(x, y, w, h);
+        if hv {
+            self.cv.fill(x, y, w, hh);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, hh);
+        }
         self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + 3.0, "GRID");
-        let (tx, ty) = (x + w - 9.0, y + 5.0);
-        self.cv.tri((tx - 3.0, ty), (tx + 3.0, ty), (tx, ty + 4.0));
-        self.cv.set_font(2);
-        self.cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &if g == 0 { "OFF".to_string() } else { format!("{g}") });
+        self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor(), "GRID");
+        self.cv.tri((x + w - 12.0, y + 6.0), (x + w - 4.0, y + 6.0), (x + w - 8.0, y + 11.0));
+        self.setc(dragging);
+        self.cv.boxr(x, by, w, bh);
+        self.cv.textc_n(x, by + ((bh - 8.0) * 0.5).floor() - 1.0, w, &if g == 0 { "OFF".to_string() } else { format!("{g}") });
+        let t = cur as f32 / last as f32;
+        self.cv.fill(x + 2.0, by + bh - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
         self.setc(false);
     }
 
@@ -1144,7 +1287,14 @@ impl<'a> Gui<'a> {
         }
         self.meter_ticks(x + w, by, bh);
         let open = self.mval(3) > 0.5;
-        self.lamp(x, y, w, lamp, "GTE", open, false);
+        // the lamp reads the gate's deepest reduction over the last moment (the old row-2 readout)
+        let gdb = 20.0 * self.rd_g.max(1e-9).log10();
+        let mut gs = if gdb <= -79.95 { "-INF".to_string() } else { format!("{:.1}", if gdb > -0.05 { 0.0 } else { gdb }) };
+        self.cv.set_font(1);
+        if self.cv.text_w(&gs) > w - 2.0 {
+            gs = format!("{:.0}", gdb);
+        }
+        self.lamp(x, y, w, lamp, &gs, open, false);
         self.help_area("gate_meter", x, y, w, h);
     }
 
@@ -1201,6 +1351,29 @@ impl<'a> Gui<'a> {
         let clip = self.clip_lat;
         self.lamp(x, y, w, lamp, "OUT", clip, true);
         self.help_area("out_meter", x, y, w, h);
+    }
+
+    /// I>O: the output level against the input level (0.3 s), dB, with a bar either side of the centre (full = 12 dB).
+    fn in_out(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let io = self.env.shared.io_db.load(Ordering::Relaxed);
+        self.io_disp += (io - self.io_disp) * 0.25;
+        let io = self.io_disp;
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        let ty = y + ((h - 8.0) * 0.5).floor();
+        self.cv.text(x + 3.0, ty, "I>O");
+        let s = if io <= -79.95 { "-INF".to_string() } else { format!("{:+.1}", if io.abs() < 0.05 { 0.0 } else { io }) };
+        self.cv.textr_n(x, ty, w - 3.0, &s);
+        let cx = x + (w * 0.5).floor();
+        let bl = ((io.clamp(-12.0, 12.0) / 12.0).abs() * (w * 0.5 - 3.0)).floor();
+        if io >= 0.0 {
+            self.cv.fill(cx, y + h - 3.0, bl, 1.0);
+        } else {
+            self.cv.fill(cx - bl, y + h - 3.0, bl, 1.0);
+        }
+        self.cv.fill(cx, y + h - 4.0, 1.0, 3.0);
+        self.help_area("in_out", x, y, w, h);
     }
 
     // ------------------------------------------------------------------ sat plot
@@ -1993,7 +2166,7 @@ impl<'a> Gui<'a> {
         let Some((x, y, mw, mh, rows)) = self.menu_geom() else { return };
         let inside = self.hit(x, y, mw, mh);
         let row = ((self.my - y - 1.0) / MENU_ROW_H).floor() as i32;
-        let mut chosen: Option<(i32, MenuKind)> = None;
+        let mut chosen: Option<(i32, MenuKind, f32, f32)> = None;
         let mut close = false;
         let (wheel, press, rpress) = (self.wheel, self.press, self.rpress);
         if let Some(m) = self.menu.as_mut() {
@@ -2005,7 +2178,7 @@ impl<'a> Gui<'a> {
                 if inside && row >= 0 && (row as usize) < rows {
                     if let Some(it) = m.items.get(m.scroll + row as usize) {
                         if it.kind == 0 {
-                            chosen = Some((it.id, m.kind));
+                            chosen = Some((it.id, m.kind, m.x, m.y));
                         } else {
                             return self.eat_menu_input();
                         }
@@ -2019,7 +2192,7 @@ impl<'a> Gui<'a> {
         }
         if close || chosen.is_some() {
             self.menu = None;
-            if let Some((id, kind)) = chosen {
+            if let Some((id, kind, mx, my)) = chosen {
                 match kind {
                     MenuKind::Param(n) => {
                         let mn = self.meta[n].min;
@@ -2030,6 +2203,16 @@ impl<'a> Gui<'a> {
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
                     MenuKind::Grid => self.env.params.env_grid.store(GRIDS[(id as usize).min(GRIDS.len() - 1)], Ordering::Relaxed),
                     MenuKind::Preset => self.preset_action(id),
+                    MenuKind::NoteOct(n) if id < 0 => self.click_set(n, -1.0),
+                    MenuKind::NoteOct(n) => {
+                        // the octave's notes, in place of the octave list
+                        let mn = self.meta[n].min as i32;
+                        let cur = (self.sget(n) + 0.5).floor() as i32;
+                        let items = (id * 12..(id * 12 + 12).min(128)).map(|k| MItem { label: note_name(k), kind: 0, id: k - mn }).collect();
+                        self.menu = Some(Menu { kind: MenuKind::Param(n), x: mx, y: my, items, checked: cur - mn, scroll: 0 });
+                        self.eat_menu_input();
+                        return;
+                    }
                 }
             }
         }
@@ -2543,17 +2726,21 @@ impl<'a> Gui<'a> {
             self.click_set(S_CUE, if cue { 0.0 } else { 1.0 });
         }
         self.set_dk(bd);
+        let sat_on = d.sat_on;
+        if self.hbtn(COL_SAT, ROW2, 30.0, 16.0, "SAT", sat_on as u8) {
+            self.click_set(S_SAT_ON, if sat_on { 0.0 } else { 1.0 });
+        }
         let abi = self.ab().clamp(0, 1) as usize;
-        if let Some(i) = self.seg(COL_SAT, ROW2, 40.0, 16.0, &["A", "B"], abi) {
+        if let Some(i) = self.seg(COL_SAT + 34.0, ROW2, 36.0, 16.0, &["A", "B"], abi) {
             self.click_set(S_AB, i as f32);
             self.press = false;
         }
-        self.help_area("ab", COL_SAT, ROW2, 40.0, 16.0);
+        self.help_area("ab", COL_SAT + 34.0, ROW2, 36.0, 16.0);
         let (me, other) = if abi == 1 { ("B", "A") } else { ("A", "B") };
-        if self.hbtn(COL_SAT + 44.0, ROW2, 40.0, 16.0, &format!("{me}>{other}"), 0) {
+        if self.hbtn(COL_SAT + 74.0, ROW2, 32.0, 16.0, &format!("{me}>{other}"), 0) {
             self.copy_scene(abi as i32);
         }
-        if self.hbtn(COL_SAT + 88.0, ROW2, 50.0, 16.0, &format!("INIT {me}"), 0) {
+        if self.hbtn(COL_SAT + 110.0, ROW2, 28.0, 16.0, &format!("*{me}"), 0) {
             self.init_scene(abi as i32);
         }
         self.source_sel(COL_HUB, ROW2, 164.0, 16.0);
@@ -2570,14 +2757,7 @@ impl<'a> Gui<'a> {
             self.cv.fill(404.0 + 72.0 - 6.0, ROW2 + 3.0, 3.0, 3.0);
             self.setc(false);
         }
-        self.setc(false);
-        self.cv.boxr(COL_OUT, ROW2, 68.0, 16.0);
-        self.cv.set_font(1);
-        self.cv.text(COL_OUT + 3.0, ROW2 + 4.0, "GTE");
-        let gdb = 20.0 * self.rd_g.max(1e-9).log10();
-        let gs = if gdb <= -79.95 { "-INF".to_string() } else { format!("{:.1}", if gdb > -0.05 { 0.0 } else { gdb }) };
-        self.cv.textr_n(COL_OUT, ROW2 + 4.0, 65.0, &gs);
-        self.help_area("gate_readout", COL_OUT, ROW2, 68.0, 16.0);
+        self.in_out(COL_OUT, ROW2, 68.0, 16.0);
 
         // ---------- display row: meters | sat plot | the tab's display | meters
         let tab = self.env.params.hub_tab.load(Ordering::Relaxed).clamp(0, 2) as usize;
@@ -2617,6 +2797,11 @@ impl<'a> Gui<'a> {
 
         // ---------- INPUT: THRESHOLD, RMS SIZE, HPF / LPF (SOURCE MIDI: NOTE / CH, the rest greyed)
         if midi {
+            let hh = (CH * 0.5).floor();
+            self.rclick_list(S_NOTE, COL_IN, R1, CW, hh, None);
+            self.rclick_list(S_CH, COL_IN, R1 + hh, CW, CH - hh, None);
+            self.wheel_int(S_NOTE, COL_IN, R1, CW, hh);
+            self.wheel_int(S_CH, COL_IN, R1 + hh, CW, CH - hh);
             self.cell2(S_NOTE, S_CH, COL_IN, R1, CW, CH, "NOTE", "CH");
         } else {
             self.cell(S_THRESH, COL_IN, R1, CW, CH, "THRESHOLD");
@@ -2627,13 +2812,15 @@ impl<'a> Gui<'a> {
         self.set_dk(bd);
 
         // ---------- SATURATE: the edited scene's SHAPE / DRIVE, ASYM / BIAS; PRE-GTE | POST-GTE and SAT MIX persistent
-        let (s_drive, s_asym, s_bias) = (self.sc(2), self.sc(62), self.sc(3));
-        self.shape_cell(COL_SAT, R1, CW, CH);
-        self.cell(s_drive, COL_SAT + 74.0, R1, CW, CH, "DRIVE");
+        // SAT off: the whole column and the hub's sat row are dimmed (still editable)
+        let (s_asym, s_bias) = (self.sc(62), self.sc(3));
+        self.dim_if(!sat_on, bd);
+        self.shape_combo(COL_SAT, R1, 138.0, CH);
         self.cell(s_asym, COL_SAT, R2, CW, CH, "ASYM");
         self.cell(s_bias, COL_SAT + 74.0, R2, CW, CH, "BIAS");
         self.stage_cell(COL_SAT, R3, CW, CH);
         self.cell(S_SAT_MIX, COL_SAT + 74.0, R3, CW, CH, "SAT MIX");
+        self.set_dk(bd);
 
         // ---------- the hub: the tab's two rows
         let hx = |i: usize| COL_HUB + 72.0 * i as f32;
@@ -2653,11 +2840,19 @@ impl<'a> Gui<'a> {
                 self.set_dk(bd);
             }
             1 => {
-                self.drop(S_ENV_MODE, hx(0), R1, 136.0, CH, "ENV MODE", &ENV_MODES, true);
+                // SHAPE presets + their preview come in draft 3 step 4: their two cells hold the place, dimmed
+                self.set_dk(bd * 0.35);
+                self.setc(false);
+                self.cv.boxr(hx(0), R1, CW, CH);
+                self.cv.boxr(hx(1), R1, CW, CH);
+                self.set_dk(bd);
+                // ENV MODE over ENV CYCLE, one split cell: drag / wheel steps, right-click = the list
+                let hh = (CH * 0.5).floor();
+                self.choice_row(S_ENV_MODE, hx(2), R1, 136.0, hh + 1.0, "ENV MODE", &ENV_MODES);
                 self.dim_if(!env_on, bd);
-                self.drop(S_ENV_CYCLE, hx(2), R1, 136.0, CH, "ENV CYCLE", &ENV_CYCLES, true);
+                self.choice_row(S_ENV_CYCLE, hx(2), R1 + hh, 136.0, CH - hh, "ENV CYCLE", &ENV_CYCLES);
                 if d.env_cycle == 1 {
-                    self.drop(S_ENV_DIV, hx(0), R2, CW, CH, "LENGTH", &DIV_NAMES, true);
+                    self.combo(S_ENV_DIV, hx(0), R2, CW, CH, "LENGTH", &DIV_NAMES);
                 } else {
                     self.cell(S_ENV_LEN, hx(0), R2, CW, CH, "LENGTH");
                 }
@@ -2682,21 +2877,26 @@ impl<'a> Gui<'a> {
         // ---------- the hub's persistent row: SATURATE MODE over MORPH A>B, DEPTH, SPEED
         let phase = d.sat_mode == MODE_PHASE;
         let hh = (CH * 0.5).floor();
+        let bd_sat = if sat_on { bd } else { bd * 0.35 };
+        self.set_dk(bd_sat);
         self.drop(S_MODE, hx(0), R3, 136.0, hh + 1.0, "SAT MODE", &SAT_MODES, false);
         self.cell1(S_MORPH, hx(0), R3 + hh, 136.0, CH - hh, "MORPH A>B");
-        self.dim_if(phase, bd);
-        let depth_on = d.morph_depth != 0.0 && !phase;
+        self.dim_if(phase, bd_sat);
+        let depth_on = d.morph_depth != 0.0 && !phase && sat_on;
         self.cell_acc(S_DEPTH, hx(2), R3, CW, CH, "DEPTH", depth_on, true);
-        self.dim_if(phase || d.morph_depth == 0.0, bd);
+        self.dim_if(phase || d.morph_depth == 0.0, bd_sat);
         self.cell(S_SPEED, hx(3), R3, CW, CH, "SPEED");
         self.set_dk(bd);
 
         // ---------- OUTPUT: MIDI out (step 7) over NOTE | CH, INV GATE over MIX, OUT GAIN
         let audio_only = d.out_mode == OUT_AUDIO;
-        self.drop(S_OUT_MODE, COL_OUT, R1, 68.0, hh + 1.0, "MIDI", &OUT_MODES, false);
+        self.drop(S_OUT_MODE, COL_OUT, R1, 68.0, hh + 1.0, "", &OUT_MODES, false);
         self.dim_if(audio_only, bd);
-        self.cell1(S_OUT_NOTE, COL_OUT, R1 + hh, 35.0, CH - hh, "");
-        self.cell1(S_OUT_CH, COL_OUT + 34.0, R1 + hh, 34.0, CH - hh, "");
+        for (n, x, w) in [(S_OUT_NOTE, COL_OUT, 35.0), (S_OUT_CH, COL_OUT + 34.0, 34.0)] {
+            self.rclick_list(n, x, R1 + hh, w, CH - hh, None);
+            self.wheel_int(n, x, R1 + hh, w, CH - hh);
+            self.cell1(n, x, R1 + hh, w, CH - hh, "");
+        }
         self.set_dk(bd);
         let inv = self.sget(S_INVERT) > 0.5;
         if self.hbtn(COL_OUT, R2, 68.0, hh + 1.0, "INV GATE", inv as u8) {
