@@ -28,6 +28,8 @@ use std::sync::Arc;
 
 /// Delay ring length: larger than the longest latency (10 ms lookahead + the x8 oversampler at 192 kHz).
 const RING: usize = 4096;
+/// DRIFT ring: 10 ms lookahead + 200 ms drift at 192 kHz (heap-boxed).
+const DRIFT_RING: usize = 65536;
 
 /// A MIDI note event at a sample offset in the block. `ch` 1..16.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,6 +68,9 @@ pub struct GateEngine {
     cue_ring: StereoDelay<RING>,
     /// the gate gain, delayed by the saturator's latency (PRE: the gain meets the saturated signal it belongs to)
     g_ring: Delay<RING>,
+    /// the morph envelope, delayed by `drift_d` (DRIFT, measured from the hit as heard)
+    drift_ring: Delay<DRIFT_RING>,
+    drift_d: usize,
     la: usize,
     sat: Saturator,
     sat_b: Saturator,
@@ -142,6 +147,8 @@ impl GateEngine {
             inp: StereoDelay::new(),
             cue_ring: StereoDelay::new(),
             g_ring: Delay::new(),
+            drift_ring: Delay::new(),
+            drift_d: 0,
             la: 0,
             sat: Saturator::new(),
             sat_b: Saturator::new(),
@@ -290,6 +297,11 @@ impl GateEngine {
         // SPEED: 100 % = 0.5 ms, 0 % = 300 ms (GATE mode); LEVEL mode hands it to the follower
         let slow = 1.0 - (p.morph_speed * 0.01).clamp(0.0, 1.0);
         self.u_c = one_pole(sr, 0.0005 + slow * slow * 0.3);
+        // DRIFT, from the hit as heard (the key runs LOOKAHEAD early): 0 = with the hit, + up to 200 ms later (squared travel),
+        // - up to the whole lookahead earlier
+        let dr = (p.morph_drift * 0.01).clamp(-1.0, 1.0);
+        let d = if dr >= 0.0 { self.la as f64 + dr * dr * 0.2 * sr } else { self.la as f64 * (1.0 + dr) };
+        self.drift_d = (d.round().max(0.0) as usize).min(DRIFT_RING - 1);
         self.follow.set_speed(p.morph_speed * 0.01, sr);
         self.floor_t = if p.reduction <= REDUCTION_INF_DB { 0.0 } else { (p.reduction * LN10_20).exp() };
         self.mix_t = (p.mix * 0.01).clamp(0.0, 1.0);
@@ -444,7 +456,8 @@ impl GateEngine {
         let eg = e * vg;
         let g = if invert { 1.0 - (1.0 - fl) * eg } else { fl + (1.0 - fl) * eg };
 
-        // the A / B blend: MORPH at rest, DEPTH x the envelope on top
+        // the A / B blend: MORPH at rest, DEPTH x the envelope on top (delayed by DRIFT; the ring moves every sample)
+        self.drift_ring.advance();
         if blending {
             if sm {
                 self.morph_s += (morph * 0.01 - self.morph_s) * self.sm_c;
@@ -459,7 +472,10 @@ impl GateEngine {
                 self.u_s += (e * vs - self.u_s) * self.u_c;
                 self.u_s
             };
-            self.m_t = (self.morph_s + self.depth_s * u).clamp(0.0, 1.0);
+            self.drift_ring.put(u);
+            let ud = self.drift_ring.tap(self.drift_d);
+            let m = (self.morph_s + self.depth_s * ud).clamp(0.0, 1.0);
+            self.m_t = if self.p.morph_flip { 1.0 - m } else { m };
         }
 
         // the processed path
@@ -815,9 +831,10 @@ mod tests {
         for v in x[24000..].iter_mut() {
             *v *= 0.001; // the gate closes half way
         }
-        for (depth, open_pos, closed_pos) in [(100.0, 1.0, 0.0), (-100.0, 0.0, 1.0)] {
-            let morph = if depth < 0.0 { 100.0 } else { 0.0 };
-            let p = GateParams { morph, morph_depth: depth, morph_speed: 100.0, sat_mode: MODE_GATE, ..scenes() };
+        // FLIP turns the push round: open = scene A, closed = scene B
+        for (flip, open_pos, closed_pos) in [(false, 1.0, 0.0), (true, 0.0, 1.0)] {
+            let depth = 100.0;
+            let p = GateParams { morph_flip: flip, morph_depth: depth, morph_speed: 100.0, sat_mode: MODE_GATE, ..scenes() };
             let mut e = GateEngine::new(SR);
             e.smoothing = false;
             e.set_params(&p);
@@ -828,6 +845,52 @@ mod tests {
             e.process(&mut l[20000..], &mut r[20000..], None, &[]);
             assert!((e.morph_pos() - closed_pos).abs() < 1e-3, "closed {depth}: {}", e.morph_pos());
         }
+    }
+
+    #[test]
+    fn flip_with_no_push_is_scene_b() {
+        let x = sine(4800, 200.0, 0.5);
+        let (b_only, _) = run(&GateParams { shape: 4, drive: 70.0, ..scenes() }, &x, None, &[]);
+        let (y, e) = run(&GateParams { morph_flip: true, ..scenes() }, &x, None, &[]);
+        assert!((e.morph_pos() - 1.0).abs() < 1e-9);
+        for i in 0..x.len() {
+            assert!((y[i] - b_only[i]).abs() < 1e-6, "{i}");
+        }
+    }
+
+    /// When the blend first passes half way after the gate opens on a hit at sample `hit` (in the output).
+    fn morph_rise(p: &GateParams, hit: usize) -> usize {
+        let mut x = vec![0.0f32; 24000];
+        for v in x[hit..].iter_mut() {
+            *v = 0.5;
+        }
+        let mut e = GateEngine::new(SR);
+        e.smoothing = false;
+        e.set_params(p);
+        let (mut l, mut r) = (x.clone(), x.clone());
+        for i in 0..x.len() {
+            e.process(&mut l[i..i + 1], &mut r[i..i + 1], None, &[]);
+            if e.morph_pos() > 0.5 {
+                return i;
+            }
+        }
+        usize::MAX
+    }
+
+    #[test]
+    fn drift_moves_the_morph_against_the_hit_as_heard() {
+        let base = GateParams { morph_depth: 100.0, morph_speed: 100.0, sat_mode: MODE_GATE, attack: 0.01, lookahead: 5.0, ..scenes() };
+        let la = (0.005 * SR) as usize;
+        // (compared against each other: SPEED's own smoothing adds the same few samples to each)
+        let t0 = morph_rise(&base, 6000);
+        let tm = morph_rise(&GateParams { morph_drift: -100.0, ..base }, 6000);
+        let tp = morph_rise(&GateParams { morph_drift: 100.0, ..base }, 6000);
+        let th = morph_rise(&GateParams { morph_drift: 50.0, ..base }, 6000);
+        // -100 % = the whole lookahead earlier (the key's own time, where the gate opens); it starts near the key's hit
+        assert!(tm >= 6000 && tm < 6000 + 40, "{tm}");
+        assert_eq!(t0 - tm, la, "DRIFT 0 = the hit as heard, LOOKAHEAD after the key");
+        assert_eq!(tp - t0, (0.2 * SR) as usize, "+100 % = 200 ms later");
+        assert_eq!(th - t0, (0.05 * SR) as usize, "+50 % = 50 ms (squared travel)");
     }
 
     #[test]

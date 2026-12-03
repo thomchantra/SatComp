@@ -109,6 +109,10 @@ pub struct SatGateParams {
     pub morph_depth: FloatParam,
     #[id = "morph_speed"]
     pub morph_speed: FloatParam,
+    #[id = "morph_flip"]
+    pub morph_flip: BoolParam,
+    #[id = "morph_drift"]
+    pub morph_drift: FloatParam,
     #[id = "lookahead"]
     pub lookahead: FloatParam,
     #[id = "attack"]
@@ -205,8 +209,10 @@ impl SatGateParams {
             os: IntParam::new("Oversampling", 1, IntRange::Linear { min: 0, max: 3 }),
             sat_mode: IntParam::new("Saturate Mode", 0, IntRange::Linear { min: 0, max: 2 }),
             morph: FloatParam::new("Morph A>B", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_depth: FloatParam::new("Morph Depth", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            morph_depth: FloatParam::new("Morph Depth", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             morph_speed: FloatParam::new("Morph Speed", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            morph_flip: BoolParam::new("Morph Flip", false),
+            morph_drift: FloatParam::new("Morph Drift", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             lookahead: FloatParam::new("Lookahead", 0.0, FloatRange::Linear { min: 0.0, max: 10.0 }).with_unit(" ms").with_step_size(0.1),
             attack: FloatParam::new("Attack", 0.5, FloatRange::Linear { min: 0.01, max: 100.0 }).with_unit(" ms").with_step_size(0.01),
             hold: FloatParam::new("Hold", 20.0, FloatRange::Linear { min: 0.0, max: 1000.0 }).with_unit(" ms").with_step_size(1.0),
@@ -323,8 +329,10 @@ impl SatGateParams {
             os: IntParam::new("Oversampling", over(7).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.os.value()), IntRange::Linear { min: 0, max: 3 }),
             sat_mode: IntParam::new("Saturate Mode", over(32).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.sat_mode.value()), IntRange::Linear { min: 0, max: 2 }),
             morph: FloatParam::new("Morph A>B", over(33).unwrap_or(self.morph.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_depth: FloatParam::new("Morph Depth", over(40).unwrap_or(self.morph_depth.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            morph_depth: FloatParam::new("Morph Depth", over(40).unwrap_or(self.morph_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             morph_speed: FloatParam::new("Morph Speed", over(41).unwrap_or(self.morph_speed.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            morph_flip: BoolParam::new("Morph Flip", over(24).map(|v| v > 0.5).unwrap_or(self.morph_flip.value())),
+            morph_drift: FloatParam::new("Morph Drift", over(27).unwrap_or(self.morph_drift.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             lookahead: FloatParam::new("Lookahead", over(16).unwrap_or(self.lookahead.value()), FloatRange::Linear { min: 0.0, max: 10.0 }).with_unit(" ms").with_step_size(0.1),
             attack: FloatParam::new("Attack", over(17).unwrap_or(self.attack.value()), FloatRange::Linear { min: 0.01, max: 100.0 }).with_unit(" ms").with_step_size(0.01),
             hold: FloatParam::new("Hold", over(18).unwrap_or(self.hold.value()), FloatRange::Linear { min: 0.0, max: 1000.0 }).with_unit(" ms").with_step_size(1.0),
@@ -396,6 +404,8 @@ impl SatGateParams {
             morph: self.morph.value(),
             morph_depth: self.morph_depth.value(),
             morph_speed: self.morph_speed.value(),
+            morph_flip: self.morph_flip.value(),
+            morph_drift: self.morph_drift.value(),
             lookahead: self.lookahead.value(),
             attack: self.attack.value(),
             hold: self.hold.value(),
@@ -452,6 +462,8 @@ impl SatGateParams {
             33 => self.morph.as_ptr(),
             40 => self.morph_depth.as_ptr(),
             41 => self.morph_speed.as_ptr(),
+            24 => self.morph_flip.as_ptr(),
+            27 => self.morph_drift.as_ptr(),
             16 => self.lookahead.as_ptr(),
             17 => self.attack.as_ptr(),
             18 => self.hold.as_ptr(),

@@ -37,8 +37,10 @@ add(25, "sat_mix", "Sat Mix", "f", 0, 100, 100, 1, " %")       # 0 = no saturati
 add(7, "os", "Oversampling", "int", 0, 3, 1)                   # x1 x2 x4 x8 (the header dropdown)
 add(32, "sat_mode", "Saturate Mode", "int", 0, 2, 0)           # GATE, LEVEL, PHASE
 add(33, "morph", "Morph A>B", "f", 0, 100, 0, 1, " %")         # the resting blend
-add(40, "morph_depth", "Morph Depth", "f", -100, 100, 0, 1, " %")  # bipolar push from MORPH by the envelope
+add(40, "morph_depth", "Morph Depth", "f", 0, 100, 0, 1, " %")  # the push from MORPH by the envelope (unipolar: FLIP turns it round)
 add(41, "morph_speed", "Morph Speed", "f", 0, 100, 50, 1, " %")
+add(24, "morph_flip", "Morph Flip", "bool", 0, 1, 0)           # polarity B>A: the scenes swap roles in the blend (draft 3)
+add(27, "morph_drift", "Morph Drift", "f", -100, 100, 0, 1, " %")  # the morph against the hit as heard: + later, - earlier (draft 3)
 # GATE (GTE tab)
 add(16, "lookahead", "Lookahead", "f", 0, 10, 0, 0.1, " ms")
 add(17, "attack", "Attack", "f", 0.01, 100, 0.5, 0.01, " ms")
@@ -76,6 +78,7 @@ MAP = [
     "        shape_b: self.shape_b.value(), curve_b: curves[1], drive_b: self.drive_b.value() as f64, bias_b: self.bias_b.value() as f64, asym_b: self.asym_b.value() as f64,",
     "        sat_on: self.sat_on.value(), sat_mix: self.sat_mix.value() as f64, os: self.os.value(),",
     "        sat_mode: self.sat_mode.value(), morph: self.morph.value() as f64, morph_depth: self.morph_depth.value() as f64, morph_speed: self.morph_speed.value() as f64,",
+    "        morph_flip: self.morph_flip.value(), morph_drift: self.morph_drift.value() as f64,",
     "        lookahead: self.lookahead.value() as f64, attack: self.attack.value() as f64, hold: self.hold.value() as f64, release: self.release.value() as f64,",
     "        reduction: self.reduction.value() as f64, hyst: self.hyst.value() as f64, vel_gate: self.vel_gate.value() as f64, vel_sat: self.vel_sat.value() as f64,",
     "        invert: self.invert.value(),",

@@ -112,10 +112,14 @@ pub struct GateParams {
     pub sat_mode: i32,
     /// 0..100 %: the resting blend (0 = scene A, 100 = B)
     pub morph: f64,
-    /// -100..100 %: how far the envelope pushes the blend away from MORPH (+ towards B)
+    /// 0..100 %: how far the envelope pushes the blend away from MORPH (towards B; with FLIP the scenes swap roles)
     pub morph_depth: f64,
     /// 0..100 %: how fast the blend follows its envelope (100 = fastest)
     pub morph_speed: f64,
+    /// polarity B>A: the blend position p (MORPH + DEPTH x the envelope) is used as 1 - p
+    pub morph_flip: bool,
+    /// -100..100 %: the morph envelope against the hit as heard: + up to 200 ms later (curved), - up to L.AHEAD earlier
+    pub morph_drift: f64,
     // GATE
     /// ms: the audio is delayed by this, the key is not, so the gate opens before the hit
     pub lookahead: f64,
@@ -163,7 +167,7 @@ impl Default for GateParams {
 impl GateParams {
     /// The A / B blend is in use (a resting blend off scene A, or an envelope push): scene B runs.
     pub fn blending(&self) -> bool {
-        self.sat_on && (self.morph > 0.0 || (self.morph_depth != 0.0 && self.sat_mode != MODE_PHASE))
+        self.sat_on && (self.morph_flip || self.morph > 0.0 || (self.morph_depth != 0.0 && self.sat_mode != MODE_PHASE))
     }
 
     /// Scene A's saturator settings.
