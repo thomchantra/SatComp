@@ -551,6 +551,14 @@ fn version_short() -> String {
 }
 
 /// "C4" = 60
+/// Keeps every segment's handle (its unbent mid value plus the bend) within closed..open.
+fn clamp_bends(c: &mut Curve) {
+    for k in 0..c.n - 1 {
+        let (_, by) = c.handle_base(k);
+        c.bend[k] = c.bend[k].clamp(-1.0 - by, 1.0 - by);
+    }
+}
+
 fn note_name(n: i32) -> String {
     format!("{}{}", NOTE_NAMES[n.rem_euclid(12) as usize], n.div_euclid(12) - 1)
 }
@@ -942,14 +950,11 @@ impl<'a> Gui<'a> {
         }
     }
 
-    /// ENV CYCLE: FREE | SYNC as a two-way toggle inside its row.
+    /// ENV CYCLE: FREE | SYNC as two buttons filling the row (no label: the pair reads as the cycle's clock).
     fn env_cycle_row(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let cur = ((self.sget(S_ENV_CYCLE) + 0.5).floor() as usize).min(1);
         self.setc(false);
-        self.cv.boxr(x, y, w, h);
-        self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + ((h - 8.0) * 0.5).floor(), "ENV CYCLE");
-        if let Some(i) = self.seg(x + w - 76.0, y + 2.0, 74.0, h - 4.0, &ENV_CYCLES, cur) {
+        if let Some(i) = self.seg(x, y, w, h, &ENV_CYCLES, cur) {
             self.click_set(S_ENV_CYCLE, i as f32);
             self.press = false;
         }
@@ -2070,6 +2075,9 @@ impl<'a> Gui<'a> {
             hb[hd.0] = (vy.clamp(-1.0, 1.0) - hd.2).clamp(-MAX_BEND, MAX_BEND);
         }
         c = Curve::from_points_bends(&hv, &hb, lin);
+        // a bend made before its points moved can leave its handle above open / below closed (outside the box, and the curve
+        // clips flat there): pull each one back so the handle stays on the curve inside the display
+        clamp_bends(&mut c);
         if c != before {
             self.env.params.store_curve_k(2, &c);
         }
