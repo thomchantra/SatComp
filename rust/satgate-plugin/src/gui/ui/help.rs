@@ -48,7 +48,12 @@ const ENV_MODE: Help = h(
     "ENV MODE",
     "Draws the gate's shape: [OFF] uses ATTACK / HOLD / RELEASE, [ONE-SHOT] plays the drawing once per trigger, [CYCLE] repeats it while the gate is open. The threshold still decides when it fires.\n[Drag] Steps\n[Right-click] The list",
 );
-const ENV_CYCLE: Help = h("ENV CYCLE", "[FREE] sets the drawing's length in ms, [SYNC] in note divisions at the host tempo.\n[Drag] Steps\n[Right-click] The list");
+const ENV_CYCLE: Help = h("FREE / SYNC", "[FREE] sets the drawing's length in ms, [SYNC] in note divisions at the host tempo.");
+const ENV_SHAPE: Help = h(
+    "SHAPE",
+    "Loads a ready shape into the drawing. Each shape keeps your edits to it while you try the others; adding or removing a point moves the drawing to [CUSTOM].\n[Drag] Steps\n[Right-click] The list",
+);
+const ENV_PREVIEW: Help = h("PREVIEW", "The drawing as it plays, small.\n[Double-click] Resets the shape to its original form");
 const ENV_LEN: Help = h("LENGTH", "How long the drawing takes to play once.");
 const ENV_SMOOTH: Help = h("SMOOTH", "Rounds off the drawing's sharp corners, against clicks.");
 const ENV_OFFSET: Help = h("OFFSET", "Shifts the drawing's start against the hit as heard: positive starts it later, negative (with [L.AHEAD]) before the hit.");
@@ -130,6 +135,8 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "INV GATE" => INVERT,
             "GTE" | "ENV" | "MAP" => TAB,
             "grid" => GRID,
+            "env_shape" => ENV_SHAPE,
+            "env_preview" => ENV_PREVIEW,
             "env" => ENV,
             "LIN" | "CRV" => LIN_CRV,
             "scope" => SCOPE,
@@ -177,7 +184,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "CUE", "ab", "A>B", "B>A", "*A", "*B", "SAT", "flip", "FREE", "SYNC", "PRE-GTE",
-            "POST-GTE", "INV GATE", "GTE", "ENV", "MAP", "grid", "env", "LIN", "CRV", "scope", "SRC", "WAVE", "WIN", "CEIL", "plot", "draw",
+            "POST-GTE", "INV GATE", "GTE", "ENV", "MAP", "grid", "env_shape", "env_preview", "env", "LIN", "CRV", "scope", "SRC", "WAVE", "WIN", "CEIL", "plot", "draw",
             "in_meter", "key_meter", "gate_meter", "in_out", "out_meter", "map",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");

@@ -59,6 +59,11 @@ pub struct SatGateParams {
     pub env_curve: Pts,
     #[persist = "env-curve-ext"]
     pub env_curve_ext: Ext,
+    /// The ENV SHAPE the drawn envelope belongs to (`satgate_dsp::env_shapes`, 6 = CUSTOM) and the other shapes' edits.
+    #[persist = "env-shape"]
+    pub env_shape: Arc<AtomicI32>,
+    #[persist = "env-bank"]
+    pub env_bank: Arc<parking_lot::Mutex<Vec<satgate_dsp::env_shapes::EnvEdit>>>,
     #[id = "source"]
     pub source: IntParam,
     #[id = "cue"]
@@ -186,6 +191,8 @@ impl SatGateParams {
             custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
             env_curve: Arc::new(parking_lot::Mutex::new(satgate_dsp::params::default_env_curve().pts().to_vec())),
             env_curve_ext: Arc::new(parking_lot::Mutex::new(satgate_dsp::params::default_env_curve().ext())),
+            env_shape: Arc::new(AtomicI32::new(satgate_dsp::env_shapes::ENV_CUSTOM)),
+            env_bank: Arc::new(parking_lot::Mutex::new(Vec::new())),
             source: IntParam::new("Source", 0, IntRange::Linear { min: 0, max: 2 }),
             cue: BoolParam::new("Cue", false),
             thresh: FloatParam::new("Threshold", -40.0, FloatRange::Linear { min: -80.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
@@ -306,6 +313,8 @@ impl SatGateParams {
             custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
             env_curve: Arc::new(parking_lot::Mutex::new(satgate_dsp::params::default_env_curve().pts().to_vec())),
             env_curve_ext: Arc::new(parking_lot::Mutex::new(satgate_dsp::params::default_env_curve().ext())),
+            env_shape: Arc::new(AtomicI32::new(satgate_dsp::env_shapes::ENV_CUSTOM)),
+            env_bank: Arc::new(parking_lot::Mutex::new(Vec::new())),
             source: IntParam::new("Source", over(8).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.source.value()), IntRange::Linear { min: 0, max: 2 }),
             cue: BoolParam::new("Cue", over(9).map(|v| v > 0.5).unwrap_or(self.cue.value())),
             thresh: FloatParam::new("Threshold", over(10).unwrap_or(self.thresh.value()), FloatRange::Linear { min: -80.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),

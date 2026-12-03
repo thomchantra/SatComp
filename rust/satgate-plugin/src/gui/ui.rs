@@ -15,12 +15,15 @@ use nih_plug::prelude::*;
 use satcomp_dsp::shapers::{shaper_name, shaper_step_clamped, Curve, ShaperLut, CUSTOM, MAX_BEND, MENU_ORDER, MIN_GAP, PT_CAP, SHAPER_NAMES};
 use satgate_dsp::params::{DIV_NAMES, ENV_CYCLES, ENV_MODES, ENV_OFF, MODE_PHASE, OUT_AUDIO, OUT_MODES, REDUCTION_INF_DB, SAT_MODES, SRC_EXT, SRC_MIDI, STAGE_POST};
 use satgate_dsp::GateParams;
+use satgate_dsp::env_shapes::{template as env_template, EnvBank, ENV_CUSTOM, ENV_SHAPES};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 /// `act` while the GRID cell's value row is dragged (viewport range: released by the frame's act >= 100 branch).
 const ACT_GRID: i32 = 180;
+/// dragging the ENV SHAPE combo's value row
+const ACT_SHAPE: i32 = 181;
 
 /// Points the drawn curves may have.
 const DRAW_PTS: usize = PT_CAP;
@@ -98,6 +101,8 @@ enum MenuKind {
     Size,
     Preset,
     Grid,
+    /// ENV SHAPE (saved state, not a host parameter): id = the shape
+    EnvShape,
     /// the octave list of a note slot: picking an octave opens its notes (id -1 = ANY)
     NoteOct(usize),
     /// right-click on SAT MODE / MORPH: the modes (id 0..2) and the polarity (10 A>B, 11 B>A)
@@ -1095,46 +1100,124 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// The ENV editor's snap grid (UI only, saved with the project), in the combo look: the top opens the list, the bottom
-    /// steps (drag, one step per 12 px; wheel); right-click = the list.
+    /// The ENV editor's snap grid (UI only, saved with the project).
     fn grid_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.help_id("grid", x, y, w, h);
-        let hh = (h * 0.5).floor();
         let g = self.env.params.env_grid.load(Ordering::Relaxed);
         let cur = GRIDS.iter().position(|&v| v == g).unwrap_or(5);
-        let last = GRIDS.len() - 1;
-        let open = |s: &mut Self, yy: f32| {
-            let items = GRIDS.iter().map(|&v| if v == 0 { "OFF".to_string() } else { format!("{v} STEPS") }).collect();
-            s.open_menu(MenuKind::Grid, x, yy, items, cur);
-        };
+        let items: Vec<String> = GRIDS.iter().map(|&v| if v == 0 { "OFF".to_string() } else { format!("{v} STEPS") }).collect();
+        let vals: Vec<String> = GRIDS.iter().map(|&v| if v == 0 { "OFF".to_string() } else { format!("{v}") }).collect();
+        if let Some(i) = self.state_combo(ACT_GRID, MenuKind::Grid, x, y, w, h, "GRID", &items, &vals, cur) {
+            self.env.params.env_grid.store(GRIDS[i], Ordering::Relaxed);
+        }
+    }
+
+    /// ENV SHAPE: the ready envelopes (saved state, not a host parameter; spec draft 3, 13.6).
+    fn env_shape_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.help_id("env_shape", x, y, w, h);
+        let cur = self.env.params.env_shape.load(Ordering::Relaxed).clamp(0, ENV_CUSTOM) as usize;
+        let names: Vec<String> = ENV_SHAPES.iter().map(|s| s.to_string()).collect();
+        if let Some(i) = self.state_combo(ACT_SHAPE, MenuKind::EnvShape, x, y, w, h, "SHAPE", &names, &names, cur) {
+            self.pick_env_shape(i as i32);
+        }
+    }
+
+    /// The ENV shape bank as persisted.
+    fn env_bank(&self) -> EnvBank {
+        EnvBank::from_parts(self.env.params.env_shape.load(Ordering::Relaxed), &self.env.params.env_bank.lock())
+    }
+
+    fn set_env_bank(&self, b: &EnvBank) {
+        self.env.params.env_shape.store(b.shape, Ordering::Relaxed);
+        *self.env.params.env_bank.lock() = b.parts();
+    }
+
+    /// Switch the drawing to shape `k`: the current drawing stays with its shape, `k`'s last form (or its factory one) plays.
+    fn pick_env_shape(&mut self, k: i32) {
+        let mut b = self.env_bank();
+        if k == b.shape {
+            return;
+        }
+        let c = b.select(k, self.env.params.curve_k(2));
+        self.env.params.store_curve_k(2, &c);
+        self.set_env_bank(&b);
+    }
+
+    /// The drawing, small, with the playhead; double-click = the selected shape's factory form.
+    fn env_preview(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.help_id("env_preview", x, y, w, h);
+        let hv = self.hit(x, y, w, h);
+        if hv && self.press && self.act == 0 && self.menu.is_none() {
+            if self.dbl(600) {
+                let k = self.env.params.env_shape.load(Ordering::Relaxed);
+                self.env.params.store_curve_k(2, &env_template(k));
+            }
+            self.press = false;
+        }
+        let c = self.env.params.curve_k(2);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let (ex, ey, ew, eh) = (x + 4.0, y + 4.0, w - 8.0, h - 8.0);
+        let py = |vy: f64| (ey + (1.0 - (vy as f32 + 1.0) * 0.5) * (eh - 1.0)).round();
+        let k0 = self.dk;
+        self.set_dk(k0 * if hv { 0.3 } else { 0.18 });
+        let bot = py(-1.0);
+        for i in 0..ew as i32 {
+            let top = py(c.eval(-1.0 + 2.0 * i as f64 / (ew - 1.0) as f64));
+            if bot > top {
+                self.cv.fill(ex + i as f32, top, 1.0, bot - top);
+            }
+        }
+        self.set_dk(k0);
+        self.setc(false);
+        let mut ly = py(c.eval(-1.0));
+        for i in 1..ew as i32 {
+            let qy = py(c.eval(-1.0 + 2.0 * i as f64 / (ew - 1.0) as f64));
+            self.cv.line(ex + i as f32 - 1.0, ly, ex + i as f32, qy);
+            ly = qy;
+        }
+        let ph = self.mval(5);
+        if self.env.dsp.env_mode != ENV_OFF && ph >= 0.0 {
+            self.setc(true);
+            self.cv.fill((ex + ph.clamp(0.0, 1.0) * (ew - 1.0)).floor(), ey, 1.0, eh);
+        }
+        self.setc(false);
+    }
+
+    /// A saved-state choice (not a host parameter) in the combo look: the top opens the list, the bottom steps (drag, one step
+    /// per 12 px; wheel); right-click = the list (`kind`, picked in the menu handler). `items` label the list, `vals` the value
+    /// row. Returns a step from a drag or the wheel.
+    #[allow(clippy::too_many_arguments)]
+    fn state_combo(&mut self, act: i32, kind: MenuKind, x: f32, y: f32, w: f32, h: f32, label: &str, items: &[String], vals: &[String], cur: usize) -> Option<usize> {
+        let hh = (h * 0.5).floor();
+        let last = items.len() - 1;
         let hv = self.hit(x, y, w, hh);
         let (by, bh) = (y + hh - 1.0, h - hh + 1.0);
         let hv2 = self.hit(x, by + 1.0, w, bh - 1.0);
         if (hv || hv2) && self.rpress && self.menu.is_none() {
-            open(self, y + h);
+            self.open_menu(kind, x, y + h, items.to_vec(), cur);
             self.rpress = false;
         }
         if hv && self.press && self.act == 0 && self.menu.is_none() {
-            open(self, y + hh);
+            self.open_menu(kind, x, y + hh, items.to_vec(), cur);
             self.press = false;
         }
         if hv2 && self.press && self.act == 0 && self.menu.is_none() {
-            self.act = ACT_GRID;
+            self.act = act;
             self.grid_drag = (self.my, cur);
             self.press = false;
         }
-        let set = |s: &mut Self, i: usize| s.env.params.env_grid.store(GRIDS[i.min(last)], Ordering::Relaxed);
+        let mut res = None;
         if hv2 && self.wheel != 0 && self.menu.is_none() {
-            set(self, (cur as i32 + if self.wheel > 0 { 1 } else { -1 }).clamp(0, last as i32) as usize);
+            res = Some((cur as i32 + if self.wheel > 0 { 1 } else { -1 }).clamp(0, last as i32) as usize);
             self.wheel = 0;
         }
-        let dragging = self.act == ACT_GRID;
+        let dragging = self.act == act;
         if dragging && self.down {
-            let p = (self.grid_drag.1 as i32 + ((self.grid_drag.0 - self.my) / 12.0).round() as i32).clamp(0, last as i32);
-            set(self, p as usize);
+            res = Some((self.grid_drag.1 as i32 + ((self.grid_drag.0 - self.my) / 12.0).round() as i32).clamp(0, last as i32) as usize);
         }
-        let g = self.env.params.env_grid.load(Ordering::Relaxed);
-        let cur = GRIDS.iter().position(|&v| v == g).unwrap_or(5);
+        let res = res.filter(|&i| i != cur);
+        let show = res.unwrap_or(cur);
         self.setc(false);
         if hv {
             self.cv.fill(x, y, w, hh);
@@ -1143,14 +1226,15 @@ impl<'a> Gui<'a> {
             self.cv.boxr(x, y, w, hh);
         }
         self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor(), "GRID");
+        self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor(), label);
         self.cv.tri((x + w - 12.0, y + 6.0), (x + w - 4.0, y + 6.0), (x + w - 8.0, y + 11.0));
         self.setc(dragging);
         self.cv.boxr(x, by, w, bh);
-        self.cv.textc_n(x, by + ((bh - 8.0) * 0.5).floor() - 1.0, w, &if g == 0 { "OFF".to_string() } else { format!("{g}") });
-        let t = cur as f32 / last as f32;
+        self.cv.textc_n(x, by + ((bh - 8.0) * 0.5).floor() - 1.0, w, &vals[show]);
+        let t = show as f32 / last as f32;
         self.cv.fill(x + 2.0, by + bh - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
         self.setc(false);
+        res
     }
 
     /// header logo: left click = next colour scheme, double click = light / dark, right click = scheme list, shift = dice
@@ -2079,6 +2163,13 @@ impl<'a> Gui<'a> {
         // clips flat there): pull each one back so the handle stays on the curve inside the display
         clamp_bends(&mut c);
         if c != before {
+            // a point added or removed on a stock shape: the drawing becomes CUSTOM (the shape keeps its form from before)
+            if c.n != before.n {
+                let mut b = self.env_bank();
+                if b.edited(&before, &c) {
+                    self.set_env_bank(&b);
+                }
+            }
             self.env.params.store_curve_k(2, &c);
         }
         // the envelope: a faint fill under it, then the line
@@ -2268,6 +2359,7 @@ impl<'a> Gui<'a> {
                     MenuKind::Palette => self.set_pal(id as usize),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
                     MenuKind::Grid => self.env.params.env_grid.store(GRIDS[(id as usize).min(GRIDS.len() - 1)], Ordering::Relaxed),
+                    MenuKind::EnvShape => self.pick_env_shape(id),
                     MenuKind::Preset => self.preset_action(id),
                     MenuKind::SatOpts if id >= 10 => self.click_set(S_FLIP, (id - 10) as f32),
                     MenuKind::SatOpts => self.click_set(S_MODE, id as f32),
@@ -2359,6 +2451,7 @@ impl<'a> Gui<'a> {
         for (k, c) in p.drawn().iter().enumerate() {
             self.env.params.store_curve_k(k, c);
         }
+        self.set_env_bank(&p.env_bank());
         self.set_preset_name(&p.name);
         self.base = None;
         self.hold_until = self.now + 0.6;
@@ -2390,11 +2483,11 @@ impl<'a> Gui<'a> {
                 return true;
             }
         }
-        b.drawn() != self.env.params.curves()
+        b.drawn() != self.env.params.curves() || b.env_bank() != self.env_bank()
     }
 
     fn capture(&self, name: &str) -> Preset {
-        Preset::capture(name, |n| self.sget(n), &self.env.params.curves())
+        Preset::capture(name, |n| self.sget(n), &self.env.params.curves()).with_env_bank(&self.env_bank())
     }
 
     fn preset_count(&self) -> usize {
@@ -2920,12 +3013,10 @@ impl<'a> Gui<'a> {
                 self.env_cycle_row(hx(0), R1 + hh, 136.0, CH - hh);
                 self.set_dk(bd);
                 self.choice_row(S_ENV_MODE, hx(0), R1, 136.0, hh + 1.0, "ENV MODE", &ENV_MODES);
-                // SHAPE presets + their preview come in draft 3 step 4: their two cells hold the place, dimmed
-                self.set_dk(bd * 0.35);
-                self.setc(false);
-                self.cv.boxr(hx(2), R1, CW, CH);
-                self.cv.boxr(hx(3), R1, CW, CH);
+                // the ready shapes and their preview (draft 3, 13.6)
                 self.dim_if(!env_on, bd);
+                self.env_shape_cell(hx(2), R1, CW, CH);
+                self.env_preview(hx(3), R1, CW, CH);
                 if d.env_cycle == 1 {
                     self.combo(S_ENV_DIV, hx(0), R2, CW, CH, "LENGTH", &DIV_NAMES);
                 } else {

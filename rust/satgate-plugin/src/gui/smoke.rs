@@ -234,6 +234,43 @@ fn the_envelope_editor_adds_points_on_the_grid() {
     assert!(r.log().is_empty(), "the envelope is not a host parameter: {:?}", r.log());
 }
 
+/// ENV SHAPE: the list loads a shape; a point added to it hands the drawing to CUSTOM while the shape keeps its form; a
+/// double-click on the preview resets the selected shape. None of it is a host parameter.
+#[test]
+fn the_env_shapes_load_hand_over_to_custom_and_reset() {
+    use satgate_dsp::env_shapes::{template, ENV_CUSTOM};
+    use satgate_dsp::params::default_env_curve;
+    let ord = std::sync::atomic::Ordering::Relaxed;
+    let mut r = Rig::new();
+    r.params.hub_tab.store(1, ord);
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    let shape = |r: &Rig| r.params.env_shape.load(ord);
+    assert_eq!(shape(&r), ENV_CUSTOM);
+    // SHAPE's top row opens the list under it (rows of 14 from y 220): SAW DOWN is the second
+    r.click(400.0, 205.0);
+    r.click(400.0, 241.0);
+    assert_eq!(shape(&r), 1);
+    assert_eq!(r.params.curve_k(2), template(1));
+    // a point added in the display: CUSTOM now holds the three-point drawing
+    r.click(431.0, 100.0);
+    assert_eq!((shape(&r), r.params.curve_k(2).n), (ENV_CUSTOM, 3));
+    // back to SAW DOWN (right-click = the list, under the cell): its form from before the add
+    r.rclick(400.0, 225.0);
+    r.click(400.0, 255.0);
+    assert_eq!((shape(&r), r.params.curve_k(2)), (1, template(1)));
+    // CUSTOM again, then a double-click on the preview: CUSTOM's factory form, the default envelope
+    r.rclick(400.0, 225.0);
+    r.click(400.0, 325.0);
+    assert_eq!(shape(&r), ENV_CUSTOM);
+    assert_eq!(r.params.curve_k(2).n, 3);
+    r.click(470.0, 220.0);
+    r.click(470.0, 220.0);
+    assert_eq!(r.params.curve_k(2), default_env_curve());
+    assert!(r.log().is_empty(), "the shapes are saved state, not host parameters: {:?}", r.log());
+}
+
 /// Help mode: the ? button toggles it; hovering then reports the control under the pointer, and every target has copy.
 #[test]
 fn help_mode_reports_what_is_under_the_pointer() {

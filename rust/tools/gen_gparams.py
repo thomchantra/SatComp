@@ -113,6 +113,7 @@ o.append('    /// Name of the last loaded/saved preset (display only).\n    #[pe
 o.append('    /// Scene A\'s drawn waveshaper curve (points on [-1,1]^2, shaper 14 "Custom") and its handles (`Curve::ext`).\n    #[persist = "custom-curve"]\n    pub custom_curve: Pts,\n    #[persist = "custom-curve-ext"]\n    pub custom_curve_ext: Ext,')
 o.append('    /// Scene B\'s.\n    #[persist = "custom-curve-b"]\n    pub custom_curve_b: Pts,\n    #[persist = "custom-curve-ext-b"]\n    pub custom_curve_ext_b: Ext,')
 o.append('    /// The drawn envelope (x = 0..LENGTH, y = closed..open) and its handles.\n    #[persist = "env-curve"]\n    pub env_curve: Pts,\n    #[persist = "env-curve-ext"]\n    pub env_curve_ext: Ext,')
+o.append('    /// The ENV SHAPE the drawn envelope belongs to (`satgate_dsp::env_shapes`, 6 = CUSTOM) and the other shapes\' edits.\n    #[persist = "env-shape"]\n    pub env_shape: Arc<AtomicI32>,\n    #[persist = "env-bank"]\n    pub env_bank: Arc<parking_lot::Mutex<Vec<satgate_dsp::env_shapes::EnvEdit>>>,')
 for n, i, name, k, mn, mx, df, st, u in P:
     o.append(f'    #[id = "{i}"]\n    pub {i}: {"IntParam" if k=="int" else "BoolParam" if k=="bool" else "FloatParam"},')
 o.append("}\n")
@@ -134,6 +135,8 @@ o.append("            custom_curve_b: Arc::new(parking_lot::Mutex::new(vec![(-1.
 o.append("            custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),")
 o.append("            env_curve: Arc::new(parking_lot::Mutex::new(satgate_dsp::params::default_env_curve().pts().to_vec())),")
 o.append("            env_curve_ext: Arc::new(parking_lot::Mutex::new(satgate_dsp::params::default_env_curve().ext())),")
+o.append("            env_shape: Arc::new(AtomicI32::new(satgate_dsp::env_shapes::ENV_CUSTOM)),")
+o.append("            env_bank: Arc::new(parking_lot::Mutex::new(Vec::new())),")
 for n, i, name, k, mn, mx, df, st, u in P:
     if k == "int":
         o.append(f'            {i}: IntParam::new("{name}", {int(df)}, IntRange::Linear {{ min: {int(mn)}, max: {int(mx)} }}),')
