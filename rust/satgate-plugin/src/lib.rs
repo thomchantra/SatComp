@@ -41,6 +41,8 @@ pub struct Shared {
     /// host tempo, BPM, and the drawn envelope's length in seconds (FREE: LENGTH, SYNC: the division at the tempo)
     pub tempo: AtomicF32,
     pub env_len_s: AtomicF32,
+    /// I>O: the output level against the input level, 0.3 s mean square, dB (held while the input is silent)
+    pub io_db: AtomicF32,
 }
 
 impl Shared {
@@ -58,6 +60,7 @@ impl Shared {
             sc_present: AtomicBool::new(false),
             tempo: AtomicF32::new(120.0),
             env_len_s: AtomicF32::new(0.25),
+            io_db: AtomicF32::new(0.0),
         }
     }
 }
@@ -210,6 +213,9 @@ impl Plugin for SatGate {
         e.trig = false;
         sh.tempo.store(e.tempo as f32, Ordering::Relaxed);
         sh.env_len_s.store(e.env_len_s() as f32, Ordering::Relaxed);
+        if let Some(io) = e.io_db() {
+            sh.io_db.store(io as f32, Ordering::Relaxed);
+        }
         ProcessStatus::Normal
     }
 }

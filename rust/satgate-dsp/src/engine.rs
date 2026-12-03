@@ -114,6 +114,10 @@ pub struct GateEngine {
     pub g_min: f64,
     /// the gate opened since last cleared
     pub trig: bool,
+    /// I>O: 0.3 s mean squares of the dry input (latency-aligned) and the output after OUT GAIN
+    ims: f64,
+    oms: f64,
+    io_c: f64,
 }
 
 impl GateEngine {
@@ -170,6 +174,9 @@ impl GateEngine {
             opk: [0.0; 2],
             g_min: 1.0,
             trig: false,
+            ims: 0.0,
+            oms: 0.0,
+            io_c: 0.0,
         };
         e.derive();
         e
@@ -206,6 +213,15 @@ impl GateEngine {
             }
             self.p = *p;
             self.derive(); // at once, so latency() is valid before the next block
+        }
+    }
+
+    /// I>O: the output level against the input level over the last ~0.3 s, dB; None while the input is silent.
+    pub fn io_db(&self) -> Option<f64> {
+        if self.ims > 1e-10 {
+            Some(10.0 * (self.oms.max(1e-20) / self.ims).log10())
+        } else {
+            None
         }
     }
 
@@ -248,6 +264,7 @@ impl GateEngine {
         if sr != self.sr_prev {
             self.sr_prev = sr;
             self.sm_c = one_pole(sr, 0.02);
+            self.io_c = one_pole(sr, 0.3);
             self.byp_c = one_pole(sr, 0.01);
             self.sc_len = ((sr * ScopeRing::BUCKET_S).round() as usize).max(1);
         }
@@ -457,6 +474,8 @@ impl GateEngine {
             [dry[0] + (y[0] - dry[0]) * self.mix_s, dry[1] + (y[1] - dry[1]) * self.mix_s]
         };
         out = [out[0] * self.og_s, out[1] * self.og_s];
+        self.ims += (0.5 * (dry[0] * dry[0] + dry[1] * dry[1]) - self.ims) * self.io_c;
+        self.oms += (0.5 * (out[0] * out[0] + out[1] * out[1]) - self.oms) * self.io_c;
         self.cue_ring.advance();
         self.cue_ring.put(k);
         let cue_t = if self.cue_active() { 1.0 } else { 0.0 };
@@ -669,6 +688,32 @@ mod tests {
         for i in 0..x.len() {
             assert!((y[i] - clean[i]).abs() < 1e-6, "{i}");
         }
+    }
+
+    #[test]
+    fn sat_off_is_no_saturation_at_the_same_latency() {
+        let x = sine(4800, 200.0, 0.5);
+        let p = GateParams { drive: 80.0, shape: 1, morph: 50.0, drive_b: 60.0, ..open_clean() };
+        let (clean, ec) = run(&GateParams { drive: 0.0, morph: 0.0, ..open_clean() }, &x, None, &[]);
+        let (y, e) = run(&GateParams { sat_on: false, ..p }, &x, None, &[]);
+        assert_eq!(e.latency(), ec.latency());
+        assert!(!GateParams { sat_on: false, ..p }.blending(), "scene B does not run while SAT is off");
+        for i in 0..x.len() {
+            assert!((y[i] - clean[i]).abs() < 1e-6, "{i}");
+        }
+    }
+
+    #[test]
+    fn in_out_reads_what_the_gate_takes() {
+        // a steady tone under the threshold with REDUCTION -12 dB: the output sits 12 dB under the input
+        let x = sine(48000, 200.0, 0.01);
+        let (_, e) = run(&GateParams { thresh: -20.0, reduction: -12.0, ..GateParams::default() }, &x, None, &[]);
+        let io = e.io_db().expect("the input is not silent");
+        assert!((io + 12.0).abs() < 0.2, "{io}");
+        let (_, e) = run(&open_clean(), &x, None, &[]);
+        assert!(e.io_db().unwrap().abs() < 0.05);
+        let (_, e) = run(&open_clean(), &vec![0.0; 4800], None, &[]);
+        assert!(e.io_db().is_none());
     }
 
     fn scenes() -> GateParams {

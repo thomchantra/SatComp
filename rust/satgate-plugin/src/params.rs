@@ -75,6 +75,8 @@ pub struct SatGateParams {
     pub midi_note: IntParam,
     #[id = "midi_ch"]
     pub midi_ch: IntParam,
+    #[id = "sat_on"]
+    pub sat_on: BoolParam,
     #[id = "stage"]
     pub stage: IntParam,
     #[id = "ab"]
@@ -188,6 +190,7 @@ impl SatGateParams {
             sc_lp: FloatParam::new("Key LPF", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             midi_note: IntParam::new("MIDI Note", -1, IntRange::Linear { min: -1, max: 127 }),
             midi_ch: IntParam::new("MIDI Channel", 0, IntRange::Linear { min: 0, max: 16 }),
+            sat_on: BoolParam::new("Saturate", true),
             stage: IntParam::new("Stage", 0, IntRange::Linear { min: 0, max: 1 }),
             ab: IntParam::new("Scene A/B", 0, IntRange::Linear { min: 0, max: 1 }),
             shape: IntParam::new("Shape", 0, IntRange::Linear { min: 0, max: 16 }),
@@ -305,6 +308,7 @@ impl SatGateParams {
             sc_lp: FloatParam::new("Key LPF", over(13).unwrap_or(self.sc_lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             midi_note: IntParam::new("MIDI Note", over(14).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.midi_note.value()), IntRange::Linear { min: -1, max: 127 }),
             midi_ch: IntParam::new("MIDI Channel", over(15).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.midi_ch.value()), IntRange::Linear { min: 0, max: 16 }),
+            sat_on: BoolParam::new("Saturate", over(23).map(|v| v > 0.5).unwrap_or(self.sat_on.value())),
             stage: IntParam::new("Stage", over(31).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.stage.value()), IntRange::Linear { min: 0, max: 1 }),
             ab: IntParam::new("Scene A/B", over(42).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.ab.value()), IntRange::Linear { min: 0, max: 1 }),
             shape: IntParam::new("Shape", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape.value()), IntRange::Linear { min: 0, max: 16 }),
@@ -375,6 +379,7 @@ impl SatGateParams {
             sc_lp: self.sc_lp.value(),
             midi_note: self.midi_note.value(),
             midi_ch: self.midi_ch.value(),
+            sat_on: self.sat_on.value(),
             stage: self.stage.value(),
             ab: self.ab.value(),
             shape: self.shape.value(),
@@ -430,6 +435,7 @@ impl SatGateParams {
             13 => self.sc_lp.as_ptr(),
             14 => self.midi_note.as_ptr(),
             15 => self.midi_ch.as_ptr(),
+            23 => self.sat_on.as_ptr(),
             31 => self.stage.as_ptr(),
             42 => self.ab.as_ptr(),
             1 => self.shape.as_ptr(),

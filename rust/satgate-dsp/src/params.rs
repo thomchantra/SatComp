@@ -102,6 +102,8 @@ pub struct GateParams {
     pub drive_b: f64,
     pub bias_b: f64,
     pub asym_b: f64,
+    /// the SAT button: false = the sat stage passes the signal through (at the same latency)
+    pub sat_on: bool,
     /// 0..100 %, both scenes (0 = no saturation)
     pub sat_mix: f64,
     /// 0 x1, 1 x2, 2 x4, 3 x8
@@ -160,7 +162,7 @@ impl Default for GateParams {
 impl GateParams {
     /// The A / B blend is in use (a resting blend off scene A, or an envelope push): scene B runs.
     pub fn blending(&self) -> bool {
-        self.morph > 0.0 || (self.morph_depth != 0.0 && self.sat_mode != MODE_PHASE)
+        self.sat_on && (self.morph > 0.0 || (self.morph_depth != 0.0 && self.sat_mode != MODE_PHASE))
     }
 
     /// Scene A's saturator settings.
@@ -183,7 +185,7 @@ impl GateParams {
             lp: 20000.0,
             tone: 20000.0,
             os: self.os,
-            mix: self.sat_mix,
+            mix: if self.sat_on { self.sat_mix } else { 0.0 },
             out_db: 0.0,
             asym: Some(asym.clamp(0.0, 100.0)),
             steep: false,

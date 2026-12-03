@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates satgate-plugin/src/params.rs and satgate-dsp/src/spec.rs (SatGate parameters; see tools/specgen.py). Run from rust/: python3 tools/gen_gparams.py
 
-Design: docs/internal/SatGate_spec.md (draft 2). Parameter ids are permanent once released. Slot numbers are the UI's addressing
+Design: docs/internal/SatGate_spec.md (draft 3). Parameter ids are permanent once released. Slot numbers are the UI's addressing
 scheme: the sat module and the A / B scenes keep SatDiff's slot numbers (shape 1, drive 2, bias 3, os 7, sat_mix 25, out_gain 22,
 bypass 26, ab 42, shape_b 44, drive_b 51, bias_b 52, asym 62, asym_b 63, morph_depth 40, morph_speed 41) so the shared sat UI
 code addresses the same cells. Run tools/gen_shadow.py after it (the editor's pending-write snapshot).
@@ -22,6 +22,7 @@ add(13, "sc_lp", "Key LPF", "f", 200, 20000, 20000, 1, " Hz")  # 20000 = off
 add(14, "midi_note", "MIDI Note", "int", -1, 127, -1)          # -1 = ANY
 add(15, "midi_ch", "MIDI Channel", "int", 0, 16, 0)            # 0 = ANY
 # SATURATE (SatDiff's scene ids; STAGE and SAT MIX global)
+add(23, "sat_on", "Saturate", "bool", 0, 1, 1)                 # the SAT button: the whole sat stage on / off (draft 3)
 add(31, "stage", "Stage", "int", 0, 1, 0)                      # PRE-GTE, POST-GTE
 add(42, "ab", "Scene A/B", "int", 0, 1, 0)                     # the scene being edited (view only)
 add(1, "shape", "Shape", "int", 0, 16, 0)
@@ -73,7 +74,7 @@ MAP = [
     "        stage: self.stage.value(), ab: self.ab.value(),",
     "        shape: self.shape.value(), curve: curves[0], drive: self.drive.value() as f64, bias: self.bias.value() as f64, asym: self.asym.value() as f64,",
     "        shape_b: self.shape_b.value(), curve_b: curves[1], drive_b: self.drive_b.value() as f64, bias_b: self.bias_b.value() as f64, asym_b: self.asym_b.value() as f64,",
-    "        sat_mix: self.sat_mix.value() as f64, os: self.os.value(),",
+    "        sat_on: self.sat_on.value(), sat_mix: self.sat_mix.value() as f64, os: self.os.value(),",
     "        sat_mode: self.sat_mode.value(), morph: self.morph.value() as f64, morph_depth: self.morph_depth.value() as f64, morph_speed: self.morph_speed.value() as f64,",
     "        lookahead: self.lookahead.value() as f64, attack: self.attack.value() as f64, hold: self.hold.value() as f64, release: self.release.value() as f64,",
     "        reduction: self.reduction.value() as f64, hyst: self.hyst.value() as f64, punch: self.punch.value() as f64, sustain: self.sustain.value() as f64,",
