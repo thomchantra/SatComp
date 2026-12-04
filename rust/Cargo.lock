@@ -2585,6 +2585,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "satverb-dsp"
+version = "0.1.0"
+dependencies = [
+ "satcomp-dsp",
+]
+
+[[package]]
 name = "satxcomp"
 version = "0.1.2"
 dependencies = [
