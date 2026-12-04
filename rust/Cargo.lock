@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "satgate"
-version = "0.1.0"
+version = "0.1.0-a"
 dependencies = [
  "nih_plug",
  "nih_plug_egui",
@@ -2552,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "satgate-dsp"
-version = "0.1.0"
+version = "0.1.0-a"
 dependencies = [
  "include_dir",
  "satcomp-dsp",
@@ -2586,7 +2586,7 @@ dependencies = [
 
 [[package]]
 name = "satverb"
-version = "0.1.0"
+version = "0.1.0-a"
 dependencies = [
  "nih_plug",
  "nih_plug_egui",
@@ -2599,7 +2599,7 @@ dependencies = [
 
 [[package]]
 name = "satverb-dsp"
-version = "0.1.0"
+version = "0.1.0-a"
 dependencies = [
  "include_dir",
  "satcomp-dsp",
