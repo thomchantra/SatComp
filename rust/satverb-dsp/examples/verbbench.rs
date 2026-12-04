@@ -170,5 +170,25 @@ fn main() {
         write_wav(&out.join(format!("{name}_mix.wav")), &lw, &rw, sr);
         println!("{:<12} {:>9.1} {:>7.2} {:>8.2} {:>9.1}", algo_label(a), us, pct, rt60(&ir, sr), 10.0 * (eout / ein).log10());
     }
+    // the whole D2 chain on (EQ both stages, the sat at each stage with x2 OS and the morph, the gate) on the heaviest algos
+    for (st, label) in [(0u8, "PRE"), (1, "LOOP"), (2, "POST")] {
+        for a in [satverb_dsp::ROOM, satverb_dsp::SHIMMER, satverb_dsp::METAL] {
+            let mut p = VerbParams { algo: a, c: ALGOS[a].defaults, eq_on: true, sat_on: true, sat_stage: st, morph_depth: 0.6, gate_on: true, ..VerbParams::default() };
+            p.eq_pre.bands[1].gain = 3.0;
+            p.eq_loop.bands[2].gain = -4.0;
+            p.sat_a.os = 1;
+            p.sat_b.os = 1;
+            let mut e = Engine::new(sr);
+            e.set(&p);
+            let mut l: Vec<f32> = inl.iter().map(|v| *v as f32).collect();
+            let mut r: Vec<f32> = inr.iter().map(|v| *v as f32).collect();
+            let t0 = Instant::now();
+            for (cl, cr) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+                e.process(cl, cr);
+            }
+            let dt = t0.elapsed().as_secs_f64();
+            println!("full chain, sat {label:<4} {:<10} {:>7.1} us/512 {:>6.2} % RT", algo_label(a), dt * 1e6 / (l.len() as f64 / 512.0), dt / (l.len() as f64 / sr) * 100.0);
+        }
+    }
     println!("wrote {}", out.display());
 }

@@ -5,6 +5,7 @@
 pub mod blocks;
 pub mod cores;
 pub mod engine;
+pub mod freeze;
 
 pub use engine::{Engine, VerbParams};
 

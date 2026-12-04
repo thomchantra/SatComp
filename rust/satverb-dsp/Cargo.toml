@@ -6,3 +6,6 @@ publish = false
 
 [dependencies]
 satcomp-dsp = { path = "../satcomp-dsp" }
+# the morph follower (as SatGate / SatDiff use it) and the gate + detector
+satdiff-dsp = { path = "../satdiff-dsp" }
+satgate-dsp = { path = "../satgate-dsp" }

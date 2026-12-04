@@ -2589,6 +2589,8 @@ name = "satverb-dsp"
 version = "0.1.0"
 dependencies = [
  "satcomp-dsp",
+ "satdiff-dsp",
+ "satgate-dsp",
 ]
 
 [[package]]

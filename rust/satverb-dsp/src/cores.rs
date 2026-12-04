@@ -2,6 +2,8 @@
 //! (TAIL) comes in as `frz` 0..1 (ramped by the engine): the core's loop gain goes to 1 and its damping opens as it rises.
 
 use crate::blocks::{coef, Ap, Ap1, Line, LoopShaper, OnePole, Rng, Shifter, Wob};
+use satcomp_dsp::eq::EqSection;
+use satcomp_dsp::EqStageParams;
 
 /// Per-block values the cores read (derived by the engine from `VerbParams`).
 #[derive(Clone, Copy)]
@@ -27,18 +29,75 @@ pub struct Knobs {
     pub wob_sine: bool,
     pub wob_lines: bool,
     pub wob_diff: bool,
+    /// the loop shaper: scene A, scene B and the morph between them (set per sample), and how much of it is heard
     pub sh: LoopShaper,
+    pub sh_b: LoopShaper,
+    pub m: f64,
+    pub sh_mix: f64,
+    /// TAIL freeze targets: the loop gain (FRZ DECAY) and the loop high-pass (FRZ FILTER, 0 = none)
+    pub frz_tg: f64,
+    pub frz_hp: f64,
     /// time-slew coefficient (delay-time changes glide, tape style)
     pub slew: f64,
 }
 
-/// Loop gain toward 1 and damping toward open while frozen.
+impl Knobs {
+    /// The loop shaper: scene A blended to B by the morph, mixed with the clean signal by SAT MIX.
+    #[inline]
+    pub fn shape(&self, x: f64) -> f64 {
+        let a = self.sh.tick(x);
+        let y = if self.m <= 0.0 { a } else { a + (self.sh_b.tick(x) - a) * self.m.min(1.0) };
+        if self.sh_mix >= 1.0 {
+            y
+        } else {
+            // the clean share still gets the safety ceiling
+            let c = LoopShaper::default().tick(x);
+            c + (y - c) * self.sh_mix
+        }
+    }
+
+    /// The loop high-pass coefficient while TAIL-frozen by `frz`.
+    #[inline]
+    pub fn hp(&self, frz: f64) -> f64 {
+        self.hp_a + (self.frz_hp - self.hp_a) * frz
+    }
+}
+
+/// Loop gain toward the freeze target (FRZ DECAY, 1 = hold) and damping toward open while frozen.
 #[inline]
-fn frz_g(g: f64, frz: f64) -> f64 {
+fn frz_g(g: f64, frz: f64, tg: f64) -> f64 {
     if frz <= 0.0 {
         g
     } else {
-        g + (1.0 - g) * frz
+        g + (tg - g) * frz
+    }
+}
+
+/// The IN-LOOP EQ: one stereo SatComp EQ section per pair of loop signals.
+pub struct LoopEq {
+    s: Vec<EqSection<5>>,
+}
+
+impl LoopEq {
+    pub fn new(pairs: usize) -> Self {
+        Self { s: (0..pairs).map(|_| EqSection::default()).collect() }
+    }
+
+    pub fn derive(&mut self, p: &EqStageParams, on: bool, sr: f64, snap: bool) {
+        self.s.iter_mut().for_each(|e| e.derive(p, on, sr, snap));
+    }
+
+    pub fn begin(&mut self, n: usize) {
+        self.s.iter_mut().for_each(|e| e.begin_block(n));
+    }
+
+    pub fn clear(&mut self) {
+        self.s.iter_mut().for_each(|e| e.bank.clear());
+    }
+
+    #[inline]
+    pub fn pair(&mut self, j: usize, x: [f64; 2]) -> [f64; 2] {
+        self.s[j].tick(x)
     }
 }
 
@@ -70,6 +129,7 @@ const IN_DIFF_MS: [f64; 2] = [3.1, 5.3];
 /// each other. SMEAR: four allpasses in each loop, so every repeat is more diffuse than the last (echoes melt into a wash).
 /// c1 = L/R OFFSET (0.5 = none), c2 = TAPE (wow + darker repeats), c3 unused.
 pub struct Echo {
+    pub eq: LoopEq,
     pub mode: u8,
     l: [Line; 2],
     cur: [f64; 2],
@@ -84,6 +144,7 @@ impl Echo {
     pub fn new(sr: f64) -> Self {
         let mk = |ms: f64| Ap::new((ms * 0.001 * sr * 1.6) as usize + 16);
         Self {
+            eq: LoopEq::new(1),
             mode: ECHO,
             l: [Line::new((4.2 * sr) as usize), Line::new((4.2 * sr) as usize)],
             cur: [0.0; 2],
@@ -96,6 +157,7 @@ impl Echo {
     }
 
     pub fn clear(&mut self) {
+        self.eq.clear();
         for c in 0..2 {
             self.l[c].clear();
             self.damp[c].reset();
@@ -126,8 +188,8 @@ impl Echo {
             y[c] = self.l[c].read((self.cur[c] - comp + w + wob_depth).clamp(2.0, self.l[c].cap()));
         }
         let damp_a = frz_a(k.damp_a * (1.0 - 0.6 * tape), frz);
-        let hp_a = k.hp_a * (1.0 - frz);
-        let g = frz_g(k.fb, frz);
+        let hp_a = k.hp(frz);
+        let g = frz_g(k.fb, frz, k.frz_tg);
         let mut f = [0.0; 2];
         for c in 0..2 {
             let mut v = self.hp[c].hp(self.damp[c].lp(y[c], damp_a), hp_a);
@@ -138,8 +200,10 @@ impl Echo {
                     v = a.tick(v, SMEAR_MS[i] * ms * (0.6 + 0.8 * k.size) + wd, gd);
                 }
             }
-            f[c] = k.sh.tick(v * g);
+            f[c] = v * g;
         }
+        let f = self.eq.pair(0, f);
+        let f = [k.shape(f[0]), k.shape(f[1])];
         let inx = if self.mode == ECHO {
             let gd = 0.6 * k.diff;
             let mut u = x;
@@ -192,6 +256,7 @@ const ER: [[(f64, f64); 6]; 2] = [
 /// Character cells: ROOM c1 = EARLY (reflections level); CLOUD c1 = SPREAD (extra wobble), c2 = BLOOM (diffusion inside the
 /// loop); SHIMMER c1 = PITCH (-24..+24 st, snapped by the UI), c2 = SHIFT MIX (share of the feedback shifted).
 pub struct Fdn {
+    pub eq: LoopEq,
     pub kind: u8,
     n: usize,
     lines: Vec<Line>,
@@ -210,6 +275,7 @@ impl Fdn {
         let max = (0.2 * 2.5 * sr) as usize + (0.02 * sr) as usize;
         let ap = |ms: f64| Ap::new((ms * 0.001 * sr * 2.0) as usize + 16);
         Self {
+            eq: LoopEq::new(4),
             kind: HALL,
             n: 8,
             lines: (0..8).map(|_| Line::new(max)).collect(),
@@ -225,6 +291,7 @@ impl Fdn {
     }
 
     pub fn clear(&mut self) {
+        self.eq.clear();
         self.lines.iter_mut().for_each(|l| l.clear());
         self.damp.iter_mut().for_each(|d| d.reset());
         self.hp.iter_mut().for_each(|d| d.reset());
@@ -285,13 +352,20 @@ impl Fdn {
         }
         // damping, decay, Householder mix
         let a = frz_a(k.damp_a, frz);
-        let hp_a = k.hp_a * (1.0 - frz);
+        let hp_a = k.hp(frz);
         let mut f = [0.0; 8];
         let mut sum = 0.0;
         for i in 0..n {
-            let g = frz_g(loop_gain(k, self.len[i]), frz);
+            let g = frz_g(loop_gain(k, self.len[i]), frz, k.frz_tg);
             f[i] = self.hp[i].hp(self.damp[i].lp(r[i], a), hp_a) * g;
-            sum += f[i];
+        }
+        for j in 0..n / 2 {
+            let e = self.eq.pair(j, [f[2 * j], f[2 * j + 1]]);
+            f[2 * j] = e[0];
+            f[2 * j + 1] = e[1];
+        }
+        for v in f.iter().take(n) {
+            sum += v;
         }
         let h = 2.0 / n as f64 * sum;
         for v in f.iter_mut().take(n) {
@@ -319,7 +393,7 @@ impl Fdn {
             }
         }
         for i in 0..n {
-            let v = k.sh.tick(f[i]);
+            let v = k.shape(f[i]);
             self.lines[i].push(v + u[i % 2] * 0.5);
         }
         out
@@ -335,6 +409,7 @@ const P_IN: [(f64, f64); 4] = [(142.0, 0.75), (107.0, 0.75), (379.0, 0.625), (27
 /// modulated allpass, a delay, damping, decay, a second allpass and a delay. Output taps as in the paper. Mono in, stereo out.
 /// DIFFUSION scales the allpass gains (0 = bare delays, metallic). c1 = BANDWIDTH (input low-pass).
 pub struct Plate {
+    pub eq: LoopEq,
     inap: [Ap; 4],
     bw: OnePole,
     map: [Ap; 2],
@@ -351,6 +426,7 @@ impl Plate {
     pub fn new(sr: f64) -> Self {
         let n = |v: f64| (v * sr / P_SR * 1.6) as usize + 64;
         Self {
+            eq: LoopEq::new(1),
             inap: P_IN.map(|(l, _)| Ap::new(n(l))),
             bw: OnePole::default(),
             map: [Ap::new(n(672.0 + 120.0)), Ap::new(n(908.0 + 120.0))],
@@ -365,6 +441,7 @@ impl Plate {
     }
 
     pub fn clear(&mut self) {
+        self.eq.clear();
         self.inap.iter_mut().for_each(|a| a.line.clear());
         self.map.iter_mut().for_each(|a| a.line.clear());
         self.ap2.iter_mut().for_each(|a| a.line.clear());
@@ -392,22 +469,26 @@ impl Plate {
             v = a.tick(v, P_IN[i].0 * r, P_IN[i].1 * k.diff);
         }
         // decay per half (each half is about two of the four delays long)
-        let g = frz_g(if k.fb >= 1.0 { k.fb } else { 10f64.powf(-3.0 * (4453.0 + 3720.0) * s / (k.rt * k.sr)) }, frz);
+        let g = frz_g(if k.fb >= 1.0 { k.fb } else { 10f64.powf(-3.0 * (4453.0 + 3720.0) * s / (k.rt * k.sr)) }, frz, k.frz_tg);
         let a = frz_a(k.damp_a, frz);
         let wn = (k.wob / (0.003 * k.sr)).min(1.0);
         let ex = 16.0 * s * (1.0 + 2.0 * wn);
         let (dd1, dd2) = (0.7 * k.diff, 0.5 * k.diff);
         let inputs = [v + self.last[1], v + self.last[0]];
+        let mut dv = [0.0; 2];
         for h in 0..2 {
             let m = self.wob[h].tick((1.0 / k.sr).max(k.wob_inc) * (1.0 + 0.3 * h as f64), k.wob_sine) * ex;
             let t = self.map[h].tick(inputs[h], MAP[h] * s + m + ex + 2.0, -dd1);
             let d = self.d1[h].read(D1[h] * s);
             self.d1[h].push(t);
-            let d = self.damp[h].lp(d, a) * g;
-            let t2 = self.ap2[h].tick(d, AP2[h] * s, dd2);
+            dv[h] = self.damp[h].lp(d, a) * g;
+        }
+        let dv = self.eq.pair(0, dv);
+        for h in 0..2 {
+            let t2 = self.ap2[h].tick(dv[h], AP2[h] * s, dd2);
             let e = self.d2[h].read(D2[h] * s);
             self.d2[h].push(t2);
-            self.last[h] = k.sh.tick(e * g);
+            self.last[h] = k.shape(e * g);
         }
         let (d1, ap, d2) = (&self.d1, &self.ap2, &self.d2);
         let t = |l: &Line, n: f64| l.read(n * s);
@@ -436,6 +517,7 @@ struct G {
 /// buffer (no writes): the grains keep scrubbing it.
 /// c1 = SIZE (10..500 ms), c2 = DENSITY (1..60 grains/s), c3 = SCATTER.
 pub struct Grain {
+    pub eq: LoopEq,
     buf: [Line; 2],
     g: [[G; GRAINS]; 2],
     spawn: [f64; 2],
@@ -448,6 +530,7 @@ pub struct Grain {
 impl Grain {
     pub fn new(sr: f64) -> Self {
         Self {
+            eq: LoopEq::new(1),
             buf: [Line::new((4.6 * sr) as usize), Line::new((4.6 * sr) as usize)],
             g: [[G::default(); GRAINS]; 2],
             spawn: [0.0, 0.5],
@@ -459,6 +542,7 @@ impl Grain {
     }
 
     pub fn clear(&mut self) {
+        self.eq.clear();
         self.buf.iter_mut().for_each(|l| l.clear());
         self.g = [[G::default(); GRAINS]; 2];
         self.last = [0.0; 2];
@@ -471,17 +555,21 @@ impl Grain {
         let size = 0.01 * 50f64.powf(k.c[0]) * k.sr;
         let dens = 60f64.powf(k.c[1]);
         let scat = k.c[2];
-        let g = frz_g(k.fb, frz);
+        let g = frz_g(k.fb, frz, k.frz_tg);
         let a = frz_a(k.damp_a, frz);
-        let hp_a = k.hp_a * (1.0 - frz);
+        let hp_a = k.hp(frz);
         let norm = 1.0 / (dens * size / k.sr).max(1.0).sqrt();
         let cap = self.buf[0].cap();
         let mut out = [0.0; 2];
+        let mut fb = [0.0; 2];
+        for c in 0..2 {
+            fb[c] = self.hp[c].hp(self.damp[c].lp(self.last[c], a), hp_a) * g;
+        }
+        let fb = self.eq.pair(0, fb);
         for c in 0..2 {
             // frozen: the buffer stops taking writes and the grains keep scrubbing what it holds
             if frz < 0.999 {
-                let fbk = k.sh.tick(self.hp[c].hp(self.damp[c].lp(self.last[c], a), hp_a) * g);
-                self.buf[c].push(x[c] * (1.0 - frz) + fbk);
+                self.buf[c].push(x[c] * (1.0 - frz) + k.shape(fb[c]));
             }
             self.spawn[c] += dens / k.sr;
             if self.spawn[c] >= 1.0 {
@@ -522,6 +610,7 @@ const BELL: [f64; METAL_N] = [1.0, 2.756, 5.404, 8.933, 13.34, 18.64];
 /// pipe) to a bell's inharmonic set; SPREAD detunes the right side. FEEDBACK = ring time, DIFFUSION = two allpasses after.
 /// c1 = CLANG, c2 = TUNE (40 Hz .. 2 kHz), c3 = SPREAD.
 pub struct Metal {
+    pub eq: LoopEq,
     comb: [[Line; METAL_N]; 2],
     damp: [[OnePole; METAL_N]; 2],
     ap: [[Ap; 2]; 2],
@@ -532,6 +621,7 @@ impl Metal {
     pub fn new(sr: f64) -> Self {
         let max = (sr / 40.0) as usize + 64;
         Self {
+            eq: LoopEq::new(1),
             comb: core::array::from_fn(|_| core::array::from_fn(|_| Line::new(max))),
             damp: [[OnePole::default(); METAL_N]; 2],
             ap: core::array::from_fn(|_| [Ap::new((0.012 * sr) as usize), Ap::new((0.012 * sr) as usize)]),
@@ -540,6 +630,7 @@ impl Metal {
     }
 
     pub fn clear(&mut self) {
+        self.eq.clear();
         self.comb.iter_mut().flatten().for_each(|l| l.clear());
         self.damp.iter_mut().flatten().for_each(|d| d.reset());
         self.ap.iter_mut().flatten().for_each(|a| a.line.clear());
@@ -558,8 +649,8 @@ impl Metal {
                 let ratio = HARM[i] + (BELL[i] - HARM[i]) * k.c[0];
                 let d = (k.sr / (f0 * ratio * det * w)).max(2.0).min(self.comb[c][i].cap());
                 let z = self.comb[c][i].read(d);
-                let g = frz_g(loop_gain(k, d), frz);
-                let v = x[c] * (1.0 - frz) + k.sh.tick(self.damp[c][i].lp(z, a) * g);
+                let g = frz_g(loop_gain(k, d), frz, k.frz_tg);
+                let v = x[c] * (1.0 - frz) + k.shape(self.damp[c][i].lp(z, a) * g);
                 self.comb[c][i].push(v);
                 y += z * (1.0 - 0.7 * g.min(1.0)) / (1.0 + i as f64 * 0.35);
             }
@@ -569,7 +660,8 @@ impl Metal {
             }
             out[c] = y * 0.8;
         }
-        out
+        // METAL's IN-LOOP EQ sits on its output (an EQ per comb would cost more than the algo)
+        self.eq.pair(0, out)
     }
 }
 
@@ -581,6 +673,7 @@ const SPRING_AP: usize = 48;
 /// with a delay of the spring's length and a ~5 kHz band limit; the sides differ in length. c1 = CHIRP (allpass amount),
 /// c2 = TENSION (shorter, tighter spring as it rises).
 pub struct Spring {
+    pub eq: LoopEq,
     ap: [[Ap1; SPRING_AP]; 2],
     d: [Line; 2],
     lp: [OnePole; 2],
@@ -593,6 +686,7 @@ pub struct Spring {
 impl Spring {
     pub fn new(sr: f64) -> Self {
         Self {
+            eq: LoopEq::new(1),
             ap: [[Ap1::default(); SPRING_AP]; 2],
             d: [Line::new((0.12 * sr) as usize), Line::new((0.12 * sr) as usize)],
             lp: [OnePole::default(); 2],
@@ -604,6 +698,7 @@ impl Spring {
     }
 
     pub fn clear(&mut self) {
+        self.eq.clear();
         self.ap = [[Ap1::default(); SPRING_AP]; 2];
         self.d.iter_mut().for_each(|l| l.clear());
         for v in [&mut self.lp, &mut self.lp2, &mut self.damp, &mut self.hp] {
@@ -616,16 +711,20 @@ impl Spring {
         let am = -(0.3 + 0.55 * k.c[0]);
         let len_s = 0.085 * 0.3f64.powf(k.c[1]);
         let a = frz_a(k.damp_a, frz);
-        let hp_a = k.hp_a * (1.0 - frz);
+        let hp_a = k.hp(frz);
         let bl = coef(5000.0, k.sr);
         let mut out = [0.0; 2];
+        let mut fb = [0.0; 2];
         for c in 0..2 {
             let d = len_s * k.sr * if c == 1 { 1.13 } else { 1.0 };
             let w = if k.wob_lines { self.wob[c].tick(k.wob_inc, k.wob_sine) * k.wob } else { 0.0 };
             let z = self.d[c].read((d + w + k.wob + 2.0).min(self.d[c].cap()));
-            let g = frz_g(loop_gain(k, d), frz);
-            let fbk = k.sh.tick(self.hp[c].hp(self.damp[c].lp(z, a), hp_a) * g);
-            let mut v = x[c] * (1.0 - frz) + fbk;
+            let g = frz_g(loop_gain(k, d), frz, k.frz_tg);
+            fb[c] = self.hp[c].hp(self.damp[c].lp(z, a), hp_a) * g;
+        }
+        let fb = self.eq.pair(0, fb);
+        for c in 0..2 {
+            let mut v = x[c] * (1.0 - frz) + k.shape(fb[c]);
             for s in self.ap[c].iter_mut() {
                 v = s.tick(v, am);
             }
