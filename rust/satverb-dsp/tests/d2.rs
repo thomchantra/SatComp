@@ -40,7 +40,7 @@ fn run(mut p: VerbParams, secs: f64, mut x: impl FnMut(usize) -> f64, mut at: im
 #[test]
 fn loop_freeze_repeats_the_window_in_place_of_the_dry() {
     // dry only: what comes out while frozen is the loop
-    let p = VerbParams { mix: 0.0, frz_mode: FRZ_LOOP, frz_window_ms: 250.0, ..VerbParams::default() };
+    let p = VerbParams { mix: 0.0, frz_mode: FRZ_LOOP, frz_window_ms: 250.0, frz_sync: false, ..VerbParams::default() };
     let mut n = noise(1);
     let (y, _) = run(p, 2.0, |i| if i < sec(0.5) { n() } else { 0.7 * (i as f64 * 0.05).sin() }, |i, p| {
         if i == sec(0.5) {
@@ -61,7 +61,7 @@ fn loop_freeze_repeats_the_window_in_place_of_the_dry() {
 
 #[test]
 fn loop_to_verb_mutes_the_dry_and_feeds_the_verb() {
-    let p = VerbParams { mix: 0.0, frz_mode: FRZ_LOOP_VERB, frz_window_ms: 250.0, ..VerbParams::default() };
+    let p = VerbParams { mix: 0.0, frz_mode: FRZ_LOOP_VERB, frz_window_ms: 250.0, frz_sync: false, ..VerbParams::default() };
     let mut n = noise(2);
     let frz = |i: usize, p: &mut VerbParams| {
         if i == sec(0.5) {

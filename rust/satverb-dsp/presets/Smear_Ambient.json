@@ -1,0 +1,14 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Smear_Ambient",
+  "params": {
+    "algo": 2.0,
+    "time_sync": 1.0,
+    "time_div": 12.0,
+    "feedback": 75.0,
+    "diffusion": 70.0,
+    "mix": 35.0,
+    "wobble": 40.0
+  }
+}

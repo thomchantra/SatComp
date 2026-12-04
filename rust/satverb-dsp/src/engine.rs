@@ -19,6 +19,7 @@ use satcomp_dsp::eq::EqSection;
 use satcomp_dsp::{EqStageParams, SatParams, Saturator};
 use satdiff_dsp::follower::Follower;
 use satgate_dsp::gate::{Detector, Gate};
+pub use satgate_dsp::params::{DIV_BEATS, DIV_NAMES};
 
 pub const FRZ_TAIL: u8 = 0;
 pub const FRZ_LOOP: u8 = 1;
@@ -41,8 +42,11 @@ pub const MORPH_DUCK: u8 = 2;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VerbParams {
     pub algo: usize,
-    /// delay time (DLY algos, GRAIN), ms
+    /// delay time (DLY algos, GRAIN), ms (FREE)
     pub time_ms: f64,
+    /// TIME SYNC: the delay is `time_div` (`DIV_NAMES`) at the host tempo
+    pub time_sync: bool,
+    pub time_div: usize,
     /// 0..1
     pub size: f64,
     /// 0..1.2: the decay (verbs: as a time, 0.2 s .. 30 s below 1), the repeats' gain (delays); past 1 = growth held by the shaper
@@ -63,8 +67,10 @@ pub struct VerbParams {
     // FREEZE
     pub freeze: bool,
     pub frz_mode: u8,
-    /// LOOP window (FRZ RATE: the param layer turns a sync division into ms)
+    /// LOOP window, ms (FRZ RATE FREE); with `frz_sync` the window is `frz_div` at the host tempo
     pub frz_window_ms: f64,
+    pub frz_sync: bool,
+    pub frz_div: usize,
     /// 0..1
     pub frz_filter: f64,
     pub frz_decay: f64,
@@ -109,13 +115,15 @@ impl Default for VerbParams {
         Self {
             algo: crate::HALL,
             time_ms: 380.0,
+            time_sync: false,
+            time_div: 9,
             size: 0.6,
             feedback: 0.7,
             diffusion: 0.8,
             damp: 0.4,
             width: 1.0,
             pre_ms: 12.0,
-            c: ALGOS[crate::HALL].defaults,
+            c: [0.5, 0.5, 0.3],
             wobble: 0.3,
             wob_rate: 0.5,
             wob_shape: 0,
@@ -123,6 +131,8 @@ impl Default for VerbParams {
             freeze: false,
             frz_mode: FRZ_TAIL,
             frz_window_ms: 500.0,
+            frz_sync: true,
+            frz_div: 9,
             frz_filter: 0.0,
             frz_decay: 1.0,
             gate_on: false,
@@ -156,7 +166,10 @@ impl Default for VerbParams {
 
 pub struct Engine {
     sr: f64,
+    /// the params as set, and with the sync divisions resolved at `bpm`
+    p_in: VerbParams,
     p: VerbParams,
+    bpm: f64,
     k: Knobs,
     algo: usize,
     pending: Option<usize>,
@@ -205,7 +218,9 @@ impl Engine {
         let p = VerbParams::default();
         let mut e = Self {
             sr,
+            p_in: p,
             p,
+            bpm: 120.0,
             k: knobs(&p, sr),
             algo: p.algo,
             pending: None,
@@ -249,8 +264,25 @@ impl Engine {
         e
     }
 
+    /// The params in use (sync divisions resolved to ms at the host tempo).
     pub fn params(&self) -> &VerbParams {
         &self.p
+    }
+
+    /// The host tempo for TIME / FRZ RATE SYNC (re-derives on a change).
+    pub fn set_tempo(&mut self, bpm: f64) {
+        let bpm = bpm.clamp(20.0, 999.0);
+        if (bpm - self.bpm).abs() > 1e-6 {
+            self.bpm = bpm;
+            if self.p_in.time_sync || self.p_in.frz_sync {
+                let p = self.p_in;
+                self.set(&p);
+            }
+        }
+    }
+
+    pub fn tempo(&self) -> f64 {
+        self.bpm
     }
 
     /// The algo playing now (a switch fades out, swaps, fades in).
@@ -314,6 +346,16 @@ impl Engine {
     }
 
     pub fn set(&mut self, p: &VerbParams) {
+        self.p_in = *p;
+        let mut q = *p;
+        let beat_ms = 60000.0 / self.bpm;
+        if q.time_sync {
+            q.time_ms = DIV_BEATS[q.time_div.min(DIV_BEATS.len() - 1)] * beat_ms;
+        }
+        if q.frz_sync {
+            q.frz_window_ms = DIV_BEATS[q.frz_div.min(DIV_BEATS.len() - 1)] * beat_ms;
+        }
+        let p = &q;
         let sr = self.sr;
         let algo = p.algo.min(ALGOS.len() - 1);
         if algo != self.algo && self.pending != Some(algo) {

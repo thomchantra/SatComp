@@ -1,0 +1,14 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Grain_Scatter",
+  "params": {
+    "algo": 9.0,
+    "time": 250.0,
+    "feedback": 60.0,
+    "char1": 50.0,
+    "char2": 70.0,
+    "char3": 65.0,
+    "mix": 40.0
+  }
+}

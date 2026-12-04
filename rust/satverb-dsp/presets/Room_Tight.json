@@ -1,0 +1,13 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Room_Tight",
+  "params": {
+    "algo": 3.0,
+    "feedback": 45.0,
+    "size": 35.0,
+    "char1": 60.0,
+    "mix": 25.0,
+    "pre_dly": 4.0
+  }
+}

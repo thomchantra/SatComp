@@ -1,0 +1,15 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Freeze_Pad_Wash",
+  "params": {
+    "algo": 5.0,
+    "feedback": 85.0,
+    "frz_mode": 2.0,
+    "frz_sync": 1.0,
+    "frz_div": 9.0,
+    "frz_filter": 30.0,
+    "frz_decay": 85.0,
+    "mix": 50.0
+  }
+}

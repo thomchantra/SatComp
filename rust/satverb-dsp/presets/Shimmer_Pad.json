@@ -1,0 +1,14 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Shimmer_Pad",
+  "params": {
+    "algo": 8.0,
+    "feedback": 90.0,
+    "size": 90.0,
+    "char1": 75.0,
+    "char2": 50.0,
+    "mix": 45.0,
+    "damp": 25.0
+  }
+}

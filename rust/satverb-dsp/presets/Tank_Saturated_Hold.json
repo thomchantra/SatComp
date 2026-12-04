@@ -1,0 +1,16 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Tank_Saturated_Hold",
+  "params": {
+    "algo": 7.0,
+    "feedback": 110.0,
+    "size": 70.0,
+    "sat_on": 1.0,
+    "stage": 1.0,
+    "shape": 1.0,
+    "drive": 45.0,
+    "drive_b": 75.0,
+    "mix": 35.0
+  }
+}

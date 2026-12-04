@@ -1,0 +1,14 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Cloud_Bloom",
+  "params": {
+    "algo": 6.0,
+    "feedback": 95.0,
+    "size": 85.0,
+    "char1": 60.0,
+    "char2": 80.0,
+    "wobble": 50.0,
+    "mix": 40.0
+  }
+}

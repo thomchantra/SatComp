@@ -1,0 +1,14 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Plate_Vocal",
+  "params": {
+    "algo": 4.0,
+    "feedback": 65.0,
+    "pre_dly": 35.0,
+    "damp": 30.0,
+    "char1": 70.0,
+    "mix": 25.0,
+    "hp": 180.0
+  }
+}

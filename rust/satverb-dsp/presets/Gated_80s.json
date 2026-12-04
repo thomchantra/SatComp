@@ -1,0 +1,15 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Gated_80s",
+  "params": {
+    "algo": 5.0,
+    "feedback": 90.0,
+    "size": 70.0,
+    "gate_on": 1.0,
+    "gate_thresh": -24.0,
+    "gate_hold": 250.0,
+    "gate_release": 40.0,
+    "mix": 40.0
+  }
+}

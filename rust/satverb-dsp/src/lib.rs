@@ -6,6 +6,9 @@ pub mod blocks;
 pub mod cores;
 pub mod engine;
 pub mod freeze;
+pub mod params;
+pub mod preset;
+pub mod spec;
 
 pub use engine::{Engine, VerbParams};
 
@@ -69,3 +72,6 @@ pub fn algo_label(i: usize) -> String {
     let a = &ALGOS[i.min(ALGOS.len() - 1)];
     format!("{}:{}", a.cat, a.name)
 }
+
+/// This crate's version, the same as the plug-in's (reported by the CLI).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

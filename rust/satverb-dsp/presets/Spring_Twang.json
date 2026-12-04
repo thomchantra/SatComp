@@ -1,0 +1,12 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Spring_Twang",
+  "params": {
+    "algo": 11.0,
+    "feedback": 60.0,
+    "char1": 70.0,
+    "char2": 50.0,
+    "mix": 35.0
+  }
+}

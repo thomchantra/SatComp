@@ -1,0 +1,16 @@
+{
+  "format": "satverb-preset",
+  "version": 1,
+  "name": "Freeze_Stutter",
+  "params": {
+    "algo": 0.0,
+    "time_sync": 1.0,
+    "time_div": 6.0,
+    "feedback": 30.0,
+    "frz_mode": 1.0,
+    "frz_sync": 1.0,
+    "frz_div": 6.0,
+    "frz_decay": 100.0,
+    "mix": 25.0
+  }
+}
