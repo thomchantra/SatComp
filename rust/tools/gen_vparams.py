@@ -97,12 +97,12 @@ def stage_expr(sp):
 MAP = [
     "    VerbParams {",
     "        algo: self.algo.value() as usize, time_ms: self.time.value() as f64, time_sync: self.time_sync.value() == 1, time_div: self.time_div.value() as usize,",
-    "        size: self.size.value() as f64 * 0.01, feedback: self.feedback.value() as f64 * 0.01, diffusion: self.diffusion.value() as f64 * 0.01,",
-    "        damp: self.damp.value() as f64 * 0.01, width: self.width.value() as f64 * 0.01, pre_ms: self.pre_dly.value() as f64,",
-    "        c: [self.char1.value() as f64 * 0.01, self.char2.value() as f64 * 0.01, self.char3.value() as f64 * 0.01],",
-    "        wobble: self.wobble.value() as f64 * 0.01, wob_rate: self.wob_rate.value() as f64, wob_shape: self.wob_shape.value() as u8, wob_target: self.wob_target.value() as u8,",
+    "        size: self.size.value() as f64 / 100.0, feedback: self.feedback.value() as f64 / 100.0, diffusion: self.diffusion.value() as f64 / 100.0,",
+    "        damp: self.damp.value() as f64 / 100.0, width: self.width.value() as f64 / 100.0, pre_ms: self.pre_dly.value() as f64,",
+    "        c: [self.char1.value() as f64 / 100.0, self.char2.value() as f64 / 100.0, self.char3.value() as f64 / 100.0],",
+    "        wobble: self.wobble.value() as f64 / 100.0, wob_rate: self.wob_rate.value() as f64, wob_shape: self.wob_shape.value() as u8, wob_target: self.wob_target.value() as u8,",
     "        freeze: self.freeze.value(), frz_mode: self.frz_mode.value() as u8, frz_window_ms: self.frz_ms.value() as f64, frz_sync: self.frz_sync.value() == 1,",
-    "        frz_div: self.frz_div.value() as usize, frz_filter: self.frz_filter.value() as f64 * 0.01, frz_decay: self.frz_decay.value() as f64 * 0.01,",
+    "        frz_div: self.frz_div.value() as usize, frz_filter: self.frz_filter.value() as f64 / 100.0, frz_decay: self.frz_decay.value() as f64 / 100.0,",
     "        gate_on: self.gate_on.value(), gate_mode: self.gate_mode.value() as u8, gate_src: self.gate_src.value() as u8, gate_thresh_db: self.gate_thresh.value() as f64,",
     "        gate_hyst_db: self.gate_hyst.value() as f64, gate_attack_ms: self.gate_attack.value() as f64, gate_hold_ms: self.gate_hold.value() as f64,",
     "        gate_release_ms: self.gate_release.value() as f64, gate_range_db: self.gate_range.value() as f64,",
@@ -111,10 +111,10 @@ MAP = [
     "        sat_on: self.sat_on.value(), sat_stage: self.stage.value() as u8,",
     "        sat_a: crate::params::scene(self.shape.value(), curves[0], self.drive.value() as f64, self.bias.value() as f64, self.asym.value() as f64, self.os.value()),",
     "        sat_b: crate::params::scene(self.shape_b.value(), curves[1], self.drive_b.value() as f64, self.bias_b.value() as f64, self.asym_b.value() as f64, self.os.value()),",
-    "        sat_mix: self.sat_mix.value() as f64 * 0.01, morph: self.morph.value() as f64 * 0.01, morph_depth: self.morph_depth.value() as f64 * 0.01,",
-    "        morph_speed: self.morph_speed.value() as f64 * 0.01, morph_mode: self.sat_mode.value() as u8,",
+    "        sat_mix: self.sat_mix.value() as f64 / 100.0, morph: self.morph.value() as f64 / 100.0, morph_depth: self.morph_depth.value() as f64 / 100.0,",
+    "        morph_speed: self.morph_speed.value() as f64 / 100.0, morph_mode: self.sat_mode.value() as u8,",
     "        hp_hz: crate::params::hp_of(self.hp.value()), lp_hz: crate::params::lp_of(self.lp.value()),",
-    "        mix: self.mix.value() as f64 * 0.01, out_db: self.out_gain.value() as f64,",
+    "        mix: self.mix.value() as f64 / 100.0, out_db: self.out_gain.value() as f64,",
     "    }",
 ]
 
@@ -134,8 +134,10 @@ o.append('    /// Light mode (the inverted palette of the scheme); UI-only, save
 o.append('    /// Viz fill: true = solid UI-colour bars, false = outline stroke; UI-only.\n    #[persist = "fft-solid"]\n    pub fft_solid: Arc<AtomicBool>,')
 o.append('    /// UI font index (see `satcomp_ui::canvas::FONT_NAMES`); UI-only, saved with the project.\n    #[persist = "ui-font"]\n    pub font: Arc<AtomicI32>,')
 o.append('    /// Active user colour theme (`name|` + 18 hex digits) so a project keeps its look on a machine without the themes file.\n    #[persist = "custom-theme"]\n    pub custom_theme: Arc<parking_lot::Mutex<String>>,')
+o.append('    /// Packed GTE scope view settings (see gui/ui/scope.rs); UI-only, saved with the project.\n    #[persist = "scope-v3"]\n    pub scope: Arc<AtomicI32>,')
 o.append('    /// Hub tab on view (0 VRB, 1 MOD, 2 GTE, 3 the EQ page); UI-only, never changes the sound.\n    #[persist = "hub-tab"]\n    pub hub_tab: Arc<AtomicI32>,')
 o.append('    /// EQ stage on view (0 PRE, 1 LOOP); UI-only.\n    #[persist = "eq-view"]\n    pub eq_view: Arc<AtomicI32>,')
+o.append('    /// The tab the EQ page returns to when closed; UI-only.\n    #[persist = "eq-back"]\n    pub eq_back: Arc<AtomicI32>,')
 o.append('    /// Name of the last loaded/saved preset (display only).\n    #[persist = "preset-name"]\n    pub preset_name: Arc<parking_lot::Mutex<String>>,')
 o.append('    /// Scene A\'s drawn waveshaper curve (points on [-1,1]^2, shaper 14 "Custom") and its handles (`Curve::ext`).\n    #[persist = "custom-curve"]\n    pub custom_curve: Pts,\n    #[persist = "custom-curve-ext"]\n    pub custom_curve_ext: Ext,')
 o.append('    /// Scene B\'s.\n    #[persist = "custom-curve-b"]\n    pub custom_curve_b: Pts,\n    #[persist = "custom-curve-ext-b"]\n    pub custom_curve_ext_b: Ext,')
@@ -149,8 +151,10 @@ o.append("            palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.p
 o.append("            light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),")
 o.append("            font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),")
 o.append("            fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(true))),")
+o.append("            scope: Arc::new(AtomicI32::new((5 << 4) | (8 << 8))),")
 o.append("            hub_tab: Arc::new(AtomicI32::new(0)),")
 o.append("            eq_view: Arc::new(AtomicI32::new(0)),")
+o.append("            eq_back: Arc::new(AtomicI32::new(0)),")
 o.append("            custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),")
 o.append("            preset_name: Arc::new(parking_lot::Mutex::new(String::new())),")
 o.append("            custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),")

@@ -576,12 +576,12 @@ impl Values {
 pub fn to_dsp(v: &Values, curves: [Curve; 2]) -> VerbParams {
     VerbParams {
         algo: v.algo as usize, time_ms: v.time as f64, time_sync: v.time_sync == 1, time_div: v.time_div as usize,
-        size: v.size as f64 * 0.01, feedback: v.feedback as f64 * 0.01, diffusion: v.diffusion as f64 * 0.01,
-        damp: v.damp as f64 * 0.01, width: v.width as f64 * 0.01, pre_ms: v.pre_dly as f64,
-        c: [v.char1 as f64 * 0.01, v.char2 as f64 * 0.01, v.char3 as f64 * 0.01],
-        wobble: v.wobble as f64 * 0.01, wob_rate: v.wob_rate as f64, wob_shape: v.wob_shape as u8, wob_target: v.wob_target as u8,
+        size: v.size as f64 / 100.0, feedback: v.feedback as f64 / 100.0, diffusion: v.diffusion as f64 / 100.0,
+        damp: v.damp as f64 / 100.0, width: v.width as f64 / 100.0, pre_ms: v.pre_dly as f64,
+        c: [v.char1 as f64 / 100.0, v.char2 as f64 / 100.0, v.char3 as f64 / 100.0],
+        wobble: v.wobble as f64 / 100.0, wob_rate: v.wob_rate as f64, wob_shape: v.wob_shape as u8, wob_target: v.wob_target as u8,
         freeze: v.freeze, frz_mode: v.frz_mode as u8, frz_window_ms: v.frz_ms as f64, frz_sync: v.frz_sync == 1,
-        frz_div: v.frz_div as usize, frz_filter: v.frz_filter as f64 * 0.01, frz_decay: v.frz_decay as f64 * 0.01,
+        frz_div: v.frz_div as usize, frz_filter: v.frz_filter as f64 / 100.0, frz_decay: v.frz_decay as f64 / 100.0,
         gate_on: v.gate_on, gate_mode: v.gate_mode as u8, gate_src: v.gate_src as u8, gate_thresh_db: v.gate_thresh as f64,
         gate_hyst_db: v.gate_hyst as f64, gate_attack_ms: v.gate_attack as f64, gate_hold_ms: v.gate_hold as f64,
         gate_release_ms: v.gate_release as f64, gate_range_db: v.gate_range as f64,
@@ -590,10 +590,10 @@ pub fn to_dsp(v: &Values, curves: [Curve; 2]) -> VerbParams {
         sat_on: v.sat_on, sat_stage: v.stage as u8,
         sat_a: crate::params::scene(v.shape, curves[0], v.drive as f64, v.bias as f64, v.asym as f64, v.os),
         sat_b: crate::params::scene(v.shape_b, curves[1], v.drive_b as f64, v.bias_b as f64, v.asym_b as f64, v.os),
-        sat_mix: v.sat_mix as f64 * 0.01, morph: v.morph as f64 * 0.01, morph_depth: v.morph_depth as f64 * 0.01,
-        morph_speed: v.morph_speed as f64 * 0.01, morph_mode: v.sat_mode as u8,
+        sat_mix: v.sat_mix as f64 / 100.0, morph: v.morph as f64 / 100.0, morph_depth: v.morph_depth as f64 / 100.0,
+        morph_speed: v.morph_speed as f64 / 100.0, morph_mode: v.sat_mode as u8,
         hp_hz: crate::params::hp_of(v.hp), lp_hz: crate::params::lp_of(v.lp),
-        mix: v.mix as f64 * 0.01, out_db: v.out_gain as f64,
+        mix: v.mix as f64 / 100.0, out_db: v.out_gain as f64,
     }
 }
 

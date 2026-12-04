@@ -211,6 +211,8 @@ pub struct Engine {
     wet_g: f64,
     out_g: f64,
     snap: bool,
+    /// peaks since the host last read them (`take_peaks`): 0 the dry input, 1 the wet before GATE / DUCK, 2 after it, 3 the key
+    pk: [f64; 4],
 }
 
 impl Engine {
@@ -258,6 +260,7 @@ impl Engine {
             wet_g: 0.0,
             out_g: 1.0,
             snap: true,
+            pk: [0.0; 4],
         };
         e.configure(p.algo);
         e.set(&p);
@@ -300,6 +303,21 @@ impl Engine {
         self.gate.env
     }
 
+    /// Peaks since the last call: the dry input, the wet before GATE / DUCK, the wet after it, the gate's key (meters, scope).
+    pub fn take_peaks(&mut self) -> [f64; 4] {
+        std::mem::take(&mut self.pk)
+    }
+
+    /// The LOOP freeze's level 0..1 (it ramps in and out).
+    pub fn loop_level(&self) -> f64 {
+        self.looper.level()
+    }
+
+    /// The TAIL freeze 0..1.
+    pub fn tail_frozen(&self) -> f64 {
+        self.frz
+    }
+
     /// The LOOP freeze's position 0..1 while it plays.
     pub fn loop_pos(&self) -> Option<f64> {
         self.looper.playing()
@@ -327,6 +345,11 @@ impl Engine {
     /// A MIDI note for SOURCE MIDI (the gate is open while any note is held).
     pub fn note(&mut self, on: bool) {
         self.notes = if on { self.notes + 1 } else { self.notes.saturating_sub(1) };
+    }
+
+    /// Every held note released (a stopped transport never leaves the gate held open).
+    pub fn notes_off(&mut self) {
+        self.notes = 0;
     }
 
     fn configure(&mut self, algo: usize) {
@@ -505,7 +528,10 @@ impl Engine {
             let v = bq(&mut self.hps[c], &self.hpc, wet[c]);
             wet[c] = bq(&mut self.lps[c], &self.lpc, v) * g;
         }
-        self.wet_lvl = wet[0].abs().max(wet[1].abs()) / self.wet_g.max(1e-3);
+        let wl = wet[0].abs().max(wet[1].abs());
+        self.wet_lvl = wl / self.wet_g.max(1e-3);
+        self.pk[0] = self.pk[0].max(x[0].abs().max(x[1].abs()));
+        self.pk[1] = self.pk[1].max(wl);
         // GATE / DUCK on the wet
         if self.p.gate_on {
             let env = match self.p.gate_src {
@@ -513,12 +539,14 @@ impl Engine {
                 src => {
                     let kx = if src == SRC_EXT { key.unwrap_or([0.0; 2]) } else { x };
                     let lvl = self.det.step(kx[0].abs().max(kx[1].abs()));
+                    self.pk[3] = self.pk[3].max(lvl);
                     self.gate.step_level(lvl)
                 }
             };
             let gg = if self.p.gate_mode == GATE_DUCK { 1.0 - (1.0 - self.range) * env } else { self.range + (1.0 - self.range) * env };
             wet = [wet[0] * gg, wet[1] * gg];
         }
+        self.pk[2] = self.pk[2].max(wet[0].abs().max(wet[1].abs()));
         [(dry[0] * self.dry_g + wet[0]) * self.out_g, (dry[1] * self.dry_g + wet[1]) * self.out_g]
     }
 
