@@ -1,0 +1,374 @@
+//! SatVerb: a delay and a reverb in one unit (twelve algos in three categories), the family saturator before, inside or
+//! after the loop with two scenes and a morph, three freezes, a gate / ducker on the wet and a PRE + IN-LOOP EQ. nih-plug shell
+//! around `satverb_dsp::Engine`. Design: docs/internal/SatVerb_spec.md.
+
+mod gui;
+mod params;
+#[allow(dead_code)] // used by the editor
+mod presets;
+
+use nih_plug::prelude::*;
+use params::SatVerbParams;
+use satcomp_dsp::shapers::Curve;
+use satcomp_dsp::{MeterRing, ScopeRing};
+use satverb_dsp::Engine;
+use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// State shared between the audio thread and the editor (all lock-free).
+pub struct Shared {
+    /// per 2 ms bucket: the wet after GATE / DUCK and before it (pre - out = what the gate took), for the GTE scope
+    pub scope: Arc<ScopeRing>,
+    /// animation values per 2 ms bucket: 0 A / B blend, 1 gate envelope (1 = open), 2 key peak, 3 wet peak, 4 LOOP freeze
+    /// position (-1 while it does not play), 5 the freeze level (TAIL or LOOP, 0..1)
+    pub meter: Arc<MeterRing>,
+    pub epoch: Instant,
+    pub sample_rate: AtomicF32,
+    // audio -> UI. Peaks accumulate with fetch_max and are consumed with swap(0).
+    pub ipk: [AtomicF32; 2],
+    pub opk: [AtomicF32; 2],
+    pub clip: AtomicBool,
+    /// the host connected a sidechain bus in the last block
+    pub sc_present: AtomicBool,
+    /// host tempo, BPM (TIME / FRZ RATE SYNC, and the IR preview's render)
+    pub tempo: AtomicF32,
+    /// I>O: the output level against the input level, 0.3 s mean square, dB (held while the input is silent)
+    pub io_db: AtomicF32,
+}
+
+impl Shared {
+    pub fn new() -> Self {
+        Self {
+            scope: Arc::new(ScopeRing::new()),
+            meter: Arc::new(MeterRing::new()),
+            epoch: Instant::now(),
+            sample_rate: AtomicF32::new(48000.0),
+            ipk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
+            opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
+            clip: AtomicBool::new(false),
+            sc_present: AtomicBool::new(false),
+            tempo: AtomicF32::new(120.0),
+            io_db: AtomicF32::new(0.0),
+        }
+    }
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The per-bucket taps (meters, scope) and the I>O follower.
+struct Taps {
+    len: usize,
+    n: usize,
+    ipk: [f32; 2],
+    opk: [f32; 2],
+    ms_in: f64,
+    ms_out: f64,
+    ms_c: f64,
+}
+
+impl Taps {
+    fn new(sr: f64) -> Self {
+        Self {
+            len: ((sr * ScopeRing::BUCKET_S).round() as usize).max(1),
+            n: 0,
+            ipk: [0.0; 2],
+            opk: [0.0; 2],
+            ms_in: 0.0,
+            ms_out: 0.0,
+            ms_c: 1.0 - (-1.0 / (0.3 * sr)).exp(),
+        }
+    }
+}
+
+pub struct SatVerb {
+    params: Arc<SatVerbParams>,
+    shared: Arc<Shared>,
+    engine: Box<Engine>,
+    taps: Taps,
+    last_curves: [Curve; 2],
+    was_playing: bool,
+}
+
+impl Default for SatVerb {
+    fn default() -> Self {
+        let params = Arc::new(SatVerbParams::default());
+        let last_curves = params.curves();
+        Self { params, shared: Arc::new(Shared::new()), engine: Box::new(Engine::new(48000.0)), taps: Taps::new(48000.0), last_curves, was_playing: false }
+    }
+}
+
+impl Plugin for SatVerb {
+    const NAME: &'static str = "SatVerb";
+    const VENDOR: &'static str = "thomchantra";
+    const URL: &'static str = "";
+    const EMAIL: &'static str = "";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    // First layout = stereo + stereo sidechain (GATE SOURCE EXT); hosts without sidechain support fall back to the second.
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            aux_input_ports: &[new_nonzero_u32(2)],
+            names: PortNames { aux_inputs: &["Sidechain"], ..PortNames::const_default() },
+            ..AudioIOLayout::const_default()
+        },
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            ..AudioIOLayout::const_default()
+        },
+    ];
+    /// GATE SOURCE MIDI: held notes open the gate.
+    const MIDI_INPUT: MidiConfig = MidiConfig::Basic;
+
+    type SysExMessage = ();
+    type BackgroundTask = ();
+
+    fn params(&self) -> Arc<dyn Params> {
+        self.params.clone()
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        gui::create(self.params.clone(), self.shared.clone())
+    }
+
+    fn initialize(&mut self, _layout: &AudioIOLayout, buffer_config: &BufferConfig, _context: &mut impl InitContext<Self>) -> bool {
+        let sr = buffer_config.sample_rate as f64;
+        self.shared.sample_rate.store(sr as f32, Ordering::Relaxed);
+        let mut e = Box::new(Engine::new(sr));
+        e.set(&self.params.to_dsp());
+        self.engine = e;
+        self.taps = Taps::new(sr);
+        true
+    }
+
+    fn reset(&mut self) {
+        self.engine.reset();
+    }
+
+    fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
+        let sh = self.shared.clone();
+        let t = context.transport();
+        if let Some(bpm) = t.tempo {
+            self.engine.set_tempo(bpm);
+        }
+        let playing = t.playing;
+        self.engine.set(&self.params.to_dsp_rt(&mut self.last_curves));
+        let bypass = self.params.bypass.value();
+        let sc = aux.inputs.first_mut().map(|b| b.as_slice_immutable());
+        let sc_pair: Option<(&[f32], &[f32])> = match sc {
+            Some([a, b]) => Some((&a[..], &b[..])),
+            _ => None,
+        };
+        sh.sc_present.store(sc_pair.is_some(), Ordering::Relaxed);
+        let Some([l, r]) = (match buffer.as_slice() {
+            [l, r] => Some([l, r]),
+            _ => None,
+        }) else {
+            return ProcessStatus::Normal;
+        };
+        let n = l.len();
+        let e = &mut self.engine;
+        if self.was_playing && !playing {
+            e.notes_off();
+        }
+        self.was_playing = playing;
+        e.begin_block(n);
+        let tp = &mut self.taps;
+        let mut next = context.next_event();
+        for i in 0..n {
+            while let Some(ev) = next {
+                if ev.timing() as usize > i {
+                    break;
+                }
+                match ev {
+                    NoteEvent::NoteOn { .. } => e.note(true),
+                    NoteEvent::NoteOff { .. } => e.note(false),
+                    _ => {}
+                }
+                next = context.next_event();
+            }
+            let x = [l[i] as f64, r[i] as f64];
+            let key = sc_pair.map(|(a, b)| [a[i] as f64, b[i] as f64]);
+            let y = e.tick_key(x, key);
+            let y = if bypass { x } else { y };
+            l[i] = y[0] as f32;
+            r[i] = y[1] as f32;
+            for c in 0..2 {
+                tp.ipk[c] = tp.ipk[c].max(x[c].abs() as f32);
+                tp.opk[c] = tp.opk[c].max(y[c].abs() as f32);
+            }
+            tp.ms_in += (0.5 * (x[0] * x[0] + x[1] * x[1]) - tp.ms_in) * tp.ms_c;
+            tp.ms_out += (0.5 * (y[0] * y[0] + y[1] * y[1]) - tp.ms_out) * tp.ms_c;
+            tp.n += 1;
+            if tp.n >= tp.len {
+                tp.n = 0;
+                let pk = e.take_peaks();
+                sh.scope.push(pk[2] as f32, pk[1] as f32);
+                let frz = e.tail_frozen().max(e.loop_level());
+                let lp = e.loop_pos().map(|p| p as f32).unwrap_or(-1.0);
+                let gate = if e.params().gate_on { e.gate_env() as f32 } else { 1.0 };
+                sh.meter.push([e.morph_pos() as f32, gate, pk[3] as f32, pk[2] as f32, lp, frz as f32]);
+            }
+        }
+        // drain events past the block end
+        while next.is_some() {
+            next = context.next_event();
+        }
+        for c in 0..2 {
+            sh.ipk[c].fetch_max(tp.ipk[c], Ordering::Relaxed);
+            sh.opk[c].fetch_max(tp.opk[c], Ordering::Relaxed);
+        }
+        if tp.opk[0].max(tp.opk[1]) > 1.0 {
+            sh.clip.store(true, Ordering::Relaxed);
+        }
+        tp.ipk = [0.0; 2];
+        tp.opk = [0.0; 2];
+        sh.tempo.store(e.tempo() as f32, Ordering::Relaxed);
+        if tp.ms_in > 1e-9 {
+            sh.io_db.store((10.0 * (tp.ms_out.max(1e-12) / tp.ms_in).log10()) as f32, Ordering::Relaxed);
+        }
+        ProcessStatus::Normal
+    }
+}
+
+impl Vst3Plugin for SatVerb {
+    // 16 bytes, must stay stable forever once released (plug-in identity).
+    const VST3_CLASS_ID: [u8; 16] = *b"thomchantraSatVb";
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Reverb, Vst3SubCategory::Delay];
+}
+
+impl ClapPlugin for SatVerb {
+    const CLAP_ID: &'static str = "com.thomchantra.satverb";
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("Delay and reverb with saturation inside the loop and three freezes");
+    const CLAP_MANUAL_URL: Option<&'static str> = None;
+    const CLAP_SUPPORT_URL: Option<&'static str> = None;
+    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Reverb, ClapFeature::Delay, ClapFeature::Distortion, ClapFeature::Stereo];
+}
+
+nih_export_vst3!(SatVerb);
+nih_export_clap!(SatVerb);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use satverb_dsp::VerbParams;
+
+    #[test]
+    fn generated_defaults_match_engine_defaults() {
+        assert_eq!(SatVerbParams::default().to_dsp(), VerbParams::default());
+    }
+
+    #[test]
+    fn every_table_slot_resolves_and_is_unique() {
+        let p = SatVerbParams::default();
+        let mut seen = std::collections::HashSet::new();
+        for &(n, id, mn, mx, df) in params::TABLE {
+            assert!(n < params::SLOTS, "{id}");
+            assert!(seen.insert(n), "slot {n} used twice");
+            assert!(p.ptr(n).is_some(), "{id}");
+            assert!(mn < mx && df >= mn && df <= mx, "{id} range");
+        }
+    }
+
+    /// The editor writes a value as `(v - min) / (max - min)` and reads it back the same way (satcomp-ui kit), so every
+    /// parameter's range must be linear: the plug-in must hold the value the editor shows.
+    #[test]
+    fn every_parameter_holds_the_value_the_editor_writes() {
+        use nih_plug::prelude::Param;
+        let p = SatVerbParams::default();
+        for &(n, id, mn, mx, _) in params::TABLE {
+            for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                let v = mn + (mx - mn) * t;
+                let norm = (v - mn) / (mx - mn);
+                let got = match p.ptr(n).unwrap() {
+                    ParamPtr::FloatParam(f) => unsafe { (*f).preview_plain(norm) },
+                    ParamPtr::IntParam(i) => unsafe { (*i).preview_plain(norm) as f32 },
+                    ParamPtr::BoolParam(b) => unsafe { (*b).preview_plain(norm) as i32 as f32 },
+                    _ => continue,
+                };
+                assert!((got - v).abs() <= 0.51, "{id}: the editor writes {v}, the plug-in holds {got}");
+            }
+        }
+    }
+
+    /// The shared layer's `Values::set` (what the CLI and presets use) stores exactly what the plug-in holds.
+    #[test]
+    fn the_shared_values_store_what_the_plug_in_holds() {
+        use nih_plug::prelude::Param;
+        let p = SatVerbParams::default();
+        let mut v = satverb_dsp::spec::Values::default();
+        for &(n, id, mn, mx, _) in params::TABLE {
+            for t in [-0.1f32, 0.0, 0.013, 0.25, 0.4999, 0.5, 0.731, 1.0, 1.2] {
+                let want = mn + (mx - mn) * t;
+                let norm = ((want - mn) / (mx - mn)).clamp(0.0, 1.0);
+                let held = match p.ptr(n).unwrap() {
+                    ParamPtr::FloatParam(f) => unsafe { (*f).preview_plain(norm) },
+                    ParamPtr::IntParam(i) => unsafe { (*i).preview_plain(norm) as f32 },
+                    ParamPtr::BoolParam(b) => unsafe { (*b).preview_plain(norm) as i32 as f32 },
+                    _ => continue,
+                };
+                assert!(v.set(n, want), "{id}");
+                assert_eq!(v.get(n).unwrap().to_bits(), held.to_bits(), "{id} = {want}: shared {} vs plug-in {held}", v.get(n).unwrap());
+            }
+        }
+        assert!(!v.set(0, 1.0) && v.get(0).is_none(), "slot 0 is not a parameter");
+    }
+
+    #[test]
+    fn the_plug_in_defaults_are_the_shared_defaults() {
+        assert_eq!(SatVerbParams::from_defaults(None).values(), satverb_dsp::spec::Values::default());
+    }
+
+    #[test]
+    fn ids_are_unique_and_identity_is_thomchantra() {
+        let mut ids = std::collections::HashSet::new();
+        for &(_, id, ..) in params::TABLE {
+            assert!(ids.insert(id), "{id}");
+        }
+        assert!(<SatVerb as ClapPlugin>::CLAP_ID.starts_with("com.thomchantra."));
+        for other in [b"thomchantraSatGt", b"thomchantraSatXC", b"thomchantraSatLm", b"thomchantraSatFl"] {
+            assert_ne!(&<SatVerb as Vst3Plugin>::VST3_CLASS_ID, other);
+        }
+    }
+}
+
+#[cfg(test)]
+mod shadow_tests {
+    use crate::params::SatVerbParams;
+
+    #[test]
+    fn the_viewport_snapshot_takes_pending_writes_and_otherwise_equals_the_plain_one() {
+        let p = SatVerbParams::from_defaults(None);
+        let plain = p.to_dsp();
+        assert_eq!(p.to_dsp_over(&|_| None), plain);
+        let d = p.to_dsp_over(&|n| match n { 2 => Some(37.0), 4 => Some(9.0), _ => None });
+        assert_eq!(d.sat_a.drive, 37.0);
+        assert_eq!(d.algo, 9);
+        assert_eq!(p.to_dsp().sat_a.drive, plain.sat_a.drive, "the real parameters are untouched");
+    }
+}
+
+/// Windows gives a host's thread 1 MB of stack (REAPER scans plug-ins on it): the plug-in must build within it.
+#[cfg(test)]
+mod stack_budget_tests {
+    #[test]
+    fn the_plugin_builds_within_a_windows_thread_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let p = <super::SatVerb as Default>::default();
+                std::hint::black_box(&p);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

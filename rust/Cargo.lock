@@ -2585,12 +2585,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "satverb"
+version = "0.1.0"
+dependencies = [
+ "nih_plug",
+ "nih_plug_egui",
+ "parking_lot",
+ "rfd",
+ "satcomp-dsp",
+ "satcomp-ui",
+ "satverb-dsp",
+]
+
+[[package]]
 name = "satverb-dsp"
 version = "0.1.0"
 dependencies = [
+ "include_dir",
  "satcomp-dsp",
  "satdiff-dsp",
  "satgate-dsp",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
