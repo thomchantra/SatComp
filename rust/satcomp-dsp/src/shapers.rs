@@ -91,6 +91,9 @@ pub struct Curve {
     pub bend: [f32; PT_CAP],
     /// Segments between the points are straight lines (plus their bend) instead of the smooth monotone cubic.
     pub linear: bool,
+    /// Steps (SatGate's SQR draw mode): each point's y holds until the next point, no bends; overrides `linear`. Persisted as
+    /// `ext[0] = 2`. Only SatGate's envelope sets it; every constructor leaves it false.
+    pub step: bool,
     /// What happens beyond x = +-1: 0 = flat (a hard clip), 1 = mirror (ping-pong, always continuous), 2 = repeat (the curve
     /// restarts, seams like Wrap). Set by the plug-in that has a TILE control; every constructor leaves it 0.
     pub tile: u8,
@@ -107,7 +110,7 @@ impl Curve {
         let mut p = [(0.0, 0.0); PT_CAP];
         p[0] = (-1.0, -1.0);
         p[1] = (1.0, 1.0);
-        Self { n: 2, p, bend: [0.0; PT_CAP], linear: false, tile: 0 }
+        Self { n: 2, p, bend: [0.0; PT_CAP], linear: false, step: false, tile: 0 }
     }
 
     pub fn pts(&self) -> &[(f32, f32)] {
@@ -127,21 +130,36 @@ impl Curve {
         Self::sanitise(&v, linear)
     }
 
-    /// From the persisted pair: the points and `ext` = `[linear, bend of segment 0, bend of segment 1, ...]` (empty = plain curve).
+    /// From the persisted pair: the points and `ext` = `[mode, bend of segment 0, bend of segment 1, ...]` (empty = plain
+    /// curve; mode 0 = smooth, 1 = linear, 2 = steps).
     pub fn from_parts(pts: &[(f32, f32)], ext: &[f32]) -> Self {
         match ext.split_first() {
-            Some((lin, bends)) => Self::from_points_bends(pts, bends, *lin > 0.5),
+            Some((m, bends)) => {
+                let mut c = Self::from_points_bends(pts, bends, *m > 0.5);
+                if *m > 1.5 {
+                    c.set_step(true);
+                }
+                c
+            }
             None => Self::from_points(pts),
+        }
+    }
+
+    /// Steps on or off (on clears the bends: a held level has no middle to lift).
+    pub fn set_step(&mut self, on: bool) {
+        self.step = on;
+        if on {
+            self.bend = [0.0; PT_CAP];
         }
     }
 
     /// The `ext` vector for `from_parts` (empty when the curve has neither handles nor linear segments).
     pub fn ext(&self) -> Vec<f32> {
         let bends = &self.bend[..self.n - 1];
-        if !self.linear && bends.iter().all(|b| *b == 0.0) {
+        if !self.linear && !self.step && bends.iter().all(|b| *b == 0.0) {
             return Vec::new();
         }
-        let mut v = vec![if self.linear { 1.0 } else { 0.0 }];
+        let mut v = vec![if self.step { 2.0 } else if self.linear { 1.0 } else { 0.0 }];
         v.extend_from_slice(bends);
         v
     }
@@ -312,6 +330,14 @@ impl Curve {
             let (w1, w2) = (2.0 * h1 + h0, h1 + 2.0 * h0);
             (w1 + w2) / (w1 / d0 + w2 / d1)
         };
+        if self.step {
+            // the level of the step x is on (a point starts its step: x on a point reads that point's level)
+            let mut j = k;
+            if x >= xs(k + 1) {
+                j = k + 1;
+            }
+            return ys(j);
+        }
         let h = xs(k + 1) - xs(k);
         let t = (x - xs(k)) / h;
         let (t2, t3) = (t * t, t * t * t);
@@ -561,6 +587,20 @@ impl ShaperLut {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_step_curve_holds_each_level_and_roundtrips_its_mode() {
+        use super::Curve;
+        let mut c = Curve::from_points_bends(&[(-1.0, -1.0), (0.0, 0.5), (1.0, 0.5)], &[0.3, 0.0], true);
+        c.set_step(true);
+        assert_eq!(c.bend[0], 0.0, "steps drop the bends");
+        assert_eq!((c.eval(-0.99), c.eval(-0.01), c.eval(0.0), c.eval(0.99), c.eval(1.0)), (-1.0, -1.0, 0.5, 0.5, 0.5));
+        assert_eq!(c.ext()[0], 2.0);
+        assert_eq!(Curve::from_parts(c.pts(), &c.ext()), c);
+        // the other modes persist as before
+        let l = Curve::from_points_bends(&[(-1.0, -1.0), (1.0, 1.0)], &[], true);
+        assert_eq!((l.ext()[0], Curve::from_parts(l.pts(), &l.ext()).step), (1.0, false));
+    }
+
     #[test]
     fn the_ratio_shapers_bend_at_their_knee_and_meet_full_scale_at_plus_12_db() {
         let d = |y: f64| 20.0 * y.abs().log10();

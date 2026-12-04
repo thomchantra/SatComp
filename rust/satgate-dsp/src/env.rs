@@ -6,10 +6,14 @@
 //! - OFFSET shifts the start against the hit as heard: the trigger comes LOOKAHEAD ms before the hit reaches the output (the key
 //!   is not delayed), so the start waits LOOKAHEAD + OFFSET; OFFSET can go down to -LOOKAHEAD (the envelope starts with the key).
 //! - FREE = LENGTH in ms, SYNC = a host division (from the tempo; the cycle restarts on each trigger).
-//! - SMOOTH slews the output (0 = none, 100 % = 50 ms), against clicks at sharp corners.
+//! - SMOOTH slews the output (0 = none, 100 % = 50 ms), against clicks at sharp corners; a step drawing (SQR) gets 0.5 ms
+//!   at least.
 
 use satcomp_dsp::level::one_pole;
 use satcomp_dsp::shapers::Curve;
+
+/// The least slew of a step drawing (SQR), in seconds.
+pub const STEP_SLEW_S: f64 = 0.0005;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EnvPlayer {
@@ -43,7 +47,9 @@ impl EnvPlayer {
         self.inc = 1.0 / (len_s.max(0.001) * sr);
         self.delay = delay;
         let s = smooth.clamp(0.0, 1.0);
-        self.sm_c = if s <= 0.0 { 1.0 } else { one_pole(sr, s * s * 0.05) };
+        // steps (SQR) jump at every riser: a floor of 0.5 ms keeps them sharp without the click
+        let t = (s * s * 0.05).max(if curve.step { STEP_SLEW_S } else { 0.0 });
+        self.sm_c = if t <= 0.0 { 1.0 } else { one_pole(sr, t) };
         self.rest = level(curve, 1.0);
     }
 
