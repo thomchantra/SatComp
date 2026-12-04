@@ -450,6 +450,8 @@ impl<'a> Canvas<'a> {
             2 => &crate::logo_art::LOGO_LIM,
             4 => &crate::logo_art::LOGO_EQ,
             5 => &crate::logo_art::LOGO_FILT,
+            6 => &crate::logo_art::LOGO_GATE,
+            7 => &crate::logo_art::LOGO_VERB,
             _ => &crate::logo_art::LOGO_DIFF,
         };
         let k = 20.0 / 30.0;

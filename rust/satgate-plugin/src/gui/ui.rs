@@ -554,8 +554,10 @@ fn version_short() -> String {
     if cfg!(test) {
         return "TEST".into();
     }
+    // "0.1.0" -> "0.1", a pre-release "0.1.0-a" -> "0.1a" (the alpha builds)
     let v = env!("CARGO_PKG_VERSION");
-    v.strip_suffix(".0").unwrap_or(v).to_string()
+    let (base, pre) = v.split_once('-').unwrap_or((v, ""));
+    format!("{}{}", base.strip_suffix(".0").unwrap_or(base), pre)
 }
 
 /// "C4" = 60
@@ -1308,7 +1310,7 @@ impl<'a> Gui<'a> {
         if self.shift {
             self.cv.dice_art(x, y);
         } else {
-            self.cv.logo_art(3, x, y);
+            self.cv.logo_art(6, x, y);
         }
         self.setc(false);
     }
