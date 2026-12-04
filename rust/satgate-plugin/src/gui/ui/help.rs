@@ -57,12 +57,16 @@ const ENV_PREVIEW: Help = h("PREVIEW", "The drawing as it plays, small.\n[Double
 const ENV_LEN: Help = h("LENGTH", "How long the drawing takes to play once.");
 const ENV_SMOOTH: Help = h("SMOOTH", "Rounds off the drawing's sharp corners, against clicks.");
 const ENV_OFFSET: Help = h("OFFSET", "Shifts the drawing's start against the hit as heard: positive starts it later, negative (with [L.AHEAD]) before the hit.");
-const GRID: Help = h("GRID", "Snaps new and moved points in the drawing to this many steps across [LENGTH] (OFF = free). Hold shift to place a point between the steps.");
+const GRID: Help = h("GRID", "Snaps new and moved points in the drawing to this many steps across [LENGTH] (OFF = free). Hold shift to place a point between the steps. In [SQR] the steps are the cells you paint.");
 const ENV: Help = h(
     "ENVELOPE",
     "The gate's shape over [LENGTH]: up = open, down = closed. The accent line plays along while it runs.\n[Click] Adds a point\n[Drag] Moves a point or bends a segment (hollow handles)\n[Double-click] Removes a point / straightens a segment",
 );
 const LIN_CRV: Help = h("LIN / CRV", "Straight segments, or a smooth curve through the points.");
+const SQR: Help = h(
+    "SQR",
+    "Draws the envelope as steps: each [GRID] cell holds one level (16 cells with the grid OFF). Switching to it turns the drawing into steps.\n[Click] Sets a cell's level\n[Drag] Paints the cells it crosses",
+);
 const SCOPE: Help = h(
     "SCOPE",
     "Shows the gated signal; what the gate removed is drawn on top in the accent color. [THR] marks the threshold, [CLOSE] the level the gate closes at.\n[Drag up/down] Zooms in or out ([CEIL])\n[Drag left/right] Sets the time window ([WIN])",
@@ -139,6 +143,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "env_preview" => ENV_PREVIEW,
             "env" => ENV,
             "LIN" | "CRV" => LIN_CRV,
+            "SQR" => SQR,
             "scope" => SCOPE,
             "SRC" => c::SRC,
             "WAVE" => c::WAVE,
@@ -184,7 +189,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "CUE", "ab", "A>B", "B>A", "*A", "*B", "SAT", "flip", "FREE", "SYNC", "PRE-GTE",
-            "POST-GTE", "INV GATE", "GTE", "ENV", "MAP", "grid", "env_shape", "env_preview", "env", "LIN", "CRV", "scope", "SRC", "WAVE", "WIN", "CEIL", "plot", "draw",
+            "POST-GTE", "INV GATE", "GTE", "ENV", "MAP", "grid", "env_shape", "env_preview", "env", "LIN", "CRV", "SQR", "scope", "SRC", "WAVE", "WIN", "CEIL", "plot", "draw",
             "in_meter", "key_meter", "gate_meter", "in_out", "out_meter", "map",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");

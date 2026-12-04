@@ -15,7 +15,7 @@ use nih_plug::prelude::*;
 use satcomp_dsp::shapers::{shaper_name, shaper_step_clamped, Curve, ShaperLut, CUSTOM, MAX_BEND, MENU_ORDER, MIN_GAP, PT_CAP, SHAPER_NAMES};
 use satgate_dsp::params::{DIV_NAMES, ENV_CYCLES, ENV_MODES, ENV_OFF, MODE_PHASE, OUT_AUDIO, OUT_MODES, REDUCTION_INF_DB, SAT_MODES, SRC_EXT, SRC_MIDI, STAGE_POST};
 use satgate_dsp::GateParams;
-use satgate_dsp::env_shapes::{template as env_template, EnvBank, ENV_CUSTOM, ENV_SHAPES};
+use satgate_dsp::env_shapes::{template as env_template, EnvBank, ENV_COUNT, ENV_MENU, ENV_SHAPES};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -206,6 +206,8 @@ pub struct State {
     edit_seen: bool,
     cpt: usize,
     chd: usize,
+    /// SQR painting: the last cell painted and the level it got (cells skipped by a fast drag are filled in between).
+    sqr_last: (usize, f32),
     chg: bool,
     // window resize grip
     resizing: bool,
@@ -319,6 +321,7 @@ impl State {
             edit_seen: false,
             cpt: 0,
             chd: 0,
+            sqr_last: (0, 0.0),
             chg: false,
             resizing: false,
             resize_off: (0.0, 0.0),
@@ -557,6 +560,33 @@ fn version_short() -> String {
 
 /// "C4" = 60
 /// Keeps every segment's handle (its unbent mid value plus the bend) within closed..open.
+/// SQR cells with GRID OFF.
+const SQR_CELLS: usize = 16;
+
+/// The drawing's level at the middle of each of `cells` equal cells.
+fn step_levels(c: &Curve, cells: usize) -> Vec<f32> {
+    (0..cells).map(|i| c.eval(-1.0 + (2 * i + 1) as f64 / cells as f64) as f32).collect()
+}
+
+/// A step curve of cell levels: a point where the level changes, the end point holding the last level. None when it would
+/// need more points than a curve holds (at 24 / 32 cells with many changes).
+fn steps_of(levels: &[f32]) -> Option<Curve> {
+    let n = levels.len();
+    let mut pts: Vec<(f32, f32)> = Vec::with_capacity(n + 1);
+    for (i, &l) in levels.iter().enumerate() {
+        if i == 0 || (l - levels[i - 1]).abs() > 1e-4 {
+            pts.push((-1.0 + 2.0 * i as f32 / n as f32, l));
+        }
+    }
+    pts.push((1.0, levels[n - 1]));
+    if pts.len() > DRAW_PTS {
+        return None;
+    }
+    let mut c = Curve::from_points(&pts);
+    c.set_step(true);
+    Some(c)
+}
+
 fn clamp_bends(c: &mut Curve) {
     for k in 0..c.n - 1 {
         let (_, by) = c.handle_base(k);
@@ -1115,10 +1145,11 @@ impl<'a> Gui<'a> {
     /// ENV SHAPE: the ready envelopes (saved state, not a host parameter; spec draft 3, 13.6).
     fn env_shape_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.help_id("env_shape", x, y, w, h);
-        let cur = self.env.params.env_shape.load(Ordering::Relaxed).clamp(0, ENV_CUSTOM) as usize;
-        let names: Vec<String> = ENV_SHAPES.iter().map(|s| s.to_string()).collect();
+        let k = self.env.params.env_shape.load(Ordering::Relaxed).clamp(0, ENV_COUNT as i32 - 1);
+        let cur = ENV_MENU.iter().position(|&m| m == k).unwrap_or(0);
+        let names: Vec<String> = ENV_MENU.iter().map(|&m| ENV_SHAPES[m as usize].to_string()).collect();
         if let Some(i) = self.state_combo(ACT_SHAPE, MenuKind::EnvShape, x, y, w, h, "SHAPE", &names, &names, cur) {
-            self.pick_env_shape(i as i32);
+            self.pick_env_shape(ENV_MENU[i]);
         }
     }
 
@@ -2028,7 +2059,8 @@ impl<'a> Gui<'a> {
     // ------------------------------------------------------------------ ENV tab
     /// The drawn envelope over LENGTH (x) from closed to open (y). LIN | CRV; click empty space = add a point (on the GRID
     /// unless shift is held), drag = move, double click = remove; the hollow handles bend a segment. The two end points move
-    /// in y only. A playhead follows the envelope while it plays.
+    /// in y only. SQR = steps: click or drag sets the level of each GRID cell under the mouse (16 cells with GRID OFF), and
+    /// switching to it samples the drawing onto the cells. A playhead follows the envelope while it plays.
     fn env_edit(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let d = self.env.dsp;
         let on = d.env_mode != ENV_OFF;
@@ -2038,15 +2070,25 @@ impl<'a> Gui<'a> {
         }
         let mut c = self.env.params.curve_k(2);
         let before = c;
-        let mut lin = c.linear;
+        let grid = self.env.params.env_grid.load(Ordering::Relaxed).max(0);
+        let cells = if grid > 0 { grid as usize } else { SQR_CELLS };
         self.setc(false);
         self.cv.boxr(x, y, w, h);
-        if let Some(i) = self.seg(x + 3.0, y + 3.0, 56.0, 14.0, &["LIN", "CRV"], if lin { 0 } else { 1 }) {
-            lin = i == 0;
-            c.linear = lin;
+        let mode = if c.step { 2 } else if c.linear { 0 } else { 1 };
+        if let Some(i) = self.seg(x + 3.0, y + 3.0, 84.0, 14.0, &["LIN", "CRV", "SQR"], mode) {
+            if i == 2 {
+                if !c.step {
+                    if let Some(s) = steps_of(&step_levels(&c, cells)) {
+                        c = s;
+                    }
+                }
+            } else {
+                c.step = false;
+                c.linear = i == 0;
+            }
             self.press = false;
         }
-        let grid = self.env.params.env_grid.load(Ordering::Relaxed).max(0);
+        let (lin, sqr) = (c.linear, c.step);
         let (ex, ey, ew, eh) = (x + 8.0, y + 22.0, w - 16.0, h - 38.0);
         let px = |vx: f32| ex + (vx + 1.0) * 0.5 * (ew - 1.0);
         let py = |vy: f32| ey + (1.0 - (vy + 1.0) * 0.5) * (eh - 1.0);
@@ -2106,7 +2148,30 @@ impl<'a> Gui<'a> {
             best.map(|b| b.0)
         };
         let in_box = self.hit(x, y + 20.0, w, h - 34.0);
-        if in_box && self.press && self.act == 0 {
+        // SQR: paint the cells' levels (a fast drag fills the cells it skipped, levels in a straight line between)
+        let mut painted: Option<Curve> = None;
+        if sqr && ((in_box && self.press && self.act == 0) || (self.act == 172 && self.down)) {
+            let (vx, vy) = to_v(self.mx, self.my);
+            let cell = ((((vx + 1.0) * 0.5) * cells as f32).floor().max(0.0) as usize).min(cells - 1);
+            let vy = vy.clamp(-1.0, 1.0);
+            let (from, fy) = if self.act == 172 { self.sqr_last } else { (cell, vy) };
+            let mut lv = step_levels(&c, cells);
+            let (a, b) = (from.min(cell), from.max(cell));
+            for (j, l) in lv.iter_mut().enumerate().take(b + 1).skip(a) {
+                let f = if b > a { (j as f32 - from as f32) / (cell as f32 - from as f32) } else { 1.0 };
+                *l = fy + (vy - fy) * f;
+            }
+            // a capped drawing (more level changes than points) keeps what it had
+            if let Some(s) = steps_of(&lv) {
+                painted = Some(s);
+            }
+            self.sqr_last = (cell, vy);
+            if self.press {
+                self.act = 172;
+                self.press = false;
+            }
+        }
+        if !sqr && in_box && self.press && self.act == 0 {
             let n = hv.len();
             if let Some(i) = pick(self, &hv) {
                 if self.dbl(400 + i as i32) && i > 0 && i + 1 < n {
@@ -2158,10 +2223,14 @@ impl<'a> Gui<'a> {
             let hd = hands[self.chd];
             hb[hd.0] = (vy.clamp(-1.0, 1.0) - hd.2).clamp(-MAX_BEND, MAX_BEND);
         }
-        c = Curve::from_points_bends(&hv, &hb, lin);
-        // a bend made before its points moved can leave its handle above open / below closed (outside the box, and the curve
-        // clips flat there): pull each one back so the handle stays on the curve inside the display
-        clamp_bends(&mut c);
+        if let Some(p) = painted {
+            c = p;
+        } else if !sqr {
+            c = Curve::from_points_bends(&hv, &hb, lin);
+            // a bend made before its points moved can leave its handle above open / below closed (outside the box, and the
+            // curve clips flat there): pull each one back so the handle stays on the curve inside the display
+            clamp_bends(&mut c);
+        }
         if c != before {
             // a point added or removed on a stock shape: the drawing becomes CUSTOM (the shape keeps its form from before)
             if c.n != before.n {
@@ -2186,14 +2255,24 @@ impl<'a> Gui<'a> {
         }
         self.set_dk(k0);
         self.setc(false);
-        let n = 160;
-        let (mut lx, mut ly) = (px(-1.0), py(c.eval(-1.0) as f32));
-        for i in 1..=n {
-            let vx = -1.0 + 2.0 * i as f32 / n as f32;
-            let (qx, qy) = (px(vx), py(c.eval(vx as f64) as f32));
-            self.cv.line(lx, ly, qx, qy);
-            lx = qx;
-            ly = qy;
+        if c.step {
+            // the treads and the risers between them
+            let p = c.pts();
+            for k in 0..c.n - 1 {
+                let (x0, x1, y0, y1) = (px(p[k].0).round(), px(p[k + 1].0).round(), py(p[k].1).round(), py(p[k + 1].1).round());
+                self.cv.line(x0, y0, x1, y0);
+                self.cv.line(x1, y0, x1, y1);
+            }
+        } else {
+            let n = 160;
+            let (mut lx, mut ly) = (px(-1.0), py(c.eval(-1.0) as f32));
+            for i in 1..=n {
+                let vx = -1.0 + 2.0 * i as f32 / n as f32;
+                let (qx, qy) = (px(vx), py(c.eval(vx as f64) as f32));
+                self.cv.line(lx, ly, qx, qy);
+                lx = qx;
+                ly = qy;
+            }
         }
         // playhead
         let ph = self.mval(5);
@@ -2205,7 +2284,8 @@ impl<'a> Gui<'a> {
             self.cv.fill(px(vx).floor() - 2.0, py(vy).round() - 2.0, 5.0, 5.0);
             self.setc(false);
         }
-        let hot = if self.act == 170 { Some(self.cpt) } else { pick(self, &hv) };
+        let hot = if sqr { None } else if self.act == 170 { Some(self.cpt) } else { pick(self, &hv) };
+        let hv: Vec<(f32, f32)> = c.pts().to_vec();
         let nh = hv.len();
         for (i, &(vx, vy)) in hv.iter().enumerate() {
             let (qx, qy) = (px(vx).round(), py(vy).round());
@@ -2217,7 +2297,7 @@ impl<'a> Gui<'a> {
             }
         }
         let hot_h = if self.act == 171 { Some(self.chd) } else if hot.is_none() { pick_hand(self) } else { None };
-        for k in 0..c.n - 1 {
+        for k in 0..if c.step { 0 } else { c.n - 1 } {
             let (xm, by) = c.handle_base(k);
             let (qx, qy) = (px(xm).round(), py(by + c.bend[k]).round());
             self.setc(hot_h == Some(k));
@@ -2359,7 +2439,7 @@ impl<'a> Gui<'a> {
                     MenuKind::Palette => self.set_pal(id as usize),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
                     MenuKind::Grid => self.env.params.env_grid.store(GRIDS[(id as usize).min(GRIDS.len() - 1)], Ordering::Relaxed),
-                    MenuKind::EnvShape => self.pick_env_shape(id),
+                    MenuKind::EnvShape => self.pick_env_shape(ENV_MENU[(id as usize).min(ENV_COUNT - 1)]),
                     MenuKind::Preset => self.preset_action(id),
                     MenuKind::SatOpts if id >= 10 => self.click_set(S_FLIP, (id - 10) as f32),
                     MenuKind::SatOpts => self.click_set(S_MODE, id as f32),

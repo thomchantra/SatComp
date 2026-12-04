@@ -248,9 +248,9 @@ fn the_env_shapes_load_hand_over_to_custom_and_reset() {
     }
     let shape = |r: &Rig| r.params.env_shape.load(ord);
     assert_eq!(shape(&r), ENV_CUSTOM);
-    // SHAPE's top row opens the list under it (rows of 14 from y 220): SAW DOWN is the second
+    // SHAPE's top row opens the list (11 rows of 14 do not fit under it: pushed up to start at y 185): SAW DOWN is the second
     r.click(400.0, 205.0);
-    r.click(400.0, 241.0);
+    r.click(400.0, 206.0);
     assert_eq!(shape(&r), 1);
     assert_eq!(r.params.curve_k(2), template(1));
     // a point added in the display: CUSTOM now holds the three-point drawing
@@ -258,17 +258,49 @@ fn the_env_shapes_load_hand_over_to_custom_and_reset() {
     assert_eq!((shape(&r), r.params.curve_k(2).n), (ENV_CUSTOM, 3));
     // back to SAW DOWN (right-click = the list, under the cell): its form from before the add
     r.rclick(400.0, 225.0);
-    r.click(400.0, 255.0);
+    r.click(400.0, 206.0);
     assert_eq!((shape(&r), r.params.curve_k(2)), (1, template(1)));
     // CUSTOM again, then a double-click on the preview: CUSTOM's factory form, the default envelope
+    // CUSTOM is the last row
     r.rclick(400.0, 225.0);
-    r.click(400.0, 325.0);
+    r.click(400.0, 332.0);
     assert_eq!(shape(&r), ENV_CUSTOM);
     assert_eq!(r.params.curve_k(2).n, 3);
     r.click(470.0, 220.0);
     r.click(470.0, 220.0);
     assert_eq!(r.params.curve_k(2), default_env_curve());
     assert!(r.log().is_empty(), "the shapes are saved state, not host parameters: {:?}", r.log());
+}
+
+/// SQR: the drawing becomes steps on the GRID cells; a drag paints every cell it crosses (the skipped ones too), a click
+/// sets one; LIN leaves the steps as points.
+#[test]
+fn sqr_paints_the_grid_cells() {
+    let ord = std::sync::atomic::Ordering::Relaxed;
+    let mut r = Rig::new();
+    r.params.hub_tab.store(1, ord);
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    // LIN | CRV | SQR at the display's top left (84 wide from x 235)
+    r.click(305.0, 64.0);
+    let c = r.params.curve_k(2);
+    assert!(c.step && c.n <= 9, "the drawing sampled onto 8 cells: {c:?}");
+    // the display's plot runs x 240..503, y 76 (open) ..175 (closed); one drag low across all of it
+    r.drag(250.0, 165.0, 495.0, 165.0);
+    let c = r.params.curve_k(2);
+    assert_eq!(c.n, 2, "one level: {c:?}");
+    assert!((c.eval(-0.9) + 0.8).abs() < 0.03 && (c.eval(0.9) + 0.8).abs() < 0.03);
+    // a click high in the second cell: low, high, low again
+    r.click(290.0, 80.0);
+    let c = r.params.curve_k(2);
+    assert_eq!(c.n, 4);
+    assert!(c.eval(-0.6) > 0.85 && c.eval(-0.9) < -0.7 && c.eval(0.0) < -0.7);
+    // back to LIN: the steps stay as points, now ramps
+    r.click(249.0, 64.0);
+    let c = r.params.curve_k(2);
+    assert!(!c.step && c.linear && c.n == 4);
+    assert!(r.log().is_empty(), "the drawing is saved state: {:?}", r.log());
 }
 
 /// Help mode: the ? button toggles it; hovering then reports the control under the pointer, and every target has copy.
