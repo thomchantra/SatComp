@@ -9,7 +9,7 @@
 //!   quiet tails crumble into the quantiser.
 
 use crate::blocks::LoopShaper;
-use satcomp_dsp::shapers::{shaper, CUSTOM, SHAPER_COUNT};
+use satcomp_dsp::shapers::{is_periodic, shaper, CUSTOM, SHAPER_COUNT};
 use satcomp_dsp::{SatParams, Saturator};
 use std::sync::OnceLock;
 
@@ -40,14 +40,27 @@ impl Default for StripParams {
 }
 
 const DRIVE_STEPS: usize = 21;
-/// The level the table is measured at: a sine peaking at -12 dBFS (a typical send into a reverb).
+/// The levels the tables are measured at: a sine peaking at -12 dBFS (a typical send into an effect, PRE), and 8 dB under
+/// it for POST (a wet return is quieter: with one table a full-drive POST lifted a reverb tail by ~8 dB).
 const REF_AMP: f64 = 0.25;
+const REF_POST: f64 = 0.25 * 0.398;
 /// What is left at full drive, dB.
 const LIFT_DB: f64 = 1.0;
 
-fn table() -> &'static [[f64; DRIVE_STEPS]; SHAPER_COUNT] {
-    static T: OnceLock<[[f64; DRIVE_STEPS]; SHAPER_COUNT]> = OnceLock::new();
-    T.get_or_init(|| {
+type Table = [[f64; DRIVE_STEPS]; SHAPER_COUNT];
+
+fn table(post: bool) -> &'static Table {
+    static T: OnceLock<Table> = OnceLock::new();
+    static P: OnceLock<Table> = OnceLock::new();
+    if post {
+        P.get_or_init(|| build(REF_POST))
+    } else {
+        T.get_or_init(|| build(REF_AMP))
+    }
+}
+
+fn build(amp: f64) -> Table {
+    {
         let mut t = [[1.0; DRIVE_STEPS]; SHAPER_COUNT];
         let n = 2048;
         for (sel, row) in t.iter_mut().enumerate() {
@@ -58,28 +71,38 @@ fn table() -> &'static [[f64; DRIVE_STEPS]; SHAPER_COUNT] {
                 let d = j as f64 / (DRIVE_STEPS - 1) as f64;
                 // SatComp's DRIVE: 0..100 % = 0..+36 dB into the shaper
                 let pre = 10f64.powf(36.0 * d / 20.0);
-                let (mut ei, mut eo) = (0.0, 0.0);
-                for i in 0..n {
-                    let x = REF_AMP * (std::f64::consts::TAU * i as f64 / n as f64).sin();
-                    let y = shaper(sel as i32, (x * pre).clamp(-8.0, 8.0));
-                    ei += x * x;
-                    eo += y * y;
-                }
+                // as the saturator sees it: periodic shapers keep folding past the table's +-8 (the others clamp there), and
+                // its DC blocker takes out what a lopsided curve (Rectify) leaves
+                let periodic = is_periodic(sel as i32);
+                let ys: Vec<f64> = (0..n)
+                    .map(|i| {
+                        let x = amp * (std::f64::consts::TAU * i as f64 / n as f64).sin() * pre;
+                        shaper(sel as i32, if periodic { x } else { x.clamp(-8.0, 8.0) })
+                    })
+                    .collect();
+                let mean = ys.iter().sum::<f64>() / n as f64;
+                let ei = amp * amp * 0.5 * n as f64;
+                let eo: f64 = ys.iter().map(|y| (y - mean) * (y - mean)).sum();
                 let lift = 10f64.powf(LIFT_DB * d / 20.0);
                 *v = if eo > 1e-12 { (ei / eo).sqrt() * lift } else { 1.0 };
             }
         }
         t
-    })
+    }
 }
 
 /// The make-up gain for a shape at a drive (0..1): roughly level-matched at the reference level, +1 dB at full drive.
 pub fn comp_gain(shape: i32, drive: f64) -> f64 {
+    comp_gain_at(shape, drive, false)
+}
+
+/// `comp_gain` for PRE (`post` false) or POST (the quieter reference).
+pub fn comp_gain_at(shape: i32, drive: f64, post: bool) -> f64 {
     let s = (if shape == CUSTOM { 0 } else { shape }).clamp(0, SHAPER_COUNT as i32 - 1) as usize;
     let x = drive.clamp(0.0, 1.0) * (DRIVE_STEPS - 1) as f64;
     let i = (x as usize).min(DRIVE_STEPS - 2);
     let f = x - i as f64;
-    let row = &table()[s];
+    let row = &table(post)[s];
     row[i] + (row[i + 1] - row[i]) * f
 }
 
@@ -130,7 +153,7 @@ impl SatStrip {
         let drive = p.drive.clamp(0.0, 1.0);
         let sp = SatParams { shape, drive: drive * 100.0, asym: Some(100.0), os, mix: 100.0, ..SatParams::default() };
         self.sat.derive(&sp, sr, snap, true);
-        self.comp = if drive > 0.0 { comp_gain(shape, drive) } else { 1.0 };
+        self.comp = if drive > 0.0 { comp_gain_at(shape, drive, p.stage == POST) } else { 1.0 };
         if snap {
             self.comp_s = self.comp;
         }
@@ -180,13 +203,18 @@ mod tests {
             for d in [0.25, 0.5, 1.0] {
                 let g = comp_gain(s, d);
                 let pre = 10f64.powf(36.0 * d / 20.0);
-                let (mut ei, mut eo) = (0.0, 0.0);
-                for i in 0..4800 {
-                    let x = REF_AMP * (std::f64::consts::TAU * 220.0 * i as f64 / 48000.0).sin();
-                    let y = shaper(s, (x * pre).clamp(-8.0, 8.0)) * g;
-                    ei += x * x;
-                    eo += y * y;
-                }
+                let xs: Vec<f64> = (0..4800).map(|i| REF_AMP * (std::f64::consts::TAU * 220.0 * i as f64 / 48000.0).sin()).collect();
+                let ys: Vec<f64> = xs
+                    .iter()
+                    .map(|x| {
+                        let v = x * pre;
+                        shaper(s, if is_periodic(s) { v } else { v.clamp(-8.0, 8.0) }) * g
+                    })
+                    .collect();
+                // the saturator's DC blocker takes out what lopsided curves (Rectify, Asym Fold) leave
+                let mean = ys.iter().sum::<f64>() / ys.len() as f64;
+                let ei: f64 = xs.iter().map(|x| x * x).sum();
+                let eo: f64 = ys.iter().map(|y| (y - mean) * (y - mean)).sum();
                 let db = 10.0 * (eo / ei).log10();
                 assert!(db > -0.5 && db < LIFT_DB * d + 0.5, "shape {s} drive {d}: {db:.2} dB");
             }

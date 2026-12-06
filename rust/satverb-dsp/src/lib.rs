@@ -3,6 +3,7 @@
 //! Spec: docs/internal/SatVerb_spec.md (draft 2).
 
 pub mod blocks;
+pub mod chain;
 pub mod cores;
 pub mod delay;
 pub mod engine;
