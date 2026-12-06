@@ -4,9 +4,11 @@
 
 pub mod blocks;
 pub mod cores;
+pub mod delay;
 pub mod engine;
 pub mod filter;
 pub mod freeze;
+pub mod module;
 pub mod params;
 pub mod preset;
 pub mod spec;
