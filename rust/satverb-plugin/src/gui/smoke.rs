@@ -45,6 +45,10 @@ struct Rig {
     /// hash of the last frame alone, and whether the fake audio thread keeps pushing scope buckets
     last: u64,
     feed: bool,
+    /// the textures egui has sent so far (the font atlas), for `render_ppm`
+    tex: std::collections::HashMap<egui::TextureId, (usize, usize, Vec<egui::Color32>)>,
+    /// the last frame's shapes
+    shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 impl Rig {
@@ -59,7 +63,7 @@ impl Rig {
         let mut p = SatVerbParams::from_defaults(None); // hermetic: ignore this machine's defaults file
         tweak(&mut p);
         let params = Arc::new(p);
-        Self { ctx, host: Arc::new(FakeHost::default()), shared: Arc::new(Shared::new()), st: State::new(0, false, 0, &params), params, t: 1.0, hash: 0xcbf29ce484222325, trail: Vec::new(), last: 0, feed: true }
+        Self { ctx, host: Arc::new(FakeHost::default()), shared: Arc::new(Shared::new()), st: State::new(0, false, 0, &params), params, t: 1.0, hash: 0xcbf29ce484222325, trail: Vec::new(), last: 0, feed: true, tex: Default::default(), shapes: Vec::new() }
     }
 
     fn frame(&mut self, events: Vec<Event>) {
@@ -87,6 +91,27 @@ impl Rig {
         let (p, sh) = (self.params.clone(), self.shared.clone());
         let st = &mut self.st;
         let full = self.ctx.run(raw, |ctx| super::run_frame(ctx, &setter, st, &p, &sh));
+        for (id, d) in &full.textures_delta.set {
+            let (w, h, px): (usize, usize, Vec<egui::Color32>) = match &d.image {
+                egui::ImageData::Color(c) => (c.size[0], c.size[1], c.pixels.clone()),
+                egui::ImageData::Font(f) => (f.size[0], f.size[1], f.srgba_pixels(None).collect()),
+            };
+            match d.pos {
+                None => {
+                    self.tex.insert(*id, (w, h, px));
+                }
+                Some([x0, y0]) => {
+                    if let Some((tw, _, buf)) = self.tex.get_mut(id) {
+                        for yy in 0..h {
+                            for xx in 0..w {
+                                buf[(y0 + yy) * *tw + x0 + xx] = px[yy * w + xx];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.shapes = full.shapes.clone();
         if satcomp_ui::bench::timing() {
             let _ = self.ctx.tessellate(full.shapes, full.pixels_per_point);
             return;
@@ -144,6 +169,61 @@ impl Rig {
         self.frame(vec![]);
     }
 
+    /// The last frame as a picture (a plain software rasteriser over egui's meshes), written as a binary PPM.
+    fn render_ppm(&self, path: &std::path::Path) {
+        let prims = self.ctx.tessellate(self.shapes.clone(), 1.0);
+        let (w, h) = ((super::W * 1.5) as usize, (super::H * 1.5) as usize);
+        let mut img = vec![[0f32; 3]; w * h];
+        for p in prims {
+            let egui::epaint::Primitive::Mesh(m) = p.primitive else { continue };
+            let Some((tw, th, tex)) = self.tex.get(&m.texture_id) else { continue };
+            let c = p.clip_rect;
+            for tri in m.indices.chunks(3) {
+                let v = [m.vertices[tri[0] as usize], m.vertices[tri[1] as usize], m.vertices[tri[2] as usize]];
+                let (x0, x1) = (v.iter().map(|a| a.pos.x).fold(f32::MAX, f32::min).max(c.min.x).max(0.0), v.iter().map(|a| a.pos.x).fold(f32::MIN, f32::max).min(c.max.x).min(w as f32));
+                let (y0, y1) = (v.iter().map(|a| a.pos.y).fold(f32::MAX, f32::min).max(c.min.y).max(0.0), v.iter().map(|a| a.pos.y).fold(f32::MIN, f32::max).min(c.max.y).min(h as f32));
+                let area = (v[1].pos.x - v[0].pos.x) * (v[2].pos.y - v[0].pos.y) - (v[2].pos.x - v[0].pos.x) * (v[1].pos.y - v[0].pos.y);
+                if area.abs() < 1e-9 {
+                    continue;
+                }
+                for py in (y0.floor() as usize)..(y1.ceil() as usize).min(h) {
+                    for px in (x0.floor() as usize)..(x1.ceil() as usize).min(w) {
+                        let (sx, sy) = (px as f32 + 0.5, py as f32 + 0.5);
+                        let e = |a: usize, b: usize| (v[b].pos.x - v[a].pos.x) * (sy - v[a].pos.y) - (v[b].pos.y - v[a].pos.y) * (sx - v[a].pos.x);
+                        let (w0, w1, w2) = (e(1, 2) / area, e(2, 0) / area, e(0, 1) / area);
+                        if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+                            continue;
+                        }
+                        let ws = [w0, w1, w2];
+                        let mut col = [0f32; 4];
+                        let (mut u, mut vv) = (0f32, 0f32);
+                        for k in 0..3 {
+                            let cc = v[k].color.to_array();
+                            for j in 0..4 {
+                                col[j] += ws[k] * cc[j] as f32 / 255.0;
+                            }
+                            u += ws[k] * v[k].uv.x;
+                            vv += ws[k] * v[k].uv.y;
+                        }
+                        let tx = ((u * *tw as f32) as usize).min(tw - 1);
+                        let ty = ((vv * *th as f32) as usize).min(th - 1);
+                        let t = tex[ty * tw + tx].to_array();
+                        let s: [f32; 4] = std::array::from_fn(|j| col[j] * t[j] as f32 / 255.0);
+                        let d = &mut img[py * w + px];
+                        for j in 0..3 {
+                            d[j] = s[j] + d[j] * (1.0 - s[3]);
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+        for p in img {
+            out.extend(p.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
+        }
+        std::fs::write(path, out).unwrap();
+    }
+
     fn log(&self) -> Vec<String> {
         self.host.log.lock().clone()
     }
@@ -154,43 +234,44 @@ fn script() -> (u64, Vec<String>) {
     for _ in 0..4 {
         r.frame(vec![]);
     }
-    r.drag(77.0, 225.0, 77.0, 205.0); // DRIVE
-    r.click(71.0, 40.0); // scene B
-    r.click(25.0, 40.0); // SAT on
-    r.drag(40.0, 322.0, 40.0, 250.0); // STAGE (the stepped slider)
-    r.click(268.0, 40.0); // ALGO: next
-    r.drag(186.0, 265.0, 186.0, 245.0); // FEEDBACK
-    r.drag(221.0, 322.0, 221.0, 305.0); // MORPH A>B
-    r.drag(326.0, 311.0, 326.0, 296.0); // DEPTH
-    r.rclick(221.0, 300.0); // SAT MODE: right-click = the modes
-    r.click(221.0, 330.0); // (inside the menu, pushed up to the canvas bottom: any row)
-    r.click(331.0, 40.0); // MOD tab
-    r.drag(186.0, 219.0, 186.0, 200.0); // WOBBLE
-    r.click(366.0, 40.0); // GTE tab
-    r.click(396.0, 254.0); // GATE ON
-    r.drag(300.0, 100.0, 340.0, 80.0); // scope viewport
-    r.click(410.0, 40.0); // the EQ page
-    r.drag(186.0, 265.0, 186.0, 250.0); // band 1 FREQ
-    r.click(398.0, 44.0); // the EQ square: on
-    r.click(400.0, 186.0); // LOOP stage
-    r.click(410.0, 40.0); // back from the EQ page
-    r.click(544.0, 62.0); // FREEZE
-    r.drag(544.0, 210.0, 544.0, 232.0); // FRZ DECAY
-    r.drag(544.0, 265.0, 544.0, 255.0); // MIX
-    r.drag(544.0, 312.0, 544.0, 300.0); // OUT GAIN
-    r.click(198.0, 16.0); // oversampling list
-    r.click(205.0, 75.0); // 8x
-    r.click(544.0, 16.0); // BYPASS on
-    r.click(544.0, 16.0); // and off
-    r.click(290.0, 16.0); // preset dropdown
-    r.click(290.0, 16.0);
+    r.click(20.0, 48.0); // DELAY tag: on
+    r.drag(122.0, 205.0, 122.0, 190.0); // delay FEEDBACK
+    r.click(150.0, 48.0); // delay mode: next (PING)
+    r.drag(360.0, 205.0, 360.0, 190.0); // reverb FEEDBACK
+    r.drag(190.0, 250.0, 220.0, 235.0); // reverb band graph (FREQ + BW)
+    r.click(185.0, 344.0); // reverb SAT on
+    r.click(200.0, 367.0); // reverb STAGE: next
+    r.drag(330.0, 367.0, 330.0, 350.0); // reverb DRIVE
+    r.click(422.0, 48.0); // TEXTURE tag: on
+    r.drag(442.0, 205.0, 442.0, 190.0); // VAPORIZE DENSITY
+    r.click(430.0, 344.0); // VAPORIZE MOD on
+    r.click(624.0, 48.0); // texture algo: next (SHIMMER)
+    r.drag(442.0, 205.0, 442.0, 195.0); // SHIMMER SHIFT
+    r.click(744.0, 48.0); // CLEAR
+    r.click(744.0, 74.0); // FREEZE
+    r.drag(744.0, 205.0, 744.0, 215.0); // freeze DECAY (down from 100 %)
+    r.click(712.0, 256.0); // the first chip (DLY): off
+    r.drag(712.0, 256.0, 782.0, 256.0); // and moved to the end
+    r.drag(744.0, 300.0, 744.0, 288.0); // MIX
+    r.drag(744.0, 360.0, 744.0, 350.0); // OUT GAIN
+    r.click(665.0, 16.0); // oversampling list
+    r.click(670.0, 59.0); // 4x
+    r.click(744.0, 16.0); // BYPASS on
+    r.click(744.0, 16.0); // and off
+    r.click(300.0, 16.0); // preset dropdown
+    r.click(300.0, 16.0);
+    r.click(540.0, 16.0); // the GATE page
+    r.click(46.0, 48.0); // GATE ON
+    r.drag(300.0, 150.0, 340.0, 130.0); // scope viewport
+    r.drag(50.0, 360.0, 50.0, 345.0); // THRESHOLD
+    r.click(540.0, 16.0); // back to the modules
     r.click(60.0, 16.0); // About page on
     for _ in 0..3 {
         r.frame(vec![]);
     }
     r.click(60.0, 16.0); // and off
-    r.rclick(592.0, 332.0); // grip: size menu
-    r.rclick(592.0, 332.0);
+    r.rclick(792.0, 386.0); // grip: size menu
+    r.rclick(792.0, 386.0);
     r.reopen_editor();
     r.frame(vec![]);
     (r.hash, r.log())
@@ -202,38 +283,38 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
     for want in [
-        "Drive", "Scene A/B", "Saturate", "Stage", "Algo", "Feedback", "Morph A>B", "Morph Depth", "Saturate Mode", "Wobble", "Gate", "Pre B1 Freq", "EQ", "Freeze",
-        "Freeze Decay", "Mix", "Out Gain", "Oversampling", "Bypass",
+        "Delay ", "Delay Feedback", "Delay Mode", "Reverb Feedback", "Reverb Freq", "Reverb BW", "Reverb Sat ", "Reverb Sat Stage", "Reverb Sat Drive", "Texture ",
+        "Grain Density", "Grain FX", "Texture Algo", "Shimmer Shift", "Clear", "Freeze ", "Freeze Decay", "Routing", "Mix", "Out Gain", "Oversampling", "Bypass", "Gate ",
+        "Gate Threshold",
     ] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
 }
 
 #[test]
-fn the_tabs_and_the_eq_page_switch_the_hub_without_writing_parameters() {
+fn the_gate_page_switches_without_writing_parameters() {
     let mut r = Rig::new();
     r.frame(vec![]);
-    let tab = |r: &Rig| r.params.hub_tab.load(std::sync::atomic::Ordering::Relaxed);
-    r.click(331.0, 40.0);
-    assert_eq!(tab(&r), 1);
-    r.click(366.0, 40.0);
-    assert_eq!(tab(&r), 2);
-    r.click(410.0, 40.0);
-    assert_eq!(tab(&r), 3, "the EQ page");
-    r.click(410.0, 40.0);
-    assert_eq!(tab(&r), 2, "back to the tab it came from");
+    let page = |r: &Rig| r.params.hub_tab.load(std::sync::atomic::Ordering::Relaxed);
+    r.click(540.0, 16.0);
+    assert_eq!(page(&r), 1, "the GATE page");
+    r.click(540.0, 16.0);
+    assert_eq!(page(&r), 0, "back to the modules");
     assert!(r.log().is_empty(), "{:?}", r.log());
 }
 
 #[test]
-fn a_new_algo_sets_its_character_cells_to_its_defaults() {
+fn a_chip_click_toggles_its_module_and_a_drag_reorders() {
     let mut r = Rig::new();
     r.frame(vec![]);
-    r.click(268.0, 40.0); // HALL -> CLOUD (SPREAD, BLOOM)
+    r.click(744.0, 256.0); // the middle chip: RVB (on by default) -> off
     let log = r.log();
-    assert!(log.iter().any(|l| l.starts_with("Algo")), "{log:?}");
-    assert!(log.iter().any(|l| l.starts_with("Character 1")) && log.iter().any(|l| l.starts_with("Character 2")), "{log:?}");
-    assert!(!log.iter().any(|l| l.starts_with("Character 3")), "CLOUD has no third cell: {log:?}");
+    assert!(log.iter().any(|l| l.starts_with("Reverb 0.000")), "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("Routing")), "a click is not a move: {log:?}");
+    r.drag(712.0, 256.0, 782.0, 256.0); // DLY to the end: RVB > TXT > DLY = order 3
+    let log = r.log();
+    let want = format!("Routing {:.3}", 3.0 / 5.0);
+    assert!(log.iter().any(|l| *l == want), "{want} in {log:?}");
 }
 
 #[test]
@@ -243,22 +324,48 @@ fn help_mode_reports_what_is_under_the_pointer() {
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    r.click(389.0, 16.0); // ?
+    r.click(491.0, 16.0); // ?
     assert!(r.st.kit.help_on);
     let hover = |r: &mut Rig, x: f32, y: f32, want: HelpKey| {
         r.frame(vec![Event::PointerMoved(Rig::at(x, y))]);
         assert_eq!(r.st.kit.help_hit.as_ref(), Some(&want), "at ({x}, {y})");
         assert!(super::ui::help_copy(&want).is_some(), "{want:?} has no copy");
     };
-    hover(&mut r, 200.0, 40.0, HelpKey::Slot(4)); // ALGO
-    hover(&mut r, 77.0, 225.0, HelpKey::Slot(2)); // DRIVE, scene A
-    hover(&mut r, 186.0, 265.0, HelpKey::Slot(12)); // FEEDBACK
-    hover(&mut r, 300.0, 120.0, HelpKey::Id("ir".into()));
-    hover(&mut r, 77.0, 120.0, HelpKey::Id("plot".into()));
-    hover(&mut r, 544.0, 160.0, HelpKey::Slot(36)); // FRZ FILTER
-    hover(&mut r, 544.0, 16.0, HelpKey::Id("BYPASS".into()));
-    r.click(71.0, 40.0); // edit scene B: the scene cells report B's slots
-    hover(&mut r, 77.0, 225.0, HelpKey::Slot(51));
+    hover(&mut r, 122.0, 205.0, HelpKey::Slot(48)); // delay FEEDBACK
+    hover(&mut r, 300.0, 110.0, HelpKey::Id("ir".into()));
+    hover(&mut r, 520.0, 100.0, HelpKey::Id("grains".into()));
+    hover(&mut r, 442.0, 205.0, HelpKey::Slot(91)); // DENSITY
+    hover(&mut r, 190.0, 245.0, HelpKey::Id("band".into()));
+    hover(&mut r, 744.0, 210.0, HelpKey::Slot(16)); // freeze DECAY
+    hover(&mut r, 744.0, 16.0, HelpKey::Id("BYPASS".into()));
+    hover(&mut r, 712.0, 256.0, HelpKey::Id("chip".into()));
+    hover(&mut r, 664.0, 370.0, HelpKey::Id("gonio".into()));
+}
+
+/// Renders the editor to target/satverb-ui/*.ppm (the module page with each TEXTURE algo, the GATE page) to look at the layout
+/// without a window: `cargo test -p satverb render_pictures -- --ignored`.
+#[test]
+#[ignore]
+fn render_pictures() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/satverb-ui");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, algo, page, dly, txt) in [("vaporize", 0, 0, true, true), ("shimmer", 1, 0, true, true), ("resonator", 2, 0, false, true), ("dual", 0, 0, true, false), ("gate", 0, 1, false, false)] {
+        // nih-plug's setters are sealed: the parameters are rebuilt at the values wanted
+        let mut r = Rig::with_params(|p| {
+            p.txt_algo = IntParam::new("Texture Algo", algo, IntRange::Linear { min: 0, max: 2 });
+            p.txt_on = BoolParam::new("Texture", txt);
+            p.dly_on = BoolParam::new("Delay", dly);
+            if name == "dual" {
+                p.dly_mode = IntParam::new("Delay Mode", 2, IntRange::Linear { min: 0, max: 3 });
+            }
+            p.rvb_sat_on = BoolParam::new("Reverb Sat", true);
+        });
+        r.params.hub_tab.store(page, std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..30 {
+            r.frame(vec![]);
+        }
+        r.render_ppm(&dir.join(format!("{name}.ppm")));
+    }
 }
 
 #[test]
