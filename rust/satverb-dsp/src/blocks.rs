@@ -156,7 +156,7 @@ impl Wob {
 /// The shaper in a feedback loop (TANK's rule from satfilt-dsp fx.rs): level-neutral, small-signal gain 1 whatever the drive,
 /// so the loop gain stays the feedback gain and DRIVE only sets how hard loud tails get bitten. A soft ceiling at +-2..3 keeps
 /// feedback past 100 % bounded even with the shaper at its cleanest.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct LoopShaper {
     pub sel: i32,
     pub g: f64,

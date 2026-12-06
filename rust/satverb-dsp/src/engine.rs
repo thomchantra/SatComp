@@ -602,6 +602,7 @@ fn knobs(p: &VerbParams, sr: f64) -> Knobs {
         sh_b,
         m: 0.0,
         sh_mix: if in_loop { p.sat_mix.clamp(0.0, 1.0) } else { 1.0 },
+        q: 0.0,
         // FRZ DECAY 0 still fades a frozen tail slowly (2 % per pass), 100 % holds it
         frz_tg: 1.0 - (1.0 - p.frz_decay.clamp(0.0, 1.0)) * 0.02,
         frz_hp: if f > 0.0 { coef(200.0 + 3000.0 * f, sr) * f } else { 0.0 },

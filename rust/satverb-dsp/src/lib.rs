@@ -5,10 +5,12 @@
 pub mod blocks;
 pub mod cores;
 pub mod engine;
+pub mod filter;
 pub mod freeze;
 pub mod params;
 pub mod preset;
 pub mod spec;
+pub mod strip;
 
 pub use engine::{Engine, VerbParams};
 

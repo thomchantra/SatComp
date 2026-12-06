@@ -34,6 +34,8 @@ pub struct Knobs {
     pub sh_b: LoopShaper,
     pub m: f64,
     pub sh_mix: f64,
+    /// WEAR (spec 19.6): the quantiser step after the loop shaper (0 = none)
+    pub q: f64,
     /// TAIL freeze targets: the loop gain (FRZ DECAY) and the loop high-pass (FRZ FILTER, 0 = none)
     pub frz_tg: f64,
     pub frz_hp: f64,
@@ -47,12 +49,41 @@ impl Knobs {
     pub fn shape(&self, x: f64) -> f64 {
         let a = self.sh.tick(x);
         let y = if self.m <= 0.0 { a } else { a + (self.sh_b.tick(x) - a) * self.m.min(1.0) };
+        let y = if self.q > 0.0 { (y / self.q).round() * self.q } else { y };
         if self.sh_mix >= 1.0 {
             y
         } else {
             // the clean share still gets the safety ceiling
             let c = LoopShaper::default().tick(x);
             c + (y - c) * self.sh_mix
+        }
+    }
+
+    /// Neutral knobs (clean loop, no wobble, open damping, an 8 Hz loop high-pass) for the modules to fill in.
+    pub fn base(sr: f64) -> Self {
+        Knobs {
+            sr,
+            time: 0.38 * sr,
+            size: 0.5,
+            fb: 0.5,
+            rt: 2.0,
+            diff: 0.7,
+            damp_a: 1.0,
+            hp_a: crate::blocks::coef(crate::filter::FLOOR_HZ, sr),
+            c: [0.5; 3],
+            wob: 0.0,
+            wob_inc: 0.5 / sr,
+            wob_sine: false,
+            wob_lines: true,
+            wob_diff: true,
+            sh: LoopShaper::default(),
+            sh_b: LoopShaper::default(),
+            m: 0.0,
+            sh_mix: 1.0,
+            q: 0.0,
+            frz_tg: 1.0,
+            frz_hp: 0.0,
+            slew: 1.0 - (-1.0 / (0.08 * sr)).exp(),
         }
     }
 
