@@ -289,6 +289,9 @@ const ER: [[(f64, f64); 6]; 2] = [
 pub struct Fdn {
     pub eq: LoopEq,
     pub kind: u8,
+    /// output taps from two orthogonal Hadamard rows over all lines (decorrelated L / R; the D4 modules), else the pass-1
+    /// taps (even lines left, odd right)
+    pub hadamard: bool,
     n: usize,
     lines: Vec<Line>,
     len: [f64; 8],
@@ -308,6 +311,7 @@ impl Fdn {
         Self {
             eq: LoopEq::new(4),
             kind: HALL,
+            hadamard: false,
             n: 8,
             lines: (0..8).map(|_| Line::new(max)).collect(),
             len: [0.0; 8],
@@ -367,9 +371,20 @@ impl Fdn {
         // outputs: even lines left, odd lines right, alternating signs
         let sc = if n == 8 { 0.5 } else { 0.7 };
         let mut out = [0.0; 2];
-        for i in 0..n {
-            let s = if (i / 2) % 2 == 0 { 1.0 } else { -1.0 };
-            out[i % 2] += s * r[i] * sc;
+        if self.hadamard {
+            // Sylvester rows 1 and 2: orthogonal to each other and to the all-ones row the Householder mix favours
+            let sc = sc * std::f64::consts::FRAC_1_SQRT_2;
+            for i in 0..n {
+                let a = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let b = if (i / 2) % 2 == 0 { 1.0 } else { -1.0 };
+                out[0] += a * r[i] * sc;
+                out[1] += b * r[i] * sc;
+            }
+        } else {
+            for i in 0..n {
+                let s = if (i / 2) % 2 == 0 { 1.0 } else { -1.0 };
+                out[i % 2] += s * r[i] * sc;
+            }
         }
         if self.kind == ROOM && k.c[0] > 0.0 {
             for c in 0..2 {

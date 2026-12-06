@@ -11,8 +11,11 @@ pub mod freeze;
 pub mod module;
 pub mod params;
 pub mod preset;
+pub mod reverb;
 pub mod spec;
 pub mod strip;
+pub mod vast;
+pub mod wav;
 
 pub use engine::{Engine, VerbParams};
 
