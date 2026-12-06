@@ -1,17 +1,19 @@
-//! SatVerb: a delay and a reverb in one unit (twelve algos in three categories), the family saturator before, inside or
-//! after the loop with two scenes and a morph, three freezes, a gate / ducker on the wet and a PRE + IN-LOOP EQ. nih-plug shell
-//! around `satverb_dsp::Engine`. Design: docs/internal/SatVerb_spec.md.
+//! SatVerb: DELAY, REVERB and TEXTURE (granular VAPORIZE, SHIMMER, RESONATOR) in series in any order, a family sat strip on
+//! each, three freezes, a gate / ducker on the wet. nih-plug shell around `satverb_dsp::chain::Chain`. Design:
+//! docs/internal/SatVerb_spec.md section 19.
 
+// The pass-1 editor addresses the pass-1 parameters: the pass-2 editor (D6) replaces it. Until then the host's generic editor.
+#[cfg(any())]
 mod gui;
+#[allow(dead_code, unused_imports)] // the editor's addressing (D6)
 mod params;
-#[allow(dead_code)] // used by the editor
+#[allow(dead_code, unused_imports)] // used by the editor
 mod presets;
 
 use nih_plug::prelude::*;
 use params::SatVerbParams;
-use satcomp_dsp::shapers::Curve;
 use satcomp_dsp::{MeterRing, ScopeRing};
-use satverb_dsp::Engine;
+use satverb_dsp::chain::Chain;
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -19,10 +21,10 @@ use std::time::Instant;
 
 /// State shared between the audio thread and the editor (all lock-free).
 pub struct Shared {
-    /// per 2 ms bucket: the wet after GATE / DUCK and before it (pre - out = what the gate took), for the GTE scope
+    /// per 2 ms bucket: the wet after GATE / DUCK and before it (pre - out = what the gate took), for the GATE scope
     pub scope: Arc<ScopeRing>,
-    /// animation values per 2 ms bucket: 0 A / B blend, 1 gate envelope (1 = open), 2 key peak, 3 wet peak, 4 LOOP freeze
-    /// position (-1 while it does not play), 5 the freeze level (TAIL or LOOP, 0..1)
+    /// animation values per 2 ms bucket: 0 output correlation (-1..1), 1 gate envelope (1 = open), 2 key peak, 3 wet peak,
+    /// 4 LOOP freeze position (-1 while it does not play), 5 the freeze level (TAIL or LOOP, 0..1)
     pub meter: Arc<MeterRing>,
     pub epoch: Instant,
     pub sample_rate: AtomicF32,
@@ -32,10 +34,12 @@ pub struct Shared {
     pub clip: AtomicBool,
     /// the host connected a sidechain bus in the last block
     pub sc_present: AtomicBool,
-    /// host tempo, BPM (TIME / FRZ RATE SYNC, and the IR preview's render)
+    /// host tempo, BPM (the SYNC times)
     pub tempo: AtomicF32,
     /// I>O: the output level against the input level, 0.3 s mean square, dB (held while the input is silent)
     pub io_db: AtomicF32,
+    /// each module's on / off fade 0..1 (DLY, RVB, TXT: the router chips)
+    pub activity: [AtomicF32; 3],
 }
 
 impl Shared {
@@ -51,6 +55,7 @@ impl Shared {
             sc_present: AtomicBool::new(false),
             tempo: AtomicF32::new(120.0),
             io_db: AtomicF32::new(0.0),
+            activity: [AtomicF32::new(0.0), AtomicF32::new(0.0), AtomicF32::new(0.0)],
         }
     }
 }
@@ -89,17 +94,17 @@ impl Taps {
 pub struct SatVerb {
     params: Arc<SatVerbParams>,
     shared: Arc<Shared>,
-    engine: Box<Engine>,
+    chain: Box<Chain>,
     taps: Taps,
-    last_curves: [Curve; 2],
     was_playing: bool,
+    /// CLEAR is momentary: a rising edge of the parameter wipes the tails
+    was_clear: bool,
 }
 
 impl Default for SatVerb {
     fn default() -> Self {
         let params = Arc::new(SatVerbParams::default());
-        let last_curves = params.curves();
-        Self { params, shared: Arc::new(Shared::new()), engine: Box::new(Engine::new(48000.0)), taps: Taps::new(48000.0), last_curves, was_playing: false }
+        Self { params, shared: Arc::new(Shared::new()), chain: Box::new(Chain::new(48000.0)), taps: Taps::new(48000.0), was_playing: false, was_clear: false }
     }
 }
 
@@ -125,7 +130,7 @@ impl Plugin for SatVerb {
             ..AudioIOLayout::const_default()
         },
     ];
-    /// GATE SOURCE MIDI: held notes open the gate.
+    /// GATE SOURCE MIDI: held notes open the gate (filtered by NOTE / CH).
     const MIDI_INPUT: MidiConfig = MidiConfig::Basic;
 
     type SysExMessage = ();
@@ -136,31 +141,37 @@ impl Plugin for SatVerb {
     }
 
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        gui::create(self.params.clone(), self.shared.clone())
+        None
     }
 
     fn initialize(&mut self, _layout: &AudioIOLayout, buffer_config: &BufferConfig, _context: &mut impl InitContext<Self>) -> bool {
         let sr = buffer_config.sample_rate as f64;
         self.shared.sample_rate.store(sr as f32, Ordering::Relaxed);
-        let mut e = Box::new(Engine::new(sr));
-        e.set(&self.params.to_dsp());
-        self.engine = e;
+        let mut c = Box::new(Chain::new(sr));
+        c.set(&self.params.to_dsp());
+        c.reset();
+        self.chain = c;
         self.taps = Taps::new(sr);
         true
     }
 
     fn reset(&mut self) {
-        self.engine.reset();
+        self.chain.reset();
     }
 
     fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = self.shared.clone();
         let t = context.transport();
         if let Some(bpm) = t.tempo {
-            self.engine.set_tempo(bpm);
+            self.chain.set_tempo(bpm);
         }
         let playing = t.playing;
-        self.engine.set(&self.params.to_dsp_rt(&mut self.last_curves));
+        self.chain.set(&self.params.to_dsp_rt());
+        let clear = self.params.clear.value();
+        if clear && !self.was_clear {
+            self.chain.clear();
+        }
+        self.was_clear = clear;
         let bypass = self.params.bypass.value();
         let sc = aux.inputs.first_mut().map(|b| b.as_slice_immutable());
         let sc_pair: Option<(&[f32], &[f32])> = match sc {
@@ -175,7 +186,7 @@ impl Plugin for SatVerb {
             return ProcessStatus::Normal;
         };
         let n = l.len();
-        let e = &mut self.engine;
+        let e = &mut self.chain;
         if self.was_playing && !playing {
             e.notes_off();
         }
@@ -188,9 +199,10 @@ impl Plugin for SatVerb {
                 if ev.timing() as usize > i {
                     break;
                 }
+                // nih-plug's channel is 0..15, the gate's CH filter 1..16
                 match ev {
-                    NoteEvent::NoteOn { .. } => e.note(true),
-                    NoteEvent::NoteOff { .. } => e.note(false),
+                    NoteEvent::NoteOn { note, channel, .. } => e.note(true, note, channel + 1),
+                    NoteEvent::NoteOff { note, channel, .. } => e.note(false, note, channel + 1),
                     _ => {}
                 }
                 next = context.next_event();
@@ -215,7 +227,7 @@ impl Plugin for SatVerb {
                 let frz = e.tail_frozen().max(e.loop_level());
                 let lp = e.loop_pos().map(|p| p as f32).unwrap_or(-1.0);
                 let gate = if e.params().gate_on { e.gate_env() as f32 } else { 1.0 };
-                sh.meter.push([e.morph_pos() as f32, gate, pk[3] as f32, pk[2] as f32, lp, frz as f32]);
+                sh.meter.push([e.correlation() as f32, gate, pk[3] as f32, pk[2] as f32, lp, frz as f32]);
             }
         }
         // drain events past the block end
@@ -232,6 +244,9 @@ impl Plugin for SatVerb {
         tp.ipk = [0.0; 2];
         tp.opk = [0.0; 2];
         sh.tempo.store(e.tempo() as f32, Ordering::Relaxed);
+        for (a, v) in sh.activity.iter().zip(e.activity()) {
+            a.store(v as f32, Ordering::Relaxed);
+        }
         if tp.ms_in > 1e-9 {
             sh.io_db.store((10.0 * (tp.ms_out.max(1e-12) / tp.ms_in).log10()) as f32, Ordering::Relaxed);
         }
@@ -247,7 +262,7 @@ impl Vst3Plugin for SatVerb {
 
 impl ClapPlugin for SatVerb {
     const CLAP_ID: &'static str = "com.thomchantra.satverb";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("Delay and reverb with saturation inside the loop and three freezes");
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("Delay, reverb and texture in any order, a saturator on each, three freezes");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Reverb, ClapFeature::Delay, ClapFeature::Distortion, ClapFeature::Stereo];
@@ -259,11 +274,11 @@ nih_export_clap!(SatVerb);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use satverb_dsp::VerbParams;
+    use satverb_dsp::chain::ChainParams;
 
     #[test]
     fn generated_defaults_match_engine_defaults() {
-        assert_eq!(SatVerbParams::default().to_dsp(), VerbParams::default());
+        assert_eq!(SatVerbParams::default().to_dsp(), ChainParams::default());
     }
 
     #[test]
@@ -349,10 +364,10 @@ mod shadow_tests {
         let p = SatVerbParams::from_defaults(None);
         let plain = p.to_dsp();
         assert_eq!(p.to_dsp_over(&|_| None), plain);
-        let d = p.to_dsp_over(&|n| match n { 2 => Some(37.0), 4 => Some(9.0), _ => None });
-        assert_eq!(d.sat_a.drive, 37.0);
-        assert_eq!(d.algo, 9);
-        assert_eq!(p.to_dsp().sat_a.drive, plain.sat_a.drive, "the real parameters are untouched");
+        let d = p.to_dsp_over(&|n| match n { 74 => Some(37.0), 61 => Some(5.0), _ => None });
+        assert_eq!(d.reverb.sat.drive, 0.37);
+        assert_eq!(d.reverb.algo, 5);
+        assert_eq!(p.to_dsp().reverb.sat.drive, plain.reverb.sat.drive, "the real parameters are untouched");
     }
 }
 

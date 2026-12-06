@@ -1,14 +1,20 @@
 {
   "format": "satverb-preset",
-  "version": 1,
+  "version": 2,
   "name": "Grain_Scatter",
   "params": {
-    "algo": 9.0,
-    "time": 250.0,
-    "feedback": 60.0,
-    "char1": 50.0,
-    "char2": 70.0,
-    "char3": 65.0,
+    "rvb_on": 0.0,
+    "txt_on": 1.0,
+    "vap_density": 45.0,
+    "vap_length": 35.0,
+    "vap_pos": 70.0,
+    "vap_pos_rand": 80.0,
+    "vap_rev": 50.0,
+    "vap_fx": 2.0,
+    "vap_fx_drive": 60.0,
+    "vap_fx_rand": 70.0,
+    "vap_rate": 4.0,
+    "txt_mix": 100.0,
     "mix": 40.0
   }
 }

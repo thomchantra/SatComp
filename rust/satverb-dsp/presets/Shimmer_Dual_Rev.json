@@ -1,0 +1,18 @@
+{
+  "format": "satverb-preset",
+  "version": 2,
+  "name": "Shimmer_Dual_Rev",
+  "params": {
+    "order": 5.0,
+    "txt_on": 1.0,
+    "txt_algo": 1.0,
+    "shm_mode": 3.0,
+    "shm_shift": 7.0,
+    "shm_fb": 70.0,
+    "shm_smooth": 80.0,
+    "txt_mix": 55.0,
+    "rvb_algo": 3.0,
+    "rvb_fb": 85.0,
+    "mix": 40.0
+  }
+}

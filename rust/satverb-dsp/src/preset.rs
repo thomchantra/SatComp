@@ -1,10 +1,9 @@
-//! SatVerb presets (the plug-in's and the CLI's shared format): JSON files of parameter values keyed by parameter id, plus the
-//! drawn curves (scene A, scene B). Factory bank = every `presets/*.json` embedded at build time (+ built-in INIT).
+//! SatVerb presets (the plug-in's and the CLI's shared format): JSON files of parameter values keyed by parameter id (version 2
+//! = the pass-2 chain's ids; a missing id loads its default). Factory bank = every `presets/*.json` embedded at build time (+ built-in INIT).
 //! User presets = `*.satverb` files in `user_dir()`.
 
 use crate::spec::TABLE;
 use include_dir::{include_dir, Dir};
-use satcomp_dsp::shapers::Curve;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,8 +11,10 @@ use std::path::{Path, PathBuf};
 static FACTORY_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/presets");
 
 pub const EXT: &str = "satverb";
-/// Never stored in a preset: Bypass and Freeze are performance switches, A / B is only the scene being edited.
-pub const EXCLUDED: [&str; 3] = ["bypass", "ab", "freeze"];
+/// Never stored in a preset: Bypass, Freeze and Clear are performance switches.
+pub const EXCLUDED: [&str; 3] = ["bypass", "freeze", "clear"];
+/// The format version this build writes (1 = pass 1's engine ids, no longer read).
+pub const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Preset {
@@ -21,33 +22,13 @@ pub struct Preset {
     pub version: u32,
     pub name: String,
     pub params: BTreeMap<String, f32>,
-    /// Scene A's drawn waveshaper curve (absent = linear) and its handles (`Curve::ext`; absent = plain).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub curve: Vec<(f32, f32)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub curve_ext: Vec<f32>,
-    /// Scene B's.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub curve_b: Vec<(f32, f32)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub curve_ext_b: Vec<f32>,
 }
 
 impl Preset {
-    /// A preset of the current settings: every parameter presets keep, read through `get(slot)`, and the drawn curves that are
-    /// not at their defaults.
-    pub fn capture(name: &str, get: impl Fn(usize) -> f32, curves: &[Curve; 2]) -> Self {
+    /// A preset of the current settings: every parameter presets keep, read through `get(slot)`.
+    pub fn capture(name: &str, get: impl Fn(usize) -> f32) -> Self {
         let params = TABLE.iter().filter(|e| !EXCLUDED.contains(&e.1)).map(|e| (e.1.to_string(), get(e.0))).collect();
-        let mut p = Self::new(name, params);
-        if curves[0] != Curve::linear() {
-            p.curve = curves[0].pts().to_vec();
-            p.curve_ext = curves[0].ext();
-        }
-        if curves[1] != Curve::linear() {
-            p.curve_b = curves[1].pts().to_vec();
-            p.curve_ext_b = curves[1].ext();
-        }
-        p
+        Self::new(name, params)
     }
 
     /// What loading this preset writes, as (slot, plain value) per parameter (clamped to the range; missing = default).
@@ -59,21 +40,12 @@ impl Preset {
             .collect()
     }
 
-    /// The drawn curves a load stores (absent = the default; a load never keeps the previous preset's curves).
-    pub fn drawn(&self) -> [Curve; 2] {
-        [Curve::from_parts(&self.curve, &self.curve_ext), Curve::from_parts(&self.curve_b, &self.curve_ext_b)]
-    }
-
     pub fn new(name: &str, params: BTreeMap<String, f32>) -> Self {
         Self {
             format: "satverb-preset".into(),
-            version: 1,
+            version: VERSION,
             name: name.into(),
             params,
-            curve: Vec::new(),
-            curve_ext: Vec::new(),
-            curve_b: Vec::new(),
-            curve_ext_b: Vec::new(),
         }
     }
 
@@ -85,7 +57,7 @@ impl Preset {
 
     pub fn from_json(s: &str) -> Option<Self> {
         let p: Preset = serde_json::from_str(s).ok()?;
-        if p.format != "satverb-preset" {
+        if p.format != "satverb-preset" || p.version != VERSION {
             return None;
         }
         Some(p)
@@ -159,33 +131,55 @@ mod tests {
     #[test]
     fn init_roundtrips_and_excludes_the_performance_switches() {
         let p = Preset::init();
-        assert!(!p.params.contains_key("bypass") && !p.params.contains_key("ab") && !p.params.contains_key("freeze"));
-        assert_eq!(p.params["algo"], 5.0);
+        for k in EXCLUDED {
+            assert!(!p.params.contains_key(k), "{k}");
+        }
+        assert_eq!(p.params["rvb_algo"], 3.0);
         let q = Preset::from_json(&p.to_json()).unwrap();
         assert_eq!(q.params, p.params);
-        assert!(Preset::from_json("{\"format\":\"satgate-preset\",\"version\":1,\"name\":\"x\",\"params\":{}}").is_none());
-    }
-
-    #[test]
-    fn the_curves_roundtrip_and_absent_ones_load_linear() {
-        let p = Preset::init();
-        assert!(!p.to_json().contains("curve"));
-        assert_eq!(p.drawn(), [Curve::linear(), Curve::linear()]);
-        let b = Curve::from_points(&[(-1.0, -1.0), (0.2, 0.6), (1.0, 1.0)]);
-        let c = Preset::capture("x", |_| 0.0, &[Curve::linear(), b]);
-        assert_eq!(Preset::from_json(&c.to_json()).unwrap().drawn()[1], b);
+        assert!(Preset::from_json("{\"format\":\"satgate-preset\",\"version\":2,\"name\":\"x\",\"params\":{}}").is_none());
+        assert!(Preset::from_json("{\"format\":\"satverb-preset\",\"version\":1,\"name\":\"x\",\"params\":{}}").is_none(), "pass 1's ids");
     }
 
     #[test]
     fn the_factory_bank_starts_with_init_and_every_value_is_known_and_in_range() {
         let f = factory();
         assert_eq!(f[0].name, "INIT");
-        assert!(f.len() > 1);
+        assert!(f.len() > 20);
         for p in &f {
             for (k, v) in &p.params {
                 let e = TABLE.iter().find(|e| e.1 == k).unwrap_or_else(|| panic!("{}: unknown id {k}", p.name));
                 assert!(*v >= e.2 - 1e-3 && *v <= e.3 + 1e-3, "{}: {k} = {v} outside {}..{}", p.name, e.2, e.3);
             }
+        }
+    }
+
+    /// Every factory preset renders: finite, bounded, and not silent on noise (the chain at its settings, 2 s).
+    #[test]
+    fn every_factory_preset_plays() {
+        use crate::chain::Chain;
+        use crate::spec::{to_dsp, Values};
+        for p in factory() {
+            let mut v = Values::default();
+            for (n, x) in p.writes() {
+                v.set(n, x);
+            }
+            let mut c = Chain::new(48000.0);
+            c.set(&to_dsp(&v));
+            c.reset();
+            let mut r = crate::blocks::Rng::new(3);
+            let (mut e, mut pk) = (0.0, 0.0f64);
+            for i in 0..96000 {
+                if i % 512 == 0 {
+                    c.begin_block(512);
+                }
+                let x = if i < 48000 { r.next() * 0.3 } else { 0.0 };
+                let y = c.tick([x, x]);
+                assert!(y[0].is_finite() && y[1].is_finite(), "{}", p.name);
+                pk = pk.max(y[0].abs()).max(y[1].abs());
+                e += y[0] * y[0];
+            }
+            assert!(e > 1.0 && pk < 8.0, "{}: energy {e}, peak {pk}", p.name);
         }
     }
 }

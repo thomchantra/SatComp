@@ -1,0 +1,16 @@
+{
+  "format": "satverb-preset",
+  "version": 2,
+  "name": "Echo_Into_Plate",
+  "params": {
+    "dly_on": 1.0,
+    "dly_mode": 1.0,
+    "dly_fb": 35.0,
+    "dly_mix": 50.0,
+    "rvb_algo": 1.0,
+    "rvb_size": 55.0,
+    "rvb_fb": 60.0,
+    "rvb_mix": 60.0,
+    "mix": 30.0
+  }
+}

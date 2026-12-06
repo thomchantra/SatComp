@@ -1,14 +1,12 @@
 {
   "format": "satverb-preset",
-  "version": 1,
+  "version": 2,
   "name": "Cloud_Bloom",
   "params": {
-    "algo": 6.0,
-    "feedback": 95.0,
-    "size": 85.0,
-    "char1": 60.0,
-    "char2": 80.0,
-    "wobble": 50.0,
+    "rvb_algo": 3.0,
+    "rvb_size": 85.0,
+    "rvb_fb": 95.0,
+    "rvb_mod": 50.0,
     "mix": 40.0
   }
 }

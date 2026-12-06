@@ -1,13 +1,12 @@
 {
   "format": "satverb-preset",
-  "version": 1,
+  "version": 2,
   "name": "Hall_Big",
   "params": {
-    "algo": 5.0,
-    "feedback": 85.0,
-    "size": 80.0,
-    "pre_dly": 20.0,
-    "mix": 30.0,
-    "wobble": 35.0
+    "rvb_algo": 2.0,
+    "rvb_size": 85.0,
+    "rvb_fb": 85.0,
+    "rvb_pre": 20.0,
+    "mix": 35.0
   }
 }

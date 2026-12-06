@@ -1,0 +1,15 @@
+{
+  "format": "satverb-preset",
+  "version": 2,
+  "name": "Tank_Worn",
+  "params": {
+    "rvb_algo": 4.0,
+    "rvb_fb": 100.0,
+    "rvb_size": 60.0,
+    "rvb_sat_on": 1.0,
+    "rvb_sat_shape": 1.0,
+    "rvb_sat_drive": 60.0,
+    "rvb_sat_stage": 3.0,
+    "mix": 35.0
+  }
+}

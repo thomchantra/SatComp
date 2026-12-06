@@ -258,6 +258,16 @@ impl Chain {
         }
     }
 
+    /// The gate envelope 0..1 (1 = open), for the GATE page's scope.
+    pub fn gate_env(&self) -> f64 {
+        self.gate.env
+    }
+
+    /// The host tempo the SYNC times follow, BPM.
+    pub fn tempo(&self) -> f64 {
+        self.ctx.bpm
+    }
+
     pub fn tail_frozen(&self) -> f64 {
         self.frz
     }

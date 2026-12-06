@@ -1,14 +1,14 @@
 {
   "format": "satverb-preset",
-  "version": 1,
+  "version": 2,
   "name": "Gated_80s",
   "params": {
-    "algo": 5.0,
-    "feedback": 90.0,
-    "size": 70.0,
+    "rvb_algo": 1.0,
+    "rvb_size": 60.0,
+    "rvb_fb": 80.0,
     "gate_on": 1.0,
-    "gate_thresh": -24.0,
-    "gate_hold": 250.0,
+    "gate_thresh": -30.0,
+    "gate_hold": 150.0,
     "gate_release": 40.0,
     "mix": 40.0
   }

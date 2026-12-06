@@ -1,16 +1,13 @@
 {
   "format": "satverb-preset",
-  "version": 1,
+  "version": 2,
   "name": "Ducked_Delay",
   "params": {
-    "algo": 0.0,
-    "time_sync": 1.0,
-    "time_div": 9.0,
-    "feedback": 50.0,
-    "gate_on": 1.0,
-    "gate_mode": 1.0,
-    "gate_range": -18.0,
-    "gate_release": 250.0,
+    "rvb_on": 0.0,
+    "dly_on": 1.0,
+    "dly_fb": 50.0,
+    "dly_duck": 70.0,
+    "dly_mix": 100.0,
     "mix": 35.0
   }
 }

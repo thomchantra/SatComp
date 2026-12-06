@@ -126,7 +126,7 @@ pub struct ShimmerParams {
 impl Default for ShimmerParams {
     fn default() -> Self {
         // dark by default (~7 kHz top, the low edge open to the 8 Hz floor): kills the shifter's aliasing, lets the bed build
-        Self { shift: 12.0, mode: 0, feedback: 0.6, diffusion: 0.9, size: 0.3, smooth: 0.5, band: Band { freq: 320.0, bw: 0.966 } }
+        Self { shift: 12.0, mode: 0, feedback: 0.6, diffusion: 0.9, size: 0.3, smooth: 0.5, band: Band { freq: 320.0, bw: 0.97 } }
     }
 }
 

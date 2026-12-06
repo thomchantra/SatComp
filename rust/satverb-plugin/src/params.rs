@@ -2,16 +2,12 @@
 
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use satcomp_dsp::shapers::Curve;
-use satverb_dsp::VerbParams;
+use satverb_dsp::chain::ChainParams;
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
 /// The table lives in the shared parameter layer (satverb-dsp/src/spec.rs); the editor and presets address it from here.
 pub use satverb_dsp::spec::{SLOTS, TABLE};
-
-type Pts = Arc<parking_lot::Mutex<Vec<(f32, f32)>>>;
-type Ext = Arc<parking_lot::Mutex<Vec<f32>>>;
 
 #[derive(Params)]
 pub struct SatVerbParams {
@@ -32,69 +28,27 @@ pub struct SatVerbParams {
     /// Active user colour theme (`name|` + 18 hex digits) so a project keeps its look on a machine without the themes file.
     #[persist = "custom-theme"]
     pub custom_theme: Arc<parking_lot::Mutex<String>>,
-    /// Packed GTE scope view settings (see gui/ui/scope.rs); UI-only, saved with the project.
+    /// Packed GATE scope view settings; UI-only, saved with the project.
     #[persist = "scope-v3"]
     pub scope: Arc<AtomicI32>,
-    /// Hub tab on view (0 VRB, 1 MOD, 2 GTE, 3 the EQ page); UI-only, never changes the sound.
+    /// Page on view (0 the modules, 1 GATE); UI-only, never changes the sound.
     #[persist = "hub-tab"]
     pub hub_tab: Arc<AtomicI32>,
-    /// EQ stage on view (0 PRE, 1 LOOP); UI-only.
-    #[persist = "eq-view"]
-    pub eq_view: Arc<AtomicI32>,
-    /// The tab the EQ page returns to when closed; UI-only.
-    #[persist = "eq-back"]
-    pub eq_back: Arc<AtomicI32>,
     /// Name of the last loaded/saved preset (display only).
     #[persist = "preset-name"]
     pub preset_name: Arc<parking_lot::Mutex<String>>,
-    /// Scene A's drawn waveshaper curve (points on [-1,1]^2, shaper 14 "Custom") and its handles (`Curve::ext`).
-    #[persist = "custom-curve"]
-    pub custom_curve: Pts,
-    #[persist = "custom-curve-ext"]
-    pub custom_curve_ext: Ext,
-    /// Scene B's.
-    #[persist = "custom-curve-b"]
-    pub custom_curve_b: Pts,
-    #[persist = "custom-curve-ext-b"]
-    pub custom_curve_ext_b: Ext,
-    #[id = "algo"]
-    pub algo: IntParam,
-    #[id = "time_sync"]
-    pub time_sync: IntParam,
-    #[id = "time"]
-    pub time: FloatParam,
-    #[id = "time_div"]
-    pub time_div: IntParam,
-    #[id = "pre_dly"]
-    pub pre_dly: FloatParam,
-    #[id = "size"]
-    pub size: FloatParam,
-    #[id = "diffusion"]
-    pub diffusion: FloatParam,
-    #[id = "feedback"]
-    pub feedback: FloatParam,
-    #[id = "damp"]
-    pub damp: FloatParam,
-    #[id = "width"]
-    pub width: FloatParam,
-    #[id = "hp"]
-    pub hp: FloatParam,
-    #[id = "lp"]
-    pub lp: FloatParam,
-    #[id = "char1"]
-    pub char1: FloatParam,
-    #[id = "char2"]
-    pub char2: FloatParam,
-    #[id = "char3"]
-    pub char3: FloatParam,
-    #[id = "wobble"]
-    pub wobble: FloatParam,
-    #[id = "wob_rate"]
-    pub wob_rate: FloatParam,
-    #[id = "wob_shape"]
-    pub wob_shape: IntParam,
-    #[id = "wob_target"]
-    pub wob_target: IntParam,
+    #[id = "order"]
+    pub order: IntParam,
+    #[id = "clear"]
+    pub clear: BoolParam,
+    #[id = "os"]
+    pub os: IntParam,
+    #[id = "mix"]
+    pub mix: FloatParam,
+    #[id = "out_gain"]
+    pub out_gain: FloatParam,
+    #[id = "bypass"]
+    pub bypass: BoolParam,
     #[id = "freeze"]
     pub freeze: BoolParam,
     #[id = "frz_mode"]
@@ -127,108 +81,156 @@ pub struct SatVerbParams {
     pub gate_release: FloatParam,
     #[id = "gate_range"]
     pub gate_range: FloatParam,
-    #[id = "sat_on"]
-    pub sat_on: BoolParam,
-    #[id = "stage"]
-    pub stage: IntParam,
-    #[id = "ab"]
-    pub ab: IntParam,
-    #[id = "shape"]
-    pub shape: IntParam,
-    #[id = "drive"]
-    pub drive: FloatParam,
-    #[id = "bias"]
-    pub bias: FloatParam,
-    #[id = "asym"]
-    pub asym: FloatParam,
-    #[id = "shape_b"]
-    pub shape_b: IntParam,
-    #[id = "drive_b"]
-    pub drive_b: FloatParam,
-    #[id = "bias_b"]
-    pub bias_b: FloatParam,
-    #[id = "asym_b"]
-    pub asym_b: FloatParam,
-    #[id = "sat_mix"]
-    pub sat_mix: FloatParam,
-    #[id = "os"]
-    pub os: IntParam,
-    #[id = "sat_mode"]
-    pub sat_mode: IntParam,
-    #[id = "morph"]
-    pub morph: FloatParam,
-    #[id = "morph_depth"]
-    pub morph_depth: FloatParam,
-    #[id = "morph_speed"]
-    pub morph_speed: FloatParam,
-    #[id = "eq_on"]
-    pub eq_on: BoolParam,
-    #[id = "pre_b1_type"]
-    pub pre_b1_type: IntParam,
-    #[id = "pre_b1_freq"]
-    pub pre_b1_freq: FloatParam,
-    #[id = "pre_b1_gain"]
-    pub pre_b1_gain: FloatParam,
-    #[id = "pre_b1_q"]
-    pub pre_b1_q: FloatParam,
-    #[id = "pre_b2_type"]
-    pub pre_b2_type: IntParam,
-    #[id = "pre_b2_freq"]
-    pub pre_b2_freq: FloatParam,
-    #[id = "pre_b2_gain"]
-    pub pre_b2_gain: FloatParam,
-    #[id = "pre_b2_q"]
-    pub pre_b2_q: FloatParam,
-    #[id = "pre_b3_type"]
-    pub pre_b3_type: IntParam,
-    #[id = "pre_b3_freq"]
-    pub pre_b3_freq: FloatParam,
-    #[id = "pre_b3_gain"]
-    pub pre_b3_gain: FloatParam,
-    #[id = "pre_b3_q"]
-    pub pre_b3_q: FloatParam,
-    #[id = "pre_tilt"]
-    pub pre_tilt: FloatParam,
-    #[id = "pre_pivot"]
-    pub pre_pivot: FloatParam,
-    #[id = "pre_out_gain"]
-    pub pre_out_gain: FloatParam,
-    #[id = "loop_b1_type"]
-    pub loop_b1_type: IntParam,
-    #[id = "loop_b1_freq"]
-    pub loop_b1_freq: FloatParam,
-    #[id = "loop_b1_gain"]
-    pub loop_b1_gain: FloatParam,
-    #[id = "loop_b1_q"]
-    pub loop_b1_q: FloatParam,
-    #[id = "loop_b2_type"]
-    pub loop_b2_type: IntParam,
-    #[id = "loop_b2_freq"]
-    pub loop_b2_freq: FloatParam,
-    #[id = "loop_b2_gain"]
-    pub loop_b2_gain: FloatParam,
-    #[id = "loop_b2_q"]
-    pub loop_b2_q: FloatParam,
-    #[id = "loop_b3_type"]
-    pub loop_b3_type: IntParam,
-    #[id = "loop_b3_freq"]
-    pub loop_b3_freq: FloatParam,
-    #[id = "loop_b3_gain"]
-    pub loop_b3_gain: FloatParam,
-    #[id = "loop_b3_q"]
-    pub loop_b3_q: FloatParam,
-    #[id = "loop_tilt"]
-    pub loop_tilt: FloatParam,
-    #[id = "loop_pivot"]
-    pub loop_pivot: FloatParam,
-    #[id = "loop_out_gain"]
-    pub loop_out_gain: FloatParam,
-    #[id = "mix"]
-    pub mix: FloatParam,
-    #[id = "out_gain"]
-    pub out_gain: FloatParam,
-    #[id = "bypass"]
-    pub bypass: BoolParam,
+    #[id = "gate_note"]
+    pub gate_note: IntParam,
+    #[id = "gate_ch"]
+    pub gate_ch: IntParam,
+    #[id = "dly_on"]
+    pub dly_on: BoolParam,
+    #[id = "dly_mode"]
+    pub dly_mode: IntParam,
+    #[id = "dly_sync"]
+    pub dly_sync: IntParam,
+    #[id = "dly_time"]
+    pub dly_time: FloatParam,
+    #[id = "dly_div"]
+    pub dly_div: IntParam,
+    #[id = "dly_time_r"]
+    pub dly_time_r: FloatParam,
+    #[id = "dly_div_r"]
+    pub dly_div_r: IntParam,
+    #[id = "dly_fb"]
+    pub dly_fb: FloatParam,
+    #[id = "dly_xtalk"]
+    pub dly_xtalk: FloatParam,
+    #[id = "dly_width"]
+    pub dly_width: FloatParam,
+    #[id = "dly_freq"]
+    pub dly_freq: FloatParam,
+    #[id = "dly_bw"]
+    pub dly_bw: FloatParam,
+    #[id = "dly_mix"]
+    pub dly_mix: FloatParam,
+    #[id = "dly_duck"]
+    pub dly_duck: FloatParam,
+    #[id = "dly_sat_on"]
+    pub dly_sat_on: BoolParam,
+    #[id = "dly_sat_shape"]
+    pub dly_sat_shape: IntParam,
+    #[id = "dly_sat_drive"]
+    pub dly_sat_drive: FloatParam,
+    #[id = "dly_sat_stage"]
+    pub dly_sat_stage: IntParam,
+    #[id = "rvb_on"]
+    pub rvb_on: BoolParam,
+    #[id = "rvb_algo"]
+    pub rvb_algo: IntParam,
+    #[id = "rvb_pre"]
+    pub rvb_pre: FloatParam,
+    #[id = "rvb_size"]
+    pub rvb_size: FloatParam,
+    #[id = "rvb_fb"]
+    pub rvb_fb: FloatParam,
+    #[id = "rvb_diff"]
+    pub rvb_diff: FloatParam,
+    #[id = "rvb_width"]
+    pub rvb_width: FloatParam,
+    #[id = "rvb_mod"]
+    pub rvb_mod: FloatParam,
+    #[id = "rvb_mod_rate"]
+    pub rvb_mod_rate: FloatParam,
+    #[id = "rvb_freq"]
+    pub rvb_freq: FloatParam,
+    #[id = "rvb_bw"]
+    pub rvb_bw: FloatParam,
+    #[id = "rvb_mix"]
+    pub rvb_mix: FloatParam,
+    #[id = "rvb_sat_on"]
+    pub rvb_sat_on: BoolParam,
+    #[id = "rvb_sat_shape"]
+    pub rvb_sat_shape: IntParam,
+    #[id = "rvb_sat_drive"]
+    pub rvb_sat_drive: FloatParam,
+    #[id = "rvb_sat_stage"]
+    pub rvb_sat_stage: IntParam,
+    #[id = "txt_on"]
+    pub txt_on: BoolParam,
+    #[id = "txt_algo"]
+    pub txt_algo: IntParam,
+    #[id = "txt_mix"]
+    pub txt_mix: FloatParam,
+    #[id = "txt_sat_on"]
+    pub txt_sat_on: BoolParam,
+    #[id = "txt_sat_shape"]
+    pub txt_sat_shape: IntParam,
+    #[id = "txt_sat_drive"]
+    pub txt_sat_drive: FloatParam,
+    #[id = "txt_sat_stage"]
+    pub txt_sat_stage: IntParam,
+    #[id = "vap_shape"]
+    pub vap_shape: IntParam,
+    #[id = "vap_density"]
+    pub vap_density: FloatParam,
+    #[id = "vap_detune"]
+    pub vap_detune: FloatParam,
+    #[id = "vap_rev"]
+    pub vap_rev: FloatParam,
+    #[id = "vap_length"]
+    pub vap_length: FloatParam,
+    #[id = "vap_len_rand"]
+    pub vap_len_rand: FloatParam,
+    #[id = "vap_sem"]
+    pub vap_sem: FloatParam,
+    #[id = "vap_sem_rand"]
+    pub vap_sem_rand: FloatParam,
+    #[id = "vap_pos"]
+    pub vap_pos: FloatParam,
+    #[id = "vap_pos_rand"]
+    pub vap_pos_rand: FloatParam,
+    #[id = "vap_pan"]
+    pub vap_pan: FloatParam,
+    #[id = "vap_pan_rand"]
+    pub vap_pan_rand: FloatParam,
+    #[id = "vap_gain"]
+    pub vap_gain: FloatParam,
+    #[id = "vap_gain_rand"]
+    pub vap_gain_rand: FloatParam,
+    #[id = "vap_rate"]
+    pub vap_rate: FloatParam,
+    #[id = "vap_fx"]
+    pub vap_fx: IntParam,
+    #[id = "vap_fx_shape"]
+    pub vap_fx_shape: IntParam,
+    #[id = "vap_fx_drive"]
+    pub vap_fx_drive: FloatParam,
+    #[id = "vap_fx_rand"]
+    pub vap_fx_rand: FloatParam,
+    #[id = "shm_shift"]
+    pub shm_shift: FloatParam,
+    #[id = "shm_mode"]
+    pub shm_mode: IntParam,
+    #[id = "shm_fb"]
+    pub shm_fb: FloatParam,
+    #[id = "shm_diff"]
+    pub shm_diff: FloatParam,
+    #[id = "shm_size"]
+    pub shm_size: FloatParam,
+    #[id = "shm_smooth"]
+    pub shm_smooth: FloatParam,
+    #[id = "shm_freq"]
+    pub shm_freq: FloatParam,
+    #[id = "shm_bw"]
+    pub shm_bw: FloatParam,
+    #[id = "rso_tune"]
+    pub rso_tune: FloatParam,
+    #[id = "rso_inharm"]
+    pub rso_inharm: FloatParam,
+    #[id = "rso_decay"]
+    pub rso_decay: FloatParam,
+    #[id = "rso_detune"]
+    pub rso_detune: FloatParam,
+    #[id = "rso_bright"]
+    pub rso_bright: FloatParam,
 }
 
 impl Default for SatVerbParams {
@@ -242,7 +244,7 @@ impl SatVerbParams {
     pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {
         Self {
             editor_state: {
-                let (w, h) = satcomp_ui::appearance::start_size((600.0, 340.0), 1.0);
+                let (w, h) = satcomp_ui::appearance::start_size((810.0, 408.0), 1.0);
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(-1))),
@@ -251,33 +253,14 @@ impl SatVerbParams {
             fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(true))),
             scope: Arc::new(AtomicI32::new((5 << 4) | (8 << 8))),
             hub_tab: Arc::new(AtomicI32::new(0)),
-            eq_view: Arc::new(AtomicI32::new(0)),
-            eq_back: Arc::new(AtomicI32::new(0)),
             custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
-            custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            custom_curve_ext: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            custom_curve_b: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            algo: IntParam::new("Algo", 5, IntRange::Linear { min: 0, max: 11 }),
-            time_sync: IntParam::new("Time Sync", 0, IntRange::Linear { min: 0, max: 1 }),
-            time: FloatParam::new("Time", 380.0, FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
-            time_div: IntParam::new("Time Division", 9, IntRange::Linear { min: 0, max: 19 }),
-            pre_dly: FloatParam::new("Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
-            size: FloatParam::new("Size", 60.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            diffusion: FloatParam::new("Diffusion", 80.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            feedback: FloatParam::new("Feedback", 70.0, FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
-            damp: FloatParam::new("Damp", 40.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            width: FloatParam::new("Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            hp: FloatParam::new("Wet HPF", 20.0, FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
-            lp: FloatParam::new("Wet LPF", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            char1: FloatParam::new("Character 1", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            char2: FloatParam::new("Character 2", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            char3: FloatParam::new("Character 3", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            wobble: FloatParam::new("Wobble", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            wob_rate: FloatParam::new("Wobble Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
-            wob_shape: IntParam::new("Wobble Shape", 0, IntRange::Linear { min: 0, max: 1 }),
-            wob_target: IntParam::new("Wobble Target", 0, IntRange::Linear { min: 0, max: 2 }),
+            order: IntParam::new("Routing", 0, IntRange::Linear { min: 0, max: 5 }),
+            clear: BoolParam::new("Clear", false),
+            os: IntParam::new("Oversampling", 0, IntRange::Linear { min: 0, max: 2 }),
+            mix: FloatParam::new("Mix", 35.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            bypass: BoolParam::new("Bypass", false),
             freeze: BoolParam::new("Freeze", false),
             frz_mode: IntParam::new("Freeze Mode", 0, IntRange::Linear { min: 0, max: 2 }),
             frz_sync: IntParam::new("Freeze Sync", 1, IntRange::Linear { min: 0, max: 1 }),
@@ -294,100 +277,89 @@ impl SatVerbParams {
             gate_hold: FloatParam::new("Gate Hold", 120.0, FloatRange::Linear { min: 0.0, max: 1000.0 }).with_unit(" ms").with_step_size(1.0),
             gate_release: FloatParam::new("Gate Release", 80.0, FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             gate_range: FloatParam::new("Gate Range", -90.0, FloatRange::Linear { min: -90.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
-            sat_on: BoolParam::new("Saturate", false),
-            stage: IntParam::new("Stage", 1, IntRange::Linear { min: 0, max: 2 }),
-            ab: IntParam::new("Scene A/B", 0, IntRange::Linear { min: 0, max: 1 }),
-            shape: IntParam::new("Shape", 1, IntRange::Linear { min: 0, max: 16 }),
-            drive: FloatParam::new("Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            bias: FloatParam::new("Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            asym: FloatParam::new("Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            shape_b: IntParam::new("Shape B", 1, IntRange::Linear { min: 0, max: 16 }),
-            drive_b: FloatParam::new("Drive B", 70.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            bias_b: FloatParam::new("Bias B", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            asym_b: FloatParam::new("Asym B", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            sat_mix: FloatParam::new("Sat Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            os: IntParam::new("Oversampling", 0, IntRange::Linear { min: 0, max: 3 }),
-            sat_mode: IntParam::new("Saturate Mode", 0, IntRange::Linear { min: 0, max: 2 }),
-            morph: FloatParam::new("Morph A>B", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_depth: FloatParam::new("Morph Depth", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_speed: FloatParam::new("Morph Speed", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            eq_on: BoolParam::new("EQ", false),
-            pre_b1_type: IntParam::new("Pre B1 Type", 0, IntRange::Linear { min: 0, max: 2 }),
-            pre_b1_freq: FloatParam::new("Pre B1 Freq", 80.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            pre_b1_gain: FloatParam::new("Pre B1 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            pre_b1_q: FloatParam::new("Pre B1 Q", 0.5, FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            pre_b2_type: IntParam::new("Pre B2 Type", 0, IntRange::Linear { min: 0, max: 2 }),
-            pre_b2_freq: FloatParam::new("Pre B2 Freq", 200.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            pre_b2_gain: FloatParam::new("Pre B2 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            pre_b2_q: FloatParam::new("Pre B2 Q", 0.5, FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            pre_b3_type: IntParam::new("Pre B3 Type", 0, IntRange::Linear { min: 0, max: 2 }),
-            pre_b3_freq: FloatParam::new("Pre B3 Freq", 6000.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            pre_b3_gain: FloatParam::new("Pre B3 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            pre_b3_q: FloatParam::new("Pre B3 Q", 0.5, FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            pre_tilt: FloatParam::new("Pre Tilt", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            pre_pivot: FloatParam::new("Pre Pivot", 600.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            pre_out_gain: FloatParam::new("Pre Out Gain", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            loop_b1_type: IntParam::new("Loop B1 Type", 0, IntRange::Linear { min: 0, max: 2 }),
-            loop_b1_freq: FloatParam::new("Loop B1 Freq", 80.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            loop_b1_gain: FloatParam::new("Loop B1 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            loop_b1_q: FloatParam::new("Loop B1 Q", 0.5, FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            loop_b2_type: IntParam::new("Loop B2 Type", 0, IntRange::Linear { min: 0, max: 2 }),
-            loop_b2_freq: FloatParam::new("Loop B2 Freq", 200.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            loop_b2_gain: FloatParam::new("Loop B2 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            loop_b2_q: FloatParam::new("Loop B2 Q", 0.5, FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            loop_b3_type: IntParam::new("Loop B3 Type", 0, IntRange::Linear { min: 0, max: 2 }),
-            loop_b3_freq: FloatParam::new("Loop B3 Freq", 6000.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            loop_b3_gain: FloatParam::new("Loop B3 Gain", 0.0, FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            loop_b3_q: FloatParam::new("Loop B3 Q", 0.5, FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            loop_tilt: FloatParam::new("Loop Tilt", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            loop_pivot: FloatParam::new("Loop Pivot", 600.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            loop_out_gain: FloatParam::new("Loop Out Gain", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            mix: FloatParam::new("Mix", 35.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            bypass: BoolParam::new("Bypass", false),
+            gate_note: IntParam::new("Gate Note", -1, IntRange::Linear { min: -1, max: 127 }),
+            gate_ch: IntParam::new("Gate Channel", 0, IntRange::Linear { min: 0, max: 16 }),
+            dly_on: BoolParam::new("Delay", false),
+            dly_mode: IntParam::new("Delay Mode", 0, IntRange::Linear { min: 0, max: 3 }),
+            dly_sync: IntParam::new("Delay Sync", 1, IntRange::Linear { min: 0, max: 1 }),
+            dly_time: FloatParam::new("Delay Rate", 380.0, FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
+            dly_div: IntParam::new("Delay Division", 7, IntRange::Linear { min: 0, max: 19 }),
+            dly_time_r: FloatParam::new("Delay Rate R", 570.0, FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
+            dly_div_r: IntParam::new("Delay Division R", 9, IntRange::Linear { min: 0, max: 19 }),
+            dly_fb: FloatParam::new("Delay Feedback", 40.0, FloatRange::Linear { min: 0.0, max: 110.0 }).with_unit(" %").with_step_size(0.1),
+            dly_xtalk: FloatParam::new("Delay Crosstalk", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_width: FloatParam::new("Delay Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_freq: FloatParam::new("Delay Freq", 1800.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            dly_bw: FloatParam::new("Delay BW", 78.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_mix: FloatParam::new("Delay Mix", 40.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_duck: FloatParam::new("Delay Duck", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_sat_on: BoolParam::new("Delay Sat", false),
+            dly_sat_shape: IntParam::new("Delay Sat Shape", 0, IntRange::Linear { min: 0, max: 15 }),
+            dly_sat_drive: FloatParam::new("Delay Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_sat_stage: IntParam::new("Delay Sat Stage", 0, IntRange::Linear { min: 0, max: 1 }),
+            rvb_on: BoolParam::new("Reverb", true),
+            rvb_algo: IntParam::new("Reverb Algo", 3, IntRange::Linear { min: 0, max: 5 }),
+            rvb_pre: FloatParam::new("Reverb Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            rvb_size: FloatParam::new("Reverb Size", 60.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_fb: FloatParam::new("Reverb Feedback", 70.0, FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_diff: FloatParam::new("Reverb Diffusion", 80.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_width: FloatParam::new("Reverb Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_mod: FloatParam::new("Reverb Mod", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_mod_rate: FloatParam::new("Reverb Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            rvb_freq: FloatParam::new("Reverb Freq", 800.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            rvb_bw: FloatParam::new("Reverb BW", 89.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_mix: FloatParam::new("Reverb Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_sat_on: BoolParam::new("Reverb Sat", false),
+            rvb_sat_shape: IntParam::new("Reverb Sat Shape", 0, IntRange::Linear { min: 0, max: 15 }),
+            rvb_sat_drive: FloatParam::new("Reverb Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_sat_stage: IntParam::new("Reverb Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
+            txt_on: BoolParam::new("Texture", false),
+            txt_algo: IntParam::new("Texture Algo", 0, IntRange::Linear { min: 0, max: 2 }),
+            txt_mix: FloatParam::new("Texture Mix", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            txt_sat_on: BoolParam::new("Texture Sat", false),
+            txt_sat_shape: IntParam::new("Texture Sat Shape", 0, IntRange::Linear { min: 0, max: 15 }),
+            txt_sat_drive: FloatParam::new("Texture Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            txt_sat_stage: IntParam::new("Texture Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
+            vap_shape: IntParam::new("Grain Shape", 0, IntRange::Linear { min: 0, max: 7 }),
+            vap_density: FloatParam::new("Grain Density", 70.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_detune: FloatParam::new("Grain Detune", 15.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_rev: FloatParam::new("Grain Reverse", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_length: FloatParam::new("Grain Length", 60.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_len_rand: FloatParam::new("Grain Length Rand", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_sem: FloatParam::new("Grain Semitones", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" st").with_step_size(1.0),
+            vap_sem_rand: FloatParam::new("Grain Semitones Rand", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_pos: FloatParam::new("Grain Position", 55.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_pos_rand: FloatParam::new("Grain Position Rand", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_pan: FloatParam::new("Grain Pan", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_pan_rand: FloatParam::new("Grain Pan Rand", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_gain: FloatParam::new("Grain Gain", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_gain_rand: FloatParam::new("Grain Gain Rand", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_rate: FloatParam::new("Grain Rand Rate", 100.0, FloatRange::Linear { min: 0.1, max: 100.0 }).with_unit(" Hz").with_step_size(0.01),
+            vap_fx: IntParam::new("Grain FX", 0, IntRange::Linear { min: 0, max: 4 }),
+            vap_fx_shape: IntParam::new("Grain FX Shape", 0, IntRange::Linear { min: 0, max: 15 }),
+            vap_fx_drive: FloatParam::new("Grain FX Drive", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_fx_rand: FloatParam::new("Grain FX Rand", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_shift: FloatParam::new("Shimmer Shift", 12.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" st").with_step_size(0.1),
+            shm_mode: IntParam::new("Shimmer Mode", 0, IntRange::Linear { min: 0, max: 3 }),
+            shm_fb: FloatParam::new("Shimmer Feedback", 60.0, FloatRange::Linear { min: 0.0, max: 110.0 }).with_unit(" %").with_step_size(0.1),
+            shm_diff: FloatParam::new("Shimmer Diffusion", 90.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_size: FloatParam::new("Shimmer Size", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_smooth: FloatParam::new("Shimmer Smooth", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_freq: FloatParam::new("Shimmer Freq", 320.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            shm_bw: FloatParam::new("Shimmer BW", 97.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_tune: FloatParam::new("Resonator Tune", 48.0, FloatRange::Linear { min: 24.0, max: 96.0 }).with_unit(" st").with_step_size(0.1),
+            rso_inharm: FloatParam::new("Resonator Inharm", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_decay: FloatParam::new("Resonator Decay", 70.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_detune: FloatParam::new("Resonator Detune", 35.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_bright: FloatParam::new("Resonator Bright", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
         }
     }
 }
 
 impl SatVerbParams {
-    fn cells(&self, k: usize) -> (&Pts, &Ext) {
-        match k {
-            1 => (&self.custom_curve_b, &self.custom_curve_ext_b),
-            _ => (&self.custom_curve, &self.custom_curve_ext),
-        }
-    }
-
-    /// Sanitised copy of drawn curve `k` (0 scene A, 1 scene B); the UI holds the lock only for a point edit.
-    pub fn curve_k(&self, k: usize) -> Curve {
-        let (p, e) = self.cells(k);
-        Curve::from_parts(&p.lock(), &e.lock())
-    }
-
-    /// Store drawn curve `k` (points and handles).
-    pub fn store_curve_k(&self, k: usize, c: &Curve) {
-        let (p, e) = self.cells(k);
-        *p.lock() = c.pts().to_vec();
-        *e.lock() = c.ext();
-    }
-
-    /// The drawn waveshaper curve of scene `ab` (0 = A, 1 = B).
-    pub fn curve_of(&self, ab: i32) -> Curve {
-        self.curve_k(if ab == 1 { 1 } else { 0 })
-    }
-
-    /// Store the drawn waveshaper curve of scene `ab`.
-    pub fn store_curve(&self, ab: i32, c: &Curve) {
-        self.store_curve_k(if ab == 1 { 1 } else { 0 }, c)
-    }
-
-    /// The two drawn curves.
-    pub fn curves(&self) -> [Curve; 2] {
-        [self.curve_k(0), self.curve_k(1)]
-    }
-
-    /// Snapshot for the DSP engine (UI side: may wait briefly for the curve locks).
-    pub fn to_dsp(&self) -> VerbParams {
-        self.to_dsp_with(self.curves())
+    /// Snapshot for the DSP chain.
+    pub fn to_dsp(&self) -> ChainParams {
+        self.to_dsp_with()
     }
 
     // --- shadow (generated by tools/gen_shadow.py, do not edit) ---
@@ -396,7 +368,7 @@ impl SatVerbParams {
         let d: Option<satcomp_ui::appearance::Defaults> = None;
         Self {
             editor_state: {
-                let (w, h) = satcomp_ui::appearance::start_size((600.0, 340.0), 1.0);
+                let (w, h) = satcomp_ui::appearance::start_size((810.0, 408.0), 1.0);
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(-1))),
@@ -405,144 +377,130 @@ impl SatVerbParams {
             fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(true))),
             scope: Arc::new(AtomicI32::new((5 << 4) | (8 << 8))),
             hub_tab: Arc::new(AtomicI32::new(0)),
-            eq_view: Arc::new(AtomicI32::new(0)),
-            eq_back: Arc::new(AtomicI32::new(0)),
             custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
-            custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            custom_curve_ext: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            custom_curve_b: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            algo: IntParam::new("Algo", over(4).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.algo.value()), IntRange::Linear { min: 0, max: 11 }),
-            time_sync: IntParam::new("Time Sync", over(5).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.time_sync.value()), IntRange::Linear { min: 0, max: 1 }),
-            time: FloatParam::new("Time", over(6).unwrap_or(self.time.value()), FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
-            time_div: IntParam::new("Time Division", over(8).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.time_div.value()), IntRange::Linear { min: 0, max: 19 }),
-            pre_dly: FloatParam::new("Pre-Delay", over(9).unwrap_or(self.pre_dly.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
-            size: FloatParam::new("Size", over(10).unwrap_or(self.size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            diffusion: FloatParam::new("Diffusion", over(11).unwrap_or(self.diffusion.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            feedback: FloatParam::new("Feedback", over(12).unwrap_or(self.feedback.value()), FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
-            damp: FloatParam::new("Damp", over(13).unwrap_or(self.damp.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            width: FloatParam::new("Width", over(14).unwrap_or(self.width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            hp: FloatParam::new("Wet HPF", over(15).unwrap_or(self.hp.value()), FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
-            lp: FloatParam::new("Wet LPF", over(16).unwrap_or(self.lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            char1: FloatParam::new("Character 1", over(17).unwrap_or(self.char1.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            char2: FloatParam::new("Character 2", over(18).unwrap_or(self.char2.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            char3: FloatParam::new("Character 3", over(19).unwrap_or(self.char3.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            wobble: FloatParam::new("Wobble", over(20).unwrap_or(self.wobble.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            wob_rate: FloatParam::new("Wobble Rate", over(21).unwrap_or(self.wob_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
-            wob_shape: IntParam::new("Wobble Shape", over(24).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.wob_shape.value()), IntRange::Linear { min: 0, max: 1 }),
-            wob_target: IntParam::new("Wobble Target", over(27).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.wob_target.value()), IntRange::Linear { min: 0, max: 2 }),
-            freeze: BoolParam::new("Freeze", over(28).map(|v| v > 0.5).unwrap_or(self.freeze.value())),
-            frz_mode: IntParam::new("Freeze Mode", over(29).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.frz_mode.value()), IntRange::Linear { min: 0, max: 2 }),
-            frz_sync: IntParam::new("Freeze Sync", over(30).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.frz_sync.value()), IntRange::Linear { min: 0, max: 1 }),
-            frz_ms: FloatParam::new("Freeze Window", over(34).unwrap_or(self.frz_ms.value()), FloatRange::Linear { min: 10.0, max: 4000.0 }).with_unit(" ms").with_step_size(1.0),
-            frz_div: IntParam::new("Freeze Division", over(35).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.frz_div.value()), IntRange::Linear { min: 0, max: 19 }),
-            frz_filter: FloatParam::new("Freeze Filter", over(36).unwrap_or(self.frz_filter.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            frz_decay: FloatParam::new("Freeze Decay", over(37).unwrap_or(self.frz_decay.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            gate_on: BoolParam::new("Gate", over(38).map(|v| v > 0.5).unwrap_or(self.gate_on.value())),
-            gate_mode: IntParam::new("Gate Mode", over(39).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_mode.value()), IntRange::Linear { min: 0, max: 1 }),
-            gate_src: IntParam::new("Gate Source", over(43).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_src.value()), IntRange::Linear { min: 0, max: 2 }),
-            gate_thresh: FloatParam::new("Gate Threshold", over(45).unwrap_or(self.gate_thresh.value()), FloatRange::Linear { min: -80.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
-            gate_hyst: FloatParam::new("Gate Hysteresis", over(46).unwrap_or(self.gate_hyst.value()), FloatRange::Linear { min: 0.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            gate_attack: FloatParam::new("Gate Attack", over(48).unwrap_or(self.gate_attack.value()), FloatRange::Linear { min: 0.1, max: 100.0 }).with_unit(" ms").with_step_size(0.1),
-            gate_hold: FloatParam::new("Gate Hold", over(49).unwrap_or(self.gate_hold.value()), FloatRange::Linear { min: 0.0, max: 1000.0 }).with_unit(" ms").with_step_size(1.0),
-            gate_release: FloatParam::new("Gate Release", over(50).unwrap_or(self.gate_release.value()), FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
-            gate_range: FloatParam::new("Gate Range", over(53).unwrap_or(self.gate_range.value()), FloatRange::Linear { min: -90.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
-            sat_on: BoolParam::new("Saturate", over(23).map(|v| v > 0.5).unwrap_or(self.sat_on.value())),
-            stage: IntParam::new("Stage", over(31).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.stage.value()), IntRange::Linear { min: 0, max: 2 }),
-            ab: IntParam::new("Scene A/B", over(42).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.ab.value()), IntRange::Linear { min: 0, max: 1 }),
-            shape: IntParam::new("Shape", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape.value()), IntRange::Linear { min: 0, max: 16 }),
-            drive: FloatParam::new("Drive", over(2).unwrap_or(self.drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            bias: FloatParam::new("Bias", over(3).unwrap_or(self.bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            asym: FloatParam::new("Asym", over(62).unwrap_or(self.asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            shape_b: IntParam::new("Shape B", over(44).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape_b.value()), IntRange::Linear { min: 0, max: 16 }),
-            drive_b: FloatParam::new("Drive B", over(51).unwrap_or(self.drive_b.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            bias_b: FloatParam::new("Bias B", over(52).unwrap_or(self.bias_b.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            asym_b: FloatParam::new("Asym B", over(63).unwrap_or(self.asym_b.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            sat_mix: FloatParam::new("Sat Mix", over(25).unwrap_or(self.sat_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            os: IntParam::new("Oversampling", over(7).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.os.value()), IntRange::Linear { min: 0, max: 3 }),
-            sat_mode: IntParam::new("Saturate Mode", over(32).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.sat_mode.value()), IntRange::Linear { min: 0, max: 2 }),
-            morph: FloatParam::new("Morph A>B", over(33).unwrap_or(self.morph.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_depth: FloatParam::new("Morph Depth", over(40).unwrap_or(self.morph_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_speed: FloatParam::new("Morph Speed", over(41).unwrap_or(self.morph_speed.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            eq_on: BoolParam::new("EQ", over(54).map(|v| v > 0.5).unwrap_or(self.eq_on.value())),
-            pre_b1_type: IntParam::new("Pre B1 Type", over(70).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.pre_b1_type.value()), IntRange::Linear { min: 0, max: 2 }),
-            pre_b1_freq: FloatParam::new("Pre B1 Freq", over(71).unwrap_or(self.pre_b1_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            pre_b1_gain: FloatParam::new("Pre B1 Gain", over(72).unwrap_or(self.pre_b1_gain.value()), FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            pre_b1_q: FloatParam::new("Pre B1 Q", over(73).unwrap_or(self.pre_b1_q.value()), FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            pre_b2_type: IntParam::new("Pre B2 Type", over(74).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.pre_b2_type.value()), IntRange::Linear { min: 0, max: 2 }),
-            pre_b2_freq: FloatParam::new("Pre B2 Freq", over(75).unwrap_or(self.pre_b2_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            pre_b2_gain: FloatParam::new("Pre B2 Gain", over(76).unwrap_or(self.pre_b2_gain.value()), FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            pre_b2_q: FloatParam::new("Pre B2 Q", over(77).unwrap_or(self.pre_b2_q.value()), FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            pre_b3_type: IntParam::new("Pre B3 Type", over(78).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.pre_b3_type.value()), IntRange::Linear { min: 0, max: 2 }),
-            pre_b3_freq: FloatParam::new("Pre B3 Freq", over(79).unwrap_or(self.pre_b3_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            pre_b3_gain: FloatParam::new("Pre B3 Gain", over(80).unwrap_or(self.pre_b3_gain.value()), FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            pre_b3_q: FloatParam::new("Pre B3 Q", over(81).unwrap_or(self.pre_b3_q.value()), FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            pre_tilt: FloatParam::new("Pre Tilt", over(82).unwrap_or(self.pre_tilt.value()), FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            pre_pivot: FloatParam::new("Pre Pivot", over(83).unwrap_or(self.pre_pivot.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            pre_out_gain: FloatParam::new("Pre Out Gain", over(84).unwrap_or(self.pre_out_gain.value()), FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            loop_b1_type: IntParam::new("Loop B1 Type", over(85).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.loop_b1_type.value()), IntRange::Linear { min: 0, max: 2 }),
-            loop_b1_freq: FloatParam::new("Loop B1 Freq", over(86).unwrap_or(self.loop_b1_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            loop_b1_gain: FloatParam::new("Loop B1 Gain", over(87).unwrap_or(self.loop_b1_gain.value()), FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            loop_b1_q: FloatParam::new("Loop B1 Q", over(88).unwrap_or(self.loop_b1_q.value()), FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            loop_b2_type: IntParam::new("Loop B2 Type", over(89).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.loop_b2_type.value()), IntRange::Linear { min: 0, max: 2 }),
-            loop_b2_freq: FloatParam::new("Loop B2 Freq", over(90).unwrap_or(self.loop_b2_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            loop_b2_gain: FloatParam::new("Loop B2 Gain", over(91).unwrap_or(self.loop_b2_gain.value()), FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            loop_b2_q: FloatParam::new("Loop B2 Q", over(92).unwrap_or(self.loop_b2_q.value()), FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            loop_b3_type: IntParam::new("Loop B3 Type", over(93).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.loop_b3_type.value()), IntRange::Linear { min: 0, max: 2 }),
-            loop_b3_freq: FloatParam::new("Loop B3 Freq", over(94).unwrap_or(self.loop_b3_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            loop_b3_gain: FloatParam::new("Loop B3 Gain", over(95).unwrap_or(self.loop_b3_gain.value()), FloatRange::Linear { min: -18.0, max: 18.0 }).with_unit(" dB").with_step_size(0.1),
-            loop_b3_q: FloatParam::new("Loop B3 Q", over(96).unwrap_or(self.loop_b3_q.value()), FloatRange::Linear { min: 0.1, max: 10.0 }).with_step_size(0.01),
-            loop_tilt: FloatParam::new("Loop Tilt", over(97).unwrap_or(self.loop_tilt.value()), FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            loop_pivot: FloatParam::new("Loop Pivot", over(98).unwrap_or(self.loop_pivot.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            loop_out_gain: FloatParam::new("Loop Out Gain", over(99).unwrap_or(self.loop_out_gain.value()), FloatRange::Linear { min: -12.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            order: IntParam::new("Routing", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.order.value()), IntRange::Linear { min: 0, max: 5 }),
+            clear: BoolParam::new("Clear", over(2).map(|v| v > 0.5).unwrap_or(self.clear.value())),
+            os: IntParam::new("Oversampling", over(7).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.os.value()), IntRange::Linear { min: 0, max: 2 }),
             mix: FloatParam::new("Mix", over(47).unwrap_or(self.mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             out_gain: FloatParam::new("Out Gain", over(22).unwrap_or(self.out_gain.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             bypass: BoolParam::new("Bypass", over(26).map(|v| v > 0.5).unwrap_or(self.bypass.value())),
+            freeze: BoolParam::new("Freeze", over(10).map(|v| v > 0.5).unwrap_or(self.freeze.value())),
+            frz_mode: IntParam::new("Freeze Mode", over(11).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.frz_mode.value()), IntRange::Linear { min: 0, max: 2 }),
+            frz_sync: IntParam::new("Freeze Sync", over(12).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.frz_sync.value()), IntRange::Linear { min: 0, max: 1 }),
+            frz_ms: FloatParam::new("Freeze Window", over(13).unwrap_or(self.frz_ms.value()), FloatRange::Linear { min: 10.0, max: 4000.0 }).with_unit(" ms").with_step_size(1.0),
+            frz_div: IntParam::new("Freeze Division", over(14).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.frz_div.value()), IntRange::Linear { min: 0, max: 19 }),
+            frz_filter: FloatParam::new("Freeze Filter", over(15).unwrap_or(self.frz_filter.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            frz_decay: FloatParam::new("Freeze Decay", over(16).unwrap_or(self.frz_decay.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            gate_on: BoolParam::new("Gate", over(20).map(|v| v > 0.5).unwrap_or(self.gate_on.value())),
+            gate_mode: IntParam::new("Gate Mode", over(21).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_mode.value()), IntRange::Linear { min: 0, max: 1 }),
+            gate_src: IntParam::new("Gate Source", over(23).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_src.value()), IntRange::Linear { min: 0, max: 2 }),
+            gate_thresh: FloatParam::new("Gate Threshold", over(24).unwrap_or(self.gate_thresh.value()), FloatRange::Linear { min: -80.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
+            gate_hyst: FloatParam::new("Gate Hysteresis", over(25).unwrap_or(self.gate_hyst.value()), FloatRange::Linear { min: 0.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            gate_attack: FloatParam::new("Gate Attack", over(27).unwrap_or(self.gate_attack.value()), FloatRange::Linear { min: 0.1, max: 100.0 }).with_unit(" ms").with_step_size(0.1),
+            gate_hold: FloatParam::new("Gate Hold", over(28).unwrap_or(self.gate_hold.value()), FloatRange::Linear { min: 0.0, max: 1000.0 }).with_unit(" ms").with_step_size(1.0),
+            gate_release: FloatParam::new("Gate Release", over(29).unwrap_or(self.gate_release.value()), FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
+            gate_range: FloatParam::new("Gate Range", over(30).unwrap_or(self.gate_range.value()), FloatRange::Linear { min: -90.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
+            gate_note: IntParam::new("Gate Note", over(31).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_note.value()), IntRange::Linear { min: -1, max: 127 }),
+            gate_ch: IntParam::new("Gate Channel", over(32).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_ch.value()), IntRange::Linear { min: 0, max: 16 }),
+            dly_on: BoolParam::new("Delay", over(40).map(|v| v > 0.5).unwrap_or(self.dly_on.value())),
+            dly_mode: IntParam::new("Delay Mode", over(41).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_mode.value()), IntRange::Linear { min: 0, max: 3 }),
+            dly_sync: IntParam::new("Delay Sync", over(42).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_sync.value()), IntRange::Linear { min: 0, max: 1 }),
+            dly_time: FloatParam::new("Delay Rate", over(43).unwrap_or(self.dly_time.value()), FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
+            dly_div: IntParam::new("Delay Division", over(44).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_div.value()), IntRange::Linear { min: 0, max: 19 }),
+            dly_time_r: FloatParam::new("Delay Rate R", over(45).unwrap_or(self.dly_time_r.value()), FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
+            dly_div_r: IntParam::new("Delay Division R", over(46).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_div_r.value()), IntRange::Linear { min: 0, max: 19 }),
+            dly_fb: FloatParam::new("Delay Feedback", over(48).unwrap_or(self.dly_fb.value()), FloatRange::Linear { min: 0.0, max: 110.0 }).with_unit(" %").with_step_size(0.1),
+            dly_xtalk: FloatParam::new("Delay Crosstalk", over(49).unwrap_or(self.dly_xtalk.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_width: FloatParam::new("Delay Width", over(50).unwrap_or(self.dly_width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_freq: FloatParam::new("Delay Freq", over(51).unwrap_or(self.dly_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            dly_bw: FloatParam::new("Delay BW", over(52).unwrap_or(self.dly_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_mix: FloatParam::new("Delay Mix", over(53).unwrap_or(self.dly_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_duck: FloatParam::new("Delay Duck", over(54).unwrap_or(self.dly_duck.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_sat_on: BoolParam::new("Delay Sat", over(55).map(|v| v > 0.5).unwrap_or(self.dly_sat_on.value())),
+            dly_sat_shape: IntParam::new("Delay Sat Shape", over(56).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_sat_shape.value()), IntRange::Linear { min: 0, max: 15 }),
+            dly_sat_drive: FloatParam::new("Delay Sat Drive", over(57).unwrap_or(self.dly_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_sat_stage: IntParam::new("Delay Sat Stage", over(58).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_sat_stage.value()), IntRange::Linear { min: 0, max: 1 }),
+            rvb_on: BoolParam::new("Reverb", over(60).map(|v| v > 0.5).unwrap_or(self.rvb_on.value())),
+            rvb_algo: IntParam::new("Reverb Algo", over(61).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rvb_algo.value()), IntRange::Linear { min: 0, max: 5 }),
+            rvb_pre: FloatParam::new("Reverb Pre-Delay", over(62).unwrap_or(self.rvb_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            rvb_size: FloatParam::new("Reverb Size", over(63).unwrap_or(self.rvb_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_fb: FloatParam::new("Reverb Feedback", over(64).unwrap_or(self.rvb_fb.value()), FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_diff: FloatParam::new("Reverb Diffusion", over(65).unwrap_or(self.rvb_diff.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_width: FloatParam::new("Reverb Width", over(66).unwrap_or(self.rvb_width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_mod: FloatParam::new("Reverb Mod", over(67).unwrap_or(self.rvb_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_mod_rate: FloatParam::new("Reverb Mod Rate", over(68).unwrap_or(self.rvb_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            rvb_freq: FloatParam::new("Reverb Freq", over(69).unwrap_or(self.rvb_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            rvb_bw: FloatParam::new("Reverb BW", over(70).unwrap_or(self.rvb_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_mix: FloatParam::new("Reverb Mix", over(71).unwrap_or(self.rvb_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_sat_on: BoolParam::new("Reverb Sat", over(72).map(|v| v > 0.5).unwrap_or(self.rvb_sat_on.value())),
+            rvb_sat_shape: IntParam::new("Reverb Sat Shape", over(73).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rvb_sat_shape.value()), IntRange::Linear { min: 0, max: 15 }),
+            rvb_sat_drive: FloatParam::new("Reverb Sat Drive", over(74).unwrap_or(self.rvb_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rvb_sat_stage: IntParam::new("Reverb Sat Stage", over(75).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rvb_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
+            txt_on: BoolParam::new("Texture", over(80).map(|v| v > 0.5).unwrap_or(self.txt_on.value())),
+            txt_algo: IntParam::new("Texture Algo", over(81).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.txt_algo.value()), IntRange::Linear { min: 0, max: 2 }),
+            txt_mix: FloatParam::new("Texture Mix", over(82).unwrap_or(self.txt_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            txt_sat_on: BoolParam::new("Texture Sat", over(83).map(|v| v > 0.5).unwrap_or(self.txt_sat_on.value())),
+            txt_sat_shape: IntParam::new("Texture Sat Shape", over(84).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.txt_sat_shape.value()), IntRange::Linear { min: 0, max: 15 }),
+            txt_sat_drive: FloatParam::new("Texture Sat Drive", over(85).unwrap_or(self.txt_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            txt_sat_stage: IntParam::new("Texture Sat Stage", over(86).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.txt_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
+            vap_shape: IntParam::new("Grain Shape", over(90).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vap_shape.value()), IntRange::Linear { min: 0, max: 7 }),
+            vap_density: FloatParam::new("Grain Density", over(91).unwrap_or(self.vap_density.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_detune: FloatParam::new("Grain Detune", over(92).unwrap_or(self.vap_detune.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_rev: FloatParam::new("Grain Reverse", over(93).unwrap_or(self.vap_rev.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_length: FloatParam::new("Grain Length", over(94).unwrap_or(self.vap_length.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_len_rand: FloatParam::new("Grain Length Rand", over(95).unwrap_or(self.vap_len_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_sem: FloatParam::new("Grain Semitones", over(96).unwrap_or(self.vap_sem.value()), FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" st").with_step_size(1.0),
+            vap_sem_rand: FloatParam::new("Grain Semitones Rand", over(97).unwrap_or(self.vap_sem_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_pos: FloatParam::new("Grain Position", over(98).unwrap_or(self.vap_pos.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_pos_rand: FloatParam::new("Grain Position Rand", over(99).unwrap_or(self.vap_pos_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_pan: FloatParam::new("Grain Pan", over(100).unwrap_or(self.vap_pan.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_pan_rand: FloatParam::new("Grain Pan Rand", over(101).unwrap_or(self.vap_pan_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_gain: FloatParam::new("Grain Gain", over(102).unwrap_or(self.vap_gain.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_gain_rand: FloatParam::new("Grain Gain Rand", over(103).unwrap_or(self.vap_gain_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_rate: FloatParam::new("Grain Rand Rate", over(104).unwrap_or(self.vap_rate.value()), FloatRange::Linear { min: 0.1, max: 100.0 }).with_unit(" Hz").with_step_size(0.01),
+            vap_fx: IntParam::new("Grain FX", over(105).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vap_fx.value()), IntRange::Linear { min: 0, max: 4 }),
+            vap_fx_shape: IntParam::new("Grain FX Shape", over(106).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vap_fx_shape.value()), IntRange::Linear { min: 0, max: 15 }),
+            vap_fx_drive: FloatParam::new("Grain FX Drive", over(107).unwrap_or(self.vap_fx_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_fx_rand: FloatParam::new("Grain FX Rand", over(108).unwrap_or(self.vap_fx_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_shift: FloatParam::new("Shimmer Shift", over(110).unwrap_or(self.shm_shift.value()), FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" st").with_step_size(0.1),
+            shm_mode: IntParam::new("Shimmer Mode", over(111).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shm_mode.value()), IntRange::Linear { min: 0, max: 3 }),
+            shm_fb: FloatParam::new("Shimmer Feedback", over(112).unwrap_or(self.shm_fb.value()), FloatRange::Linear { min: 0.0, max: 110.0 }).with_unit(" %").with_step_size(0.1),
+            shm_diff: FloatParam::new("Shimmer Diffusion", over(113).unwrap_or(self.shm_diff.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_size: FloatParam::new("Shimmer Size", over(114).unwrap_or(self.shm_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_smooth: FloatParam::new("Shimmer Smooth", over(115).unwrap_or(self.shm_smooth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_freq: FloatParam::new("Shimmer Freq", over(116).unwrap_or(self.shm_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            shm_bw: FloatParam::new("Shimmer BW", over(117).unwrap_or(self.shm_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_tune: FloatParam::new("Resonator Tune", over(120).unwrap_or(self.rso_tune.value()), FloatRange::Linear { min: 24.0, max: 96.0 }).with_unit(" st").with_step_size(0.1),
+            rso_inharm: FloatParam::new("Resonator Inharm", over(121).unwrap_or(self.rso_inharm.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_decay: FloatParam::new("Resonator Decay", over(122).unwrap_or(self.rso_decay.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_detune: FloatParam::new("Resonator Detune", over(123).unwrap_or(self.rso_detune.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_bright: FloatParam::new("Resonator Bright", over(124).unwrap_or(self.rso_bright.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
         }
     }
 
     /// The `to_dsp` snapshot with `over(slot)` (the editor's pending writes) applied: what the viewports are drawn from, so they
     /// follow the mouse and not the host's later answer. Costs a rebuilt parameter set, so use it only while a write is pending.
-    pub fn to_dsp_over(&self, over: &dyn Fn(usize) -> Option<f32>) -> VerbParams {
+    pub fn to_dsp_over(&self, over: &dyn Fn(usize) -> Option<f32>) -> ChainParams {
         let shadow = self.from_values(over);
-        shadow.to_dsp_with(self.curves())
+        shadow.to_dsp_with()
     }
     // --- end shadow ---
 
-    /// Audio-thread snapshot: never blocks on a curve lock. While the UI holds one the previous curve is reused.
-    pub fn to_dsp_rt(&self, last: &mut [Curve; 2]) -> VerbParams {
-        for (k, l) in last.iter_mut().enumerate() {
-            let (p, e) = self.cells(k);
-            if let (Some(g), Some(x)) = (p.try_lock(), e.try_lock()) {
-                *l = Curve::from_parts(&g, &x);
-            }
-        }
-        self.to_dsp_with(*last)
+    /// Audio-thread snapshot (the same reads: SatVerb has no drawn curves to lock).
+    pub fn to_dsp_rt(&self) -> ChainParams {
+        self.to_dsp_with()
     }
 
     /// The parameters' current values in the shared parameter layer's plain form.
     pub fn values(&self) -> satverb_dsp::spec::Values {
         satverb_dsp::spec::Values {
-            algo: self.algo.value(),
-            time_sync: self.time_sync.value(),
-            time: self.time.value(),
-            time_div: self.time_div.value(),
-            pre_dly: self.pre_dly.value(),
-            size: self.size.value(),
-            diffusion: self.diffusion.value(),
-            feedback: self.feedback.value(),
-            damp: self.damp.value(),
-            width: self.width.value(),
-            hp: self.hp.value(),
-            lp: self.lp.value(),
-            char1: self.char1.value(),
-            char2: self.char2.value(),
-            char3: self.char3.value(),
-            wobble: self.wobble.value(),
-            wob_rate: self.wob_rate.value(),
-            wob_shape: self.wob_shape.value(),
-            wob_target: self.wob_target.value(),
+            order: self.order.value(),
+            clear: self.clear.value(),
+            os: self.os.value(),
+            mix: self.mix.value(),
+            out_gain: self.out_gain.value(),
+            bypass: self.bypass.value(),
             freeze: self.freeze.value(),
             frz_mode: self.frz_mode.value(),
             frz_sync: self.frz_sync.value(),
@@ -559,153 +517,188 @@ impl SatVerbParams {
             gate_hold: self.gate_hold.value(),
             gate_release: self.gate_release.value(),
             gate_range: self.gate_range.value(),
-            sat_on: self.sat_on.value(),
-            stage: self.stage.value(),
-            ab: self.ab.value(),
-            shape: self.shape.value(),
-            drive: self.drive.value(),
-            bias: self.bias.value(),
-            asym: self.asym.value(),
-            shape_b: self.shape_b.value(),
-            drive_b: self.drive_b.value(),
-            bias_b: self.bias_b.value(),
-            asym_b: self.asym_b.value(),
-            sat_mix: self.sat_mix.value(),
-            os: self.os.value(),
-            sat_mode: self.sat_mode.value(),
-            morph: self.morph.value(),
-            morph_depth: self.morph_depth.value(),
-            morph_speed: self.morph_speed.value(),
-            eq_on: self.eq_on.value(),
-            pre_b1_type: self.pre_b1_type.value(),
-            pre_b1_freq: self.pre_b1_freq.value(),
-            pre_b1_gain: self.pre_b1_gain.value(),
-            pre_b1_q: self.pre_b1_q.value(),
-            pre_b2_type: self.pre_b2_type.value(),
-            pre_b2_freq: self.pre_b2_freq.value(),
-            pre_b2_gain: self.pre_b2_gain.value(),
-            pre_b2_q: self.pre_b2_q.value(),
-            pre_b3_type: self.pre_b3_type.value(),
-            pre_b3_freq: self.pre_b3_freq.value(),
-            pre_b3_gain: self.pre_b3_gain.value(),
-            pre_b3_q: self.pre_b3_q.value(),
-            pre_tilt: self.pre_tilt.value(),
-            pre_pivot: self.pre_pivot.value(),
-            pre_out_gain: self.pre_out_gain.value(),
-            loop_b1_type: self.loop_b1_type.value(),
-            loop_b1_freq: self.loop_b1_freq.value(),
-            loop_b1_gain: self.loop_b1_gain.value(),
-            loop_b1_q: self.loop_b1_q.value(),
-            loop_b2_type: self.loop_b2_type.value(),
-            loop_b2_freq: self.loop_b2_freq.value(),
-            loop_b2_gain: self.loop_b2_gain.value(),
-            loop_b2_q: self.loop_b2_q.value(),
-            loop_b3_type: self.loop_b3_type.value(),
-            loop_b3_freq: self.loop_b3_freq.value(),
-            loop_b3_gain: self.loop_b3_gain.value(),
-            loop_b3_q: self.loop_b3_q.value(),
-            loop_tilt: self.loop_tilt.value(),
-            loop_pivot: self.loop_pivot.value(),
-            loop_out_gain: self.loop_out_gain.value(),
-            mix: self.mix.value(),
-            out_gain: self.out_gain.value(),
-            bypass: self.bypass.value(),
+            gate_note: self.gate_note.value(),
+            gate_ch: self.gate_ch.value(),
+            dly_on: self.dly_on.value(),
+            dly_mode: self.dly_mode.value(),
+            dly_sync: self.dly_sync.value(),
+            dly_time: self.dly_time.value(),
+            dly_div: self.dly_div.value(),
+            dly_time_r: self.dly_time_r.value(),
+            dly_div_r: self.dly_div_r.value(),
+            dly_fb: self.dly_fb.value(),
+            dly_xtalk: self.dly_xtalk.value(),
+            dly_width: self.dly_width.value(),
+            dly_freq: self.dly_freq.value(),
+            dly_bw: self.dly_bw.value(),
+            dly_mix: self.dly_mix.value(),
+            dly_duck: self.dly_duck.value(),
+            dly_sat_on: self.dly_sat_on.value(),
+            dly_sat_shape: self.dly_sat_shape.value(),
+            dly_sat_drive: self.dly_sat_drive.value(),
+            dly_sat_stage: self.dly_sat_stage.value(),
+            rvb_on: self.rvb_on.value(),
+            rvb_algo: self.rvb_algo.value(),
+            rvb_pre: self.rvb_pre.value(),
+            rvb_size: self.rvb_size.value(),
+            rvb_fb: self.rvb_fb.value(),
+            rvb_diff: self.rvb_diff.value(),
+            rvb_width: self.rvb_width.value(),
+            rvb_mod: self.rvb_mod.value(),
+            rvb_mod_rate: self.rvb_mod_rate.value(),
+            rvb_freq: self.rvb_freq.value(),
+            rvb_bw: self.rvb_bw.value(),
+            rvb_mix: self.rvb_mix.value(),
+            rvb_sat_on: self.rvb_sat_on.value(),
+            rvb_sat_shape: self.rvb_sat_shape.value(),
+            rvb_sat_drive: self.rvb_sat_drive.value(),
+            rvb_sat_stage: self.rvb_sat_stage.value(),
+            txt_on: self.txt_on.value(),
+            txt_algo: self.txt_algo.value(),
+            txt_mix: self.txt_mix.value(),
+            txt_sat_on: self.txt_sat_on.value(),
+            txt_sat_shape: self.txt_sat_shape.value(),
+            txt_sat_drive: self.txt_sat_drive.value(),
+            txt_sat_stage: self.txt_sat_stage.value(),
+            vap_shape: self.vap_shape.value(),
+            vap_density: self.vap_density.value(),
+            vap_detune: self.vap_detune.value(),
+            vap_rev: self.vap_rev.value(),
+            vap_length: self.vap_length.value(),
+            vap_len_rand: self.vap_len_rand.value(),
+            vap_sem: self.vap_sem.value(),
+            vap_sem_rand: self.vap_sem_rand.value(),
+            vap_pos: self.vap_pos.value(),
+            vap_pos_rand: self.vap_pos_rand.value(),
+            vap_pan: self.vap_pan.value(),
+            vap_pan_rand: self.vap_pan_rand.value(),
+            vap_gain: self.vap_gain.value(),
+            vap_gain_rand: self.vap_gain_rand.value(),
+            vap_rate: self.vap_rate.value(),
+            vap_fx: self.vap_fx.value(),
+            vap_fx_shape: self.vap_fx_shape.value(),
+            vap_fx_drive: self.vap_fx_drive.value(),
+            vap_fx_rand: self.vap_fx_rand.value(),
+            shm_shift: self.shm_shift.value(),
+            shm_mode: self.shm_mode.value(),
+            shm_fb: self.shm_fb.value(),
+            shm_diff: self.shm_diff.value(),
+            shm_size: self.shm_size.value(),
+            shm_smooth: self.shm_smooth.value(),
+            shm_freq: self.shm_freq.value(),
+            shm_bw: self.shm_bw.value(),
+            rso_tune: self.rso_tune.value(),
+            rso_inharm: self.rso_inharm.value(),
+            rso_decay: self.rso_decay.value(),
+            rso_detune: self.rso_detune.value(),
+            rso_bright: self.rso_bright.value(),
         }
     }
 
-    fn to_dsp_with(&self, curves: [Curve; 2]) -> VerbParams {
-        satverb_dsp::spec::to_dsp(&self.values(), curves)
+    fn to_dsp_with(&self) -> ChainParams {
+        satverb_dsp::spec::to_dsp(&self.values())
     }
 
     /// Parameter by slot number (UI addressing).
     pub fn ptr(&self, n: usize) -> Option<ParamPtr> {
         Some(match n {
-            4 => self.algo.as_ptr(),
-            5 => self.time_sync.as_ptr(),
-            6 => self.time.as_ptr(),
-            8 => self.time_div.as_ptr(),
-            9 => self.pre_dly.as_ptr(),
-            10 => self.size.as_ptr(),
-            11 => self.diffusion.as_ptr(),
-            12 => self.feedback.as_ptr(),
-            13 => self.damp.as_ptr(),
-            14 => self.width.as_ptr(),
-            15 => self.hp.as_ptr(),
-            16 => self.lp.as_ptr(),
-            17 => self.char1.as_ptr(),
-            18 => self.char2.as_ptr(),
-            19 => self.char3.as_ptr(),
-            20 => self.wobble.as_ptr(),
-            21 => self.wob_rate.as_ptr(),
-            24 => self.wob_shape.as_ptr(),
-            27 => self.wob_target.as_ptr(),
-            28 => self.freeze.as_ptr(),
-            29 => self.frz_mode.as_ptr(),
-            30 => self.frz_sync.as_ptr(),
-            34 => self.frz_ms.as_ptr(),
-            35 => self.frz_div.as_ptr(),
-            36 => self.frz_filter.as_ptr(),
-            37 => self.frz_decay.as_ptr(),
-            38 => self.gate_on.as_ptr(),
-            39 => self.gate_mode.as_ptr(),
-            43 => self.gate_src.as_ptr(),
-            45 => self.gate_thresh.as_ptr(),
-            46 => self.gate_hyst.as_ptr(),
-            48 => self.gate_attack.as_ptr(),
-            49 => self.gate_hold.as_ptr(),
-            50 => self.gate_release.as_ptr(),
-            53 => self.gate_range.as_ptr(),
-            23 => self.sat_on.as_ptr(),
-            31 => self.stage.as_ptr(),
-            42 => self.ab.as_ptr(),
-            1 => self.shape.as_ptr(),
-            2 => self.drive.as_ptr(),
-            3 => self.bias.as_ptr(),
-            62 => self.asym.as_ptr(),
-            44 => self.shape_b.as_ptr(),
-            51 => self.drive_b.as_ptr(),
-            52 => self.bias_b.as_ptr(),
-            63 => self.asym_b.as_ptr(),
-            25 => self.sat_mix.as_ptr(),
+            1 => self.order.as_ptr(),
+            2 => self.clear.as_ptr(),
             7 => self.os.as_ptr(),
-            32 => self.sat_mode.as_ptr(),
-            33 => self.morph.as_ptr(),
-            40 => self.morph_depth.as_ptr(),
-            41 => self.morph_speed.as_ptr(),
-            54 => self.eq_on.as_ptr(),
-            70 => self.pre_b1_type.as_ptr(),
-            71 => self.pre_b1_freq.as_ptr(),
-            72 => self.pre_b1_gain.as_ptr(),
-            73 => self.pre_b1_q.as_ptr(),
-            74 => self.pre_b2_type.as_ptr(),
-            75 => self.pre_b2_freq.as_ptr(),
-            76 => self.pre_b2_gain.as_ptr(),
-            77 => self.pre_b2_q.as_ptr(),
-            78 => self.pre_b3_type.as_ptr(),
-            79 => self.pre_b3_freq.as_ptr(),
-            80 => self.pre_b3_gain.as_ptr(),
-            81 => self.pre_b3_q.as_ptr(),
-            82 => self.pre_tilt.as_ptr(),
-            83 => self.pre_pivot.as_ptr(),
-            84 => self.pre_out_gain.as_ptr(),
-            85 => self.loop_b1_type.as_ptr(),
-            86 => self.loop_b1_freq.as_ptr(),
-            87 => self.loop_b1_gain.as_ptr(),
-            88 => self.loop_b1_q.as_ptr(),
-            89 => self.loop_b2_type.as_ptr(),
-            90 => self.loop_b2_freq.as_ptr(),
-            91 => self.loop_b2_gain.as_ptr(),
-            92 => self.loop_b2_q.as_ptr(),
-            93 => self.loop_b3_type.as_ptr(),
-            94 => self.loop_b3_freq.as_ptr(),
-            95 => self.loop_b3_gain.as_ptr(),
-            96 => self.loop_b3_q.as_ptr(),
-            97 => self.loop_tilt.as_ptr(),
-            98 => self.loop_pivot.as_ptr(),
-            99 => self.loop_out_gain.as_ptr(),
             47 => self.mix.as_ptr(),
             22 => self.out_gain.as_ptr(),
             26 => self.bypass.as_ptr(),
+            10 => self.freeze.as_ptr(),
+            11 => self.frz_mode.as_ptr(),
+            12 => self.frz_sync.as_ptr(),
+            13 => self.frz_ms.as_ptr(),
+            14 => self.frz_div.as_ptr(),
+            15 => self.frz_filter.as_ptr(),
+            16 => self.frz_decay.as_ptr(),
+            20 => self.gate_on.as_ptr(),
+            21 => self.gate_mode.as_ptr(),
+            23 => self.gate_src.as_ptr(),
+            24 => self.gate_thresh.as_ptr(),
+            25 => self.gate_hyst.as_ptr(),
+            27 => self.gate_attack.as_ptr(),
+            28 => self.gate_hold.as_ptr(),
+            29 => self.gate_release.as_ptr(),
+            30 => self.gate_range.as_ptr(),
+            31 => self.gate_note.as_ptr(),
+            32 => self.gate_ch.as_ptr(),
+            40 => self.dly_on.as_ptr(),
+            41 => self.dly_mode.as_ptr(),
+            42 => self.dly_sync.as_ptr(),
+            43 => self.dly_time.as_ptr(),
+            44 => self.dly_div.as_ptr(),
+            45 => self.dly_time_r.as_ptr(),
+            46 => self.dly_div_r.as_ptr(),
+            48 => self.dly_fb.as_ptr(),
+            49 => self.dly_xtalk.as_ptr(),
+            50 => self.dly_width.as_ptr(),
+            51 => self.dly_freq.as_ptr(),
+            52 => self.dly_bw.as_ptr(),
+            53 => self.dly_mix.as_ptr(),
+            54 => self.dly_duck.as_ptr(),
+            55 => self.dly_sat_on.as_ptr(),
+            56 => self.dly_sat_shape.as_ptr(),
+            57 => self.dly_sat_drive.as_ptr(),
+            58 => self.dly_sat_stage.as_ptr(),
+            60 => self.rvb_on.as_ptr(),
+            61 => self.rvb_algo.as_ptr(),
+            62 => self.rvb_pre.as_ptr(),
+            63 => self.rvb_size.as_ptr(),
+            64 => self.rvb_fb.as_ptr(),
+            65 => self.rvb_diff.as_ptr(),
+            66 => self.rvb_width.as_ptr(),
+            67 => self.rvb_mod.as_ptr(),
+            68 => self.rvb_mod_rate.as_ptr(),
+            69 => self.rvb_freq.as_ptr(),
+            70 => self.rvb_bw.as_ptr(),
+            71 => self.rvb_mix.as_ptr(),
+            72 => self.rvb_sat_on.as_ptr(),
+            73 => self.rvb_sat_shape.as_ptr(),
+            74 => self.rvb_sat_drive.as_ptr(),
+            75 => self.rvb_sat_stage.as_ptr(),
+            80 => self.txt_on.as_ptr(),
+            81 => self.txt_algo.as_ptr(),
+            82 => self.txt_mix.as_ptr(),
+            83 => self.txt_sat_on.as_ptr(),
+            84 => self.txt_sat_shape.as_ptr(),
+            85 => self.txt_sat_drive.as_ptr(),
+            86 => self.txt_sat_stage.as_ptr(),
+            90 => self.vap_shape.as_ptr(),
+            91 => self.vap_density.as_ptr(),
+            92 => self.vap_detune.as_ptr(),
+            93 => self.vap_rev.as_ptr(),
+            94 => self.vap_length.as_ptr(),
+            95 => self.vap_len_rand.as_ptr(),
+            96 => self.vap_sem.as_ptr(),
+            97 => self.vap_sem_rand.as_ptr(),
+            98 => self.vap_pos.as_ptr(),
+            99 => self.vap_pos_rand.as_ptr(),
+            100 => self.vap_pan.as_ptr(),
+            101 => self.vap_pan_rand.as_ptr(),
+            102 => self.vap_gain.as_ptr(),
+            103 => self.vap_gain_rand.as_ptr(),
+            104 => self.vap_rate.as_ptr(),
+            105 => self.vap_fx.as_ptr(),
+            106 => self.vap_fx_shape.as_ptr(),
+            107 => self.vap_fx_drive.as_ptr(),
+            108 => self.vap_fx_rand.as_ptr(),
+            110 => self.shm_shift.as_ptr(),
+            111 => self.shm_mode.as_ptr(),
+            112 => self.shm_fb.as_ptr(),
+            113 => self.shm_diff.as_ptr(),
+            114 => self.shm_size.as_ptr(),
+            115 => self.shm_smooth.as_ptr(),
+            116 => self.shm_freq.as_ptr(),
+            117 => self.shm_bw.as_ptr(),
+            120 => self.rso_tune.as_ptr(),
+            121 => self.rso_inharm.as_ptr(),
+            122 => self.rso_decay.as_ptr(),
+            123 => self.rso_detune.as_ptr(),
+            124 => self.rso_bright.as_ptr(),
             _ => return None,
         })
     }

@@ -1,13 +1,14 @@
 {
   "format": "satverb-preset",
-  "version": 1,
+  "version": 2,
   "name": "Ping_Quarter",
   "params": {
-    "algo": 1.0,
-    "time_sync": 1.0,
-    "time_div": 9.0,
-    "feedback": 45.0,
-    "mix": 30.0,
-    "damp": 35.0
+    "rvb_on": 0.0,
+    "dly_on": 1.0,
+    "dly_mode": 1.0,
+    "dly_div": 9.0,
+    "dly_fb": 45.0,
+    "dly_mix": 100.0,
+    "mix": 30.0
   }
 }

@@ -1,16 +1,15 @@
 {
   "format": "satverb-preset",
-  "version": 1,
+  "version": 2,
   "name": "Tank_Saturated_Hold",
   "params": {
-    "algo": 7.0,
-    "feedback": 110.0,
-    "size": 70.0,
-    "sat_on": 1.0,
-    "stage": 1.0,
-    "shape": 1.0,
-    "drive": 45.0,
-    "drive_b": 75.0,
+    "rvb_algo": 4.0,
+    "rvb_fb": 110.0,
+    "rvb_size": 70.0,
+    "rvb_sat_on": 1.0,
+    "rvb_sat_shape": 0.0,
+    "rvb_sat_drive": 60.0,
+    "rvb_sat_stage": 2.0,
     "mix": 35.0
   }
 }

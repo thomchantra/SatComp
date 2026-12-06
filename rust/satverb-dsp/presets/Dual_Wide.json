@@ -1,0 +1,17 @@
+{
+  "format": "satverb-preset",
+  "version": 2,
+  "name": "Dual_Wide",
+  "params": {
+    "rvb_on": 0.0,
+    "dly_on": 1.0,
+    "dly_mode": 2.0,
+    "dly_sync": 0.0,
+    "dly_time": 330.0,
+    "dly_time_r": 495.0,
+    "dly_xtalk": 40.0,
+    "dly_fb": 50.0,
+    "dly_mix": 100.0,
+    "mix": 30.0
+  }
+}

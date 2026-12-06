@@ -1,17 +1,16 @@
 {
   "format": "satverb-preset",
-  "version": 1,
+  "version": 2,
   "name": "Echo_Tape_Dirty",
   "params": {
-    "algo": 0.0,
-    "time_sync": 1.0,
-    "time_div": 7.0,
-    "feedback": 55.0,
-    "char2": 60.0,
-    "sat_on": 1.0,
-    "stage": 1.0,
-    "drive": 50.0,
-    "damp": 55.0,
+    "rvb_on": 0.0,
+    "dly_on": 1.0,
+    "dly_fb": 60.0,
+    "dly_freq": 1500.0,
+    "dly_bw": 60.0,
+    "dly_mix": 100.0,
+    "dly_sat_on": 1.0,
+    "dly_sat_drive": 50.0,
     "mix": 30.0
   }
 }
