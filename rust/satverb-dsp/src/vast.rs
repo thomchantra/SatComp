@@ -79,6 +79,12 @@ impl Vast {
 
     #[inline]
     pub fn tick(&mut self, x: [f64; 2], k: &Knobs, frz: f64) -> [f64; 2] {
+        self.tick_fx(x, k, frz, |v| v)
+    }
+
+    /// `tick` with `fx` on the ring's return path, before the loop gain (SHIMMER's pitch shifter).
+    #[inline]
+    pub fn tick_fx<F: FnMut(f64) -> f64>(&mut self, x: [f64; 2], k: &Knobs, frz: f64, mut fx: F) -> [f64; 2] {
         let gd = DIFF_MAX * k.diff.clamp(0.0, 1.0);
         let a = k.damp_a + (1.0 - k.damp_a) * frz;
         let hp_a = k.hp(frz);
@@ -100,7 +106,7 @@ impl Vast {
             let s = if (i / 2) % 2 == 0 { 1.0 } else { -1.0 };
             out[i % 2] += s * v;
         }
-        self.last = v;
+        self.last = fx(v);
         [out[0] * 0.5, out[1] * 0.5]
     }
 }

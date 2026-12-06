@@ -4,6 +4,7 @@
 use satverb_dsp::filter::Band;
 use satverb_dsp::module::Ctx;
 use satverb_dsp::reverb::{ReverbModule, ReverbParams, ALGO_NAMES, VAST};
+use satverb_dsp::texture::{ShimmerParams, TextureModule, TextureParams, RESONATOR, SHIMMER, VAPORIZE};
 use satverb_dsp::wav::{read_wav, write_wav};
 
 fn main() {
@@ -24,6 +25,31 @@ fn main() {
     }
     for (name, p) in runs {
         let mut m = ReverbModule::new(sr);
+        m.set(&p, &ctx, true);
+        let mut l = Vec::with_capacity(a1 - a0);
+        let mut r = Vec::with_capacity(a1 - a0);
+        for i in a0..a1 {
+            if (i - a0) % 512 == 0 {
+                m.begin_block();
+            }
+            let y = m.tick([inl[i], inr[i]], 0.0);
+            l.push(y[0] as f32);
+            r.push(y[1] as f32);
+        }
+        write_wav(&out.join(format!("{name}.wav")), &l, &r, sr);
+        println!("wrote {name}");
+    }
+    let tex = TextureParams { on: true, mix: 1.0, ..TextureParams::default() };
+    let mut truns: Vec<(String, TextureParams)> = vec![
+        ("txt_VAPORIZE".into(), TextureParams { algo: VAPORIZE, ..tex }),
+        ("txt_RESONATOR".into(), TextureParams { algo: RESONATOR, ..tex }),
+    ];
+    for (fb, sm, mode) in [(0.0, 0.5, 0u8), (0.6, 0.5, 0), (0.85, 0.5, 0), (0.85, 0.0, 0), (0.85, 1.0, 2)] {
+        let sh = ShimmerParams { feedback: fb, smooth: sm, mode, ..ShimmerParams::default() };
+        truns.push((format!("txt_SHIMMER_f{:02}_s{:02}_m{mode}", (fb * 100.0) as u32, (sm * 100.0) as u32), TextureParams { algo: SHIMMER, shimmer: sh, ..tex }));
+    }
+    for (name, p) in truns {
+        let mut m = TextureModule::new(sr);
         m.set(&p, &ctx, true);
         let mut l = Vec::with_capacity(a1 - a0);
         let mut r = Vec::with_capacity(a1 - a0);

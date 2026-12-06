@@ -8,12 +8,15 @@ pub mod delay;
 pub mod engine;
 pub mod filter;
 pub mod freeze;
+pub mod grains;
 pub mod module;
 pub mod params;
 pub mod preset;
+pub mod resonator;
 pub mod reverb;
 pub mod spec;
 pub mod strip;
+pub mod texture;
 pub mod vast;
 pub mod wav;
 
