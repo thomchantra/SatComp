@@ -22,7 +22,7 @@ pub const FX_HPF: u8 = 3;
 pub const FX_SAT: u8 = 4;
 /// RAND RATE at or above this: every grain draws fresh.
 pub const RATE_PER_GRAIN: f64 = 100.0;
-const BUF_S: f64 = 4.5;
+pub const BUF_S: f64 = 4.5;
 /// Hard edges (SQUARE, the saws) get this fade, s.
 const EDGE_S: f64 = 0.001;
 
@@ -184,10 +184,20 @@ impl Grains {
     }
 
     /// The live grains as (position back 0..1 of the buffer, age 0..1), for the viz.
-    pub fn snapshot(&self, out: &mut Vec<(f32, f32)>) {
-        out.clear();
+    /// The live grains for the editor, without allocating: per grain (position back in the buffer 0..1, age 0..1, pan -1..1).
+    /// Returns how many were written.
+    pub fn snapshot(&self, out: &mut [[f32; 3]]) -> usize {
         let cap = self.buf[0].cap();
-        out.extend(self.v.iter().filter(|v| v.on).map(|v| ((v.d / cap) as f32, (v.age / v.len) as f32)));
+        let mut n = 0;
+        for v in self.v.iter().filter(|v| v.on) {
+            if n == out.len() {
+                break;
+            }
+            let pan = (v.gr - v.gl) / (v.gr + v.gl).max(1e-9);
+            out[n] = [(v.d / cap) as f32, (v.age / v.len) as f32, pan as f32];
+            n += 1;
+        }
+        n
     }
 
     /// A draw in -1..1 from stream `i`: the held value, or fresh per grain.

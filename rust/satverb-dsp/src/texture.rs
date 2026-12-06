@@ -259,8 +259,13 @@ impl TextureModule {
     }
 
     /// VAPORIZE's live grains (position back 0..1, age 0..1) for the viz.
-    pub fn grains(&self, out: &mut Vec<(f32, f32)>) {
-        self.vapor.snapshot(out);
+    /// VAPORIZE's live grains (see `Grains::snapshot`); 0 while another algo runs.
+    pub fn grains(&self, out: &mut [[f32; 3]]) -> usize {
+        if self.p.algo == VAPORIZE && self.p.on {
+            self.vapor.snapshot(out)
+        } else {
+            0
+        }
     }
 
     pub fn clear(&mut self) {
