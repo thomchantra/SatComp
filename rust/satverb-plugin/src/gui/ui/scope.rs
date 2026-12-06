@@ -1,4 +1,4 @@
-//! The GTE tab's waveform scope (SatLim's transient scope): half or full wave peak display of the gated signal in the UI
+//! The GATE page's waveform scope (SatLim's transient scope): half or full wave peak display of the gated signal in the UI
 //! colour, with what the gate removed stacked on top in the accent colour. Guides: THRESHOLD and the close level.
 
 use super::*;
@@ -65,13 +65,13 @@ impl<'a> Gui<'a> {
         let (win, ceil) = (self.sc_get(4, 15).min(WIN_S.len() - 1), self.sc_get(8, 31).min(CEIL_N - 1));
         // viewport drag (relative): x steps through the window, y moves the ceiling (down = lower ceiling = zoomed in)
         if self.hit(x, y, w, h) && self.press && self.act == 0 {
-            self.act = 144;
+            self.act = 1144;
             self.vt1 = 0;
             self.vt2 = 0;
             self.scope_drag = (self.mx, self.my, win, ceil);
             self.press = false;
         }
-        let dragging = self.act == 144;
+        let dragging = self.act == 1144;
         if dragging && self.down {
             let (sx, sy, w0, c0) = self.scope_drag;
             let nw = (w0 as f32 + (self.mx - sx) / w * (WIN_S.len() - 1) as f32).round().clamp(0.0, (WIN_S.len() - 1) as f32);
@@ -217,7 +217,7 @@ impl<'a> Gui<'a> {
     /// ceiling.
     fn scope_guides(&mut self, x: f32, w: f32, base: f32, span: f32, zoom: f32, full: bool) {
         let d = self.env.dsp;
-        if d.gate_src == satverb_dsp::engine::SRC_MIDI || !d.gate_on {
+        if d.gate_src == satverb_dsp::chain::SRC_MIDI || !d.gate_on {
             return;
         }
         let db = |v: f64| 10f64.powf(v / 20.0) as f32;
@@ -292,7 +292,7 @@ impl<'a> Gui<'a> {
         }
         // WIN and CEIL: horizontal drag sliders over their cell, stepped
         for (k, lbl, shift, bits, n, w) in [(0usize, "WIN", 4u32, 15i32, WIN_S.len(), 62.0f32), (1, "CEIL", 8, 31, CEIL_N, ceil_w)] {
-            let act = 142 + k as i32;
+            let act = 1142 + k as i32;
             let cur = self.sc_get(shift, bits).min(n - 1);
             self.help_id(lbl, cx, y, w, h);
             if self.hit(cx, y, w, h) {

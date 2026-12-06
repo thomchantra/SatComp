@@ -1,141 +1,176 @@
 //! Help overlay for SatVerb: maps what the pointer is over (`HelpKey`) to its bubble. Shared entries come from
-//! `satcomp_ui::help::common`. Scene cells report the edited scene's slot (A or B), both map to the same bubble.
-//! First-pass copy: to be drafted properly in docs/internal/helpcopy/satverb.md with the release pass.
+//! `satcomp_ui::help::common`. Pass-2 copy: to be drafted properly in docs/internal/helpcopy/satverb.md with the release pass.
 
 use super::Gui;
 use crate::gui::{H, W};
 use satcomp_ui::help::{common as c, h, Help, HelpKey};
 use satcomp_ui::kit::Widgets;
 
-const ALGO: Help = h(
-    "ALGO",
-    "Picks the algo, as CATEGORY:NAME: delays ([DLY]), reverbs ([VRB]) and effects ([FX]). A new algo sets its own character cells (on the MOD tab) to their defaults.\n[Click arrows] Steps through the algos\n[Click name] Shows the list",
+const DLY_ON: Help = h("DELAY", "Switches the DELAY module on or off (its chip under ROUTING does the same).");
+const RVB_ON: Help = h("REVERB", "Switches the REVERB module on or off (its chip under ROUTING does the same).");
+const TXT_ON: Help = h("TEXTURE", "Switches the TEXTURE module on or off (its chip under ROUTING does the same).");
+const DLY_MODE: Help = h("DELAY MODE", "[ECHO] repeats, [PING] repeats bouncing left / right, [DUAL] two delays with their own RATE, [SPRING] a spring tank (RATE = its length).\n[Click arrows] Steps\n[Click name] The list");
+const RVB_ALGO: Help = h("REVERB ALGO", "[ROOM], [PLATE], [HALL], [CLOUD] (a soft bloom), [TANK] (dense, dark), [VAST] (huge: a ring of diffuse delay lines, FEEDBACK holds it).\n[Click arrows] Steps\n[Click name] The list");
+const TXT_ALGO: Help = h("TEXTURE ALGO", "[VAPORIZE] grains of what comes in, each with its own random pitch, place and pan. [SHIMMER] a loop that shifts the pitch on every pass. [RESONATOR] metal modes struck by the input, a bowl to a cymbal.\n[Click arrows] Steps\n[Click name] The list");
+const RATE: Help = h("RATE", "The delay time: in ms ([FREE]) or a note division at the host tempo ([SYNC]). SPRING: the spring's length.");
+const SYNC: Help = h("FREE / SYNC", "[FREE] sets the time in ms, [SYNC] as a note division at the host tempo. SPRING has neither.");
+const DLY_FB: Help = h("FEEDBACK", "How loud each repeat is. Past 100 % the repeats grow until the ceiling holds them.");
+const XTALK: Help = h("XTALK", "DUAL: how much of each side feeds the other.");
+const DLY_WIDTH: Help = h("WIDTH", "The stereo width of the repeats: 0 = mono.");
+const DUCK: Help = h("DUCK", "Lowers the repeats while the input plays, so they come up in the gaps.");
+const FREQ: Help = h("FREQ", "The centre of the band the module lets through (in its loop: each pass loses a little more outside it).");
+const BW: Help = h("BW", "The band's width: 100 % = open, lower closes in on FREQ from both sides, down to a narrow band-pass.");
+const BAND: Help = h("BAND", "The module's band: FREQ across, BW up and down (top = open).\n[Drag] Moves both\n[Wheel] BW\n[Double-click] Resets");
+const MIX_M: Help = h("MIX", "The module's own blend of its effect with what came into it (in series: what goes on to the next module).");
+const PRE: Help = h("PRE-DLY", "Delays the reverb: space between the hit and its tail.");
+const SIZE: Help = h("SIZE", "The size of the space.");
+const RVB_FB: Help = h("FEEDBACK", "The decay: about 0.2 s to 30 s (VAST: how much of the ring comes round again). Past 100 % the tail grows until the ceiling, or a LOOP sat, holds it.");
+const DIFF: Help = h("DIFFUSION", "How much the input is smeared: low = distinct echoes, high = a dense wash.");
+const RVB_WIDTH: Help = h("WIDTH", "The stereo width of the tail: 0 = mono.");
+const MOD: Help = h("MOD / RATE", "Random movement of the lines and the diffusers: a livelier, less metallic tail. [RATE] how fast.");
+const IR: Help = h("IR PREVIEW", "The reverb's tail: an impulse rendered in the background, its level against time (the top is its peak, the floor 72 dB under it), with RT60. The accent bar on the right is the live wet level.");
+const DSCOPE: Help = h("DELAY SCOPE", "What comes in (faint) and the repeats over it, newest on the right. The ticks mark the delay time back from now: RATE (L) on top, RATE R at the bottom.");
+const GRAINS: Help = h("GRAINS", "VAPORIZE's live grains: now on the right, further back to the left; up / down = pan; a dot swells with its window. The dotted line is POS, the faint one how far POS RAND reaches.");
+const SHIMMER_VIZ: Help = h("SHIMMER", "The pitches the loop builds: each pass shifts again (DUAL: up and down in turn), fainter by FEEDBACK. The outlined bar is the input's pitch.");
+const RESO_VIZ: Help = h("RESONATOR", "The modes: from TUNE up, spaced by INHARM. Taller = rings longer and louder (BRIGHT); the pairs split with DETUNE.");
+const SHAPE_G: Help = h("SHAPE", "The grains' window: HANN is the smoothest, the hard shapes click and buzz.");
+const DENSITY: Help = h("DENSITY", "How many grains start each second (1 to 100).");
+const DETUNE: Help = h("DETUNE", "A random detune per grain, up to 50 cents: the chorus that makes the cloud.");
+const REV: Help = h("REV", "The share of grains played backwards.");
+const LENGTH: Help = h("LENGTH / RAND", "How long a grain is (10 ms to 1 s); [RAND] how far each grain may stretch from it.");
+const SEM: Help = h("SEM / RAND", "Shifts every grain by whole semitones; [RAND] each grain a random number of semitones, up to two octaves.");
+const RAND_RATE: Help = h("RAND RATE", "How often the random values change (each parameter has its own): slow = the cloud drifts, [GRAIN] = a fresh draw for every grain.");
+const PAN: Help = h("PAN / RAND", "Where the grains sit; [RAND] how far each grain may stray (it spreads a mono source in time too).");
+const GAIN: Help = h("GAIN / RAND", "The grains' level; [RAND] each grain a little quieter at random.");
+const POS: Help = h("POS / RAND", "How far back the grains start reading (5 ms to 2 s); [RAND] how much further each grain may reach.");
+const VAP_FX: Help = h("MOD", "A filter or a saturator on every grain, with its own random amount. [FREQ] / [DRIVE] sets it, [RAND] how much each grain varies.\n[Click MOD] On / off\n[Click name] The list");
+const VAP_FX_DRIVE: Help = h("FREQ / DRIVE", "The grain filter's frequency, or the grain saturator's drive.");
+const VAP_FX_RAND: Help = h("RAND", "How much each grain's filter or drive varies (and its wet amount).");
+const SHIFT: Help = h("SHIFT", "The pitch shift on each pass, in semitones (+12 = an octave up).");
+const SHM_MODE: Help = h("MODE", "[SINGLE] one shift, [DUAL] up and down in turn, the [REV] modes play the shifted grains backwards (smooth, organ-like).");
+const SHM_FB: Help = h("FEEDBACK", "How much comes round the loop to be shifted again. 0 = no pitch heard, only the diffusion.");
+const SMOOTH: Help = h("SMOOTH", "Clean grains at 100 %; lower = rougher grains, a noise bed under the chord.");
+const SHM_DIFF: Help = h("DIFFUSION", "How much the loop smears what goes round.");
+const SHM_SIZE: Help = h("SIZE", "The loop's length: short = a quick climb, long = a slow one.");
+const TUNE: Help = h("TUNE", "The lowest mode, as a note.");
+const INHARM: Help = h("INHARM", "The spacing of the modes: a singing bowl at 0, a bell at the middle, a cymbal's cluster at 100 %.");
+const DECAY_R: Help = h("DECAY", "How long the modes ring (0.2 to 20 s).");
+const DETUNE_R: Help = h("DETUNE", "Splits each mode into a beating pair, like a real bowl.");
+const BRIGHT: Help = h("BRIGHT", "How long and loud the upper modes ring against the lowest.");
+const SAT_ON: Help = h("SAT", "Switches the module's saturator on or off. Its level is matched, so it adds harmonics, not loudness.");
+const STRIP_SHAPE: Help = h("SHAPE", "The saturator's curve (the family's shapes; the icon draws it at the current DRIVE).\n[Click] The list\n[Wheel] Steps");
+const STAGE: Help = h("STAGE", "Where the saturator sits: [PRE] before the module, [POST] after it, [LOOP] inside its feedback (level-neutral: it colours every pass and holds FEEDBACK past 100 %), [WEAR] in the loop with a bit loss per pass, so quiet tails crumble.\n[Click] Next\n[Right-click] The list");
+const STRIP_DRIVE: Help = h("DRIVE", "How hard the saturator is driven (level matched).");
+const MIX: Help = h("MIX", "Blends the whole wet with the dry (in series, the last module's output is the wet).");
+const OUT_GAIN: Help = h("OUT GAIN", "Sets the final output level.");
+const CLEAR: Help = h("CLEAR", "Wipes every tail at once (a quick fade, then silence): the panic button.");
+const FREEZE: Help = h(
+    "FREEZE",
+    "Holds the sound. [MODE] [TAIL]: the tails ring on, the input muted. [LOOP]: the last [RATE] of the input loops in place of the dry. [L>VRB]: that loop feeds the modules only.\n[Click] Freezes / releases",
 );
-const TAB: Help = h("VRB / MOD / GTE", "Switches the hub between the space ([VRB]), the wobble and the algo's character ([MOD]) and the gate on the wet ([GTE]; a dot while it is on). The bottom row stays on every tab.");
-const EQ: Help = h("EQ", "Opens the EQ page: three bands and a tilt before the algo ([PRE]) and inside its loop ([LOOP]).\n[Click] Shows / hides the EQ page\n[Click square] Switches the EQ on or off (lit = a band is active, X = off)");
-const EQ_GRAPH: Help = h(
-    "EQ",
-    "The stage on view, the other one faint behind it.\n[Drag] a node for frequency and gain, the brackets of the node clicked last for Q\n[Drag] empty space sideways for TILT, the dotted line for PIVOT\n[Double-click] Resets a node",
-);
-const EQ_TABS: Help = h("PRE / LOOP", "[PRE] shapes what enters the algo. [LOOP] sits inside the feedback: a cut there takes a little more on every pass, so that part of the tail dies first.");
-const EQ_TYPE: Help = h("TYPE / Q", "The band's filter type (cut, shelf or bell) over its Q.");
-const EQ_FREQ: Help = h("FREQ", "The band's frequency.");
-const EQ_GAIN: Help = h("GAIN", "The band's boost or cut (cut filters have none).");
-const EQ_PIVOT: Help = h("PIVOT", "The frequency the tilt turns around.");
-const EQ_TILT: Help = h("TILT", "Tilts the whole stage: positive brightens, negative darkens, around [PIVOT].");
-const EQ_OUT: Help = h("OUT GAIN", "The stage's output level. In [LOOP] it acts on every pass: below 0 dB it shortens the tail.");
-const AB: Help = h("A | B", "Selects which saturator scene is shown and edited. It does not change what is heard: [MORPH A>B] and [DEPTH] decide the blend.");
-const COPY: Help = h("A>B", "Copies the edited scene (its shape, drawn curve and settings) over the other scene.");
-const INIT: Help = h("*A / *B", "Resets the edited scene to its defaults, with a straight curve.");
-const SAT_ON: Help = h("SAT", "Switches the whole saturation stage on or off (both scenes and the morph).");
+const FRZ_MODE: Help = h("MODE", "TAIL, LOOP or L>VRB (see FREEZE).");
+const FRZ_RATE: Help = h("RATE", "The LOOP freeze's length, in ms ([FREE]) or a note division ([SYNC]). Dimmed for TAIL.");
+const FRZ_FILTER: Help = h("FILTER", "Thins the frozen sound pass after pass.");
+const FRZ_DECAY: Help = h("DECAY", "How long the frozen sound lasts: 100 % = forever.");
+const ROUTING: Help = h("ROUTING", "The order the modules run in, left to right.");
+const CHIP: Help = h("ROUTING", "One module in the chain.\n[Click] On / off\n[Drag sideways] Moves it in the order");
 const IN_OUT: Help = h("I>O", "The output level against the input level over the last moment, in dB.");
-const STAGE: Help = h(
-    "STAGE",
-    "Where the saturator sits: [PRE] before the algo, [LOOP] inside its feedback (level-neutral at low levels, so it colours every pass and holds the tail when FEEDBACK goes past 100 %), [POST] on the wet after it.\n[Drag] Steps\n[Click label] The list",
-);
-const SAT_MIX: Help = h("SAT MIX", "Blends the saturated signal with the clean one, for both scenes. At 0 there is no saturation.");
-const SAT_MODE: Help = h("SAT MODE", "What pushes the A / B blend away from [MORPH A>B]: [TAIL] the wet level, [DRY] the input level, [DUCK] towards A while the input plays (the tail gets dirtier as the input stops).\n[Right-click] The list");
-const MORPH: Help = h("MORPH A>B", "The resting blend between the scenes: 0 = scene A, 100 = scene B. While the blend moves, the bar shows where it is.");
-const DEPTH: Help = h("DEPTH", "How far [SAT MODE]'s follower pushes the blend away from [MORPH A>B]. 0 = a static blend.");
-const SPEED: Help = h("SPEED", "How fast the blend follows. Dimmed while [DEPTH] is 0.");
-const TIME: Help = h("TIME", "The delay time: in ms ([FREE]) or as a note division at the host tempo ([SYNC]). The delays and GRAIN use it; dimmed for the other algos.");
-const SYNC: Help = h("FREE / SYNC", "[FREE] sets the time in ms, [SYNC] as a note division at the host tempo.");
-const PRE: Help = h("PRE-DLY", "Delays the wet before the algo: space between the dry hit and its reverb.");
-const SIZE: Help = h("SIZE", "The size of the space: the lengths of the algo's delay lines.");
-const DIFF: Help = h("DIFFUSION", "How much the input is smeared before the algo: low = distinct echoes, high = a dense wash.");
-const FB: Help = h("FEEDBACK", "The decay: for the reverbs a time (about 0.2 s to 30 s), for the delays how loud each repeat is. Past 100 % the tail grows until the loop saturator holds it.");
-const DAMP: Help = h("DAMP", "Darkens the tail: a low-pass in the loop, so the highs fade faster than the lows.");
-const WIDTH: Help = h("WIDTH", "The stereo width of the wet: 0 = mono.");
-const FILTERS: Help = h("HPF / LPF", "Filters the wet on its way out ([OFF] at the ends of their ranges).");
-const WOB: Help = h("WOBBLE", "Moves the delay lines a little, like tape or a chorus: a livelier, less metallic tail.");
-const WOB_RATE: Help = h("RATE", "How fast [WOBBLE] moves.");
-const WOB_TARGET: Help = h("TARGET", "What [WOBBLE] moves: the delay [LINES] (a pitch drift), the [DIFF]users (a smear, no pitch), or [BOTH].");
-const WOB_SHAPE: Help = h("SHAPE", "[RND] a smooth random drift, [SINE] a regular swing.");
-const CHAR: Help = h("CHARACTER", "The algo's own controls, named for the algo on view (an empty box: the algo has fewer).");
-const LEGEND: Help = h("ALGO", "The algo the character cells belong to.");
+const OS: Help = h("OVERSAMPLING", "The oversampling of every saturator (PRE, POST and the grain saturator). Higher reduces aliasing at a higher CPU cost.");
+const GATE: Help = h("GATE", "Opens the GATE page: a gate or ducker on the wet.\n[Click] Shows / hides the page\n[Click square] Switches the gate on or off");
+const GATE_ON: Help = h("GATE ON", "Switches the gate on the wet on or off.");
+const GATE_MODE: Help = h("GATE / DUCK", "[GATE] cuts the tail when the source stops (the 80s gated reverb). [DUCK] lowers the wet while the source plays, so it blooms in the gaps.");
 const GATE_SRC: Help = h("SOURCE", "What opens the gate: the dry input ([DRY]), the sidechain bus ([EXT]) or held [MIDI] notes.");
-const THRESH: Help = h("THRESHOLD", "The level that opens the gate (with DUCK: that ducks the wet). It is marked on the scope.");
+const NOTE: Help = h("NOTE", "MIDI: only this note opens the gate ([ANY] = every note).");
+const CH: Help = h("CH", "MIDI: only notes on this channel open the gate ([ANY] = every channel).");
+const SC: Help = h("SIDECHAIN", "Whether the host sends a sidechain (SOURCE EXT keys the gate from it).");
+const THRESH: Help = h("THRESHOLD", "The level that opens the gate (DUCK: that ducks the wet). It is marked on the scope.");
 const HYST: Help = h("HYSTERESIS", "The gate closes this far under [THRESHOLD], so a signal hovering around it does not chatter.");
 const RANGE: Help = h("RANGE", "How far the wet goes down: the closed gate's level, or how deep DUCK ducks. [-INF] = silent.");
 const ATTACK: Help = h("ATTACK", "How fast the gate opens (DUCK: how fast the wet ducks).");
 const HOLD: Help = h("HOLD", "How long the gate stays open after the source falls under the close level: the length of a gated reverb.");
 const RELEASE: Help = h("RELEASE", "How fast the gate closes (DUCK: how fast the wet comes back).");
-const GATE_ON: Help = h("GATE ON", "Switches the gate on the wet on or off.");
-const GATE_MODE: Help = h("GATE / DUCK", "[GATE] cuts the tail when the source stops (the 80s gated reverb). [DUCK] lowers the wet while the source plays, so it blooms in the gaps.");
 const SCOPE: Help = h(
     "SCOPE",
     "The wet after the gate; what the gate removed is drawn on top in the accent color. [THR] marks the threshold, [CLOSE] the level the gate closes at.\n[Drag up/down] Zooms in or out ([CEIL])\n[Drag left/right] Sets the time window ([WIN])",
 );
-const IR: Help = h(
-    "IR PREVIEW",
-    "The tail of the current settings: an impulse rendered in the background, its level against time (the top is its peak, the floor 72 dB under it), with RT60 read from it. The accent bar on the right is the live wet level.",
-);
-const FREEZE: Help = h(
-    "FREEZE",
-    "Holds the sound. [MODE] [TAIL]: the algo's tail rings on, the input muted from it. [LOOP]: the last [FRZ RATE] of the input loops in place of the dry. [L>VRB]: that loop feeds the algo only (the dry gives way).\n[Click] Freezes / releases",
-);
-const FRZ_MODE: Help = h("MODE", "TAIL, LOOP or L>VRB (see FREEZE).");
-const FRZ_RATE: Help = h("FRZ RATE", "The LOOP freeze's length, in ms ([FREE]) or a note division ([SYNC]). Dimmed for TAIL.");
-const FRZ_FILTER: Help = h("FRZ FILTER", "Thins the frozen sound pass after pass: a high-pass in the loop.");
-const FRZ_DECAY: Help = h("FRZ DECAY", "How long the frozen sound lasts: 100 % = forever, lower fades it on every pass.");
-const MIX: Help = h("MIX", "Blends the wet with the dry (equal power).");
-const OUT_GAIN: Help = h("OUT GAIN", "Sets the final output level.");
-const PLOT: Help = h("SATURATOR", "The edited scene's curve, the other scene faint behind it. The dots show the level reaching the saturator; the accent line at the bottom shows the A / B blend while it moves.\n[Click pencil] Draws a custom curve");
-const IN_METER: Help = h("IN", "The input level, left and right. The lamp lights after an over.\n[Click] Cycles the meter range");
-const OUT_METER: Help = h("OUT", "The output level, left and right. The lamp latches after an over.\n[Click lamp] Resets it");
-const OS: Help = h("OVERSAMPLING", "Sets the oversampling of the PRE and POST saturator. Higher settings reduce aliasing at a higher CPU cost. The LOOP stage runs without it.");
-const LIN_CRV: Help = h("LIN / CRV", "Straight segments, or a smooth curve through the points.");
+const CORR: Help = h("CORRELATION", "How alike left and right are: right = mono-like, the middle = wide, left (accent) = out of phase.");
+const GONIO: Help = h("GONIOMETER", "The output's stereo picture: up = mid, across = side. A line = mono, a wide cloud = a wide tail.");
+const IN_METER: Help = h("I", "The input level, left and right. The lamp lights after an over.\n[Click] Cycles the meter range");
+const OUT_METER: Help = h("O", "The output level, left and right. The lamp latches after an over.\n[Click lamp] Resets it");
 
 /// The bubble for a help target, if it has one.
 pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
     Some(match key {
         HelpKey::Slot(n) => match *n {
-            1 | 44 => c::SHAPE,
-            2 | 51 => c::DRIVE,
-            3 | 52 => c::BIAS,
-            62 | 63 => c::ASYM,
-            4 => ALGO,
-            5 | 30 => SYNC,
-            6 | 8 => TIME,
-            9 => PRE,
-            10 => SIZE,
-            11 => DIFF,
-            12 => FB,
-            13 => DAMP,
-            14 => WIDTH,
-            15 | 16 => FILTERS,
-            17..=19 => CHAR,
-            20 => WOB,
-            21 => WOB_RATE,
-            24 => WOB_SHAPE,
-            27 => WOB_TARGET,
-            29 => FRZ_MODE,
-            34 | 35 => FRZ_RATE,
-            36 => FRZ_FILTER,
-            37 => FRZ_DECAY,
-            43 => GATE_SRC,
-            45 => THRESH,
-            46 => HYST,
-            48 => ATTACK,
-            49 => HOLD,
-            50 => RELEASE,
-            53 => RANGE,
-            31 => STAGE,
-            25 => SAT_MIX,
-            32 => SAT_MODE,
-            33 => MORPH,
-            40 => DEPTH,
-            41 => SPEED,
-            47 => MIX,
+            1 => ROUTING,
+            7 => OS,
+            10 => FREEZE,
+            11 => FRZ_MODE,
+            12 | 42 => SYNC,
+            13 | 14 => FRZ_RATE,
+            15 => FRZ_FILTER,
+            16 => FRZ_DECAY,
+            20 => GATE_ON,
+            21 => GATE_MODE,
             22 => OUT_GAIN,
-            70..=99 => match (n - 70) % 15 {
-                12 => EQ_TILT,
-                13 => EQ_PIVOT,
-                14 => EQ_OUT,
-                k if k % 4 == 0 || k % 4 == 3 => EQ_TYPE,
-                k if k % 4 == 1 => EQ_FREQ,
-                _ => EQ_GAIN,
-            },
+            23 => GATE_SRC,
+            24 => THRESH,
+            25 => HYST,
+            27 => ATTACK,
+            28 => HOLD,
+            29 => RELEASE,
+            30 => RANGE,
+            31 => NOTE,
+            32 => CH,
+            47 => MIX,
+            40 => DLY_ON,
+            41 => DLY_MODE,
+            43..=46 => RATE,
+            48 => DLY_FB,
+            49 => XTALK,
+            50 => DLY_WIDTH,
+            51 | 69 | 116 => FREQ,
+            52 | 70 | 117 => BW,
+            53 | 71 | 82 => MIX_M,
+            54 => DUCK,
+            55 | 72 | 83 => SAT_ON,
+            56 | 73 | 84 => STRIP_SHAPE,
+            57 | 74 | 85 => STRIP_DRIVE,
+            58 | 75 | 86 => STAGE,
+            60 => RVB_ON,
+            61 => RVB_ALGO,
+            62 => PRE,
+            63 => SIZE,
+            64 => RVB_FB,
+            65 => DIFF,
+            66 => RVB_WIDTH,
+            67 | 68 => MOD,
+            80 => TXT_ON,
+            81 => TXT_ALGO,
+            90 => SHAPE_G,
+            91 => DENSITY,
+            92 => DETUNE,
+            93 => REV,
+            94 | 95 => LENGTH,
+            96 | 97 => SEM,
+            98 | 99 => POS,
+            100 | 101 => PAN,
+            102 | 103 => GAIN,
+            104 => RAND_RATE,
+            105 | 106 => VAP_FX,
+            107 => VAP_FX_DRIVE,
+            108 => VAP_FX_RAND,
+            110 => SHIFT,
+            111 => SHM_MODE,
+            112 => SHM_FB,
+            113 => SHM_DIFF,
+            114 => SHM_SIZE,
+            115 => SMOOTH,
+            120 => TUNE,
+            121 => INHARM,
+            122 => DECAY_R,
+            123 => DETUNE_R,
+            124 => BRIGHT,
             _ => return None,
         },
         HelpKey::Id(id) => match id.as_str() {
@@ -148,29 +183,34 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "prev_next" => c::PREV_NEXT,
             "BYPASS" => c::BYPASS,
             "os" => OS,
-            "ab" | "A" | "B" => AB,
-            "A>B" | "B>A" => COPY,
-            "*A" | "*B" => INIT,
+            "DELAY" => DLY_ON,
+            "REVERB" => RVB_ON,
+            "TEXTURE" => TXT_ON,
             "SAT" => SAT_ON,
+            "MOD" => VAP_FX,
             "FREE" | "SYNC" => SYNC,
             "in_out" => IN_OUT,
-            "VRB" | "MOD" | "GTE" => TAB,
-            "EQ" | "eq_sq" | "  EQ" => EQ,
-            "eq_graph" => EQ_GRAPH,
-            "eq_tabs" | "PRE" | "LOOP" => EQ_TABS,
-            "GATE ON" => GATE_ON,
-            "GATE" | "DUCK" => GATE_MODE,
+            "routing" => ROUTING,
+            "chip" => CHIP,
+            "CLEAR" => CLEAR,
             "FREEZE" => FREEZE,
-            "LIN" | "CRV" => LIN_CRV,
+            "GATE" | "gate_sq" | "  GATE" => GATE,
+            "GATE ON" => GATE_ON,
+            "DUCK" => GATE_MODE,
+            "sc" => SC,
             "scope" => SCOPE,
             "SRC" => c::SRC,
             "WAVE" => c::WAVE,
             "WIN" => c::WIN,
             "CEIL" => c::CEIL,
             "ir" => IR,
-            "algo_legend" => LEGEND,
-            "plot" => PLOT,
-            "draw" => c::DRAW,
+            "dscope" => DSCOPE,
+            "grains" => GRAINS,
+            "shimmer" => SHIMMER_VIZ,
+            "reso" => RESO_VIZ,
+            "band" => BAND,
+            "corr" => CORR,
+            "gonio" => GONIO,
             "in_meter" => IN_METER,
             "out_meter" => OUT_METER,
             _ => return None,
@@ -198,16 +238,16 @@ mod tests {
     #[test]
     fn every_param_on_screen_and_every_named_widget_has_copy() {
         for &(n, id, ..) in crate::params::TABLE {
-            // A / B is the switch (an id), BYPASS / FREEZE / GATE ON / EQ / SAT buttons, OS the header dropdown
-            if ["ab", "bypass", "os", "sat_on", "freeze", "gate_on", "gate_mode", "eq_on"].contains(&id) {
+            // BYPASS / CLEAR are buttons (ids)
+            if ["bypass", "clear"].contains(&id) {
                 continue;
             }
             assert!(copy(&HelpKey::Slot(n)).is_some(), "slot {n} ({id})");
         }
         for id in [
-            "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "ab", "A>B", "B>A", "*A", "*B", "SAT", "FREE", "SYNC", "VRB", "MOD", "GTE", "EQ", "eq_sq",
-            "eq_graph", "eq_tabs", "GATE ON", "GATE", "DUCK", "FREEZE", "LIN", "CRV", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "algo_legend", "plot", "draw", "in_meter",
-            "out_meter", "in_out",
+            "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "DELAY", "REVERB", "TEXTURE", "SAT", "MOD", "FREE", "SYNC", "in_out", "routing",
+            "chip", "CLEAR", "FREEZE", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
+            "corr", "gonio", "in_meter", "out_meter",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }

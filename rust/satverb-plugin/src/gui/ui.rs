@@ -1,8 +1,9 @@
-//! SatVerb editor, pass 1 (docs/internal/SatVerb_spec.md sections 13-17, the owner's wireframe notes of 2026-12-05): the sat
-//! column (scenes A | B, the curve, SHAPE / DRIVE, ASYM / BIAS, STAGE / SAT MIX), the hub ([< CAT:NAME >] [VRB | MOD | GTE]
-//! [x EQ]: the IR preview or the GTE scope over a 4 x 2 tab, the persistent SAT MODE / MORPH, DEPTH, SPEED row; the EQ page
-//! takes the hub's three rows, SatComp's layout), a full-height IN / OUT meter and the OUTPUT column (FREEZE + mode, FRZ RATE,
-//! FRZ FILTER, FRZ DECAY, MIX, OUT GAIN). I>O sits in the header beside BYPASS. Immediate mode on the shared widget kit.
+//! SatVerb editor, pass 2 (docs/internal/SatVerb_spec.md section 19, the owner's pitch #2 mockup drawn at 125 %): three
+//! module columns in a row, DELAY | REVERB | TEXTURE, each [TAG][< NAME >] over its display, three rows of cells and its sat
+//! strip ([SAT][curve][shape] / STAGE, DRIVE; VAPORIZE has its MOD row in its place); a full-height I | O meter with the
+//! correlation bar and the goniometer under it; the OUTPUT column (CLEAR, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY,
+//! ROUTING chips, MIX, OUT GAIN). The GATE header button swaps the three columns for the GATE page (a mini SatGate: scope,
+//! source incl. sidechain and MIDI NOTE / CH). Immediate mode on the shared widget kit.
 
 use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
@@ -12,96 +13,142 @@ use crate::presets::{self, Preset};
 use crate::Shared;
 use super::{H, W};
 use nih_plug::prelude::*;
-use satcomp_dsp::biquad::{eq_coef, mag_db, Coef, IDENTITY};
-use satcomp_dsp::eq::{decode_band, decode_tilt, kind_of, ui_idx};
-use satcomp_dsp::shapers::{shaper_name, shaper_step_clamped, Curve, ShaperLut, CUSTOM, MAX_BEND, MENU_ORDER, MIN_GAP, PT_CAP, SHAPER_NAMES};
-use satverb_dsp::engine::{FRZ_TAIL, GATE_DUCK, SRC_EXT, SRC_MIDI, STAGE_LOOP, STAGE_POST, STAGE_PRE};
-use satverb_dsp::params::{DIV_NAMES, FRZ_MODES, GATE_MODES, GATE_SOURCES, MORPH_MODES, RANGE_INF_DB, STAGES, SYNC_MODES, WOB_SHAPES, WOB_TARGETS};
-use satverb_dsp::{Algo, VerbParams, ALGOS};
+use satcomp_dsp::shapers::shaper;
+use satverb_dsp::chain::{ChainParams, DLY, FRZ_TAIL, GATE_DUCK, MODULE_NAMES, RVB, SRC_MIDI, TXT};
+use satverb_dsp::delay::{DUAL, SPRING, SPRING_MS};
+use satverb_dsp::filter::Band;
+use satverb_dsp::params::{
+    order_index, order_of, strip_shape, DIV_BEATS, DIV_NAMES, DLY_MODES, FRZ_MODES, GATE_MODES, GATE_SOURCES, GRAIN_SHAPES, MIDI_CHANNELS, ORDER_NAMES, RANGE_INF_DB,
+    RVB_ALGOS, SHIMMER_MODES, STAGES, SYNC_MODES, TXT_ALGOS, VAP_FX,
+};
+use satverb_dsp::texture::{RESONATOR, SHIMMER, VAPORIZE};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-/// Points the drawn curves may have.
-const DRAW_PTS: usize = PT_CAP;
-
-// parameter slots (satverb-dsp/src/spec.rs)
-const S_ALGO: usize = 4;
-const S_TIME_SYNC: usize = 5;
-const S_TIME: usize = 6;
+// parameter slots (satverb-dsp/src/spec.rs, tools/gen_vparams.py)
+const S_ORDER: usize = 1;
+const S_CLEAR: usize = 2;
 const S_OS: usize = 7;
-const S_TIME_DIV: usize = 8;
-const S_PRE: usize = 9;
-const S_SIZE: usize = 10;
-const S_DIFF: usize = 11;
-const S_FB: usize = 12;
-const S_DAMP: usize = 13;
-const S_WIDTH: usize = 14;
-const S_HP: usize = 15;
-const S_LP: usize = 16;
-const S_CHAR: usize = 17; // 17, 18, 19
-const S_WOB: usize = 20;
-const S_WOB_RATE: usize = 21;
+const S_FREEZE: usize = 10;
+const S_FRZ_MODE: usize = 11;
+const S_FRZ_SYNC: usize = 12;
+const S_FRZ_MS: usize = 13;
+const S_FRZ_DIV: usize = 14;
+const S_FRZ_FILTER: usize = 15;
+const S_FRZ_DECAY: usize = 16;
+const S_GATE_ON: usize = 20;
+const S_GATE_MODE: usize = 21;
 const S_OUT_GAIN: usize = 22;
-const S_SAT_ON: usize = 23;
-const S_WOB_SHAPE: usize = 24;
-const S_SAT_MIX: usize = 25;
+const S_GATE_SRC: usize = 23;
+const S_THRESH: usize = 24;
+const S_HYST: usize = 25;
 const S_BYPASS: usize = 26;
-const S_WOB_TARGET: usize = 27;
-const S_FREEZE: usize = 28;
-const S_FRZ_MODE: usize = 29;
-const S_FRZ_SYNC: usize = 30;
-const S_STAGE: usize = 31;
-const S_MODE: usize = 32;
-const S_MORPH: usize = 33;
-const S_FRZ_MS: usize = 34;
-const S_FRZ_DIV: usize = 35;
-const S_FRZ_FILTER: usize = 36;
-const S_FRZ_DECAY: usize = 37;
-const S_GATE_ON: usize = 38;
-const S_GATE_MODE: usize = 39;
-const S_DEPTH: usize = 40;
-const S_SPEED: usize = 41;
-const S_AB: usize = 42;
-const S_GATE_SRC: usize = 43;
-const S_THRESH: usize = 45;
-const S_HYST: usize = 46;
+const S_ATTACK: usize = 27;
+const S_HOLD: usize = 28;
+const S_RELEASE: usize = 29;
+const S_RANGE: usize = 30;
+const S_NOTE: usize = 31;
+const S_CH: usize = 32;
 const S_MIX: usize = 47;
-const S_ATTACK: usize = 48;
-const S_HOLD: usize = 49;
-const S_RELEASE: usize = 50;
-const S_RANGE: usize = 53;
-const S_EQ_ON: usize = 54;
-/// first slot of the PRE EQ stage (bands 4 slots each: type, freq, gain, Q; then tilt, pivot, out gain); LOOP = +15
-const S_EQ_PRE: usize = 70;
+// DELAY
+const D_ON: usize = 40;
+const D_MODE: usize = 41;
+const D_SYNC: usize = 42;
+const D_TIME: usize = 43;
+const D_DIV: usize = 44;
+const D_TIME_R: usize = 45;
+const D_DIV_R: usize = 46;
+const D_FB: usize = 48;
+const D_XT: usize = 49;
+const D_WIDTH: usize = 50;
+const D_FREQ: usize = 51;
+const D_BW: usize = 52;
+const D_MIX: usize = 53;
+const D_DUCK: usize = 54;
+const D_SAT: usize = 55;
+// REVERB
+const R_ON: usize = 60;
+const R_ALGO: usize = 61;
+const R_PRE: usize = 62;
+const R_SIZE: usize = 63;
+const R_FB: usize = 64;
+const R_DIFF: usize = 65;
+const R_WIDTH: usize = 66;
+const R_MOD: usize = 67;
+const R_RATE: usize = 68;
+const R_FREQ: usize = 69;
+const R_BW: usize = 70;
+const R_MIX: usize = 71;
+const R_SAT: usize = 72;
+// TEXTURE
+const T_ON: usize = 80;
+const T_ALGO: usize = 81;
+const T_MIX: usize = 82;
+const T_SAT: usize = 83;
+const V_SHAPE: usize = 90;
+const V_DENS: usize = 91;
+const V_DET: usize = 92;
+const V_REV: usize = 93;
+const V_LEN: usize = 94;
+const V_LEN_R: usize = 95;
+const V_SEM: usize = 96;
+const V_SEM_R: usize = 97;
+const V_POS: usize = 98;
+const V_POS_R: usize = 99;
+const V_PAN: usize = 100;
+const V_PAN_R: usize = 101;
+const V_GAIN: usize = 102;
+const V_GAIN_R: usize = 103;
+const V_RATE: usize = 104;
+const V_FX: usize = 105;
+const V_FX_SHAPE: usize = 106;
+const V_FX_DRIVE: usize = 107;
+const V_FX_RAND: usize = 108;
+const H_SHIFT: usize = 110;
+const H_MODE: usize = 111;
+const H_FB: usize = 112;
+const H_DIFF: usize = 113;
+const H_SIZE: usize = 114;
+const H_SMOOTH: usize = 115;
+const H_FREQ: usize = 116;
+const H_BW: usize = 117;
+const O_TUNE: usize = 120;
+const O_INH: usize = 121;
+const O_DEC: usize = 122;
+const O_DET: usize = 123;
+const O_BRI: usize = 124;
 
-const TABS: [&str; 3] = ["VRB", "MOD", "GTE"];
-/// `hub_tab` of the EQ page
-const TAB_EQ: i32 = 3;
+/// `hub_tab`: the modules or the GATE page.
+const PAGE_GATE: i32 = 1;
 
-// layout (logical units): columns and the three cell rows
-const COL_SAT: f32 = 10.0;
-const COL_HUB: f32 = 154.0;
-const HUB_W: f32 = 274.0;
-const COL_MTR: f32 = 438.0;
-const COL_OUT: f32 = 498.0;
+// layout (logical units, the mockup's 125 % frame at 100 %): the three module columns, the meter column, the output column
+const COL_D: f32 = 10.0;
+const COL_R: f32 = 170.0;
+const COL_T: f32 = 408.0;
+const COL_MTR: f32 = 644.0;
+const COL_OUT: f32 = 698.0;
 const OUT_W: f32 = 92.0;
-const CW: f32 = 64.0;
-const CH: f32 = 38.0;
-const ROW2: f32 = 32.0;
-const DISP_Y: f32 = 54.0;
-const DISP_H: f32 = 138.0;
-const R1: f32 = 200.0;
-const R2: f32 = 246.0;
-const R3: f32 = 292.0;
-/// the divider over the persistent row
-const DIV_Y: f32 = 288.0;
-/// the OUTPUT column's six rows
-const OUT_ROWS: [f32; 6] = [54.0, 100.0, 146.0, 200.0, 246.0, 292.0];
+/// a cell and the step between cells
+const CW: f32 = 68.0;
+const CS: f32 = 78.0;
+const CH: f32 = 42.0;
+const MOD2_W: f32 = 146.0;
+const MOD3_W: f32 = 224.0;
+const HEAD_Y: f32 = 8.0;
+const TAG_Y: f32 = 38.0;
+const DISP_Y: f32 = 64.0;
+const DISP_H: f32 = 100.0;
+const R1: f32 = 176.0;
+const R2: f32 = 226.0;
+const R3: f32 = 276.0;
+const STRIP_Y: f32 = 334.0;
+const STRIP_H: f32 = 44.0;
 
-/// EQ Q brackets: distance from the node at max Q and its travel (SatComp's).
-const EQ_QB_MIN: f32 = 8.0;
-const EQ_QB_SPAN: f32 = 40.0;
+/// The strip's shapes as the menu shows them (`params::STRIP_SHAPES`, upper case).
+const STRIP_UP: [&str; 16] = [
+    "TUBE", "SOFT", "RATIONAL", "ATAN", "HARD", "TRI FOLD", "SINE FOLD", "CROSSOVER", "CHEBY", "WRAP", "RECTIFY", "BITCRUSH", "ASYM FOLD", "DIODE", "RATIO 2:1", "RATIO 4:1",
+];
 
 #[derive(Clone, Copy)]
 enum MenuKind {
@@ -110,8 +157,8 @@ enum MenuKind {
     Palette,
     Size,
     Preset,
-    /// the ALGO list: id = the stored algo index
-    Algo,
+    /// VAPORIZE's MOD row: id 1..3 = a filter, 100 + menu index = SAT with that shape
+    VapFx,
 }
 
 /// kind: 0 selectable item, 1 header (dim, not selectable), 2 separator
@@ -163,11 +210,14 @@ pub struct State {
     /// scope viewport drag start: (mouse x, mouse y, window step, ceiling step)
     scope_drag: (f32, f32, usize, usize),
     scope_clk: satcomp_ui::scroll::ScrollClock,
+    /// the delay's transient scope: its own clock
+    dscope_clk: satcomp_ui::scroll::ScrollClock,
+    dscope_t: f64,
     /// animation values from the audio thread, replayed in audio time (see satcomp-ui/src/meter.rs)
     meter: satcomp_ui::meter::MeterReader,
     meter_t: f64,
     scope_t: f64,
-    /// the IR preview's worker and its last render
+    /// the reverb's IR preview: its worker and its last render
     ir: ir::IrView,
     pub app: AppState,
     pub dummy_params: Arc<SatVerbParams>,
@@ -197,35 +247,18 @@ pub struct State {
     vu_ri: usize,
     /// I>O as displayed (eased)
     io_disp: f32,
+    /// the correlation as displayed (eased)
+    corr_disp: f32,
     /// a second checked item in the open menu, -1 = none
     menu_check2: i32,
-    // sat plot and its draw view
-    lut: ShaperLut,
-    lut2: ShaperLut,
-    curve_edit: bool,
-    sym_mode: bool,
-    even: bool,
-    edit_seen: bool,
-    cpt: usize,
-    chd: usize,
-    chg: bool,
-    // EQ page (SatComp's): plot geometry, the stage's filters for the curve, node positions, drag state
-    ex0: f32,
-    epw: f32,
-    ey0: f32,
-    eph: f32,
-    dsc: [Coef; 5],
-    dsa: [bool; 5],
-    enx: [f32; 3],
-    eny: [f32; 3],
-    ekd: [u8; 3],
-    et_t: f32,
-    et_p: f32,
-    eq_sel: [i32; 2],
-    gdx: f32,
-    gdy: f32,
-    tacc: f32,
-    tlast: f32,
+    /// the filter VAPORIZE's MOD switches back on to (the last one picked)
+    vap_last_fx: i32,
+    /// router chips: the module pressed (-1 none), where, and whether it has moved far enough to be a drag
+    chip_drag: i32,
+    chip_x0: f32,
+    chip_moved: bool,
+    /// CLEAR held down
+    clear_down: bool,
     // window resize grip
     resizing: bool,
     resize_off: (f32, f32),
@@ -253,6 +286,7 @@ impl State {
             self.iclip_t = -10.0;
             self.hold_until = now;
             self.scope_t = now;
+            self.dscope_t = now;
             self.meter_t = now;
             self.ir.rebase(now);
         }
@@ -262,44 +296,35 @@ impl State {
         let mut kit = Kit::new(SLOTS);
         let meta = &mut kit.meta;
         for &(n, _, mn, mx, df) in TABLE {
-            meta[n] = Meta { min: mn, max: mx, def: df, mode: 0, snap: 0, step: 1.0 };
+            // percent cells move in 0.1 steps, ints in 1
+            meta[n] = Meta { min: mn, max: mx, def: df, mode: 0, snap: 0, step: if mx - mn > 50.0 { 0.1 } else { 1.0 } };
+        }
+        for s in satverb_dsp::spec::SPECS {
+            if s.step > 0.0 {
+                meta[s.slot].step = s.step;
+            }
         }
         let mut sp = |n: usize, mode: u8, snap: u8, step: f32| {
             meta[n].mode = mode;
             meta[n].snap = snap;
             meta[n].step = step;
         };
-        sp(S_TIME, 1, 0, 1.0);
-        sp(S_PRE, 2, 1, 0.1);
-        for n in [S_SIZE, S_DIFF, S_FB, S_DAMP, S_WIDTH, S_CHAR, S_CHAR + 1, S_CHAR + 2, S_WOB, S_FRZ_FILTER, S_FRZ_DECAY, S_MIX] {
-            sp(n, 0, 0, 0.1);
+        // log travel: times, frequencies, rates
+        for n in [D_TIME, D_TIME_R, S_FRZ_MS, S_RELEASE] {
+            sp(n, 1, 0, 1.0);
         }
-        sp(S_HP, 1, 1, 1.0);
-        sp(S_LP, 1, 2, 10.0);
-        sp(S_WOB_RATE, 1, 0, 0.01);
-        sp(S_FRZ_MS, 1, 0, 1.0);
-        sp(S_THRESH, 0, 0, 0.1);
-        sp(S_HYST, 0, 0, 0.1);
+        for n in [D_FREQ, R_FREQ, H_FREQ] {
+            sp(n, 1, 0, 1.0);
+        }
+        sp(R_PRE, 2, 1, 0.1);
+        sp(R_RATE, 1, 0, 0.01);
+        sp(V_RATE, 1, 2, 0.01);
         sp(S_ATTACK, 1, 0, 0.1);
         sp(S_HOLD, 2, 1, 1.0);
-        sp(S_RELEASE, 1, 0, 1.0);
         sp(S_RANGE, 0, 1, 0.1);
-        sp(2, 0, 0, 0.5);
-        sp(51, 0, 0, 0.5);
-        sp(S_OUT_GAIN, 0, 0, 0.1);
-        for st in 0..2 {
-            let base = S_EQ_PRE + st * 15;
-            for b in 0..3 {
-                let n = base + b * 4;
-                sp(n, 0, 0, 1.0);
-                sp(n + 1, 1, 0, 1.0);
-                sp(n + 2, 0, 0, 0.1);
-                sp(n + 3, 1, 0, 0.01);
-            }
-            sp(base + 12, 0, 0, 0.1);
-            sp(base + 13, 1, 0, 1.0);
-            sp(base + 14, 0, 0, 0.1);
-        }
+        sp(H_SHIFT, 0, 0, 1.0);
+        sp(O_TUNE, 0, 0, 1.0);
+        sp(V_PAN, 0, 0, 1.0);
         let mut st = Self {
             kit,
             pal,
@@ -308,6 +333,8 @@ impl State {
             scope_cfg: params.scope.load(Ordering::Relaxed),
             scope_drag: (0.0, 0.0, 0, 0),
             scope_clk: Default::default(),
+            dscope_clk: Default::default(),
+            dscope_t: 0.0,
             meter: satcomp_ui::meter::MeterReader::new(vec![
                 satcomp_ui::meter::Kind::State,
                 satcomp_ui::meter::Kind::State,
@@ -342,32 +369,13 @@ impl State {
             clip_lat: false,
             vu_ri: 0,
             io_disp: 0.0,
+            corr_disp: 1.0,
             menu_check2: -1,
-            lut: ShaperLut::new(0),
-            lut2: ShaperLut::new(0),
-            curve_edit: false,
-            sym_mode: true,
-            even: false,
-            edit_seen: false,
-            cpt: 0,
-            chd: 0,
-            chg: false,
-            ex0: 0.0,
-            epw: 1.0,
-            ey0: 0.0,
-            eph: 1.0,
-            dsc: [IDENTITY; 5],
-            dsa: [false; 5],
-            enx: [0.0; 3],
-            eny: [0.0; 3],
-            ekd: [0; 3],
-            et_t: 0.0,
-            et_p: 600.0,
-            eq_sel: [-1; 2],
-            gdx: 0.0,
-            gdy: 0.0,
-            tacc: 0.0,
-            tlast: 0.0,
+            vap_last_fx: 1,
+            chip_drag: -1,
+            chip_x0: 0.0,
+            chip_moved: false,
+            clear_down: false,
             resizing: false,
             resize_off: (0.0, 0.0),
             ptr_pt: (0.0, 0.0),
@@ -421,6 +429,11 @@ impl State {
                 let pre = 0.08 + 0.6 * (-phase / 120.0).exp();
                 let out = if phase < 90.0 { pre } else { pre * 0.05 };
                 d.scope.push(out, pre);
+                d.dscope.push(pre * 0.6, if phase < 20.0 { 0.7 } else { 0.0 });
+            }
+            for i in 0..crate::XyRing::LEN {
+                let a = i as f32 * 0.37;
+                d.gonio.push(0.4 * a.sin(), 0.4 * (a * 1.13).sin());
             }
         }
         for _ in 0..16 {
@@ -429,7 +442,7 @@ impl State {
     }
 
     /// The parameter snapshot the viewports are drawn from (with the editor's pending writes on top, so they follow the mouse).
-    pub fn live_dsp(&self, pr: &SatVerbParams) -> VerbParams {
+    pub fn live_dsp(&self, pr: &SatVerbParams) -> ChainParams {
         if self.any_pending() {
             pr.to_dsp_over(&|n| self.pending(n))
         } else {
@@ -454,7 +467,7 @@ pub struct Env<'a> {
     pub params: &'a SatVerbParams,
     pub setter: &'a ParamSetter<'a>,
     pub shared: &'a Shared,
-    pub dsp: VerbParams,
+    pub dsp: ChainParams,
 }
 
 pub struct Gui<'a> {
@@ -483,7 +496,14 @@ impl<'a> Widgets<'a> for Gui<'a> {
         self.s.app.edit.is_some()
     }
     fn fmt(&self, n: usize, v: f32) -> String {
-        fmt_slot(n, v)
+        let d = &self.env.dsp;
+        match n {
+            // SPRING's RATE is its length, held to the spring's range
+            D_TIME if d.delay.mode == SPRING => ms(v.clamp(SPRING_MS.0 as f32, SPRING_MS.1 as f32)),
+            // the MOD row's filters read DRIVE as their frequency
+            V_FX_DRIVE if (1..=3).contains(&d.texture.vapor.fx) => hz(20.0 * 1000f32.powf(v / 100.0)),
+            _ => fmt_slot(n, v),
+        }
     }
 }
 
@@ -572,17 +592,21 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy. Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A delay and a reverb in one unit, with the saturator inside the loop.", "Tails that get dirtier as they ring :>"],
-    &["[< CAT:NAME >] picks one of twelve algos: delays ([DLY]), reverbs ([VRB]) and effects ([FX]). [VRB] holds the space, [MOD] the wobble and the algo's own character cells, [GTE] a gate or ducker on the wet."],
-    &["[STAGE] puts the saturator before the algo ([PRE]), inside its feedback loop ([LOOP]: level-neutral, it colours every pass) or after it ([POST]). [A | B] holds two scenes; [MORPH A>B] sets the resting blend and [DEPTH] lets the tail, the dry or its absence push it."],
-    &["[FREEZE] holds the sound: [TAIL] the algo's tail, [LOOP] the last [FRZ RATE] of the input as a loop in place of the dry, [L>VRB] that loop into the verb only."],
-    &["The [EQ] page shapes what enters the verb ([PRE]) and how each pass colours the tail ([LOOP])."],
-    &["== Meters ==", "[IN] hatched, [OUT] solid"],
+    &["Delay, reverb and texture in series, each with its own saturator.", "Tails that get dirtier as they ring :>"],
+    &["[DELAY] ECHO / PING / DUAL / SPRING. [REVERB] ROOM / PLATE / HALL / CLOUD / TANK and VAST, the huge one. [TEXTURE] VAPORIZE (granular), SHIMMER (a pitch loop) and RESONATOR (bowls to cymbals)."],
+    &["Click a module's tag, or its chip under [ROUTING], to switch it on or off. Drag a chip to change the order."],
+    &["Each module's [SAT] strip: a shape, [STAGE] (where it sits: [PRE], [POST], in the [LOOP], or [WEAR]: every pass a little more worn) and [DRIVE], level matched."],
+    &["[FREEZE] holds the sound: [TAIL] the tails, [LOOP] the last [RATE] of the input as a loop in place of the dry, [L>VRB] that loop into the modules only. [CLEAR] wipes every tail."],
+    &["[GATE] (header) opens the gate page: a gate or ducker on the wet, keyed by the dry, a sidechain or MIDI notes."],
+    &["== Meters ==", "[I] hatched, [O] solid; the correlation over the goniometer"],
 ];
-const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Drag] the GTE scope to zoom it and set its time window"];
+const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Drag] the GATE scope to zoom it and set its time window", "[Drag] a band graph: x = FREQ, y = BW"];
 
 /// Changelog, newest first.
-const CHANGELOG: &[(&str, &[&str])] = &[("v0.1", &["First version: twelve algos, saturation PRE / LOOP / POST with two scenes, three freezes, gate / duck, PRE + LOOP EQ."])];
+const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1a pass 2", &["DELAY, REVERB and TEXTURE in series in any order, a sat strip each, VAST, VAPORIZE, SHIMMER rebuilt, RESONATOR, the GATE page with MIDI NOTE / CH, CLEAR, correlation + goniometer."]),
+    ("v0.1a", &["First version: twelve algos, saturation PRE / LOOP / POST with two scenes, three freezes, gate / duck, PRE + LOOP EQ."]),
+];
 
 /// Palette index and light flag to start with (`palette-v2`; -1 = not set yet = the first scheme, dark).
 pub fn initial_palette(p: &SatVerbParams) -> (usize, bool) {
@@ -627,53 +651,32 @@ fn ms(v: f32) -> String {
     }
 }
 
+fn note_name(n: i32) -> String {
+    const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    format!("{}{}", N[n.rem_euclid(12) as usize], n.div_euclid(12) - 1)
+}
+
+fn secs(t: f32) -> String {
+    if t >= 10.0 {
+        format!("{:.0}s", t)
+    } else if t >= 1.0 {
+        format!("{:.1}s", t)
+    } else {
+        format!("{:.0}ms", t * 1000.0)
+    }
+}
+
 /// Display text of a slot's value.
 fn fmt_slot(n: usize, v: f32) -> String {
-    let n = match n {
-        51 => 2,
-        52 => 3,
-        63 => 62,
-        44 => 1,
-        _ => n,
-    };
-    if (S_EQ_PRE..S_EQ_PRE + 30).contains(&n) {
-        return match (n - S_EQ_PRE) % 15 {
-            12 | 14 => format!("{:+.1}dB", v),
-            13 => hz(v),
-            k if k % 4 == 1 => hz(v),
-            k if k % 4 == 2 => format!("{:+.1}dB", v),
-            k if k % 4 == 3 => format!("{:.2}", v),
-            _ => format!("{:.0}", v),
-        };
-    }
+    let p = v / 100.0;
     match n {
-        1 => shaper_name((v + 0.5).floor() as i32).to_uppercase(),
-        2 | 62 | S_SAT_MIX | S_MORPH | S_SPEED | S_DEPTH | S_MIX | S_SIZE | S_DIFF | S_FB | S_DAMP | S_WIDTH | S_WOB | S_FRZ_FILTER | S_FRZ_DECAY => format!("{:.0}%", v),
-        17..=19 => format!("{:.0}%", v),
-        3 => format!("{:+.0}%", v),
-        S_OS => format!("{}x", 1 << ((v + 0.5).floor().clamp(0.0, 3.0) as i32)),
-        S_ALGO => satverb_dsp::algo_label((v + 0.5).floor().max(0.0) as usize),
-        S_TIME | S_PRE | S_FRZ_MS | S_HOLD | S_RELEASE | S_ATTACK => ms(v),
-        S_TIME_DIV | S_FRZ_DIV => choice(&DIV_NAMES, v),
-        S_TIME_SYNC | S_FRZ_SYNC => choice(&SYNC_MODES, v),
-        S_HP => {
-            if v <= 20.5 {
-                "OFF".into()
-            } else {
-                hz(v)
-            }
-        }
-        S_LP => {
-            if v >= 19900.0 {
-                "OFF".into()
-            } else {
-                hz(v)
-            }
-        }
-        S_WOB_RATE => format!("{:.2}Hz", v),
-        S_WOB_SHAPE => choice(&WOB_SHAPES, v),
-        S_WOB_TARGET => choice(&WOB_TARGETS, v),
+        S_ORDER => choice(&ORDER_NAMES, v),
+        S_OS => format!("{}x", 1 << ((v + 0.5).floor().clamp(0.0, 2.0) as i32)),
+        S_OUT_GAIN => format!("{:+.1}dB", v),
         S_FRZ_MODE => choice(&FRZ_MODES, v),
+        S_FRZ_SYNC | D_SYNC => choice(&SYNC_MODES, v),
+        S_FRZ_DIV | D_DIV | D_DIV_R => choice(&DIV_NAMES, v),
+        S_FRZ_MS | D_TIME | D_TIME_R | R_PRE | S_HOLD | S_RELEASE | S_ATTACK => ms(v),
         S_GATE_MODE => choice(&GATE_MODES, v),
         S_GATE_SRC => choice(&GATE_SOURCES, v),
         S_THRESH | S_HYST => format!("{:.1}dB", v),
@@ -684,16 +687,49 @@ fn fmt_slot(n: usize, v: f32) -> String {
                 format!("{:.1}dB", v)
             }
         }
-        S_OUT_GAIN => format!("{:+.1}dB", v),
-        S_STAGE => choice(&STAGES, v),
-        S_MODE => choice(&MORPH_MODES, v),
-        _ => format!("{:.1}", v),
+        S_NOTE => {
+            let k = (v + 0.5).floor() as i32;
+            if k < 0 { "ANY".into() } else { note_name(k) }
+        }
+        S_CH => choice(&MIDI_CHANNELS, v),
+        D_MODE => choice(&DLY_MODES, v),
+        R_ALGO => choice(&RVB_ALGOS, v),
+        T_ALGO => choice(&TXT_ALGOS, v),
+        D_FREQ | R_FREQ | H_FREQ => hz(v),
+        R_RATE => if v >= 10.0 { format!("{:.0}Hz", v) } else { format!("{:.1}Hz", v) },
+        n if n == D_SAT + 1 || n == R_SAT + 1 || n == T_SAT + 1 || n == V_FX_SHAPE => choice(&STRIP_UP, v),
+        n if n == D_SAT + 3 || n == R_SAT + 3 || n == T_SAT + 3 => choice(&STAGES, v),
+        V_SHAPE => choice(&GRAIN_SHAPES, v),
+        V_FX => choice(&VAP_FX, v),
+        H_MODE => choice(&SHIMMER_MODES, v),
+        V_DENS => format!("{:.1}/s", 100f32.powf(p)),
+        V_LEN => ms(10.0 * 100f32.powf(p)),
+        V_POS => ms(5.0 * 400f32.powf(p)),
+        V_DET => format!("{:.0}ct", 50.0 * p),
+        V_SEM | H_SHIFT => format!("{:+.0}st", v),
+        V_SEM_R => format!("+-{:.0}st", (24.0 * p).round()),
+        V_RATE => {
+            if v >= 99.95 {
+                "GRAIN".into()
+            } else if v >= 10.0 {
+                format!("{:.1}Hz", v)
+            } else {
+                format!("{:.2}Hz", v)
+            }
+        }
+        V_PAN => {
+            if v.abs() < 0.5 {
+                "C".into()
+            } else if v < 0.0 {
+                format!("L{:.0}", -v)
+            } else {
+                format!("R{:.0}", v)
+            }
+        }
+        O_TUNE => note_name((v + 0.5).floor() as i32),
+        O_DEC => secs(0.2 * 100f32.powf(p)),
+        _ => format!("{:.0}%", v),
     }
-}
-
-/// Does the algo use TIME (the delays and GRAIN) / SIZE (the rest)?
-fn uses_time(algo: usize) -> bool {
-    matches!(ALGOS[algo.min(ALGOS.len() - 1)].core, Algo::Echo(_) | Algo::Grain)
 }
 
 impl<'a> Gui<'a> {
@@ -712,56 +748,6 @@ impl<'a> Gui<'a> {
     /// Dim everything drawn next: `off` = the control does not apply right now (0.35 of the section's level `bd`).
     fn dim_if(&mut self, off: bool, bd: f32) {
         self.set_dk(if off { bd * 0.35 } else { bd });
-    }
-
-
-    // ------------------------------------------------------------------ scenes
-    /// 1 while scene B is the one being edited (the A | B switch), else 0.
-    fn ab(&self) -> i32 {
-        (self.sget(S_AB) + 0.5).floor() as i32
-    }
-
-    /// Slot of the edited scene's shaper.
-    fn sc_shape(&self) -> usize {
-        if self.ab() == 1 {
-            44
-        } else {
-            1
-        }
-    }
-
-    /// Slot of a scene parameter (drive 2, bias 3, ASYM 62) for the scene being edited.
-    fn sc(&self, n: usize) -> usize {
-        match (self.ab() == 1, n) {
-            (true, 2) => 51,
-            (true, 3) => 52,
-            (true, 62) => 63,
-            _ => n,
-        }
-    }
-
-    /// The scene parameters as (scene A slot, scene B slot): shaper, drive, bias, ASYM.
-    const SCENE_SLOTS: [(usize, usize); 4] = [(1, 44), (2, 51), (3, 52), (62, 63)];
-
-    /// A>B / B>A: copy scene `from` (its parameters and drawn curve) over the other scene.
-    fn copy_scene(&mut self, from: i32) {
-        for (a, b) in Self::SCENE_SLOTS {
-            let (src, dst) = if from == 1 { (b, a) } else { (a, b) };
-            let v = self.sget(src);
-            self.click_set(dst, v);
-        }
-        let c = self.env.params.curve_of(from);
-        self.env.params.store_curve(1 - from, &c);
-    }
-
-    /// INIT A / INIT B: scene `ab` back to the defaults (and a straight drawn curve).
-    fn init_scene(&mut self, ab: i32) {
-        for (a, b) in Self::SCENE_SLOTS {
-            let n = if ab == 1 { b } else { a };
-            let d = self.meta[n].def;
-            self.click_set(n, d);
-        }
-        self.env.params.store_curve(ab, &Curve::from_parts(&[(-1.0, -1.0), (1.0, 1.0)], &[]));
     }
 
 
@@ -887,136 +873,6 @@ impl<'a> Gui<'a> {
         self.cell1(n, x, y, w, h, lbl);
     }
 
-    /// Dropdown / stepped-slider combo for a choice slot (SatFilt's): the top button shows the label and opens the list, the
-    /// bottom is a stepped slider (drag or wheel steps) that reads the current value. Right-click anywhere = the list.
-    #[allow(clippy::too_many_arguments)]
-    fn combo(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, label: &str, names: &[&str]) {
-        self.help_slot(n, x, y, w, h);
-        self.rclick_list(n, x, y, w, h, Some(names));
-        let hh = (h * 0.5).floor();
-        let mn = self.meta[n].min;
-        let last = names.len() as i32 - 1;
-        let sel = ((self.sget(n) - mn + 0.5).floor() as i32).clamp(0, last);
-        let hv = self.hit(x, y, w, hh);
-        if hv && self.press && self.act == 0 && self.menu.is_none() {
-            let items = names.iter().map(|s| s.to_string()).collect();
-            self.open_menu(MenuKind::Param(n), x, y + hh, items, sel as usize);
-            self.press = false;
-        }
-        self.setc(false);
-        if hv {
-            self.cv.fill(x, y, w, hh);
-            self.cv.setbg();
-        } else {
-            self.cv.boxr(x, y, w, hh);
-        }
-        self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor(), label);
-        self.cv.tri((x + w - 12.0, y + 6.0), (x + w - 4.0, y + 6.0), (x + w - 8.0, y + 11.0));
-        self.setc(false);
-        let (by, bh) = (y + hh - 1.0, h - hh + 1.0);
-        let hv2 = self.hit(x, by + 1.0, w, bh - 1.0);
-        self.wheel_int(n, x, by + 1.0, w, bh - 1.0);
-        if hv2 && self.press && self.act == 0 && self.menu.is_none() {
-            self.begin_drag(n);
-        }
-        let v = self.sget(n);
-        let t = self.n2t(n, v);
-        let isact = self.act == n as i32;
-        self.setc(isact);
-        let sel = ((v - mn + 0.5).floor() as i32).clamp(0, last);
-        self.cv.boxr(x, by, w, bh);
-        self.cv.set_font(1);
-        self.cv.textc(x, by + ((bh - 8.0) * 0.5).floor() - 1.0, w, names[sel as usize]);
-        self.cv.fill(x + 2.0, by + bh - 3.0, ((t * (w - 4.0)).floor()).max(1.0), 1.0);
-        self.setc(false);
-    }
-
-    /// Accent-filled cell while `on` (DEPTH away from 0); `centred` = the bar grows from the middle (bipolar).
-    #[allow(clippy::too_many_arguments)]
-    fn cell_acc(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str, on: bool, centred: bool) {
-        self.help_slot(n, x, y, w, h);
-        let hv = self.hit(x, y, w, h);
-        if hv && self.press && self.act == 0 {
-            self.begin_drag(n);
-        }
-        if hv && self.wheel != 0 {
-            self.wheel_adj(n);
-        }
-        let v = self.sget(n);
-        let t = self.n2t(n, v);
-        let isact = self.act == n as i32;
-        let s = self.fmt(n, v);
-        if on {
-            self.setc(true);
-            self.cv.fill(x, y, w, h);
-            self.cv.setbg();
-        } else {
-            self.setc(isact);
-            self.cv.boxr(x, y, w, h);
-        }
-        self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + 3.0, lbl);
-        self.cv.set_font(2);
-        self.cv.textc_n(x, y + (h * 0.4 + 1.0).floor(), w, &s);
-        if centred {
-            let (cx, half) = (x + 2.0 + ((w - 4.0) * 0.5).floor(), (w - 4.0) * 0.5);
-            let len = ((t - 0.5).abs() * 2.0 * half).floor();
-            if len >= 1.0 {
-                self.cv.fill(if t < 0.5 { cx - len } else { cx }, y + h - 4.0, len, 2.0);
-            }
-            self.cv.fill(cx, y + h - 6.0, 1.0, 5.0);
-        } else {
-            self.cv.fill(x + 2.0, y + h - 4.0, ((t * (w - 4.0)).floor()).max(1.0), 2.0);
-        }
-        self.setc(false);
-    }
-
-    /// SHAPE + DRIVE in one 2 x 1 cell (the owner's CROSSOVER mock): `< NAME >` over the edited scene's shaper (arrows step in
-    /// menu order, the name opens the list, right-click too, wheel steps), drawn inverted while scene B is edited; the DRIVE
-    /// slider row under it.
-    fn shape_combo(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let n = self.sc_shape();
-        let hh = (h * 0.5).floor();
-        let aw = 18.0;
-        let cy = y + hh * 0.5 + 0.5;
-        self.help_slot(n, x, y, w, hh);
-        let hv = self.hit(x, y, w, hh);
-        let sel = (self.sget(n) + 0.5).floor() as i32;
-        if hv && self.wheel != 0 && self.menu.is_none() {
-            self.click_set(n, shaper_step_clamped(sel, if self.wheel > 0 { -1 } else { 1 }) as f32);
-            self.wheel = 0;
-        }
-        let open = (hv && self.rpress) || (hv && self.press && self.act == 0 && self.mx >= x + aw && self.mx < x + w - aw);
-        if open && self.menu.is_none() {
-            let items = MENU_ORDER.iter().map(|&i| MItem { label: SHAPER_NAMES[i as usize].to_string(), kind: 0, id: i }).collect();
-            self.menu = Some(Menu { kind: MenuKind::Param(n), x: x + aw, y: y + hh, items, checked: sel, scroll: 0 });
-            self.press = false;
-            self.rpress = false;
-        } else if hv && self.press && self.act == 0 && self.menu.is_none() {
-            self.click_set(n, shaper_step_clamped(sel, if self.mx < x + aw { -1 } else { 1 }) as f32);
-            self.press = false;
-        }
-        let sel = (self.sget(n) + 0.5).floor() as i32;
-        let inv = self.ab() == 1;
-        self.setc(false);
-        if inv {
-            self.cv.fill(x, y, w, hh);
-            self.cv.setbg();
-        } else {
-            self.cv.boxr(x, y, w, hh);
-        }
-        self.cv.fill(x + aw, y, 1.0, hh);
-        self.cv.fill(x + w - aw - 1.0, y, 1.0, hh);
-        self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
-        self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
-        self.cv.set_font(1);
-        self.cv.textc(x + aw, y + ((hh - 8.0) * 0.5).floor() + 1.0, w - 2.0 * aw, &shaper_name(sel).to_uppercase());
-        self.setc(false);
-        let d = self.sc(2);
-        self.cell1(d, x, y + hh - 1.0, w, h - hh + 1.0, "DRIVE");
-    }
-
     /// header logo: left click = next colour scheme, double click = light / dark, right click = scheme list, shift = dice
     fn logo(&mut self, x: f32, y: f32) {
         let hv = self.hit(x, y, 20.0, 20.0);
@@ -1062,20 +918,6 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-
-    /// Right-click on the SAT MODE / MORPH cell: what the morph follows.
-    fn sat_opts_menu(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        if !(self.hit(x, y, w, h) && self.rpress && self.menu.is_none()) {
-            return;
-        }
-        self.rpress = false;
-        let mut items = vec![MItem { label: "SAT MODE".into(), kind: 1, id: -1 }];
-        items.extend(MORPH_MODES.iter().enumerate().map(|(i, s)| MItem { label: s.to_string(), kind: 0, id: i as i32 }));
-        let mode = (self.sget(S_MODE) + 0.5).floor() as i32;
-        self.menu_check2 = -1;
-        self.menu = Some(Menu { kind: MenuKind::Param(S_MODE), x, y: y + h, items, checked: mode, scroll: 0 });
-    }
-
     /// FREE | SYNC over the value (ms, or the division at the host tempo): TIME and FRZ RATE.
     #[allow(clippy::too_many_arguments)]
     fn sync_cell(&mut self, sync: usize, free: usize, div: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
@@ -1091,98 +933,6 @@ impl<'a> Gui<'a> {
         } else {
             self.cell1(free, x, y + hh, w, h - hh, lbl);
         }
-    }
-
-    /// [<] CAT:NAME [>]: the arrows step the algos, the name opens the list (grouped by category), wheel steps.
-    fn algo_sel(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let aw = 16.0;
-        let cy = y + h * 0.5;
-        self.help_slot(S_ALGO, x, y, w, h);
-        let hv = self.hit(x, y, w, h);
-        let last = ALGOS.len() as i32 - 1;
-        let sel = ((self.sget(S_ALGO) + 0.5).floor() as i32).clamp(0, last);
-        let mut pick = None;
-        if hv && self.wheel != 0 && self.menu.is_none() {
-            pick = Some((sel + if self.wheel > 0 { -1 } else { 1 }).clamp(0, last));
-            self.wheel = 0;
-        }
-        if hv && (self.press || self.rpress) && self.act == 0 && self.menu.is_none() {
-            if self.press && self.mx < x + aw {
-                pick = Some((sel + last) % (last + 1));
-            } else if self.press && self.mx >= x + w - aw {
-                pick = Some((sel + 1) % (last + 1));
-            } else {
-                let mut items = Vec::new();
-                let mut cat = "";
-                for (i, a) in ALGOS.iter().enumerate() {
-                    if a.cat != cat {
-                        if !cat.is_empty() {
-                            items.push(MItem { label: String::new(), kind: 2, id: -1 });
-                        }
-                        cat = a.cat;
-                        items.push(MItem { label: cat.to_string(), kind: 1, id: -1 });
-                    }
-                    items.push(MItem { label: satverb_dsp::algo_label(i), kind: 0, id: i as i32 });
-                }
-                self.menu = Some(Menu { kind: MenuKind::Algo, x: x + aw, y: y + h, items, checked: sel, scroll: 0 });
-            }
-            self.press = false;
-            self.rpress = false;
-        }
-        if let Some(a) = pick {
-            self.pick_algo(a as usize);
-        }
-        let sel = ((self.sget(S_ALGO) + 0.5).floor() as i32).clamp(0, last);
-        self.setc(false);
-        self.cv.boxr(x, y, w, h);
-        self.cv.fill(x + aw, y, 1.0, h);
-        self.cv.fill(x + w - aw - 1.0, y, 1.0, h);
-        self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
-        self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
-        self.cv.set_font(1);
-        self.cv.textc(x + aw, y + ((h - 8.0) * 0.5).floor(), w - 2.0 * aw, &satverb_dsp::algo_label(sel as usize));
-        self.setc(false);
-    }
-
-    /// A new algo: its character cells go to the algo's defaults (they mean something else on every algo).
-    fn pick_algo(&mut self, a: usize) {
-        let a = a.min(ALGOS.len() - 1);
-        if (self.sget(S_ALGO) + 0.5).floor() as usize == a {
-            return;
-        }
-        self.click_set(S_ALGO, a as f32);
-        for k in 0..3 {
-            if !ALGOS[a].cells[k].is_empty() {
-                self.click_set(S_CHAR + k, (ALGOS[a].defaults[k] * 100.0) as f32);
-            }
-        }
-    }
-
-    /// The EQ page's header button (SatComp's): the label opens / closes the page, the square switches the EQ (lit = a band
-    /// is active, X = off).
-    fn eq_button(&mut self, x: f32, y: f32, w: f32, h: f32, tab: i32) {
-        let on = self.sget(S_EQ_ON) > 0.5;
-        let sq = (x + 6.0, y + 4.0, 8.0);
-        let on_sq = self.hit(sq.0 - 3.0, sq.1 - 3.0, sq.2 + 6.0, sq.2 + 6.0);
-        self.sq_tog(S_EQ_ON, sq.0, sq.1, sq.2);
-        if !on_sq {
-            self.help_area("EQ", x, y, w, h);
-        } else {
-            self.help_area("eq_sq", x, y, 18.0, h);
-        }
-        let page = tab == TAB_EQ;
-        if self.hbtn(x, y, w, h, "  EQ", page as u8) {
-            let back = self.env.params.eq_back.load(Ordering::Relaxed).clamp(0, 2);
-            if page {
-                self.env.params.hub_tab.store(back, Ordering::Relaxed);
-            } else {
-                self.env.params.eq_back.store(tab.clamp(0, 2), Ordering::Relaxed);
-                self.env.params.hub_tab.store(TAB_EQ, Ordering::Relaxed);
-            }
-        }
-        let hot = page || self.hit(x, y, w, h);
-        let act = self.eq_active();
-        self.sqind(sq.0, sq.1, sq.2, act.0 || act.1, hot, !on);
     }
 
     /// FREEZE: the button (accent while frozen) over its mode.
@@ -1283,7 +1033,7 @@ impl<'a> Gui<'a> {
             }
         }
         let clip = self.now - self.iclip_t < 1.0;
-        self.lamp(x, y, w, lamp, "IN", clip, true);
+        self.lamp(x, y, w, lamp, "I", clip, true);
         self.help_area("in_meter", x, y, w, h);
     }
 
@@ -1338,35 +1088,11 @@ impl<'a> Gui<'a> {
         }
         self.meter_ticks(x + w, by, bh);
         let clip = self.clip_lat;
-        self.lamp(x, y, w, lamp, "OUT", clip, true);
+        self.lamp(x, y, w, lamp, "O", clip, true);
         self.help_area("out_meter", x, y, w, h);
     }
 
-    /// I>O: the output level against the input level (0.3 s), dB, with a bar either side of the centre (full = 12 dB).
-    fn in_out(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let io = self.env.shared.io_db.load(Ordering::Relaxed);
-        self.io_disp += (io - self.io_disp) * 0.25;
-        let io = self.io_disp;
-        self.setc(false);
-        self.cv.boxr(x, y, w, h);
-        self.cv.set_font(1);
-        let ty = y + ((h - 8.0) * 0.5).floor();
-        self.cv.text(x + 3.0, ty, "I>O");
-        let s = if io <= -79.95 { "-INF".to_string() } else { format!("{:+.1}", if io.abs() < 0.05 { 0.0 } else { io }) };
-        self.cv.textr_n(x, ty, w - 3.0, &s);
-        let cx = x + (w * 0.5).floor();
-        let bl = ((io.clamp(-12.0, 12.0) / 12.0).abs() * (w * 0.5 - 3.0)).floor();
-        if io >= 0.0 {
-            self.cv.fill(cx, y + h - 3.0, bl, 1.0);
-        } else {
-            self.cv.fill(cx - bl, y + h - 3.0, bl, 1.0);
-        }
-        self.cv.fill(cx, y + h - 4.0, 1.0, 3.0);
-        self.help_area("in_out", x, y, w, h);
-    }
 
-
-    // ------------------------------------------------------------------ sat plot
     fn grid10(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let prev = self.dk;
         self.set_dk(prev * 0.2);
@@ -1387,879 +1113,6 @@ impl<'a> Gui<'a> {
         self.set_dk(prev);
     }
 
-
-    /// (shaper, drawn curve, drive, bias, ASYM) of scene `ab`.
-    fn scene(&self, ab: i32) -> (i32, Curve, f64, f64, f64) {
-        let d = &self.env.dsp;
-        let s = if ab == 1 { &d.sat_b } else { &d.sat_a };
-        (s.shape, s.curve, s.drive, s.bias, s.asym.unwrap_or(100.0))
-    }
-
-    /// The level the saturator sees (the live dots): the input (PRE) or the wet (LOOP / POST).
-    fn sat_level(&self) -> f32 {
-        if self.env.dsp.sat_stage == STAGE_PRE {
-            self.ivl.max(self.ivr).min(1.0)
-        } else {
-            self.mval(3).clamp(0.0, 1.0)
-        }
-    }
-
-    /// The A / B blend moves (or rests away from A).
-    fn blending(&self) -> bool {
-        let d = &self.env.dsp;
-        d.sat_on && (d.morph > 0.0 || d.morph_depth > 0.0)
-    }
-
-    /// The edited scene's static curve over the other scene's (faint), live dots at the level reaching it, the A / B blend
-    /// along the bottom edge while the blend is in use. The pencil opens the draw view.
-    fn draw_plot(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let (ab, ab2) = (self.ab(), 1 - self.ab());
-        let (shape, curve, drive, bias_pc, asym_v) = self.scene(ab);
-        let sat_on = drive > 0.0 || bias_pc != 0.0;
-        let pre = (drive * 0.01 * 36.0 * 0.11512925).exp() as f32;
-        let bias = (bias_pc * 0.01) as f32;
-        self.lut.sync(shape, &curve);
-        let (shape2, curve2, drive2, bias_pc2, asym2) = self.scene(ab2);
-        self.lut2.sync(shape2, &curve2);
-        let ak = asym_v.clamp(0.0, 100.0) * 0.01;
-        let b2 = 2.0 * bias_pc * 0.01;
-        let eff = move |l: &ShaperLut, v: f64| {
-            let r = 0.5 * (1.0 - ak);
-            l.eval(v) * (1.0 - r) - r * l.eval(b2 - v)
-        };
-        let pen = self.hit(x + w - 19.0, y + 3.0, 16.0, 16.0);
-        if pen && self.press && self.act == 0 {
-            self.curve_edit = !self.curve_edit;
-            self.edit_seen = false;
-            if self.curve_edit {
-                let sl = self.sc_shape();
-                self.click_set(sl, CUSTOM as f32);
-                self.sym_mode = self.env.params.curve_of(self.ab()).is_odd();
-                self.even = false;
-            }
-            self.press = false;
-        }
-        if self.curve_edit {
-            if (self.sget(self.sc_shape()) + 0.5).floor() as i32 == CUSTOM {
-                self.edit_seen = true;
-            } else if self.edit_seen {
-                self.curve_edit = false;
-            }
-        }
-        self.setc(false);
-        self.cv.boxr(x, y, w, h);
-        if !self.curve_edit {
-            self.grid10(x + 1.0, y + 1.0, w - 2.0, h - 2.0);
-        }
-        self.setc(false);
-        for i in 0..(w / 2.0).floor() as i32 {
-            self.cv.fill(x + i as f32 * 2.0, y + (h / 2.0).floor(), 1.0, 1.0);
-        }
-        for i in 0..(h / 2.0).floor() as i32 {
-            self.cv.fill(x + (w / 2.0).floor(), y + i as f32 * 2.0, 1.0, 1.0);
-        }
-        self.tool_btn(x + w - 19.0, y + 3.0, if self.curve_edit { 3 } else { 0 }, false);
-        if self.curve_edit {
-            self.draw_curve_edit(x, y, w, h);
-            return;
-        }
-        if drive2 > 0.0 || bias_pc2 != 0.0 {
-            let pre2 = (drive2 * 0.01 * 36.0 * 0.11512925).exp() as f32;
-            let bias2 = (bias_pc2 * 0.01) as f32;
-            let r2 = 0.5 * (1.0 - asym2.clamp(0.0, 100.0) * 0.01);
-            let b22 = 2.0 * bias_pc2 * 0.01;
-            let prev = self.dk;
-            self.set_dk(prev * 0.35);
-            self.setc(false);
-            let (mut lx, mut ly) = (0.0, 0.0);
-            let un = (w as usize).max(64);
-            for i in 0..=un {
-                let vx = -1.0 + 2.0 * i as f32 / un as f32;
-                let v = (vx * pre2 + bias2) as f64;
-                let vy = ((self.lut2.eval(v) * (1.0 - r2) - r2 * self.lut2.eval(b22 - v)) as f32).clamp(-1.0, 1.0);
-                let (qx, qy) = (x + (vx + 1.0) * 0.5 * (w - 1.0), y + (1.0 - (vy + 1.0) * 0.5) * (h - 1.0));
-                if i > 0 {
-                    self.cv.line(lx, ly, qx, qy);
-                }
-                lx = qx;
-                ly = qy;
-            }
-            self.set_dk(prev);
-        }
-        let pk = self.sat_level();
-        let n = 64;
-        let (mut lx, mut ly) = (0.0, 0.0);
-        for i in 0..=n {
-            let vx = -1.0 + 2.0 * i as f32 / n as f32;
-            let vy = if sat_on { eff(&self.lut, (vx * pre + bias) as f64) as f32 } else { vx }.clamp(-1.0, 1.0);
-            let px = x + (vx + 1.0) * 0.5 * (w - 1.0);
-            let py = y + (1.0 - (vy + 1.0) * 0.5) * (h - 1.0);
-            self.setc(sat_on && pk > 0.002 && vx.abs() <= pk);
-            if i > 0 {
-                self.cv.line(lx, ly, px, py);
-            }
-            lx = px;
-            ly = py;
-        }
-        if sat_on && pk > 0.002 {
-            self.setc(true);
-            for s in [1.0f32, -1.0] {
-                let vy = (eff(&self.lut, (s * pk * pre + bias) as f64) as f32).clamp(-1.0, 1.0);
-                self.cv.fill(x + (s * pk + 1.0) * 0.5 * (w - 1.0) - 1.0, y + (1.0 - (vy + 1.0) * 0.5) * (h - 1.0) - 1.0, 3.0, 3.0);
-            }
-        }
-        self.setc(false);
-        self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + 3.0, if ab == 1 { "SCENE B" } else { "SCENE A" });
-        // the A / B blend in use: a line along the bottom edge from the left (A) towards the right (B)
-        if self.blending() {
-            let pos = self.mval(0).clamp(0.0, 1.0);
-            self.setc(true);
-            self.cv.fill(x + 2.0, y + h - 4.0, ((w - 4.0) * pos).floor().max(1.0), 2.0);
-            self.setc(false);
-            self.cv.text(x + 3.0, y + h - 14.0, "A");
-            self.cv.textr(x, y + h - 14.0, w - 3.0, "B");
-        }
-    }
-
-    /// 16x16 square tool button: 0 pencil, 1 odd, 2 even, 3 close cross.
-    fn tool_btn(&mut self, x: f32, y: f32, kind: u8, lit: bool) {
-        let hv = self.hit(x, y, 16.0, 16.0);
-        self.setc(false);
-        if lit || hv {
-            self.cv.fill(x, y, 16.0, 16.0);
-            self.cv.setbg();
-        } else {
-            self.cv.boxr(x, y, 16.0, 16.0);
-        }
-        let (ox, oy) = (x + 2.0, y + 2.0);
-        let l = |s: &Self, a: f32, b: f32, c: f32, d: f32| s.cv.line(ox + a, oy + b, ox + c, oy + d);
-        match kind {
-            0 => {
-                l(self, 9.0, 1.0, 11.0, 3.0);
-                l(self, 9.0, 1.0, 1.0, 9.0);
-                l(self, 11.0, 3.0, 3.0, 11.0);
-                l(self, 1.0, 9.0, 0.0, 12.0);
-                l(self, 3.0, 11.0, 0.0, 12.0);
-            }
-            1 => {
-                for w in [(0.0, 11.0), (3.0, 11.0), (5.0, 9.0), (6.0, 6.0), (7.0, 3.0), (9.0, 1.0), (12.0, 1.0)].windows(2) {
-                    l(self, w[0].0, w[0].1, w[1].0, w[1].1);
-                }
-                self.cv.fill(ox + 5.0, oy + 5.0, 2.0, 2.0);
-            }
-            2 => {
-                for w in [(0.0, 2.0), (2.0, 7.0), (4.0, 10.0), (6.0, 11.0), (8.0, 10.0), (10.0, 7.0), (12.0, 2.0)].windows(2) {
-                    l(self, w[0].0, w[0].1, w[1].0, w[1].1);
-                }
-                for k in [0.0, 4.0, 8.0] {
-                    self.cv.fill(ox + 6.0, oy + k, 1.0, 2.0);
-                }
-            }
-            _ => {
-                l(self, 1.0, 1.0, 11.0, 11.0);
-                l(self, 11.0, 1.0, 1.0, 11.0);
-            }
-        }
-        self.setc(false);
-    }
-
-    /// Draw view of the edited scene's curve (SatDiff's, narrower): LIN | CRV, then free / odd / even tools left of the close
-    /// cross. Click empty space = add a point, drag = move, double click = remove; the hollow handles bend a segment.
-    fn draw_curve_edit(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let ab = self.ab();
-        let mut c = self.env.params.curve_of(ab);
-        let before = c;
-        let mut lin = c.linear;
-        if let Some(i) = self.seg(x + 3.0, y + 3.0, 56.0, 16.0, &["LIN", "CRV"], if lin { 0 } else { 1 }) {
-            lin = i == 0;
-            c.linear = lin;
-            self.press = false;
-        }
-        let (pen_x, sym_x, ev_x) = (x + w - 73.0, x + w - 55.0, x + w - 37.0);
-        let (hp, hs, he) = (self.hit(pen_x, y + 3.0, 16.0, 16.0), self.hit(sym_x, y + 3.0, 16.0, 16.0), self.hit(ev_x, y + 3.0, 16.0, 16.0));
-        if self.press && self.act == 0 {
-            let (half, half_b) = {
-                let (h, b) = c.right_half();
-                if h.is_empty() { (vec![(1.0, 1.0)], vec![0.0]) } else { (h, b) }
-            };
-            if hp && self.sym_mode {
-                self.sym_mode = false;
-                self.press = false;
-            } else if hs && (!self.sym_mode || self.even) {
-                c = if self.sym_mode { Curve::from_half(&half, &half_b, false, lin) } else { Curve::from_half(&c.odd_half_n(DRAW_PTS), &[], false, lin) };
-                self.sym_mode = true;
-                self.even = false;
-                self.press = false;
-            } else if he && (!self.sym_mode || !self.even) {
-                c = if self.sym_mode { Curve::from_half(&half, &half_b, true, lin) } else { Curve::from_half(&c.even_half_n(DRAW_PTS), &[], true, lin) };
-                self.sym_mode = true;
-                self.even = true;
-                self.press = false;
-            }
-        }
-        let sym = self.sym_mode;
-        let m: f32 = if self.even { 1.0 } else { -1.0 };
-        let (ex, ey, ew, eh) = (x + 14.0, y + 22.0, w - 28.0, h - 44.0);
-        let (px, py) = (|vx: f32| ex + (vx + 1.0) * 0.5 * (ew - 1.0), |vy: f32| ey + (1.0 - (vy + 1.0) * 0.5) * (eh - 1.0));
-        let to_v = |mx: f32, my: f32| (((mx - ex) / (ew - 1.0)) * 2.0 - 1.0, 1.0 - ((my - ey) / (eh - 1.0)) * 2.0);
-        self.grid10(ex, ey, ew - 1.0, eh - 1.0);
-        let (mut hv, mut hb): (Vec<(f32, f32)>, Vec<f32>) = if sym {
-            let (h, b) = c.right_half();
-            if h.is_empty() { (vec![(1.0, 1.0)], vec![0.0]) } else { (h, b) }
-        } else {
-            (c.pts().to_vec(), c.bend[..c.n - 1].to_vec())
-        };
-        let cap = if sym { DRAW_PTS / 2 } else { DRAW_PTS };
-        let interior = |i: usize, n: usize| if sym { i + 1 < n } else { i > 0 && i + 1 < n };
-        let xlo = |hv: &Vec<(f32, f32)>, i: usize| if i == 0 { if sym { 0.0 } else { -1.0 } } else { hv[i - 1].0 };
-        type Hand = (usize, (f32, f32), f32, Option<((f32, f32), f32)>);
-        let mut hands: Vec<Hand> = Vec::new();
-        if sym {
-            let nh = hv.len();
-            let first = c.n.saturating_sub(nh);
-            for j in 0..nh {
-                if j == 0 && !self.even {
-                    continue;
-                }
-                let kf = if j == 0 { first.wrapping_sub(1) } else { first + j - 1 };
-                if kf >= c.n - 1 {
-                    continue;
-                }
-                let (xm, by) = c.handle_base(kf);
-                let ghost = if j >= 1 && first >= j + 1 {
-                    let kl = first - 1 - j;
-                    let (gx, gb) = c.handle_base(kl);
-                    Some(((gx, gb + c.bend[kl]), gb))
-                } else {
-                    None
-                };
-                hands.push((j, (xm, by + c.bend[kf]), by, ghost));
-            }
-        } else {
-            for k in 0..c.n - 1 {
-                let (xm, by) = c.handle_base(k);
-                hands.push((k, (xm, by + c.bend[k]), by, None));
-            }
-        }
-        let pick = |s: &Self, hv: &Vec<(f32, f32)>| -> Option<usize> {
-            let mut best: Option<(usize, f32)> = None;
-            for (i, &(vx, vy)) in hv.iter().enumerate() {
-                let mut d = ((s.kit.mx - px(vx)).powi(2) + (s.kit.my - py(vy)).powi(2)).sqrt();
-                if sym {
-                    d = d.min(((s.kit.mx - px(-vx)).powi(2) + (s.kit.my - py(m * vy)).powi(2)).sqrt());
-                }
-                if d <= 6.0 && best.map_or(true, |b| d < b.1) {
-                    best = Some((i, d));
-                }
-            }
-            best.map(|b| b.0)
-        };
-        let pick_hand = |s: &Self, hands: &Vec<Hand>| -> Option<(usize, bool)> {
-            let mut best: Option<((usize, bool), f32)> = None;
-            for (i, hd) in hands.iter().enumerate() {
-                let d = ((s.kit.mx - px((hd.1).0)).powi(2) + (s.kit.my - py((hd.1).1)).powi(2)).sqrt();
-                if d <= 5.0 && best.map_or(true, |b| d < b.1) {
-                    best = Some(((i, false), d));
-                }
-                if let Some(((gx, gy), _)) = hd.3 {
-                    let d = ((s.kit.mx - px(gx)).powi(2) + (s.kit.my - py(gy)).powi(2)).sqrt();
-                    if d <= 5.0 && best.map_or(true, |b| d < b.1) {
-                        best = Some(((i, true), d));
-                    }
-                }
-            }
-            best.map(|b| b.0)
-        };
-        let in_box = self.hit(x, y, w, h) && !self.hit(pen_x - 2.0, y, w - (pen_x - x) + 2.0, 22.0) && !self.hit(x, y, 62.0, 22.0);
-        if in_box && self.press && self.act == 0 {
-            let n = hv.len();
-            if let Some(i) = pick(self, &hv) {
-                if self.dbl(200 + i as i32) && interior(i, n) {
-                    hv.remove(i);
-                    if sym {
-                        hb[i + 1] = 0.0;
-                        hb.remove(i);
-                    } else {
-                        hb[i - 1] = 0.0;
-                        hb.remove(i);
-                    }
-                    self.last_clk_n = 0;
-                } else {
-                    self.act = 160;
-                    self.cpt = i;
-                }
-            } else if let Some((hi, ghost)) = pick_hand(self, &hands) {
-                let idx = hands[hi].0;
-                if self.dbl(300 + idx as i32) {
-                    hb[idx] = 0.0;
-                    self.last_clk_n = 0;
-                } else {
-                    self.act = 161;
-                    self.chd = hi;
-                    self.chg = ghost;
-                }
-            } else if n < cap {
-                let (mut vx, mut vy) = to_v(self.mx, self.my);
-                if sym && vx < 0.0 {
-                    vx = -vx;
-                    vy *= m;
-                }
-                let at = if sym { hv.iter().position(|p| p.0 > vx) } else { (1..n).find(|&k| hv[k].0 > vx) }.unwrap_or(n - 1);
-                let room = vx - xlo(&hv, at) >= MIN_GAP && hv[at].0 - vx >= MIN_GAP;
-                if room {
-                    hv.insert(at, (vx, vy.clamp(-1.0, 1.0)));
-                    if sym {
-                        hb[at] = 0.0;
-                        hb.insert(at + 1, 0.0);
-                    } else {
-                        hb[at - 1] = 0.0;
-                        hb.insert(at, 0.0);
-                    }
-                    self.act = 160;
-                    self.cpt = at;
-                    self.last_clk_n = 0;
-                }
-            }
-            self.vt1 = 0;
-            self.vt2 = 0;
-            self.press = false;
-        }
-        if self.act == 160 && self.down && self.cpt < hv.len() {
-            let (mut vx, mut vy) = to_v(self.mx, self.my);
-            let i = self.cpt;
-            if sym && vx < 0.0 {
-                vx = -vx;
-                vy *= m;
-            }
-            let n = hv.len();
-            if interior(i, n) {
-                hv[i].0 = vx.clamp(xlo(&hv, i) + MIN_GAP, hv[i + 1].0 - MIN_GAP);
-            }
-            hv[i].1 = vy.clamp(-1.0, 1.0);
-        }
-        if self.act == 161 && self.down && self.chd < hands.len() {
-            let (_, vy) = to_v(self.mx, self.my);
-            let hd = &hands[self.chd];
-            let b = match (self.chg, hd.3) {
-                (true, Some((_, gbase))) => m * (vy.clamp(-1.0, 1.0) - gbase),
-                _ => vy.clamp(-1.0, 1.0) - hd.2,
-            };
-            hb[hd.0] = b.clamp(-MAX_BEND, MAX_BEND);
-        }
-        c = if sym { Curve::from_half(&hv, &hb, self.even, lin) } else { Curve::from_points_bends(&hv, &hb, lin) };
-        if c != before {
-            self.env.params.store_curve(ab, &c);
-        }
-        let prev = self.dk;
-        self.set_dk(prev * 0.5);
-        self.setc(false);
-        for i in 0..(ew / 3.0).floor() as i32 {
-            let vx = -1.0 + 2.0 * i as f32 / (ew / 3.0).floor();
-            self.cv.fill(px(vx), py(vx), 1.0, 1.0);
-            self.cv.fill(px(vx), py(1.0), 1.0, 1.0);
-            self.cv.fill(px(vx), py(-1.0), 1.0, 1.0);
-            self.cv.fill(px(1.0), py(vx), 1.0, 1.0);
-            self.cv.fill(px(-1.0), py(vx), 1.0, 1.0);
-        }
-        self.set_dk(prev);
-        let n = 96;
-        let (mut lx, mut ly) = (px(-1.0), py(c.eval(-1.0) as f32));
-        for i in 1..=n {
-            let vx = -1.0 + 2.0 * i as f32 / n as f32;
-            let (qx, qy) = (px(vx), py(c.eval(vx as f64) as f32));
-            if sym && vx <= 0.0 {
-                self.setc(true);
-                if i % 2 == 0 {
-                    self.cv.line(lx, ly, qx, qy);
-                }
-            } else {
-                self.setc(false);
-                self.cv.line(lx, ly, qx, qy);
-            }
-            lx = qx;
-            ly = qy;
-        }
-        // the stretch of the curve the signal reaches at the current drive and bias
-        {
-            let (_, _, dr, bi, _) = self.scene(ab);
-            let (g, b, pk) = ((dr * 0.01 * 36.0 * 0.11512925).exp(), bi * 0.01, self.sat_level() as f64);
-            if (dr > 0.0 || bi != 0.0) && pk > 0.0005 {
-                let (lo, hi) = ((b - pk * g).max(-1.0) as f32, (b + pk * g).min(1.0) as f32);
-                if hi > lo {
-                    let keep = self.dk;
-                    self.set_dk(keep * 0.6);
-                    self.setc(true);
-                    let m = ((hi - lo) * 48.0).ceil().max(2.0) as i32;
-                    let (mut ax, mut ay) = (px(lo), py(c.eval(lo as f64) as f32));
-                    for j in 1..=m {
-                        let vx = lo + (hi - lo) * j as f32 / m as f32;
-                        let (qx, qy) = (px(vx), py(c.eval(vx as f64) as f32));
-                        self.cv.line(ax, ay, qx, qy);
-                        ax = qx;
-                        ay = qy;
-                    }
-                    self.set_dk(keep);
-                }
-            }
-        }
-        self.setc(false);
-        let hot = if self.act == 160 { Some(self.cpt) } else { pick(self, &hv) };
-        let nh = hv.len();
-        for (i, &(vx, vy)) in hv.iter().enumerate() {
-            let (qx, qy) = (px(vx).round(), py(vy).round());
-            self.setc(hot == Some(i));
-            let end = if sym { i + 1 == nh } else { i == 0 || i + 1 == nh };
-            if end {
-                self.cv.boxr(qx - 2.0, qy - 2.0, 5.0, 5.0);
-            } else {
-                self.cv.fill(qx - 2.0, qy - 2.0, 5.0, 5.0);
-            }
-            if sym {
-                let (gx, gy) = (px(-vx).round(), py(m * vy).round());
-                let pd = self.dk;
-                self.set_dk(pd * 0.6);
-                self.cv.boxr(gx - 2.0, gy - 2.0, 5.0, 5.0);
-                self.set_dk(pd);
-            }
-        }
-        let hot_h = if self.act == 161 { Some(self.chd) } else if hot.is_none() { pick_hand(self, &hands).map(|p| p.0) } else { None };
-        let mut now: Vec<(usize, (f32, f32))> = Vec::new();
-        if sym {
-            let nh = hv.len();
-            let first = c.n.saturating_sub(nh);
-            for j in 0..nh {
-                if (j == 0 && !self.even) || (if j == 0 { first.wrapping_sub(1) } else { first + j - 1 }) >= c.n - 1 {
-                    continue;
-                }
-                let kf = if j == 0 { first - 1 } else { first + j - 1 };
-                let (xm, by) = c.handle_base(kf);
-                now.push((j, (xm, by + c.bend[kf])));
-            }
-        } else {
-            for k in 0..c.n - 1 {
-                let (xm, by) = c.handle_base(k);
-                now.push((k, (xm, by + c.bend[k])));
-            }
-        }
-        for (idx, (hx, hy)) in now.iter() {
-            let on = hot_h.map_or(false, |hh| hands.get(hh).map_or(false, |hd| hd.0 == *idx));
-            let (qx, qy) = (px(*hx).round(), py(*hy).round());
-            self.setc(on);
-            self.cv.disc(qx, qy, 3.0);
-            self.cv.setbg();
-            self.cv.disc(qx, qy, 1.6);
-            if sym && hands.iter().any(|hd| hd.0 == *idx && hd.3.is_some()) {
-                let (gx, gy) = (px(-*hx).round(), py(c.eval(-(*hx) as f64) as f32).round());
-                let pd = self.dk;
-                self.set_dk(pd * 0.6);
-                self.setc(false);
-                self.cv.disc(gx, gy, 3.0);
-                self.cv.setbg();
-                self.cv.disc(gx, gy, 1.6);
-                self.set_dk(pd);
-            }
-        }
-        self.setc(false);
-        self.tool_btn(pen_x, y + 3.0, 0, !sym);
-        self.tool_btn(sym_x, y + 3.0, 1, sym && !self.even);
-        self.tool_btn(ev_x, y + 3.0, 2, sym && self.even);
-        self.cv.set_font(1);
-        let _ = (hp, hs, he);
-        let tool = if !sym { "FREE" } else if self.even { "EVEN" } else { "ODD" };
-        self.cv.text(x + 3.0, y + h - 11.0, tool);
-        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{}", c.n, DRAW_PTS));
-    }
-
-
-    // ------------------------------------------------------------------ EQ page (SatComp's, two stages: PRE and LOOP)
-    fn eqv(&self) -> usize {
-        self.env.params.eq_view.load(Ordering::Relaxed).clamp(0, 1) as usize
-    }
-
-    fn eq_stage(&self, st: usize) -> satcomp_dsp::EqStageParams {
-        if st == 1 {
-            self.env.dsp.eq_loop
-        } else {
-            self.env.dsp.eq_pre
-        }
-    }
-
-    fn eq_fx(&self, f: f32) -> f32 {
-        self.ex0 + (f.max(20.0) / 20.0).ln() * 0.14476483 * (self.epw - 1.0)
-    }
-    fn eq_xf(&self, px: f32) -> f32 {
-        20.0 * ((px - self.ex0) / (self.epw - 1.0) * 6.9077553).exp()
-    }
-    fn eq_gy(&self, g: f32) -> f32 {
-        self.ey0 + (self.eph - 2.0) * 0.5 * (1.0 - g / 18.0)
-    }
-    fn eq_yg(&self, py: f32) -> f32 {
-        (1.0 - (py - self.ey0) / ((self.eph - 2.0) * 0.5)) * 18.0
-    }
-
-    /// Pixel distance from a node to its Q brackets for Q slot `n` (log Q: closed = max Q, open = min Q).
-    fn eq_qd(&self, n: usize) -> f32 {
-        let (qmin, qmax) = (self.meta[n].min, self.meta[n].max);
-        EQ_QB_MIN + EQ_QB_SPAN * ((qmax / self.sget(n).clamp(qmin, qmax)).ln() / (qmax / qmin).ln())
-    }
-
-    fn eq_disp_prep(&mut self, st: usize) {
-        let sr = self.env.shared.sample_rate.load(Ordering::Relaxed) as f64;
-        let stage = self.eq_stage(st);
-        for b in 0..3 {
-            let d = decode_band(&stage, b);
-            self.dsc[b] = eq_coef(d.kind, d.freq, d.gain, d.q, sr);
-            self.dsa[b] = d.on;
-            self.enx[b] = self.eq_fx(d.freq as f32);
-            self.eny[b] = if d.kind <= 1 { self.eq_gy(0.0) } else { self.eq_gy(d.gain as f32) };
-            self.ekd[b] = d.kind;
-        }
-        let (t, p) = decode_tilt(&stage);
-        self.et_t = t as f32;
-        self.et_p = p as f32;
-        self.dsc[3] = eq_coef(2, p, -t * 0.5, 0.4, sr);
-        self.dsc[4] = eq_coef(3, p, t * 0.5, 0.4, sr);
-        self.dsa[3] = t != 0.0;
-        self.dsa[4] = t != 0.0;
-    }
-
-    fn eq_curve_db(&self, f: f32) -> f32 {
-        let sr = self.env.shared.sample_rate.load(Ordering::Relaxed) as f64;
-        let w = 2.0 * std::f64::consts::PI * (f as f64).min(sr * 0.49) / sr;
-        let mut d = 0.0;
-        for k in 0..5 {
-            if self.dsa[k] {
-                d += mag_db(&self.dsc[k], w);
-            }
-        }
-        d as f32
-    }
-
-    /// filter glyphs (SatComp's). kind: 0 HPF, 1 LPF, 2 low shelf, 3 high shelf, 4 bell
-    fn glyph(&mut self, kind: u8, cx: f32, cy: f32) {
-        let gk = 0.75;
-        let (gx0, gy0) = (cx - 9.0 * gk, cy - 5.5 * gk);
-        let seg = |ax: f32, ay: f32, bx: f32, by: f32| {
-            self.cv.line(gx0 + ax * gk, gy0 + ay * gk, gx0 + bx * gk, gy0 + by * gk);
-        };
-        match kind {
-            0 => {
-                seg(0.85, 8.0, 5.23, 1.0);
-                seg(5.23, 1.0, 18.85, 1.0);
-            }
-            1 => {
-                seg(0.0, 1.0, 13.6, 1.0);
-                seg(13.6, 1.0, 18.0, 8.0);
-            }
-            2 => {
-                seg(0.0, 1.0, 6.88, 1.0);
-                seg(6.88, 1.0, 11.5, 9.0);
-                seg(11.5, 9.0, 18.0, 9.0);
-            }
-            3 => {
-                seg(0.0, 9.0, 6.5, 9.0);
-                seg(6.5, 9.0, 11.1, 1.0);
-                seg(11.1, 1.0, 18.0, 1.0);
-            }
-            _ => {
-                seg(0.0, 10.45, 5.69, 10.45);
-                seg(5.69, 10.45, 9.27, 2.45);
-                seg(9.27, 2.45, 12.84, 10.45);
-                seg(12.84, 10.45, 18.0, 10.45);
-            }
-        }
-    }
-
-    /// one band's type strip (3 filter glyphs) over its Q cell. n = the band's Type slot, Q = n+3
-    #[allow(clippy::too_many_arguments)]
-    fn typeq(&mut self, n: usize, b: usize, x: f32, y: f32, w: f32, h: f32) {
-        let nq = n + 3;
-        let sw = (w / 3.0).floor();
-        let sel = ui_idx(b, self.sget(n) as f64);
-        let def = if b == 1 { 2 } else { 1 };
-        self.help_slot(n, x, y, w, 17.0);
-        self.help_slot(nq, x, y + 18.0, w, h - 18.0);
-        for i in 0..3usize {
-            let sx = x + i as f32 * sw;
-            if self.hit(sx, y, sw, 17.0) && self.press && self.act == 0 {
-                self.click_set(n, ((i + 3 - def) % 3) as f32);
-                self.press = false;
-            }
-            if i == sel {
-                self.setc(false);
-                self.cv.fill(sx, y, sw, 17.0);
-                self.cv.setbg();
-            } else {
-                self.setc(false);
-            }
-            self.glyph(kind_of(b, i), sx + sw * 0.5, y + 8.5);
-        }
-        self.setc(self.act == nq as i32);
-        self.cv.boxr(x, y, w, h);
-        self.setc(false);
-        self.cv.fill(x, y + 17.0, w, 1.0);
-        let hq = self.hit(x, y + 18.0, w, h - 18.0);
-        if hq && self.press && self.act == 0 {
-            self.begin_drag(nq);
-        }
-        if hq && self.wheel != 0 {
-            self.wheel_adj(nq);
-        }
-        let t = self.n2t(nq, self.sget(nq));
-        self.setc(self.act == nq as i32);
-        self.cv.set_font(1);
-        self.cv.text(x + 3.0, y + 22.0, "Q");
-        let s = self.fmt(nq, self.sget(nq));
-        self.cv.textc_n(x + 8.0, y + 22.0, w - 8.0, &s);
-        self.cv.fill(x + 2.0, y + h - 4.0, ((t * (w - 4.0)).floor()).max(1.0), 2.0);
-        self.setc(false);
-    }
-
-    /// The EQ plot of the stage on view (nodes: drag = freq / gain, double-click = reset; brackets of the node clicked last =
-    /// Q; the dotted line = PIVOT; drag empty space sideways = TILT), PRE | LOOP at its foot.
-    fn draw_eq(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        self.ex0 = x + 1.0;
-        self.epw = w - 2.0;
-        self.ey0 = y + 1.0;
-        self.eph = h - 14.0;
-        let eqv = self.eqv();
-        let sb = S_EQ_PRE + eqv * 15;
-        let tn = sb + 12;
-        let hv = self.hit(x, y, w, self.eph);
-        self.eq_disp_prep(eqv);
-        let mut best: i32 = -1;
-        let mut bd = 80.0;
-        for b in 0..3 {
-            let d2 = (self.mx - self.enx[b]).powi(2) + (self.my - self.eny[b]).powi(2);
-            if d2 < bd {
-                bd = d2;
-                best = b as i32;
-            }
-        }
-        let mut pvx = self.eq_fx(self.et_p);
-        let sel = self.eq_sel[eqv];
-        if hv && sel >= 0 && self.press && self.act == 0 {
-            let b = sel as usize;
-            let d = self.eq_qd(sb + b * 4 + 3);
-            let vis = |bx: f32| bx >= x + 1.0 && bx <= x + w - 2.0;
-            let (nx, ny) = (self.enx[b], self.eny[b]);
-            let on_node = (0..3).any(|k| k != b && (self.mx - self.enx[k]).abs() <= 4.5 && (self.my - self.eny[k]).abs() <= 4.5);
-            let near = !on_node && (self.my - ny).abs() <= 8.0 && [nx - d, nx + d].iter().any(|&bx| vis(bx) && (self.mx - bx).abs() <= 3.0);
-            if near {
-                self.act = 112;
-                self.vt1 = sb + b * 4 + 3;
-                self.vt2 = 0;
-                self.press = false;
-            }
-        }
-        if self.act == 112 && self.down && sel >= 0 {
-            let n = sb + sel as usize * 4 + 3;
-            let (qmin, qmax) = (self.meta[n].min, self.meta[n].max);
-            let t = ((self.mx - self.enx[sel as usize]).abs() - EQ_QB_MIN) / EQ_QB_SPAN;
-            let q = qmax * (qmin / qmax).powf(t.clamp(0.0, 1.0));
-            self.setv(n, q);
-        }
-        if hv && self.wheel != 0 && best >= 0 {
-            self.wheel_adj(sb + best as usize * 4 + 3);
-        }
-        if hv && self.press && self.act == 0 {
-            if best >= 0 {
-                let bi = best as usize;
-                let n = sb + bi * 4;
-                self.eq_sel[eqv] = best;
-                if self.dbl(130 + best) {
-                    let d = self.meta[n + 1].def;
-                    self.sset(n + 1, d);
-                    self.sset(n + 2, 0.0);
-                    self.end_touch(n + 1);
-                    self.end_touch(n + 2);
-                } else {
-                    self.act = 101 + best;
-                    self.vt1 = n + 1;
-                    self.vt2 = if self.ekd[bi] > 1 { n + 2 } else { 0 };
-                    self.gdx = self.enx[bi] - self.mx;
-                    self.gdy = self.eny[bi] - self.my;
-                }
-            } else if (self.mx - pvx).abs() <= 3.0 {
-                if self.dbl(140) {
-                    let d = self.meta[sb + 13].def;
-                    self.click_set(sb + 13, d);
-                } else {
-                    self.act = 110;
-                    self.vt1 = sb + 13;
-                    self.vt2 = 0;
-                    self.gdx = pvx - self.mx;
-                }
-            } else if self.dbl(141) {
-                self.click_set(tn, 0.0);
-            } else {
-                self.act = 111;
-                self.vt1 = tn;
-                self.vt2 = 0;
-                self.tacc = self.sget(tn);
-                self.tlast = self.mx;
-            }
-            self.press = false;
-        }
-        if (101..=103).contains(&self.act) && self.down {
-            let b = (self.act - 101) as usize;
-            let n = sb + b * 4;
-            let f = self.eq_xf(self.mx + self.gdx);
-            self.setv(n + 1, f);
-            if self.ekd[b] > 1 {
-                let g = self.eq_yg(self.my + self.gdy);
-                self.setv(n + 2, g);
-            }
-        }
-        if self.act == 110 && self.down {
-            let f = self.eq_xf(self.mx + self.gdx);
-            self.setv(sb + 13, f);
-        }
-        if self.act == 111 && self.down {
-            self.tacc += (self.mx - self.tlast) * (24.0 / self.epw) * if self.shift { 0.15 } else { 1.0 };
-            self.tlast = self.mx;
-            self.tacc = self.tacc.clamp(-12.0, 12.0);
-            let t = self.tacc;
-            self.setv(tn, t);
-        }
-        self.refresh_dsp();
-        self.eq_disp_prep(eqv);
-        pvx = self.eq_fx(self.et_p);
-        // ---- drawing
-        let eq_on = self.env.dsp.eq_on;
-        self.setc(false);
-        self.cv.boxr(x, y, w, h);
-        self.grid10(x + 1.0, y + 1.0, w - 2.0, self.eph - 2.0);
-        self.setc(false);
-        self.cv.fill(x + 1.0, self.eq_gy(0.0).floor(), w - 2.0, 1.0);
-        for i in 0..((self.eph - 2.0) / 3.0).floor() as i32 {
-            self.cv.fill(pvx, self.ey0 + i as f32 * 3.0, 1.0, if self.act == 110 { 3.0 } else { 2.0 });
-        }
-        // the other stage, faint
-        let other = 1 - eqv;
-        let keep = (self.dsc, self.dsa);
-        self.eq_disp_prep(other);
-        let n = (self.epw / 2.0).floor() as i32;
-        let k0 = self.dk;
-        self.set_dk(k0 * 0.3);
-        self.setc(false);
-        let (mut lx, mut ly) = (0.0, 0.0);
-        for i in 0..=n {
-            let px = self.ex0 + i as f32 * (self.epw - 1.0) / n as f32;
-            let py = self.eq_gy(self.eq_curve_db(self.eq_xf(px)).clamp(-18.0, 18.0));
-            if i > 0 {
-                self.cv.line(lx, ly, px, py);
-            }
-            lx = px;
-            ly = py;
-        }
-        self.set_dk(k0);
-        self.eq_disp_prep(eqv);
-        (self.dsc, self.dsa) = keep;
-        self.set_dk(if eq_on { k0 } else { k0 * 0.5 });
-        self.setc(false);
-        let (mut lx, mut ly) = (0.0, 0.0);
-        for i in 0..=n {
-            let px = self.ex0 + i as f32 * (self.epw - 1.0) / n as f32;
-            let py = self.eq_gy(self.eq_curve_db(self.eq_xf(px)).clamp(-18.0, 18.0));
-            if i > 0 {
-                self.cv.line(lx, ly, px, py);
-            }
-            lx = px;
-            ly = py;
-        }
-        self.set_dk(k0);
-        for b in 0..3 {
-            self.cv.setbg();
-            self.cv.fill(self.enx[b] - 4.0, self.eny[b] - 4.0, 9.0, 9.0);
-            self.setc(false);
-            self.cv.fill(self.enx[b] - 3.0, self.eny[b] - 3.0, 7.0, 7.0);
-            if self.act == 101 + b as i32 {
-                self.setc(true);
-                self.cv.fill(self.enx[b] - 1.0, self.eny[b] - 1.0, 3.0, 3.0);
-            }
-        }
-        let sel = self.eq_sel[eqv];
-        if sel >= 0 {
-            let b = sel as usize;
-            let d = self.eq_qd(sb + b * 4 + 3);
-            let (px, py) = (self.enx[b], self.eny[b].floor());
-            let (top, bot) = ((py - 7.0).max(y + 1.0), (py + 8.0).min(self.ey0 + self.eph - 2.0));
-            self.setc(self.act == 112);
-            for (bx, dir) in [(px - d, 1.0f32), (px + d, -1.0f32)] {
-                let bx = bx.floor();
-                if bx < x + 1.0 || bx > x + w - 2.0 {
-                    continue;
-                }
-                let tx = bx.min(bx + 2.0 * dir).max(x + 1.0);
-                let tw = 3.0f32.min(x + w - 1.0 - tx);
-                self.cv.fill(bx, top, 1.0, bot - top);
-                if py - 7.0 >= y + 1.0 {
-                    self.cv.fill(tx, top, tw, 1.0);
-                }
-                if py + 8.0 <= self.ey0 + self.eph - 2.0 {
-                    self.cv.fill(tx, bot - 1.0, tw, 1.0);
-                }
-            }
-        }
-        self.setc(false);
-        self.cv.set_font(1);
-        let s = if self.et_t.abs() < 0.05 { "TILT 0.0dB".to_string() } else { format!("TILT {:+.1}dB", self.et_t) };
-        self.cv.text_n(x + 3.0, y + 2.0, &s);
-        if !eq_on {
-            self.cv.textr(x, y + 2.0, w - 4.0, "EQ OFF");
-        }
-        self.help_area("eq_graph", x, y, w, self.eph);
-        // ---- stage tabs
-        let sw = (w / 2.0).floor();
-        let ey = y + self.eph;
-        if self.btn_sel(x, ey, sw + 1.0, 14.0, "PRE", (eqv == 0) as u8) {
-            self.env.params.eq_view.store(0, Ordering::Relaxed);
-        }
-        if self.btn_sel(x + sw, ey, w - sw, 14.0, "LOOP", (eqv == 1) as u8) {
-            self.env.params.eq_view.store(1, Ordering::Relaxed);
-        }
-        self.help_area("eq_tabs", x, ey, w, 14.0);
-    }
-
-    /// (PRE, LOOP) stage active: any band on, tilt, or out gain != 0
-    fn eq_active(&self) -> (bool, bool) {
-        let act = |st: usize| {
-            let p = self.eq_stage(st);
-            (0..3).any(|b| decode_band(&p, b).on) || decode_tilt(&p).0 != 0.0 || p.out_gain.clamp(-12.0, 12.0) != 0.0
-        };
-        (act(0), act(1))
-    }
-
-    /// The EQ page's cells: three band columns (type + Q, FREQ, GAIN) and PIVOT / TILT / OUT GAIN.
-    fn draw_eq_cells(&mut self) {
-        let eqv = self.eqv();
-        let sb = S_EQ_PRE + eqv * 15;
-        let hx = |i: usize| COL_HUB + 70.0 * i as f32;
-        for b in 0..3usize {
-            let n = sb + b * 4;
-            let x = hx(b);
-            self.typeq(n, b, x, R1, CW, CH);
-            self.cell(n + 1, x, R2, CW, CH, "FREQ");
-            let d = decode_band(&self.eq_stage(eqv), b);
-            if d.kind <= 1 {
-                self.setc(false);
-                self.cv.boxr(x, R3, CW, CH);
-                self.cv.set_font(1);
-                self.cv.text(x + 3.0, R3 + 3.0, "GAIN");
-                self.cv.set_font(2);
-                self.cv.textc_n(x, R3 + 16.0, CW, "---");
-            } else {
-                self.cell(n + 2, x, R3, CW, CH, "GAIN");
-            }
-        }
-        self.cell(sb + 13, hx(3), R1, CW, CH, "PIVOT");
-        self.cell(sb + 12, hx(3), R2, CW, CH, "TILT");
-        self.cell_o(sb + 14, hx(3), R3, CW, CH, "OUT GAIN");
-    }
-
-    // ------------------------------------------------------------------ window size
     fn cur_scale(&self) -> f32 {
         self.env.params.editor_state.size().0 as f32 / W
     }
@@ -2355,7 +1208,15 @@ impl<'a> Gui<'a> {
                         let mn = self.meta[n].min;
                         self.click_set(n, id as f32 + mn);
                     }
-                    MenuKind::Algo => self.pick_algo(id as usize),
+                    MenuKind::VapFx if id >= 100 => {
+                        self.click_set(V_FX, 4.0);
+                        self.click_set(V_FX_SHAPE, (id - 100) as f32);
+                        self.vap_last_fx = 4;
+                    }
+                    MenuKind::VapFx => {
+                        self.click_set(V_FX, id as f32);
+                        self.vap_last_fx = id;
+                    }
                     MenuKind::Palette if id >= 1000 => self.set_light(!self.light),
                     MenuKind::Palette => self.set_pal(id as usize),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
@@ -2437,9 +1298,6 @@ impl<'a> Gui<'a> {
         for (n, v) in p.writes() {
             self.click_set(n, v);
         }
-        for (k, c) in p.drawn().iter().enumerate() {
-            self.env.params.store_curve_k(k, c);
-        }
         self.set_preset_name(&p.name);
         self.base = None;
         self.hold_until = self.now + 0.6;
@@ -2471,11 +1329,11 @@ impl<'a> Gui<'a> {
                 return true;
             }
         }
-        b.drawn() != self.env.params.curves()
+        false
     }
 
     fn capture(&self, name: &str) -> Preset {
-        Preset::capture(name, |n| self.sget(n), &self.env.params.curves())
+        Preset::capture(name, |n| self.sget(n))
     }
 
     fn preset_count(&self) -> usize {
@@ -2625,7 +1483,7 @@ impl<'a> Gui<'a> {
 
     /// Preset bar (header): save | name dropdown | prev next | ?
     fn preset_bar(&mut self, y: f32, h: f32) {
-        let (sx, nx, nw, ax, qx) = (222.0, 240.0, 100.0, 340.0, 380.0);
+        let (sx, nx, nw, ax, qx) = (180.0, 198.0, 240.0, 440.0, 482.0);
         if self.hbtn(sx, y, h, h, "", 0) {
             self.pending = 2;
         }
@@ -2683,17 +1541,17 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// Oversampling dropdown (header): 1x 2x 4x 8x of the saturator.
+    /// Oversampling dropdown (header): 1x 2x 4x for every sat stage.
     fn os_dropdown(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let os = ((self.sget(S_OS) + 0.5).floor() as i32).clamp(0, 3);
+        let os = ((self.sget(S_OS) + 0.5).floor() as i32).clamp(0, 2);
         let hv = self.hit(x, y, w, h);
         if hv && self.press && self.act == 0 {
-            let items = (0..4).map(|i| format!("{}x OVERSAMPLE", 1 << i)).collect();
+            let items = (0..3).map(|i| format!("{}x OVERSAMPLE", 1 << i)).collect();
             self.open_menu(MenuKind::Param(S_OS), x, y + h, items, os as usize);
             self.press = false;
         }
         if hv && self.wheel != 0 {
-            self.click_set(S_OS, (os + if self.wheel > 0 { -1 } else { 1 }).clamp(0, 3) as f32);
+            self.click_set(S_OS, (os + if self.wheel > 0 { -1 } else { 1 }).clamp(0, 2) as f32);
         }
         self.setc(false);
         if hv {
@@ -2706,10 +1564,929 @@ impl<'a> Gui<'a> {
         self.cv.textc_n(x, y + ((h - 8.0) * 0.5).floor(), w, &format!("{}x", 1 << os));
         self.setc(false);
     }
+}
 
+impl<'a> Gui<'a> {
+    // ------------------------------------------------------------------ module pieces
+    /// [<] NAME [>] over a choice slot: the arrows step (wrapping), the name opens the list, wheel steps.
+    fn arrow_sel(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, names: &[&str]) {
+        let aw = 16.0;
+        let cy = y + h * 0.5;
+        self.help_slot(n, x, y, w, h);
+        let hv = self.hit(x, y, w, h);
+        let mn = self.meta[n].min;
+        let last = names.len() as i32 - 1;
+        let sel = ((self.sget(n) - mn + 0.5).floor() as i32).clamp(0, last);
+        if hv && self.wheel != 0 && self.menu.is_none() {
+            let nx = (sel + if self.wheel > 0 { -1 } else { 1 }).clamp(0, last);
+            self.click_set(n, nx as f32 + mn);
+            self.wheel = 0;
+        }
+        if hv && (self.press || self.rpress) && self.act == 0 && self.menu.is_none() {
+            if self.press && self.mx < x + aw {
+                self.click_set(n, ((sel + last) % (last + 1)) as f32 + mn);
+            } else if self.press && self.mx >= x + w - aw {
+                self.click_set(n, ((sel + 1) % (last + 1)) as f32 + mn);
+            } else {
+                let items = names.iter().map(|s| s.to_string()).collect();
+                self.open_menu(MenuKind::Param(n), x + aw, y + h, items, sel as usize);
+            }
+            self.press = false;
+            self.rpress = false;
+        }
+        let sel = ((self.sget(n) - mn + 0.5).floor() as i32).clamp(0, last);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.fill(x + aw, y, 1.0, h);
+        self.cv.fill(x + w - aw - 1.0, y, 1.0, h);
+        self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
+        self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
+        self.cv.set_font(1);
+        self.cv.textc(x + aw, y + ((h - 8.0) * 0.5).floor(), w - 2.0 * aw, names[sel as usize]);
+        self.setc(false);
+    }
 
-    /// About page signal flow: IN > EQ > SAT (PRE) > ALGO (SAT LOOP, EQ LOOP) > SAT (POST) > GATE > OUT. A stage lights while it
-    /// works.
+    /// A module's head: [TAG] (lit while on; click = on / off) and [< NAME >].
+    fn module_head(&mut self, m: u8, x: f32, w: f32, bd: f32) {
+        let (on_slot, sel, tag, names): (usize, usize, &str, &[&str]) = match m {
+            DLY => (D_ON, D_MODE, "DELAY", &DLY_MODES),
+            RVB => (R_ON, R_ALGO, "REVERB", &RVB_ALGOS),
+            _ => (T_ON, T_ALGO, "TEXTURE", &TXT_ALGOS),
+        };
+        let on = self.sget(on_slot) > 0.5;
+        self.set_dk(bd);
+        self.cv.set_font(1);
+        let tw = (self.cv.text_w(tag) + 12.0).ceil();
+        if self.hbtn(x, TAG_Y, tw, 20.0, tag, on as u8) {
+            self.click_set(on_slot, if on { 0.0 } else { 1.0 });
+        }
+        self.dim_if(!on, bd);
+        self.arrow_sel(sel, x + tw + 4.0, TAG_Y, w - tw - 4.0, 20.0, names);
+        self.set_dk(bd);
+    }
+
+    /// A box with nothing in it (a module with fewer controls than cells), dimmed.
+    fn empty_cell(&mut self, x: f32, y: f32) {
+        let keep = self.dk;
+        self.set_dk(keep * 0.35);
+        self.setc(false);
+        self.cv.boxr(x, y, CW, CH);
+        self.set_dk(keep);
+    }
+
+    /// RATE: ms when FREE, the division (drag / wheel steps, right-click = the list) when SYNC.
+    fn rate_cell(&mut self, free: usize, div: usize, x: f32, y: f32, lbl: &str, sync: bool) {
+        if sync {
+            self.rclick_list(div, x, y, CW, CH, Some(&DIV_NAMES));
+            self.wheel_int(div, x, y, CW, CH);
+            self.cell(div, x, y, CW, CH, lbl);
+        } else {
+            self.cell(free, x, y, CW, CH, lbl);
+        }
+    }
+
+    /// The band as a small response graph (Serum's HPF-BPF-LPF combo): x = FREQ, y = BW (top = open, bottom = a narrow
+    /// band-pass). Drag moves both, wheel = BW, double-click resets both.
+    #[allow(clippy::too_many_arguments)]
+    fn band_graph(&mut self, nf: usize, nb: usize, x: f32, y: f32, w: f32, h: f32, act: i32) {
+        self.help_area("band", x, y, w, h);
+        let hv = self.hit(x, y, w, h);
+        if hv && self.press && self.act == 0 && self.menu.is_none() {
+            if self.dbl(act) {
+                let (df, db) = (self.meta[nf].def, self.meta[nb].def);
+                self.click_set(nf, df);
+                self.click_set(nb, db);
+            } else {
+                self.act = act;
+                self.vt1 = nf;
+                self.vt2 = nb;
+            }
+            self.press = false;
+        }
+        if hv && self.wheel != 0 && self.act == 0 {
+            self.wheel_adj(nb);
+        }
+        let (px, pw) = (x + 3.0, w - 6.0);
+        if self.act == act && self.down {
+            let tx = ((self.mx - px) / pw).clamp(0.0, 1.0);
+            let ty = ((y + h - 3.0 - self.my) / (h - 6.0)).clamp(0.0, 1.0);
+            self.setv(nf, 20.0 * 1000f32.powf(tx));
+            self.setv(nb, ty * 100.0);
+        }
+        let (f, b) = (self.sget(nf), self.sget(nb));
+        let band = Band { freq: f as f64, bw: b as f64 / 100.0 };
+        self.setc(self.act == act);
+        self.cv.boxr(x, y, w, h);
+        // the response: 0 dB near the top, -30 dB at the bottom
+        let (top, span) = (y + 5.0, h - 8.0);
+        let mut prev: Option<(f32, f32)> = None;
+        for c in 0..=(pw as usize) {
+            let fr = 20.0 * 1000f64.powf(c as f64 / pw as f64);
+            let db = band.response_db(fr).max(-30.0) as f32;
+            let p = (px + c as f32, top + (-db / 30.0) * span);
+            if let Some(o) = prev {
+                self.cv.line(o.0, o.1, p.0, p.1);
+            }
+            prev = Some(p);
+        }
+        let nx = px + ((f / 20.0).max(1.0).ln() / 1000f32.ln()).clamp(0.0, 1.0) * pw;
+        let ny = y + h - 3.0 - (b / 100.0).clamp(0.0, 1.0) * (h - 6.0);
+        self.cv.disc(nx, ny, 2.5);
+        self.setc(false);
+    }
+
+    /// The shaper's curve, small (the strip's icon), in the accent colour.
+    fn curve_icon(&mut self, x: f32, y: f32, w: f32, h: f32, shape: i32, drive: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let g = 0.5 * 10f64.powf(36.0 * drive as f64 / 20.0);
+        let n = 20;
+        let ys: Vec<f64> = (0..=n).map(|i| shaper(shape, ((-1.0 + 2.0 * i as f64 / n as f64) * g).clamp(-8.0, 8.0))).collect();
+        let m = ys.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        if m < 1e-9 {
+            return;
+        }
+        let (ix, iy, iw, ih) = (x + 3.0, y + 3.0, w - 6.0, h - 6.0);
+        self.setc(true);
+        for i in 1..=n {
+            let p = |k: usize| (ix + iw * k as f32 / n as f32, iy + ih * 0.5 - (ys[k] / m) as f32 * ih * 0.5);
+            let (a, b) = (p(i - 1), p(i));
+            self.cv.line(a.0, a.1, b.0, b.1);
+        }
+        self.setc(false);
+    }
+
+    /// A filter's shape, small (VAPORIZE's MOD icon): 1 LPF, 2 BPF, 3 HPF.
+    fn filter_icon(&mut self, x: f32, y: f32, w: f32, h: f32, kind: i32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let (l, r, t, b) = (x + 3.0, x + w - 3.0, y + 5.0, y + h - 4.0);
+        let m = (l + r) * 0.5;
+        self.setc(true);
+        match kind {
+            1 => {
+                self.cv.line(l, t, m, t);
+                self.cv.line(m, t, r, b);
+            }
+            2 => {
+                self.cv.line(l, b, m, t);
+                self.cv.line(m, t, r, b);
+            }
+            3 => {
+                self.cv.line(l, b, m, t);
+                self.cv.line(m, t, r, t);
+            }
+            _ => {}
+        }
+        self.setc(false);
+    }
+
+    /// STAGE in one short row, limited to the positions the module allows: click cycles, wheel steps, right-click = the list.
+    fn stage_row(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, stages: &[&str]) {
+        self.help_slot(n, x, y, w, h);
+        let last = stages.len() as i32 - 1;
+        let cur = ((self.sget(n) + 0.5).floor() as i32).clamp(0, last);
+        let hv = self.hit(x, y, w, h);
+        if hv && self.menu.is_none() {
+            if self.press && self.act == 0 {
+                self.click_set(n, ((cur + 1) % (last + 1)) as f32);
+                self.press = false;
+            } else if self.rpress {
+                let items = stages.iter().map(|s| s.to_string()).collect();
+                self.open_menu(MenuKind::Param(n), x, y + h, items, cur as usize);
+                self.rpress = false;
+            } else if self.wheel != 0 {
+                self.click_set(n, (cur + if self.wheel > 0 { -1 } else { 1 }).clamp(0, last) as f32);
+                self.wheel = 0;
+            }
+        }
+        let cur = ((self.sget(n) + 0.5).floor() as i32).clamp(0, last);
+        self.setc(false);
+        if hv {
+            self.cv.fill(x, y, w, h);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, h);
+        }
+        self.cv.set_font(1);
+        let ty = y + ((h - 8.0) * 0.5).floor();
+        self.cv.text(x + 3.0, ty, "STAGE");
+        self.cv.textr(x, ty, w - 3.0, stages[cur as usize]);
+        self.setc(false);
+    }
+
+    /// A module's sat strip: [SAT][curve][SHAPE] over [STAGE][DRIVE] (`stages`: the positions this module allows).
+    fn strip(&mut self, base: usize, x: f32, y: f32, w: f32, stages: &[&str], bd: f32) {
+        let on = self.sget(base) > 0.5;
+        let rh = (STRIP_H * 0.5).floor();
+        self.set_dk(bd);
+        if self.hbtn(x, y, 30.0, rh + 1.0, "SAT", on as u8) {
+            self.click_set(base, if on { 0.0 } else { 1.0 });
+        }
+        self.dim_if(!on, bd);
+        let shape = strip_shape((self.sget(base + 1) + 0.5).floor() as i32);
+        let drive = self.sget(base + 2) / 100.0;
+        self.curve_icon(x + 29.0, y, 20.0, rh + 1.0, shape, drive);
+        self.help_slot(base + 1, x + 29.0, y, 20.0, rh + 1.0);
+        self.drop(base + 1, x + 48.0, y, w - 48.0, rh + 1.0, "", &STRIP_UP, false);
+        let hw = (w * 0.5).floor();
+        self.stage_row(base + 3, x, y + rh, hw + 1.0, STRIP_H - rh, stages);
+        self.cell1(base + 2, x + hw, y + rh, w - hw, STRIP_H - rh, "DRIVE");
+        self.set_dk(bd);
+    }
+
+    /// VAPORIZE's MOD row in place of a sat strip: [MOD][icon][FX] over DRIVE (FREQ for the filters) and RAND.
+    fn vap_mod_row(&mut self, x: f32, y: f32, w: f32, bd: f32) {
+        let fx = ((self.sget(V_FX) + 0.5).floor() as i32).clamp(0, 4);
+        let on = fx > 0;
+        let rh = (STRIP_H * 0.5).floor();
+        self.set_dk(bd);
+        if self.hbtn(x, y, 30.0, rh + 1.0, "MOD", on as u8) {
+            if on {
+                self.vap_last_fx = fx;
+                self.click_set(V_FX, 0.0);
+            } else {
+                let last = self.vap_last_fx.clamp(1, 4);
+                self.click_set(V_FX, last as f32);
+            }
+        }
+        self.dim_if(!on, bd);
+        let menu = ((self.sget(V_FX_SHAPE) + 0.5).floor() as i32).clamp(0, 15);
+        if fx == 4 {
+            self.curve_icon(x + 29.0, y, 20.0, rh + 1.0, strip_shape(menu), self.sget(V_FX_DRIVE) / 100.0);
+        } else {
+            self.filter_icon(x + 29.0, y, 20.0, rh + 1.0, fx);
+        }
+        let label = match fx {
+            1..=3 => VAP_FX[fx as usize].to_string(),
+            4 => format!("SAT:{}", STRIP_UP[menu as usize]),
+            _ => "OFF".to_string(),
+        };
+        let (dx, dw, dh) = (x + 48.0, w - 48.0, rh + 1.0);
+        self.help_slot(V_FX, dx, y, dw, dh);
+        let hv = self.hit(dx, y, dw, dh);
+        if hv && (self.press || self.rpress) && self.act == 0 && self.menu.is_none() {
+            let mut items = vec![MItem { label: "FILTER".into(), kind: 1, id: -1 }];
+            for k in 1..=3 {
+                items.push(MItem { label: VAP_FX[k].into(), kind: 0, id: k as i32 });
+            }
+            items.push(MItem { label: String::new(), kind: 2, id: -1 });
+            items.push(MItem { label: "SATURATE".into(), kind: 1, id: -1 });
+            for (i, s) in STRIP_UP.iter().enumerate() {
+                items.push(MItem { label: format!("SAT:{s}"), kind: 0, id: 100 + i as i32 });
+            }
+            let checked = if fx == 4 { 100 + menu } else { fx };
+            self.menu = Some(Menu { kind: MenuKind::VapFx, x: dx, y: y + dh, items, checked, scroll: 0 });
+            self.press = false;
+            self.rpress = false;
+        }
+        self.setc(false);
+        self.cv.boxr(dx, y, dw, dh);
+        let (tx, ty) = (dx + dw - 9.0, y + ((dh - 4.0) * 0.5).floor());
+        self.cv.tri((tx - 3.0, ty), (tx + 3.0, ty), (tx, ty + 4.0));
+        self.cv.set_font(1);
+        self.cv.textc(dx, y + ((dh - 8.0) * 0.5).floor(), dw - 10.0, &label);
+        let hw = (w * 0.5).floor();
+        self.cell1(V_FX_DRIVE, x, y + rh, hw + 1.0, STRIP_H - rh, if fx == 4 { "DRIVE" } else { "FREQ" });
+        self.cell1(V_FX_RAND, x + hw, y + rh, w - hw, STRIP_H - rh, "RAND");
+        self.set_dk(bd);
+    }
+
+    // ------------------------------------------------------------------ displays
+    /// The delay times (L, R) in ms as the module runs them.
+    fn delay_times(&self) -> (f64, f64) {
+        let d = self.env.dsp.delay;
+        let tempo = (self.env.shared.tempo.load(Ordering::Relaxed) as f64).max(20.0);
+        let t = |sync: bool, ms: f64, div: usize| if sync { DIV_BEATS[div.min(DIV_BEATS.len() - 1)] * 60000.0 / tempo } else { ms };
+        if d.mode == SPRING {
+            let s = d.time_ms.clamp(SPRING_MS.0, SPRING_MS.1);
+            return (s, s);
+        }
+        let l = t(d.sync, d.time_ms, d.div);
+        (l, if d.mode == DUAL { t(d.sync, d.time_r_ms, d.div_r) } else { l })
+    }
+
+    /// The DELAY's display: DUCK across the top, the transient scope (the input faint, the repeats over it, the delay time
+    /// ticked along the edges: L on top, R at the bottom), FREE | SYNC under it.
+    fn delay_viz(&mut self, x: f32, y: f32, w: f32, h: f32, bd: f32) {
+        let d = self.env.dsp.delay;
+        self.cell1(D_DUCK, x, y, w, 16.0, "DUCK");
+        self.delay_scope(x, y + 15.0, w, h - 30.0);
+        self.help_area("dscope", x, y + 15.0, w, h - 30.0);
+        let spring = d.mode == SPRING;
+        let keep = self.dk;
+        if spring {
+            self.set_dk(keep * 0.35);
+        }
+        if let Some(i) = self.seg(x, y + h - 16.0, w, 16.0, &SYNC_MODES, d.sync as usize) {
+            if !spring {
+                self.click_set(D_SYNC, i as f32);
+            }
+            self.press = false;
+        }
+        self.set_dk(keep);
+        let _ = bd;
+    }
+
+    fn delay_scope(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let bucket = satcomp_dsp::ScopeRing::BUCKET_S;
+        let (tl, tr) = self.delay_times();
+        let win = (5.0 * tl.max(tr) / 1000.0).clamp(0.25, 8.0);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let ring = self.env.shared.dscope.clone();
+        let head = ring.head();
+        let ncol = (w - 2.0).max(1.0) as usize;
+        let k = win / bucket / ncol as f64;
+        let dt = (self.now - self.dscope_t).clamp(0.0, 0.25);
+        self.dscope_t = self.now;
+        let pos = self.dscope_clk.update(head, dt, 1.0 / bucket);
+        let last = (pos / k).floor() as i64 - 1;
+        let len = satcomp_dsp::ScopeRing::LEN as i64;
+        let col = |j: i64| -> (f32, f32) {
+            let b0 = j as f64 * k;
+            let i0 = b0.floor() as i64;
+            let i1 = ((b0 + k).floor() as i64).max(i0 + 1);
+            let (mut o, mut p) = (0.0f32, 0.0f32);
+            for i in i0..i1 {
+                if i < 0 || head as i64 - i >= len || i >= head as i64 {
+                    continue;
+                }
+                let (a, b) = ring.get(i as usize);
+                if a.is_finite() {
+                    o = o.max(a);
+                }
+                if b.is_finite() {
+                    p = p.max(b);
+                }
+            }
+            (o, p)
+        };
+        let span = h - 2.0;
+        let base = y + h - 1.0;
+        let hpx = |v: f32| {
+            let db = 20.0 * v.max(1e-6).log10();
+            (((db + 48.0) / 48.0).clamp(0.0, 1.0) * span).floor()
+        };
+        let cols: Vec<(f32, f32)> = (0..ncol).map(|c| col(last - (ncol - 1 - c) as i64)).collect();
+        let solid = self.env.params.fft_solid.load(Ordering::Relaxed);
+        let keep = self.dk;
+        for faint in [true, false] {
+            self.set_dk(if faint { keep * 0.35 } else { keep });
+            self.setc(false);
+            let mut prev = 0.0f32;
+            for (c, &(o, p)) in cols.iter().enumerate() {
+                let hh = hpx(if faint { p } else { o });
+                let cx = x + 1.0 + c as f32;
+                if solid {
+                    if hh > 0.0 {
+                        self.cv.fill(cx, base - hh, 1.0, hh);
+                    }
+                } else {
+                    let (lo, hi) = (hh.min(prev), hh.max(prev));
+                    if hi > 0.0 {
+                        self.cv.fill(cx, base - hi, 1.0, hi - lo + 1.0);
+                    }
+                }
+                prev = hh;
+            }
+        }
+        self.set_dk(keep);
+        // the delay time back from the newest edge: L ticks along the top, R along the bottom
+        self.setc(false);
+        for (t, top) in [(tl, true), (tr, false)] {
+            let step = (t / 1000.0 / win) as f32 * (w - 2.0);
+            if step < 3.0 {
+                continue;
+            }
+            let mut tx = x + w - 1.0 - step;
+            while tx > x + 1.0 {
+                self.cv.fill(tx.floor(), if top { y + 1.0 } else { base - 4.0 }, 1.0, 4.0);
+                tx -= step;
+            }
+        }
+        self.cv.set_font(1);
+        let d = self.env.dsp.delay;
+        let lbl = |sync: bool, ms: f64, div: usize| if sync { DIV_NAMES[div.min(DIV_NAMES.len() - 1)].to_string() } else { self::ms(ms as f32) };
+        let s = match d.mode {
+            SPRING => self::ms(tl as f32),
+            DUAL => format!("L {}  R {}", lbl(d.sync, d.time_ms, d.div), lbl(d.sync, d.time_r_ms, d.div_r)),
+            _ => lbl(d.sync, d.time_ms, d.div),
+        };
+        self.cv.text_n(x + 4.0, y + 6.0, &s);
+    }
+
+    /// VAPORIZE's grains: time runs right to left (now at the right edge, the buffer's start at the left), pan up / down, a
+    /// grain's dot swells with its window. POS is the dotted line, POS RAND's reach the faint one.
+    fn grain_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let v = self.env.dsp.texture.vapor;
+        let buf = satverb_dsp::grains::BUF_S as f32;
+        let gx = |s: f32| x + w - 3.0 - (s / buf).clamp(0.0, 1.0) * (w - 6.0);
+        let pos = 0.005 * 400f32.powf(v.pos as f32);
+        let keep = self.dk;
+        for (s, faint) in [(pos, 0.6f32), (pos * (1.0 + v.pos_rand as f32), 0.3)] {
+            self.set_dk(keep * faint);
+            self.setc(false);
+            let px = gx(s).floor();
+            let mut yy = y + 2.0;
+            while yy < y + h - 2.0 {
+                self.cv.fill(px, yy, 1.0, 1.0);
+                yy += 3.0;
+            }
+        }
+        self.set_dk(keep);
+        let sh = self.env.shared;
+        let n = sh.n_grains.load(Ordering::Relaxed).min(crate::GRAINS);
+        let (cy, half) = (y + h * 0.5, h * 0.5 - 6.0);
+        self.setc(false);
+        for g in &sh.grains[..n] {
+            let (p, age, pan) = (g[0].load(Ordering::Relaxed), g[1].load(Ordering::Relaxed), g[2].load(Ordering::Relaxed));
+            if !(p.is_finite() && age.is_finite() && pan.is_finite()) {
+                continue;
+            }
+            let r = 1.0 + 2.5 * (std::f32::consts::PI * age.clamp(0.0, 1.0)).sin();
+            let px = x + w - 3.0 - p.clamp(0.0, 1.0) * (w - 6.0);
+            self.cv.disc(px, cy - pan.clamp(-1.0, 1.0) * half, r);
+        }
+        self.cv.set_font(1);
+        self.cv.text_n(x + 4.0, y + 4.0, &format!("{} GRAINS", n));
+        self.cv.textr_n(x, y + 4.0, w - 4.0, &format!("POS {}", ms(pos * 1000.0)));
+    }
+
+    /// SHIMMER: the pitch ladder the loop builds. Each pass shifts again (DUAL alternates up and down), each fainter by
+    /// FEEDBACK; the dry pitch is the outlined bar.
+    fn shimmer_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let s = self.env.dsp.texture.shimmer;
+        let (lo, hi) = (-36.0f32, 48.0f32);
+        let sx = |st: f32| x + 3.0 + (st - lo) / (hi - lo) * (w - 6.0);
+        let (base, span) = (y + h - 3.0, h - 18.0);
+        // octave grid
+        let keep = self.dk;
+        self.set_dk(keep * 0.25);
+        self.setc(false);
+        for o in -3..=4 {
+            let gx = sx(o as f32 * 12.0).floor();
+            self.cv.fill(gx, y + 1.0, 1.0, h - 2.0);
+        }
+        self.set_dk(keep);
+        let shift = s.shift as f32;
+        let fb = (s.feedback as f32).clamp(0.0, 1.0);
+        let dual = s.mode == 1 || s.mode == 3;
+        let mut bars: Vec<(f32, f32)> = Vec::new();
+        let mut amp = 1.0f32;
+        for k in 1..=8 {
+            amp *= fb;
+            if amp < 0.02 {
+                break;
+            }
+            bars.push((shift * k as f32, amp));
+            if dual {
+                bars.push((-shift * k as f32, amp));
+            }
+        }
+        self.setc(false);
+        self.cv.boxr(sx(0.0) - 2.0, base - span, 4.0, span);
+        let bw = 4.0;
+        for (st, a) in bars {
+            if st < lo || st > hi {
+                continue;
+            }
+            let hh = (a * span).floor().max(1.0);
+            self.setc(true);
+            self.cv.fill(sx(st) - bw * 0.5, base - hh, bw, hh);
+        }
+        self.setc(false);
+        self.cv.set_font(1);
+        self.cv.text_n(x + 4.0, y + 4.0, &format!("{:+.0}st", shift));
+        if s.mode >= 2 {
+            self.cv.textr(x, y + 4.0, w - 4.0, "REVERSED");
+        }
+    }
+
+    /// RESONATOR: its modes on a log frequency axis, from TUNE up (INHARM moves the ratios), taller = rings longer and louder.
+    fn reso_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let r = self.env.dsp.texture.reso;
+        let f0 = 440.0 * 2f64.powf((r.tune - 69.0) / 12.0);
+        let fx = |f: f64| x + 3.0 + ((f / 20.0).ln() / 1000f64.ln()).clamp(0.0, 1.0) as f32 * (w - 6.0);
+        let (base, span) = (y + h - 3.0, h - 18.0);
+        let br = r.bright.clamp(0.0, 1.0) as f32;
+        let spread = 0.006 * r.detune.clamp(0.0, 1.0);
+        for i in 0..satverb_dsp::resonator::MODES {
+            let f = f0 * satverb_dsp::resonator::ratio(i, r.inharm);
+            if f >= 20000.0 {
+                break;
+            }
+            let a = (0.25 + 0.75 * br).powf(i as f32 * 0.6);
+            let hh = (a * span).floor().max(2.0);
+            self.setc(i == 0);
+            self.cv.fill(fx(f * (1.0 - spread)).floor(), base - hh, 1.0, hh);
+            self.cv.fill(fx(f * (1.0 + spread)).floor() + 1.0, base - hh, 1.0, hh);
+        }
+        self.setc(false);
+        self.cv.set_font(1);
+        let kind = if r.inharm < 0.25 {
+            "BOWL"
+        } else if r.inharm < 0.75 {
+            "BELL"
+        } else {
+            "CYMBAL"
+        };
+        self.cv.text_n(x + 4.0, y + 4.0, &note_name(r.tune.round() as i32));
+        self.cv.textr(x, y + 4.0, w - 4.0, kind);
+    }
+
+    /// A grain window's shape, small (VAPORIZE's SHAPE icon), in the accent colour.
+    fn window_icon(&mut self, x: f32, y: f32, w: f32, h: f32, shape: i32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let n = 16;
+        let win = |t: f32| -> f32 {
+            match shape {
+                1 => 1.0 - (2.0 * t - 1.0).abs(),
+                2 => t,
+                3 => 1.0 - t,
+                4 => 1.0,
+                5 => (3.0 * (1.0 - (2.0 * t - 1.0).abs())).min(1.0),
+                6 => (4.0 * (t - 1.0)).exp(),
+                7 => (-4.0 * t).exp(),
+                _ => 0.5 - 0.5 * (std::f32::consts::TAU * t).cos(),
+            }
+        };
+        let (ix, iy, iw, ih) = (x + 3.0, y + 3.0, w - 6.0, h - 6.0);
+        self.setc(true);
+        for i in 1..=n {
+            let p = |k: usize| (ix + iw * k as f32 / n as f32, iy + ih - win(k as f32 / n as f32) * ih);
+            let (a, b) = (p(i - 1), p(i));
+            self.cv.line(a.0, a.1, b.0, b.1);
+        }
+        self.setc(false);
+    }
+
+    /// The correlation bar (-1 left .. +1 right; accent while out of phase) over the goniometer (mid up, side across).
+    fn corr_gonio(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let c = self.mval(0);
+        if c.is_finite() {
+            self.corr_disp += (c.clamp(-1.0, 1.0) - self.corr_disp) * 0.2;
+        }
+        let t = self.corr_disp;
+        self.setc(false);
+        self.cv.boxr(x, y, w, 9.0);
+        let cx = x + (w * 0.5).floor();
+        let len = (t.abs() * (w * 0.5 - 2.0)).floor();
+        self.setc(t < 0.0);
+        if t >= 0.0 {
+            self.cv.fill(cx, y + 2.0, len.max(1.0), 5.0);
+        } else {
+            self.cv.fill(cx - len, y + 2.0, len, 5.0);
+        }
+        self.setc(false);
+        self.cv.fill(cx, y + 1.0, 1.0, 7.0);
+        self.help_area("corr", x, y, w, 9.0);
+        let (gy, gh) = (y + 11.0, h - 11.0);
+        self.cv.boxr(x, gy, w, gh);
+        self.help_area("gonio", x, gy, w, gh);
+        let (gcx, gcy) = (x + w * 0.5, gy + gh * 0.5);
+        let r = (w.min(gh) * 0.5 - 2.0) * 0.7071;
+        let ring = self.env.shared.gonio.clone();
+        let head = ring.head();
+        let n = 384.min(head);
+        let keep = self.dk;
+        for i in 0..n {
+            if i == n / 2 {
+                self.set_dk(keep);
+            } else if i == 0 {
+                self.set_dk(keep * 0.45);
+            }
+            let (l, rr) = ring.get(head - n + i);
+            if !(l.is_finite() && rr.is_finite()) {
+                continue;
+            }
+            let px = (gcx + (l - rr) * r).clamp(x + 1.0, x + w - 2.0);
+            let py = (gcy - (l + rr) * r).clamp(gy + 1.0, gy + gh - 2.0);
+            self.cv.fill(px.floor(), py.floor(), 1.0, 1.0);
+        }
+        self.set_dk(keep);
+        self.setc(false);
+    }
+
+    // ------------------------------------------------------------------ output column
+    /// CLEAR: momentary (the parameter is up while the button is held, so the chain wipes once on the press).
+    fn clear_btn(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if self.hbtn(x, y, w, h, "CLEAR", if self.clear_down { 2 } else { 0 }) {
+            self.sset(S_CLEAR, 1.0);
+            self.clear_down = true;
+        }
+        if self.clear_down && !self.down {
+            self.click_set(S_CLEAR, 0.0);
+            self.clear_down = false;
+        }
+    }
+
+    /// ROUTING: the three chips in signal order. Click = the module on / off (filled while on); drag a chip sideways = move it
+    /// in the order (it lands where it is dropped).
+    fn router(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let order = order_of((self.sget(S_ORDER) + 0.5).floor() as i32);
+        let cw = (w / 3.0).floor();
+        let ons = [D_ON, R_ON, T_ON];
+        let geom = |i: usize| (x + cw * i as f32, if i == 2 { w - 2.0 * cw } else { cw + 1.0 });
+        for (i, &m) in order.iter().enumerate() {
+            let (bx, bw) = geom(i);
+            self.help_area("chip", bx, y, bw, h);
+            if self.hit(bx, y, bw, h) && self.press && self.act == 0 && self.menu.is_none() {
+                self.chip_drag = m as i32;
+                self.chip_x0 = self.mx;
+                self.chip_moved = false;
+                self.act = 1130;
+                self.vt1 = 0;
+                self.vt2 = 0;
+                self.press = false;
+            }
+        }
+        // where the dragged chip would land
+        let mut shown = order;
+        if self.chip_drag >= 0 {
+            if (self.mx - self.chip_x0).abs() > 4.0 {
+                self.chip_moved = true;
+            }
+            let m = self.chip_drag as u8;
+            if self.chip_moved {
+                let slot = (((self.mx - x) / cw).floor() as i32).clamp(0, 2) as usize;
+                let mut o: Vec<u8> = order.iter().copied().filter(|&v| v != m).collect();
+                o.insert(slot, m);
+                shown = [o[0], o[1], o[2]];
+            }
+            if !self.down {
+                if self.chip_moved {
+                    if shown != order {
+                        self.click_set(S_ORDER, order_index(shown) as f32);
+                    }
+                } else {
+                    let n = ons[m as usize];
+                    let on = self.sget(n) > 0.5;
+                    self.click_set(n, if on { 0.0 } else { 1.0 });
+                }
+                self.chip_drag = -1;
+                self.chip_moved = false;
+            }
+        }
+        self.cv.set_font(1);
+        for (i, &m) in shown.iter().enumerate() {
+            let (bx, bw) = geom(i);
+            let on = self.sget(ons[m as usize]) > 0.5;
+            let lifted = self.chip_drag == m as i32 && self.chip_moved;
+            let fade = self.env.shared.activity[m as usize].load(Ordering::Relaxed);
+            self.setc(lifted);
+            if on {
+                self.cv.fill(bx, y, bw, h);
+                self.cv.setbg();
+            } else {
+                self.cv.boxr(bx, y, bw, h);
+            }
+            self.cv.textc(bx, y + ((h - 8.0) * 0.5).floor(), bw, MODULE_NAMES[m as usize]);
+            // still fading in or out: a bar at the fade's level
+            if fade > 0.01 && fade < 0.99 {
+                self.cv.fill(bx + 2.0, y + h - 3.0, ((bw - 4.0) * fade).floor().max(1.0), 1.0);
+            }
+            self.setc(false);
+        }
+    }
+
+    /// The ROUTING label row, with I>O (the output level against the input level, 0.3 s) on its right.
+    fn routing_label(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let io = self.env.shared.io_db.load(Ordering::Relaxed);
+        if io.is_finite() {
+            self.io_disp += (io - self.io_disp) * 0.25;
+        }
+        let io = self.io_disp;
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        let ty = y + ((h - 8.0) * 0.5).floor();
+        self.cv.text(x + 3.0, ty, "ROUTING");
+        let s = if io <= -79.95 { "-INF".to_string() } else { format!("{:+.1}", if io.abs() < 0.05 { 0.0 } else { io }) };
+        self.cv.textr_n(x, ty, w - 3.0, &s);
+        self.help_area("in_out", x + w * 0.5, y, w * 0.5, h);
+        self.help_area("routing", x, y, w * 0.5, h);
+    }
+
+    /// The header's GATE button: the label opens / closes the GATE page, the square switches the gate (lit = on).
+    fn gate_button(&mut self, x: f32, y: f32, w: f32, h: f32, page: bool) {
+        let on = self.sget(S_GATE_ON) > 0.5;
+        let sq = (x + 6.0, y + 5.0, 8.0);
+        let on_sq = self.hit(sq.0 - 3.0, sq.1 - 3.0, sq.2 + 6.0, sq.2 + 6.0);
+        self.sq_tog(S_GATE_ON, sq.0, sq.1, sq.2);
+        if self.hbtn(x, y, w, h, "  GATE", page as u8) {
+            self.env.params.hub_tab.store(if page { 0 } else { PAGE_GATE }, Ordering::Relaxed);
+        }
+        if on_sq {
+            self.help_area("gate_sq", x, y, 18.0, h);
+        } else {
+            self.help_area("GATE", x, y, w, h);
+        }
+        let hot = page || self.hit(x, y, w, h);
+        self.sqind(sq.0, sq.1, sq.2, on, hot, !on);
+    }
+
+    // ------------------------------------------------------------------ pages
+    fn modules(&mut self, bd: f32, editing: bool) {
+        let d = self.env.dsp;
+        let hb = (DISP_Y + DISP_H - 16.0, 16.0);
+
+        // ---------- DELAY
+        self.module_head(DLY, COL_D, MOD2_W, bd);
+        self.dim_if(!d.delay.on, bd);
+        let bdm = self.dk;
+        self.delay_viz(COL_D, DISP_Y, MOD2_W, DISP_H, bdm);
+        let c = |i: usize| COL_D + CS * i as f32;
+        let sync = d.delay.sync && d.delay.mode != SPRING;
+        if d.delay.mode == DUAL {
+            self.rate_cell(D_TIME, D_DIV, c(0), R1, "RATE L", sync);
+            self.rate_cell(D_TIME_R, D_DIV_R, c(1), R1, "RATE R", sync);
+            self.band_graph(D_FREQ, D_BW, c(0), R2, CW, CH, 1120);
+            self.cell2(D_FB, D_XT, c(1), R2, CW, CH, "FDBK", "XTALK");
+            self.cell2(D_FREQ, D_BW, c(0), R3, CW, CH, "FREQ", "BW");
+            self.cell2(D_WIDTH, D_MIX, c(1), R3, CW, CH, "WIDTH", "MIX");
+        } else {
+            let lbl = if d.delay.mode == SPRING { "LENGTH" } else { "RATE" };
+            self.rate_cell(D_TIME, D_DIV, c(0), R1, lbl, sync);
+            self.cell(D_FB, c(1), R1, CW, CH, "FEEDBACK");
+            self.band_graph(D_FREQ, D_BW, c(0), R2, CW, CH, 1120);
+            self.cell(D_WIDTH, c(1), R2, CW, CH, "WIDTH");
+            self.cell2(D_FREQ, D_BW, c(0), R3, CW, CH, "FREQ", "BW");
+            self.cell(D_MIX, c(1), R3, CW, CH, "MIX");
+        }
+        self.strip(D_SAT, COL_D, STRIP_Y, MOD2_W, &STAGES[..2], bdm);
+        self.set_dk(bd);
+
+        // ---------- REVERB
+        self.module_head(RVB, COL_R, MOD3_W, bd);
+        self.dim_if(!d.reverb.on, bd);
+        let bdm = self.dk;
+        self.draw_ir(COL_R, DISP_Y, MOD3_W, DISP_H);
+        self.help_area("ir", COL_R, DISP_Y, MOD3_W, DISP_H);
+        let r = |i: usize| COL_R + CS * i as f32;
+        if editing {
+            self.theme_cells(CellGrid { x0: COL_R, y0: R1, cw: 52.0, ch: CH, px: 57.0, py: 50.0 });
+        } else {
+            self.cell(R_PRE, r(0), R1, CW, CH, "PRE-DLY");
+            self.cell(R_SIZE, r(1), R1, CW, CH, "SIZE");
+            self.cell(R_FB, r(2), R1, CW, CH, "FEEDBACK");
+            self.band_graph(R_FREQ, R_BW, r(0), R2, CW, CH, 1121);
+            self.cell(R_DIFF, r(1), R2, CW, CH, "DIFFUSION");
+            self.cell(R_WIDTH, r(2), R2, CW, CH, "WIDTH");
+            self.cell2(R_FREQ, R_BW, r(0), R3, CW, CH, "FREQ", "BW");
+            self.cell2(R_MOD, R_RATE, r(1), R3, CW, CH, "MOD", "RATE");
+            self.cell(R_MIX, r(2), R3, CW, CH, "MIX");
+        }
+        self.strip(R_SAT, COL_R, STRIP_Y, MOD3_W, &STAGES, bdm);
+        self.set_dk(bd);
+
+        // ---------- TEXTURE
+        self.module_head(TXT, COL_T, MOD3_W, bd);
+        self.dim_if(!d.texture.on, bd);
+        let bdm = self.dk;
+        let t = |i: usize| COL_T + CS * i as f32;
+        match d.texture.algo {
+            VAPORIZE => {
+                self.grain_viz(COL_T, DISP_Y, MOD3_W, DISP_H - 15.0);
+                self.help_area("grains", COL_T, DISP_Y, MOD3_W, DISP_H - 15.0);
+                let shape = (self.sget(V_SHAPE) + 0.5).floor() as i32;
+                self.window_icon(COL_T, hb.0, 18.0, hb.1, shape);
+                self.help_slot(V_SHAPE, COL_T, hb.0, 18.0, hb.1);
+                let sw = 84.0;
+                self.drop(V_SHAPE, COL_T + 17.0, hb.0, sw, hb.1, "SHAPE", &GRAIN_SHAPES, false);
+                let rest = MOD3_W - 17.0 - sw + 1.0;
+                let pw = (rest * 0.5).floor();
+                self.cell1(V_POS, COL_T + 16.0 + sw, hb.0, pw + 1.0, hb.1, "POS");
+                self.cell1(V_POS_R, COL_T + 16.0 + sw + pw, hb.0, rest - pw, hb.1, "RAND");
+                self.cell(V_DENS, t(0), R1, CW, CH, "DENSITY");
+                self.cell(V_DET, t(1), R1, CW, CH, "DETUNE");
+                self.cell(V_REV, t(2), R1, CW, CH, "REV");
+                self.cell2(V_LEN, V_LEN_R, t(0), R2, CW, CH, "LEN", "RAND");
+                self.cell2(V_SEM, V_SEM_R, t(1), R2, CW, CH, "SEM", "RAND");
+                self.cell(V_RATE, t(2), R2, CW, CH, "RAND RATE");
+                self.cell2(V_PAN, V_PAN_R, t(0), R3, CW, CH, "PAN", "RAND");
+                self.cell2(V_GAIN, V_GAIN_R, t(1), R3, CW, CH, "GAIN", "RAND");
+                self.cell(T_MIX, t(2), R3, CW, CH, "MIX");
+                self.vap_mod_row(COL_T, STRIP_Y, MOD3_W, bdm);
+            }
+            SHIMMER => {
+                self.shimmer_viz(COL_T, DISP_Y, MOD3_W, DISP_H - 15.0);
+                self.help_area("shimmer", COL_T, DISP_Y, MOD3_W, DISP_H - 15.0);
+                self.drop(H_MODE, COL_T, hb.0, MOD3_W, hb.1, "MODE", &SHIMMER_MODES, false);
+                self.cell(H_SHIFT, t(0), R1, CW, CH, "SHIFT");
+                self.cell(H_FB, t(1), R1, CW, CH, "FEEDBACK");
+                self.cell(H_SMOOTH, t(2), R1, CW, CH, "SMOOTH");
+                self.band_graph(H_FREQ, H_BW, t(0), R2, CW, CH, 1122);
+                self.cell(H_DIFF, t(1), R2, CW, CH, "DIFFUSION");
+                self.cell(H_SIZE, t(2), R2, CW, CH, "SIZE");
+                self.cell2(H_FREQ, H_BW, t(0), R3, CW, CH, "FREQ", "BW");
+                self.empty_cell(t(1), R3);
+                self.cell(T_MIX, t(2), R3, CW, CH, "MIX");
+                self.strip(T_SAT, COL_T, STRIP_Y, MOD3_W, &STAGES, bdm);
+            }
+            _ => {
+                let _ = RESONATOR;
+                self.reso_viz(COL_T, DISP_Y, MOD3_W, DISP_H);
+                self.help_area("reso", COL_T, DISP_Y, MOD3_W, DISP_H);
+                self.cell(O_TUNE, t(0), R1, CW, CH, "TUNE");
+                self.cell(O_INH, t(1), R1, CW, CH, "INHARM");
+                self.cell(O_DEC, t(2), R1, CW, CH, "DECAY");
+                self.cell(O_DET, t(0), R2, CW, CH, "DETUNE");
+                self.cell(O_BRI, t(1), R2, CW, CH, "BRIGHT");
+                self.empty_cell(t(2), R2);
+                self.empty_cell(t(0), R3);
+                self.empty_cell(t(1), R3);
+                self.cell(T_MIX, t(2), R3, CW, CH, "MIX");
+                self.strip(T_SAT, COL_T, STRIP_Y, MOD3_W, &STAGES[..2], bdm);
+            }
+        }
+        self.set_dk(bd);
+    }
+
+    /// The GATE page (a mini SatGate on the wet): the switches and source over the scope, the six timing / level cells under it.
+    fn gate_page(&mut self, bd: f32) {
+        let d = self.env.dsp;
+        let (on, midi) = (d.gate_on, d.gate_src == SRC_MIDI);
+        let (x, w) = (COL_D, COL_T + MOD3_W - COL_D);
+        self.set_dk(bd);
+        if self.hbtn(x, TAG_Y, 72.0, 20.0, "GATE ON", on as u8) {
+            self.click_set(S_GATE_ON, if on { 0.0 } else { 1.0 });
+        }
+        self.dim_if(!on, bd);
+        let duck = (d.gate_mode == GATE_DUCK) as usize;
+        if let Some(i) = self.seg(x + 76.0, TAG_Y, 104.0, 20.0, &GATE_MODES, duck) {
+            self.click_set(S_GATE_MODE, i as f32);
+            self.press = false;
+        }
+        self.drop(S_GATE_SRC, x + 184.0, TAG_Y, 120.0, 20.0, "SOURCE", &GATE_SOURCES, false);
+        self.dim_if(!on || !midi, bd);
+        self.wheel_int(S_NOTE, x + 308.0, TAG_Y, 104.0, 20.0);
+        self.cell1(S_NOTE, x + 308.0, TAG_Y, 104.0, 20.0, "NOTE");
+        self.rclick_list(S_CH, x + 416.0, TAG_Y, 92.0, 20.0, Some(&MIDI_CHANNELS));
+        self.wheel_int(S_CH, x + 416.0, TAG_Y, 92.0, 20.0);
+        self.cell1(S_CH, x + 416.0, TAG_Y, 92.0, 20.0, "CH");
+        // the sidechain bus, as the host has it
+        self.dim_if(!on || d.gate_src != satverb_dsp::chain::SRC_EXT, bd);
+        let sc = self.env.shared.sc_present.load(Ordering::Relaxed);
+        self.lamp(x + 512.0, TAG_Y, w - 512.0, 20.0, if sc { "SC IN" } else { "NO SC" }, sc, false);
+        self.help_area("sc", x + 512.0, TAG_Y, w - 512.0, 20.0);
+        self.dim_if(!on, bd);
+        let sh = R3 + CH - 17.0 - DISP_Y - 2.0;
+        self.draw_scope(x, DISP_Y, w, sh);
+        self.help_area("scope", x, DISP_Y, w, sh);
+        self.scope_row(x, DISP_Y + sh + 2.0, w);
+        let cw = ((w - 5.0 * 8.0) / 6.0).floor();
+        let gx = |i: usize| x + (cw + 8.0) * i as f32;
+        self.dim_if(!on || midi, bd);
+        self.cell(S_THRESH, gx(0), STRIP_Y, cw, STRIP_H, "THRESHOLD");
+        self.cell(S_HYST, gx(1), STRIP_Y, cw, STRIP_H, "HYSTERESIS");
+        self.dim_if(!on, bd);
+        self.cell(S_RANGE, gx(2), STRIP_Y, cw, STRIP_H, "RANGE");
+        self.cell(S_ATTACK, gx(3), STRIP_Y, cw, STRIP_H, "ATTACK");
+        self.cell(S_HOLD, gx(4), STRIP_Y, cw, STRIP_H, "HOLD");
+        self.cell(S_RELEASE, gx(5), STRIP_Y, x + w - gx(5), STRIP_H, "RELEASE");
+        self.set_dk(bd);
+    }
+
+    fn main_page(&mut self, byp: bool, editing: bool) {
+        let bd = if byp { 0.5 } else { 1.0 };
+        let d = self.env.dsp;
+        let page = self.env.params.hub_tab.load(Ordering::Relaxed).clamp(0, PAGE_GATE);
+        if page == PAGE_GATE && !editing {
+            self.gate_page(bd);
+        } else {
+            self.modules(bd, editing);
+        }
+        // ---------- meters: I | O full height, the correlation and the goniometer under them
+        self.set_dk(bd);
+        let mh = R3 + CH - TAG_Y;
+        self.in_meter(COL_MTR, TAG_Y, 20.0, mh);
+        self.out_meter(COL_MTR + 22.0, TAG_Y, 20.0, mh);
+        self.corr_gonio(COL_MTR, STRIP_Y, 42.0, STRIP_H);
+
+        // ---------- OUTPUT: CLEAR, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, ROUTING, MIX, OUT GAIN
+        self.clear_btn(COL_OUT, TAG_Y, OUT_W, 20.0);
+        self.freeze_cell(COL_OUT, DISP_Y, OUT_W, CH);
+        self.dim_if(d.frz_mode == FRZ_TAIL, bd);
+        self.sync_cell(S_FRZ_SYNC, S_FRZ_MS, S_FRZ_DIV, COL_OUT, DISP_Y + 50.0, OUT_W, CH, "RATE");
+        self.set_dk(bd);
+        self.cell2(S_FRZ_FILTER, S_FRZ_DECAY, COL_OUT, R1, OUT_W, CH, "FILTER", "DECAY");
+        self.setc(false);
+        self.cv.fill(COL_OUT, R2 - 5.0, OUT_W, 1.0);
+        self.routing_label(COL_OUT, R2, OUT_W, 20.0);
+        self.router(COL_OUT, R2 + 19.0, OUT_W, CH - 19.0);
+        self.cell(S_MIX, COL_OUT, R3, OUT_W, CH, "MIX");
+        self.cell_o(S_OUT_GAIN, COL_OUT, STRIP_Y, OUT_W, STRIP_H, "OUT GAIN");
+    }
+
+    /// About page signal flow: IN > the three modules in their order > GATE > OUT. A stage lights while it is on.
     fn draw_flow_at(&mut self, x: f32, y: f32, w: f32, h: f32, byp: bool) {
         let prev = self.dk;
         self.setc(false);
@@ -2717,12 +2494,20 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         self.cv.text(x + 6.0, y + 5.0, "SIGNAL FLOW");
         let d = self.env.dsp;
-        let sat = |st: u8| d.sat_on && d.sat_stage == st;
-        let a = ALGOS[d.algo.min(ALGOS.len() - 1)].name;
-        let names = ["IN", "EQ", "SAT", a, "SAT", "GATE", "OUT"];
-        let lit = [false, d.eq_on, sat(STAGE_PRE), true, sat(STAGE_POST), d.gate_on, false];
+        let order = satverb_dsp::chain::valid_order(d.order);
+        let on = |m: u8| match m {
+            DLY => d.delay.on,
+            RVB => d.reverb.on,
+            _ => d.texture.on,
+        };
+        let name = |m: u8| match m {
+            DLY => DLY_MODES[(d.delay.mode as usize).min(3)],
+            RVB => RVB_ALGOS[(d.reverb.algo as usize).min(5)],
+            _ => TXT_ALGOS[(d.texture.algo as usize).min(2)],
+        };
+        let names = ["IN", name(order[0]), name(order[1]), name(order[2]), "GATE", "OUT"];
+        let lit = [false, on(order[0]), on(order[1]), on(order[2]), d.gate_on, false];
         let n = names.len();
-        self.cv.set_font(1);
         let bw: Vec<f32> = names.iter().map(|s| self.cv.text_w(s) + 10.0).collect();
         let gap = ((w - 24.0 - bw.iter().sum::<f32>()) / (n - 1) as f32).max(4.0);
         let (cy, bh) = (y + 50.0, 22.0);
@@ -2754,8 +2539,7 @@ impl<'a> Gui<'a> {
             self.setc(false);
         }
         self.set_dk(prev);
-        let what = if sat(STAGE_LOOP) { "SAT IN THE LOOP: EVERY PASS SATURATES" } else { "SAT STAGE AS SET BY STAGE" };
-        self.cv.text(x + 6.0, y + h - 15.0, what);
+        self.cv.text(x + 6.0, y + h - 15.0, "EACH MODULE HAS ITS OWN SATURATOR: STAGE SAYS WHERE");
         let _ = byp;
     }
 
@@ -2766,14 +2550,13 @@ impl<'a> Gui<'a> {
         self.begin_frame_editing();
         if editing {
             self.logo_pend = -1.0;
-            self.curve_edit = false;
             self.menu = None;
         }
         self.refresh_dsp();
         self.menu_frame();
 
-        // drag update (single active widget). act 1..99 = slider (vertical drag); act >= 100 = viewport drags
-        if self.act != 0 && self.act < 100 {
+        // drag update (single active widget). act 1..999 = a slot's slider (vertical drag; SatVerb has slots past 100); act >= 1000 = viewport drags
+        if self.act != 0 && self.act < 1000 {
             let a = self.act as usize;
             if self.down {
                 let t_new = (self.act_t + (self.last_my - self.my) * if self.shift { 0.0008 } else { 0.006 }).clamp(0.0, 1.0);
@@ -2784,7 +2567,7 @@ impl<'a> Gui<'a> {
                 self.act = 0;
             }
         }
-        if self.act >= 100 && !self.down {
+        if self.act >= 1000 && !self.down {
             let (v1, v2) = (self.vt1, self.vt2);
             if v1 > 0 {
                 self.end_touch(v1);
@@ -2798,7 +2581,7 @@ impl<'a> Gui<'a> {
 
         let byp = self.sget(S_BYPASS) > 0.5;
 
-        // ---------- header: logo, title, oversampling, preset bar, UI scale, I>O, BYPASS
+        // ---------- header: logo, title, preset bar, GATE, UI scale, oversampling, BYPASS
         self.set_dk(1.0);
         self.logo(10.0, 6.0);
         self.setc(false);
@@ -2813,24 +2596,25 @@ impl<'a> Gui<'a> {
         self.cv.header_title(34.0, 16.0, 20.0, "SATVERB", &ver, 140.0, over);
         self.help_area("logo", 10.0, 6.0, 20.0, 20.0);
         self.help_area("title", 31.0, 6.0, tw + 6.0, 20.0);
-        self.os_dropdown(180.0, 7.0, 36.0, 18.0);
-        self.help_area("os", 180.0, 7.0, 36.0, 18.0);
-        self.preset_bar(7.0, 18.0);
+        self.preset_bar(HEAD_Y - 1.0, 18.0);
+        let page = self.env.params.hub_tab.load(Ordering::Relaxed) == PAGE_GATE;
+        self.gate_button(506.0, HEAD_Y - 1.0, 60.0, 18.0, page);
         let label = format!("{:.0}%", self.cur_scale() * 100.0);
-        if self.hbtn(400.0, 7.0, 34.0, 18.0, &label, 0) {
+        if self.hbtn(COL_T + MOD3_W - 56.0, HEAD_Y - 1.0, 56.0, 18.0, &label, 0) {
             let cur = SIZES.iter().position(|v| (v - self.cur_scale()).abs() < 0.13).unwrap_or(0);
             let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
-            self.open_menu(MenuKind::Size, 400.0, 25.0, items, cur);
+            self.open_menu(MenuKind::Size, COL_T + MOD3_W - 56.0, HEAD_Y + 17.0, items, cur);
         }
-        self.help_area("ui_scale", 400.0, 7.0, 34.0, 18.0);
-        self.in_out(COL_MTR, 7.0, 56.0, 18.0);
+        self.help_area("ui_scale", COL_T + MOD3_W - 56.0, HEAD_Y - 1.0, 56.0, 18.0);
+        self.os_dropdown(COL_MTR, HEAD_Y - 1.0, 42.0, 18.0);
+        self.help_area("os", COL_MTR, HEAD_Y - 1.0, 42.0, 18.0);
         self.setc(false);
         if self.hbtn(COL_OUT, 6.0, OUT_W, 20.0, "BYPASS", byp as u8) {
             self.click_set(S_BYPASS, if byp { 0.0 } else { 1.0 });
         }
 
         if self.app.about > 0 {
-            self.draw_about(Rect::new(10.0, DISP_Y, 580.0, 276.0), byp);
+            self.draw_about(Rect::new(COL_D, TAG_Y, COL_T + MOD3_W - COL_D, STRIP_Y + STRIP_H - TAG_Y), byp);
         } else {
             self.main_page(byp, editing);
         }
@@ -2848,200 +2632,12 @@ impl<'a> Gui<'a> {
             if osk {
                 self.mask_in();
             }
-            self.theme_picker(Rect::new(COL_HUB, DISP_Y, HUB_W, DISP_H));
+            self.theme_picker(Rect::new(COL_R, DISP_Y, MOD3_W, DISP_H));
             if osk {
                 self.unmask_in();
-                self.theme_osk(Rect::new(COL_HUB, DISP_Y, HUB_W, DISP_H));
+                self.theme_osk(Rect::new(COL_R, DISP_Y, MOD3_W, DISP_H));
             }
         }
-    }
-
-    fn main_page(&mut self, byp: bool, editing: bool) {
-        let bd = if byp { 0.5 } else { 1.0 };
-        let d = self.env.dsp;
-        let tab = self.env.params.hub_tab.load(Ordering::Relaxed).clamp(0, TAB_EQ);
-        let eq_page = tab == TAB_EQ;
-        // the live A / B blend shows on MORPH's value bar (accent, with a mark at the blend in use)
-        let pos = self.mval(0).clamp(0.0, 1.0);
-        self.kit.modv[S_MORPH] = if self.blending() { pos * 100.0 } else { f32::NAN };
-
-        // ---------- row 2: SAT, A | B, A>B, INIT | the algo, the tabs, EQ
-        self.set_dk(bd);
-        let sat_on = d.sat_on;
-        if self.hbtn(COL_SAT, ROW2, 30.0, 16.0, "SAT", sat_on as u8) {
-            self.click_set(S_SAT_ON, if sat_on { 0.0 } else { 1.0 });
-        }
-        let abi = self.ab().clamp(0, 1) as usize;
-        if let Some(i) = self.seg(COL_SAT + 34.0, ROW2, 36.0, 16.0, &["A", "B"], abi) {
-            self.click_set(S_AB, i as f32);
-            self.press = false;
-        }
-        self.help_area("ab", COL_SAT + 34.0, ROW2, 36.0, 16.0);
-        let (me, other) = if abi == 1 { ("B", "A") } else { ("A", "B") };
-        if self.hbtn(COL_SAT + 74.0, ROW2, 32.0, 16.0, &format!("{me}>{other}"), 0) {
-            self.copy_scene(abi as i32);
-        }
-        if self.hbtn(COL_SAT + 110.0, ROW2, 24.0, 16.0, &format!("*{me}"), 0) {
-            self.init_scene(abi as i32);
-        }
-        self.algo_sel(COL_HUB, ROW2, 122.0, 16.0);
-        let shown = if eq_page { usize::MAX } else { tab as usize };
-        if let Some(i) = self.seg(COL_HUB + 126.0, ROW2, 104.0, 16.0, &TABS, shown) {
-            self.env.params.hub_tab.store(i as i32, Ordering::Relaxed);
-            self.press = false;
-        }
-        if d.gate_on {
-            // GATE is on: a dot on its tab, so it shows from the other tabs too
-            let gx = COL_HUB + 126.0 + 104.0 - 7.0;
-            self.setc(tab != 2);
-            if tab == 2 {
-                self.cv.setbg();
-            }
-            self.cv.fill(gx, ROW2 + 3.0, 3.0, 3.0);
-            self.setc(false);
-        }
-        self.eq_button(COL_HUB + 234.0, ROW2, HUB_W - 234.0, 16.0, tab);
-
-        // ---------- display row: the sat plot | the tab's display
-        let tab = self.env.params.hub_tab.load(Ordering::Relaxed).clamp(0, TAB_EQ);
-        let eq_page = tab == TAB_EQ;
-        self.draw_plot(COL_SAT, DISP_Y, 134.0, DISP_H);
-        self.help_area(if self.curve_edit { "draw" } else { "plot" }, COL_SAT, DISP_Y, 134.0, DISP_H);
-        self.help_area("draw", COL_SAT + 134.0 - 19.0, DISP_Y + 3.0, 16.0, 16.0);
-        match tab {
-            2 => {
-                self.draw_scope(COL_HUB, DISP_Y, HUB_W, 119.0);
-                self.help_area("scope", COL_HUB, DISP_Y, HUB_W, 119.0);
-                self.scope_row(COL_HUB, DISP_Y + 121.0, HUB_W);
-            }
-            TAB_EQ => {
-                self.draw_eq(COL_HUB, DISP_Y, HUB_W, DISP_H);
-            }
-            _ => {
-                self.draw_ir(COL_HUB, DISP_Y, HUB_W, DISP_H);
-                self.help_area("ir", COL_HUB, DISP_Y, HUB_W, DISP_H);
-            }
-        }
-        self.in_meter(COL_MTR, ROW2, 24.0, H - 10.0 - ROW2);
-        self.out_meter(COL_MTR + 26.0, ROW2, 24.0, H - 10.0 - ROW2);
-
-        // ---------- the divider over the persistent row (sat column + hub; the EQ page uses the hub's three rows)
-        self.set_dk(bd);
-        self.setc(false);
-        let dw = if eq_page { 134.0 } else { COL_HUB + HUB_W - COL_SAT };
-        self.cv.fill(COL_SAT, DIV_Y, dw, 1.0);
-
-        if editing {
-            self.theme_cells(CellGrid { x0: COL_HUB, y0: R1, cw: CW, ch: CH, px: 70.0, py: 46.0 });
-            return;
-        }
-
-        // ---------- SATURATE: the edited scene's SHAPE / DRIVE, ASYM / BIAS; STAGE and SAT MIX persistent
-        let (s_asym, s_bias) = (self.sc(62), self.sc(3));
-        self.dim_if(!sat_on, bd);
-        self.shape_combo(COL_SAT, R1, 134.0, CH);
-        self.cell(s_asym, COL_SAT, R2, CW, CH, "ASYM");
-        self.cell(s_bias, COL_SAT + 70.0, R2, CW, CH, "BIAS");
-        self.combo(S_STAGE, COL_SAT, R3, CW, CH, "STAGE", &STAGES);
-        self.cell(S_SAT_MIX, COL_SAT + 70.0, R3, CW, CH, "SAT MIX");
-        self.set_dk(bd);
-
-        // ---------- the hub: the tab's two rows
-        let hx = |i: usize| COL_HUB + 70.0 * i as f32;
-        let hh = (CH * 0.5).floor();
-        match tab {
-            0 => {
-                self.dim_if(!uses_time(d.algo), bd);
-                self.sync_cell(S_TIME_SYNC, S_TIME, S_TIME_DIV, hx(0), R1, CW, CH, "TIME");
-                self.set_dk(bd);
-                self.cell(S_PRE, hx(1), R1, CW, CH, "PRE-DLY");
-                self.cell(S_SIZE, hx(2), R1, CW, CH, "SIZE");
-                self.cell(S_DIFF, hx(3), R1, CW, CH, "DIFFUSION");
-                self.cell(S_FB, hx(0), R2, CW, CH, "FEEDBACK");
-                self.cell(S_DAMP, hx(1), R2, CW, CH, "DAMP");
-                self.cell(S_WIDTH, hx(2), R2, CW, CH, "WIDTH");
-                self.cell2(S_HP, S_LP, hx(3), R2, CW, CH, "HPF", "LPF");
-            }
-            1 => {
-                self.cell(S_WOB, hx(0), R1, CW, CH, "WOBBLE");
-                self.dim_if(d.wobble == 0.0, bd);
-                self.cell(S_WOB_RATE, hx(1), R1, CW, CH, "RATE");
-                self.drop(S_WOB_TARGET, hx(2), R1, CW, CH, "TARGET", &WOB_TARGETS, true);
-                self.drop(S_WOB_SHAPE, hx(3), R1, CW, CH, "SHAPE", &WOB_SHAPES, true);
-                self.set_dk(bd);
-                // the algo's character cells (named per algo; an unused one is an empty, dimmed box)
-                let a = &ALGOS[d.algo.min(ALGOS.len() - 1)];
-                for k in 0..3 {
-                    if a.cells[k].is_empty() {
-                        self.set_dk(bd * 0.35);
-                        self.setc(false);
-                        self.cv.boxr(hx(k), R2, CW, CH);
-                        self.set_dk(bd);
-                    } else {
-                        self.cell(S_CHAR + k, hx(k), R2, CW, CH, a.cells[k]);
-                    }
-                }
-                // the algo, named, as the row's legend
-                self.setc(false);
-                self.cv.set_font(1);
-                self.cv.textc(hx(3), R2 + 6.0, CW, a.cat);
-                self.cv.set_font(2);
-                self.cv.textc(hx(3), R2 + 18.0, CW, a.name);
-                self.help_area("algo_legend", hx(3), R2, CW, CH);
-            }
-            2 => {
-                let midi = d.gate_src == SRC_MIDI;
-                let on = d.gate_on;
-                self.dim_if(!on, bd);
-                self.drop(S_GATE_SRC, hx(0), R1, CW, CH, "SOURCE", &GATE_SOURCES, true);
-                self.dim_if(!on || midi, bd);
-                self.cell(S_THRESH, hx(1), R1, CW, CH, "THRESHOLD");
-                self.cell(S_HYST, hx(2), R1, CW, CH, "HYSTERESIS");
-                self.dim_if(!on, bd);
-                self.cell(S_RANGE, hx(3), R1, CW, CH, "RANGE");
-                self.cell(S_ATTACK, hx(0), R2, CW, CH, "ATTACK");
-                self.cell(S_HOLD, hx(1), R2, CW, CH, "HOLD");
-                self.cell(S_RELEASE, hx(2), R2, CW, CH, "RELEASE");
-                self.set_dk(bd);
-                if self.hbtn(hx(3), R2, CW, hh + 1.0, "GATE ON", on as u8) {
-                    self.click_set(S_GATE_ON, if on { 0.0 } else { 1.0 });
-                }
-                self.dim_if(!on, bd);
-                let duck = (d.gate_mode == GATE_DUCK) as usize;
-                if let Some(i) = self.seg(hx(3), R2 + hh, CW, CH - hh, &GATE_MODES, duck) {
-                    self.click_set(S_GATE_MODE, i as f32);
-                    self.press = false;
-                }
-                self.set_dk(bd);
-                let _ = SRC_EXT;
-            }
-            _ => self.draw_eq_cells(),
-        }
-
-        // ---------- the hub's persistent row: SATURATE MODE over MORPH A>B, DEPTH, SPEED (not on the EQ page)
-        if !eq_page {
-            let bd_sat = if sat_on { bd } else { bd * 0.35 };
-            self.set_dk(bd_sat);
-            self.sat_opts_menu(hx(0), R3, 134.0, CH);
-            self.drop(S_MODE, hx(0), R3, 134.0, hh + 1.0, "SAT MODE", &MORPH_MODES, false);
-            self.cell1(S_MORPH, hx(0), R3 + hh, 134.0, CH - hh, "MORPH A>B");
-            let depth_on = d.morph_depth != 0.0 && sat_on;
-            self.cell_acc(S_DEPTH, hx(2), R3, CW, CH, "DEPTH", depth_on, false);
-            self.dim_if(d.morph_depth == 0.0, bd_sat);
-            self.cell(S_SPEED, hx(3), R3, CW, CH, "SPEED");
-            self.set_dk(bd);
-        }
-
-        // ---------- OUTPUT: FREEZE + mode, FRZ RATE (LOOP modes), FRZ FILTER, FRZ DECAY, MIX, OUT GAIN
-        let tail = d.frz_mode == FRZ_TAIL;
-        self.freeze_cell(COL_OUT, OUT_ROWS[0], OUT_W, CH);
-        self.dim_if(tail, bd);
-        self.sync_cell(S_FRZ_SYNC, S_FRZ_MS, S_FRZ_DIV, COL_OUT, OUT_ROWS[1], OUT_W, CH, "FRZ RATE");
-        self.set_dk(bd);
-        self.cell(S_FRZ_FILTER, COL_OUT, OUT_ROWS[2], OUT_W, CH, "FRZ FILTER");
-        self.cell(S_FRZ_DECAY, COL_OUT, OUT_ROWS[3], OUT_W, CH, "FRZ DECAY");
-        self.cell(S_MIX, COL_OUT, OUT_ROWS[4], OUT_W, CH, "MIX");
-        self.cell_o(S_OUT_GAIN, COL_OUT, OUT_ROWS[5], OUT_W, CH, "OUT GAIN");
     }
 }
 

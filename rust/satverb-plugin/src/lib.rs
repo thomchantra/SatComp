@@ -2,12 +2,9 @@
 //! each, three freezes, a gate / ducker on the wet. nih-plug shell around `satverb_dsp::chain::Chain`. Design:
 //! docs/internal/SatVerb_spec.md section 19.
 
-// The pass-1 editor addresses the pass-1 parameters: the pass-2 editor (D6) replaces it. Until then the host's generic editor.
-#[cfg(any())]
 mod gui;
-#[allow(dead_code, unused_imports)] // the editor's addressing (D6)
 mod params;
-#[allow(dead_code, unused_imports)] // used by the editor
+#[allow(dead_code)] // used by the editor
 mod presets;
 
 use nih_plug::prelude::*;
@@ -15,12 +12,59 @@ use params::SatVerbParams;
 use satcomp_dsp::{MeterRing, ScopeRing};
 use satverb_dsp::chain::Chain;
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+/// Stereo points for the goniometer: the output decimated, newest at `head - 1` (lock-free, overwritten in a ring).
+pub struct XyRing {
+    buf: Vec<AtomicU32>,
+    head: AtomicUsize,
+}
+
+impl XyRing {
+    pub const LEN: usize = 1024;
+
+    pub fn new() -> Self {
+        Self { buf: (0..2 * Self::LEN).map(|_| AtomicU32::new(0)).collect(), head: AtomicUsize::new(0) }
+    }
+
+    pub fn push(&self, l: f32, r: f32) {
+        let h = self.head.load(Ordering::Relaxed);
+        let i = (h % Self::LEN) * 2;
+        self.buf[i].store(l.to_bits(), Ordering::Relaxed);
+        self.buf[i + 1].store(r.to_bits(), Ordering::Relaxed);
+        self.head.store(h + 1, Ordering::Release);
+    }
+
+    pub fn head(&self) -> usize {
+        self.head.load(Ordering::Acquire)
+    }
+
+    pub fn get(&self, i: usize) -> (f32, f32) {
+        let k = (i % Self::LEN) * 2;
+        (f32::from_bits(self.buf[k].load(Ordering::Relaxed)), f32::from_bits(self.buf[k + 1].load(Ordering::Relaxed)))
+    }
+}
+
+impl Default for XyRing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Grains the editor draws (VAPORIZE).
+pub const GRAINS: usize = satverb_dsp::grains::VOICES;
+
 /// State shared between the audio thread and the editor (all lock-free).
 pub struct Shared {
+    /// per 2 ms bucket: the DELAY module's wet peak and the input peak, for the delay's transient scope
+    pub dscope: Arc<ScopeRing>,
+    /// the output, every 8th sample, for the goniometer
+    pub gonio: Arc<XyRing>,
+    /// VAPORIZE's live grains (position 0..1 back in its buffer, age 0..1, pan -1..1) and how many, about 30 times a second
+    pub grains: [[AtomicF32; 3]; GRAINS],
+    pub n_grains: AtomicUsize,
     /// per 2 ms bucket: the wet after GATE / DUCK and before it (pre - out = what the gate took), for the GATE scope
     pub scope: Arc<ScopeRing>,
     /// animation values per 2 ms bucket: 0 output correlation (-1..1), 1 gate envelope (1 = open), 2 key peak, 3 wet peak,
@@ -45,6 +89,10 @@ pub struct Shared {
 impl Shared {
     pub fn new() -> Self {
         Self {
+            dscope: Arc::new(ScopeRing::new()),
+            gonio: Arc::new(XyRing::new()),
+            grains: std::array::from_fn(|_| [AtomicF32::new(0.0), AtomicF32::new(0.0), AtomicF32::new(0.0)]),
+            n_grains: AtomicUsize::new(0),
             scope: Arc::new(ScopeRing::new()),
             meter: Arc::new(MeterRing::new()),
             epoch: Instant::now(),
@@ -70,6 +118,10 @@ impl Default for Shared {
 struct Taps {
     len: usize,
     n: usize,
+    /// buckets since the grains were last published, samples since the last goniometer point
+    gn: usize,
+    xy: usize,
+    grains: [[f32; 3]; GRAINS],
     ipk: [f32; 2],
     opk: [f32; 2],
     ms_in: f64,
@@ -82,6 +134,9 @@ impl Taps {
         Self {
             len: ((sr * ScopeRing::BUCKET_S).round() as usize).max(1),
             n: 0,
+            gn: 0,
+            xy: 0,
+            grains: [[0.0; 3]; GRAINS],
             ipk: [0.0; 2],
             opk: [0.0; 2],
             ms_in: 0.0,
@@ -141,7 +196,7 @@ impl Plugin for SatVerb {
     }
 
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        None
+        gui::create(self.params.clone(), self.shared.clone())
     }
 
     fn initialize(&mut self, _layout: &AudioIOLayout, buffer_config: &BufferConfig, _context: &mut impl InitContext<Self>) -> bool {
@@ -219,11 +274,29 @@ impl Plugin for SatVerb {
             }
             tp.ms_in += (0.5 * (x[0] * x[0] + x[1] * x[1]) - tp.ms_in) * tp.ms_c;
             tp.ms_out += (0.5 * (y[0] * y[0] + y[1] * y[1]) - tp.ms_out) * tp.ms_c;
+            tp.xy += 1;
+            if tp.xy >= 8 {
+                tp.xy = 0;
+                sh.gonio.push(y[0] as f32, y[1] as f32);
+            }
             tp.n += 1;
             if tp.n >= tp.len {
                 tp.n = 0;
                 let pk = e.take_peaks();
                 sh.scope.push(pk[2] as f32, pk[1] as f32);
+                let dpk = std::mem::take(&mut e.delay.pk);
+                sh.dscope.push(dpk as f32, pk[0] as f32);
+                tp.gn += 1;
+                if tp.gn >= 16 {
+                    tp.gn = 0;
+                    let n = e.texture.grains(&mut tp.grains);
+                    for (dst, src) in sh.grains.iter().zip(&tp.grains[..n]) {
+                        for k in 0..3 {
+                            dst[k].store(src[k], Ordering::Relaxed);
+                        }
+                    }
+                    sh.n_grains.store(n, Ordering::Relaxed);
+                }
                 let frz = e.tail_frozen().max(e.loop_level());
                 let lp = e.loop_pos().map(|p| p as f32).unwrap_or(-1.0);
                 let gate = if e.params().gate_on { e.gate_env() as f32 } else { 1.0 };

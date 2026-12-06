@@ -1,11 +1,14 @@
-//! The IR preview (VRB / MOD tabs): the current settings' impulse response rendered on a worker thread (a fresh engine at a
-//! low rate, all wet, freeze and gate off), drawn as its decay envelope in dB against time, with the RT60 read from it. The
-//! live wet level rides on the right edge; a LOOP freeze shows its position along the bottom, a TAIL freeze its hold.
+//! The REVERB's display: the module's impulse response rendered on a worker thread (a fresh chain at a low rate with the
+//! reverb alone, all wet, freeze and gate off), drawn as its decay envelope in dB against time, with the RT60 read from it.
+//! The live wet level rides on the right edge; a LOOP freeze shows its position along the bottom, a TAIL freeze its hold.
 
 use super::{Gui, VU_RANGES};
 use satcomp_ui::kit::Widgets;
-use satverb_dsp::engine::FRZ_TAIL;
-use satverb_dsp::{Engine, VerbParams};
+use satverb_dsp::chain::{Chain, ChainParams, FRZ_TAIL};
+use satverb_dsp::delay::DelayParams;
+use satverb_dsp::params::RVB_ALGOS;
+use satverb_dsp::reverb::ReverbParams;
+use satverb_dsp::texture::TextureParams;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -27,7 +30,7 @@ pub struct Ir {
 }
 
 pub struct IrView {
-    /// the settings wanted and last rendered, as text (`VerbParams` holds curves whose unused slots never compare equal)
+    /// the settings wanted and last rendered, as text
     want: String,
     last: String,
     t_change: f64,
@@ -45,15 +48,23 @@ impl IrView {
         self.t_change = now;
     }
 
-    /// The preview's settings: all wet at 0 dB, no freeze, no gate (what the tail is, not how it is played).
-    fn key(d: &VerbParams) -> VerbParams {
-        VerbParams { mix: 1.0, out_db: 0.0, freeze: false, gate_on: false, ..*d }
+    /// The preview's settings: the reverb alone (on, all wet), at the chain's OS, no freeze, no gate (what the tail is, not
+    /// how it is played).
+    fn key(d: &ChainParams) -> ChainParams {
+        ChainParams {
+            delay: DelayParams { on: false, ..d.delay },
+            reverb: ReverbParams { on: true, mix: 1.0, ..d.reverb },
+            texture: TextureParams { on: false, ..d.texture },
+            os: d.os,
+            mix: 1.0,
+            ..ChainParams::default()
+        }
     }
 
     /// Per frame: note a change, start a render once the settings rest for a moment, pick up a finished one.
-    pub fn update(&mut self, d: &VerbParams, tempo: f64, now: f64) {
+    pub fn update(&mut self, d: &ChainParams, tempo: f64, now: f64) {
         let k = Self::key(d);
-        let ks = format!("{k:?}|{tempo}");
+        let ks = format!("{:?}|{}", k.reverb, k.os);
         if self.want != ks {
             self.want = ks;
             self.t_change = now;
@@ -88,12 +99,13 @@ impl IrView {
     }
 }
 
-/// The impulse response's envelope: an impulse into a fresh engine, the peak per bin, stopped once it has stayed 80 dB under
+/// The impulse response's envelope: an impulse into a fresh chain, the peak per bin, stopped once it has stayed 80 dB under
 /// its peak for half a second (or at `MAX_S`).
-pub fn render(p: &VerbParams, tempo: f64) -> Ir {
-    let mut e = Engine::new(SR);
+pub fn render(p: &ChainParams, tempo: f64) -> Ir {
+    let mut e = Chain::new(SR);
     e.set_tempo(tempo);
     e.set(p);
+    e.reset();
     let per = (BIN_S * SR) as usize;
     let mut env = Vec::new();
     let mut energy = Vec::new();
@@ -213,8 +225,7 @@ impl Gui<'_> {
         // labels
         self.setc(false);
         self.cv.set_font(1);
-        let a = satverb_dsp::algo_label(d.algo);
-        self.cv.text(x + 3.0, y + 3.0, &a);
+        self.cv.text(x + 3.0, y + 3.0, RVB_ALGOS[(d.reverb.algo as usize).min(RVB_ALGOS.len() - 1)]);
         let rt = ir.as_ref().map(|i| i.rt60).unwrap_or(f32::NAN);
         let rs = if rt.is_finite() { format!("RT {}", secs(rt)) } else if ir.is_some() { "RT INF".to_string() } else { "RT ...".to_string() };
         self.cv.textr_n(x, y + 3.0, w - 8.0, &rs);
@@ -244,11 +255,15 @@ mod tests {
 
     #[test]
     fn a_hall_decays_and_reads_an_rt60_and_a_held_tank_runs_to_the_limit() {
-        let ir = render(&VerbParams { mix: 1.0, ..VerbParams::default() }, 120.0);
+        use satverb_dsp::reverb::{HALL, TANK};
+        use satverb_dsp::strip::{StripParams, LOOP};
+        let hall = ChainParams { reverb: ReverbParams { algo: HALL, ..ReverbParams::default() }, ..ChainParams::default() };
+        let ir = render(&IrView::key(&hall), 120.0);
         assert!(ir.rt60.is_finite() && ir.rt60 > 0.3 && ir.rt60 < 10.0, "{}", ir.rt60);
         assert!((ir.env.len() as f64) * BIN_S < MAX_S - 0.5, "stopped early once silent");
-        let p = VerbParams { mix: 1.0, algo: satverb_dsp::TANK, feedback: 1.2, sat_on: true, ..VerbParams::default() };
-        let ir = render(&p, 120.0);
+        let sat = StripParams { on: true, stage: LOOP, ..StripParams::default() };
+        let tank = ChainParams { reverb: ReverbParams { algo: TANK, feedback: 1.2, sat, ..ReverbParams::default() }, ..ChainParams::default() };
+        let ir = render(&IrView::key(&tank), 120.0);
         assert!(((ir.env.len() as f64) * BIN_S - MAX_S).abs() < 0.1);
     }
 }

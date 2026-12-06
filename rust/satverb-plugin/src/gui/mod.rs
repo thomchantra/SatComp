@@ -1,4 +1,4 @@
-//! SatVerb editor: egui on the shared satcomp-ui canvas / widget kit, layout per docs/internal/SatVerb_spec.md sections 13-17.
+//! SatVerb editor: egui on the shared satcomp-ui canvas / widget kit, layout per docs/internal/SatVerb_spec.md section 19.
 
 mod ui;
 #[cfg(test)]
@@ -16,8 +16,8 @@ use std::time::Duration;
 use ui::{Env, Gui, State};
 
 /// Logical grid (units); the window scales it in quarter steps.
-pub const W: f32 = 600.0;
-pub const H: f32 = 340.0;
+pub const W: f32 = 800.0;
+pub const H: f32 = 394.0;
 
 /// One editor frame: map the egui input into logical canvas units, draw the whole UI.
 pub(crate) fn run_frame(ctx: &egui::Context, setter: &nih_plug::prelude::ParamSetter, st: &mut State, params: &SatVerbParams, shared: &Shared) {
