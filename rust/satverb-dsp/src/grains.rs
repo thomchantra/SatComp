@@ -12,7 +12,7 @@ use crate::blocks::{Line, Rng};
 use satcomp_dsp::shapers::shaper;
 use std::f64::consts::{PI, TAU};
 
-pub const VOICES: usize = 32;
+pub const VOICES: usize = 64;
 pub const SHAPE_NAMES: [&str; 8] = ["HANN", "TRIANGLE", "SAW UP", "SAW DOWN", "SQUARE", "TRAPEZOID", "EXP RISE", "EXP FALL"];
 pub const FX_NAMES: [&str; 5] = ["OFF", "LPF", "BPF", "HPF", "SAT"];
 pub const FX_OFF: u8 = 0;
@@ -20,6 +20,29 @@ pub const FX_LPF: u8 = 1;
 pub const FX_BPF: u8 = 2;
 pub const FX_HPF: u8 = 3;
 pub const FX_SAT: u8 = 4;
+/// The pitch scales (spec 20.5): PITCH and its random draws land on these intervals from the input (no key: the shift is
+/// relative to what plays).
+pub const SCALE_NAMES: [&str; 6] = ["OCT", "5TH", "MAJ", "MIN", "PENT", "CHROM"];
+const SCALE_STEPS: [&[i32]; 6] = [&[0], &[0, 7], &[0, 2, 4, 5, 7, 9, 11], &[0, 2, 3, 5, 7, 8, 10], &[0, 2, 4, 7, 9], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]];
+
+/// `st` semitones moved to the nearest interval of `scale` (ties go toward 0).
+pub fn snap_scale(scale: u8, st: f64) -> f64 {
+    let steps = SCALE_STEPS[(scale as usize).min(SCALE_STEPS.len() - 1)];
+    let c = st.round() as i32;
+    let mut best = 0i32;
+    let mut bd = f64::MAX;
+    for n in (c - 12)..=(c + 12) {
+        if steps.contains(&n.rem_euclid(12)) {
+            let d = (n as f64 - st).abs() + if n.abs() > (st.abs().round() as i32) { 1e-9 } else { 0.0 };
+            if d < bd {
+                bd = d;
+                best = n;
+            }
+        }
+    }
+    best as f64
+}
+
 /// RAND RATE at or above this: every grain draws fresh.
 pub const RATE_PER_GRAIN: f64 = 100.0;
 pub const BUF_S: f64 = 4.5;
@@ -53,10 +76,12 @@ pub struct GrainSet {
     /// grain length, s, and its random range 0..1 (up to x/÷ 3)
     pub len: f64,
     pub len_rand: f64,
-    /// pitch, semitones; its random range in whole semitones (0..24); DETUNE = random cents (0..50)
+    /// pitch, semitones; its random range (0..24 st, landing on `scale`); DETUNE = random cents (0..100)
     pub sem: f64,
     pub sem_rand: f64,
     pub detune_ct: f64,
+    /// SCALE_NAMES index
+    pub scale: u8,
     /// DUAL: each grain goes +sem or -sem alternately
     pub dual: bool,
     /// the reversed share 0..1
@@ -91,6 +116,7 @@ impl Default for GrainSet {
             sem: 0.0,
             sem_rand: 0.0,
             detune_ct: 0.0,
+            scale: 5,
             dual: false,
             rev: 0.0,
             pos: 0.1,
@@ -223,7 +249,9 @@ impl Grains {
                 sem = -sem;
             }
         }
-        sem += (s.sem_rand.clamp(0.0, 24.0) * self.draw(R_SEM, pg)).round();
+        if s.sem_rand > 0.0 {
+            sem = snap_scale(s.scale, sem + s.sem_rand.clamp(0.0, 24.0) * self.draw(R_SEM, pg));
+        }
         sem += s.detune_ct.clamp(0.0, 100.0) * 0.01 * self.draw(R_DET, pg);
         let r = 2f64.powf(sem / 12.0);
         let rev = u(self.draw(R_REV, pg)) < s.rev;
@@ -299,7 +327,8 @@ impl Grains {
             self.next = (1.0 + (0.25 + s.jitter.clamp(0.0, 1.0) * 0.6) * self.jit.next()).max(0.05);
             self.spawn_one(s);
         }
-        let overlap = (s.density * s.len).max(1.0);
+        // the grains that can overlap: no more than the voices (past that the extra spawns are dropped)
+        let overlap = (s.density * s.len).clamp(1.0, VOICES as f64);
         let norm = 1.0 / (overlap * WIN_MS[s.shape.min(7) as usize]).sqrt().max(0.3);
         let mut out = [0.0; 2];
         let cap = self.buf[0].cap();

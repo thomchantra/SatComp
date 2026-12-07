@@ -34,11 +34,12 @@ const GRAINS: Help = h("GRAINS", "VAPORIZE's live grains: now on the right, furt
 const SHIMMER_VIZ: Help = h("SHIMMER", "The pitches the loop builds: each pass shifts again (DUAL: up and down in turn), fainter by FEEDBACK. The outlined bar is the input's pitch.");
 const RESO_VIZ: Help = h("RESONATOR", "The modes: from TUNE up, spaced by INHARM. Taller = rings longer and louder (BRIGHT); the pairs split with DETUNE.");
 const SHAPE_G: Help = h("SHAPE", "The grains' window: HANN is the smoothest, the hard shapes click and buzz.");
-const DENSITY: Help = h("DENSITY", "How many grains start each second (1 to 100).");
-const DETUNE: Help = h("DETUNE", "A random detune per grain, up to 50 cents: the chorus that makes the cloud.");
+const DENSITY: Help = h("DENSITY", "How many grains start each second (1 to 200). Past 64 overlapping grains the extra ones are skipped.");
+const DETUNE: Help = h("DETUNE", "A random detune per grain, up to 100 cents: the chorus that makes the cloud.");
 const REV: Help = h("REV", "The share of grains played backwards.");
-const LENGTH: Help = h("LENGTH / RAND", "How long a grain is (10 ms to 1 s); [RAND] how far each grain may stretch from it.");
-const SEM: Help = h("SEM / RAND", "Shifts every grain by whole semitones; [RAND] each grain a random number of semitones, up to two octaves.");
+const LENGTH: Help = h("LENGTH / RAND", "How long a grain is (10 ms to 2 s); [RAND] how far each grain may stretch from it.");
+const SEM: Help = h("PITCH / RAND", "Shifts every grain, on the SCALE; [RAND] each grain a random interval up to two octaves either way, landing on the SCALE.");
+const SCALE: Help = h("SCALE", "The intervals PITCH and its random draws land on, counted from what plays: [OCT] octaves, [5TH] fifths and octaves, [MAJ] / [MIN] / [PENT] those scales, [CHROM] every semitone.\n[Click] The list");
 const RAND_RATE: Help = h("RAND RATE", "How often the random values change (each parameter has its own): slow = the cloud drifts, [GRAIN] = a fresh draw for every grain.");
 const PAN: Help = h("PAN / RAND", "Where the grains sit; [RAND] how far each grain may stray (it spreads a mono source in time too).");
 const GAIN: Help = h("GAIN / RAND", "The grains' level; [RAND] each grain a little quieter at random.");
@@ -46,7 +47,7 @@ const POS: Help = h("POS / RAND", "How far back the grains start reading (5 ms t
 const VAP_FX: Help = h("MOD", "A filter or a saturator on every grain, with its own random amount. [FREQ] / [DRIVE] sets it, [RAND] how much each grain varies.\n[Click MOD] On / off\n[Click name] The list");
 const VAP_FX_DRIVE: Help = h("FREQ / DRIVE", "The grain filter's frequency, or the grain saturator's drive.");
 const VAP_FX_RAND: Help = h("RAND", "How much each grain's filter or drive varies (and its wet amount).");
-const SHIFT: Help = h("SHIFT", "The pitch shift on each pass, in semitones (+12 = an octave up).");
+const SHIFT: Help = h("PITCH", "The pitch shift on each pass, on the SCALE (+12 = an octave up).");
 const SHM_MODE: Help = h("MODE", "[SINGLE] one shift, [DUAL] up and down in turn, the [REV] modes play the shifted grains backwards (smooth, organ-like).");
 const SHM_FB: Help = h("FEEDBACK", "How much comes round the loop to be shifted again. 0 = no pitch heard, only the diffusion.");
 const SMOOTH: Help = h("SMOOTH", "Clean grains at 100 %; lower = rougher grains, a noise bed under the chord.");
@@ -72,11 +73,27 @@ const FRZ_MODE: Help = h("MODE", "TAIL, LOOP or L>VRB (see FREEZE).");
 const FRZ_RATE: Help = h("RATE", "The LOOP freeze's length, in ms ([FREE]) or a note division ([SYNC]). Dimmed for TAIL.");
 const FRZ_FILTER: Help = h("FILTER", "Thins the frozen sound pass after pass.");
 const FRZ_DECAY: Help = h("DECAY", "How long the frozen sound lasts: 100 % = forever.");
-const ROUTING: Help = h("ROUTING", "The order the modules run in, left to right.");
-const CHIP: Help = h("ROUTING", "One module in the chain.\n[Click] On / off\n[Drag sideways] Moves it in the order");
+const ROUTING: Help = h("ROUTING", "The order the modules and the gate run in, left to right. GATE at the end cuts the whole tail; before a module it gates what feeds it, and that module rings out.");
+const CHIP: Help = h("ROUTING", "One module (or the gate) in the chain.\n[Click] On / off\n[Drag sideways] Moves it in the order");
 const IN_OUT: Help = h("I>O", "The output level against the input level over the last moment, in dB.");
 const OS: Help = h("OVERSAMPLING", "The oversampling of every saturator (PRE, POST and the grain saturator). Higher reduces aliasing at a higher CPU cost.");
 const GATE: Help = h("GATE", "Opens the GATE page: a gate or ducker on the wet.\n[Click] Shows / hides the page\n[Click square] Switches the gate on or off");
+const OFFSET: Help = h("OFFSET", "ECHO / PING: makes one side up to 50 % longer (right = the right side) for a wider, uneven bounce.");
+const TAPE: Help = h("TAPE", "ECHO / PING / DUAL: tape wow and flutter on the repeats, each pass a little darker.");
+const DLY_MOD: Help = h("MOD / RATE", "Smooth random movement of the delay lines (a gentle chorus on the repeats); SPRING: the spring's wobble. [RATE] how fast.");
+const TENSION: Help = h("TENSION", "SPRING: slack and dark at 0, taut and bright at 100 %.");
+const CHIRP: Help = h("CHIRP", "SPRING: how strongly the spring's drip sweeps down.");
+const OUT_M: Help = h("OUT", "The module's output level, after its MIX.");
+const MOD_SHAPE: Help = h("SHAPE / TARGET", "The movement's shape: [RND] smooth random, [SINE] a steady swing. [TARGET] what moves: the [LINES], the diffusers ([DIFF]) or [BOTH].");
+const EARLY: Help = h("EARLY", "ROOM: the level of the early reflections.");
+const BANDWIDTH: Help = h("BANDWIDTH", "PLATE: how bright the plate is fed.");
+const SPREAD: Help = h("SPREAD / BLOOM", "CLOUD: [SPREAD] extra movement for a wider, chorused tail; [BLOOM] diffusion inside the loop, so the tail swells.");
+const SHM_MOD: Help = h("MOD / RATE", "Random movement of the loop's lines (SHIMMER). [RATE] how fast.");
+const RSO_MOD: Help = h("MOD / RATE", "A vibrato on the ring, up to 50 cents. [RATE] how fast.");
+const TAME: Help = h("TAME", "Holds down the lowest mode (the accent) and its neighbour while they ring loud, so a tone that lands on them cannot blast. A single strike rings as before.");
+const BIAS: Help = h("BIAS", "Shifts the signal along the curve: an uneven, tube-like colour (even harmonics).");
+const ASYM: Help = h("ASYM", "How much of the curve's lopsided part is kept: 100 % = the curve as drawn, 0 = only its even half (no thump from BIAS).");
+const TILE: Help = h("TILE", "What the curve does past its edge: [FLAT] clips, [MIRROR] folds back, [REPEAT] starts over. The folding shapes tile already.");
 const GATE_ON: Help = h("GATE ON", "Switches the gate on the wet on or off.");
 const GATE_MODE: Help = h("GATE / DUCK", "[GATE] cuts the tail when the source stops (the 80s gated reverb). [DUCK] lowers the wet while the source plays, so it blooms in the gaps.");
 const GATE_SRC: Help = h("SOURCE", "What opens the gate: the dry input ([DRY]), the sidechain bus ([EXT]) or held [MIDI] notes.");
@@ -171,6 +188,23 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             122 => DECAY_R,
             123 => DETUNE_R,
             124 => BRIGHT,
+            130 => OFFSET,
+            131 => TAPE,
+            132 | 133 => DLY_MOD,
+            134 => TENSION,
+            135 => CHIRP,
+            136 | 146 | 150 => OUT_M,
+            140 | 141 => MOD_SHAPE,
+            142 => EARLY,
+            143 => BANDWIDTH,
+            144 | 145 => SPREAD,
+            151 | 152 => SCALE,
+            153 | 154 => SHM_MOD,
+            155 | 156 => RSO_MOD,
+            157 => TAME,
+            160 | 163 | 166 => BIAS,
+            161 | 164 | 167 => ASYM,
+            162 | 165 | 168 => TILE,
             _ => return None,
         },
         HelpKey::Id(id) => match id.as_str() {

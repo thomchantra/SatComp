@@ -1,8 +1,10 @@
 //! SatVerb presets (the plug-in's and the CLI's shared format): JSON files of parameter values keyed by parameter id (version 2
-//! = the pass-2 chain's ids; a missing id loads its default). Factory bank = every `presets/*.json` embedded at build time (+ built-in INIT).
+//! = the pass-2 chain's ids, pass 3 added to them; a missing id loads its default) and the strips' drawn curves when any is not
+//! the plain line. Factory bank = every `presets/*.json` embedded at build time (+ built-in INIT).
 //! User presets = `*.satverb` files in `user_dir()`.
 
 use crate::spec::TABLE;
+use satcomp_dsp::shapers::Curve;
 use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,6 +24,9 @@ pub struct Preset {
     pub version: u32,
     pub name: String,
     pub params: BTreeMap<String, f32>,
+    /// The strips' drawn curves (DLY, RVB, TXT) as (points, `Curve::ext`); absent = all plain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<(Vec<(f32, f32)>, Vec<f32>)>,
 }
 
 impl Preset {
@@ -29,6 +34,20 @@ impl Preset {
     pub fn capture(name: &str, get: impl Fn(usize) -> f32) -> Self {
         let params = TABLE.iter().filter(|e| !EXCLUDED.contains(&e.1)).map(|e| (e.1.to_string(), get(e.0))).collect();
         Self::new(name, params)
+    }
+
+    /// The same, with the strips' drawn curves (kept only when one is not the plain line).
+    pub fn capture_with(name: &str, get: impl Fn(usize) -> f32, curves: &[Curve; 3]) -> Self {
+        let mut p = Self::capture(name, get);
+        if curves.iter().any(|c| *c != Curve::linear()) {
+            p.curves = curves.iter().map(|c| (c.pts().to_vec(), c.ext())).collect();
+        }
+        p
+    }
+
+    /// The drawn curves a load stores (absent = plain: a load never keeps the previous preset's curves).
+    pub fn strip_curves(&self) -> [Curve; 3] {
+        std::array::from_fn(|i| self.curves.get(i).map(|(p, e)| Curve::from_parts(p, e)).unwrap_or_else(Curve::linear))
     }
 
     /// What loading this preset writes, as (slot, plain value) per parameter (clamped to the range; missing = default).
@@ -46,6 +65,7 @@ impl Preset {
             version: VERSION,
             name: name.into(),
             params,
+            curves: Vec::new(),
         }
     }
 
@@ -139,6 +159,18 @@ mod tests {
         assert_eq!(q.params, p.params);
         assert!(Preset::from_json("{\"format\":\"satgate-preset\",\"version\":2,\"name\":\"x\",\"params\":{}}").is_none());
         assert!(Preset::from_json("{\"format\":\"satverb-preset\",\"version\":1,\"name\":\"x\",\"params\":{}}").is_none(), "pass 1's ids");
+    }
+
+    #[test]
+    fn drawn_curves_roundtrip_and_plain_ones_are_not_written() {
+        let plain = [Curve::linear(); 3];
+        let p = Preset::capture_with("x", |_| 0.0, &plain);
+        assert!(p.curves.is_empty() && !p.to_json().contains("curves"));
+        let mut c = plain;
+        c[1] = Curve::from_points(&[(-1.0, -0.4), (0.0, 0.1), (1.0, 0.7)]);
+        let q = Preset::from_json(&Preset::capture_with("x", |_| 0.0, &c).to_json()).unwrap();
+        assert_eq!(q.strip_curves(), c);
+        assert_eq!(Preset::init().strip_curves(), plain);
     }
 
     #[test]

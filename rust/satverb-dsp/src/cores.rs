@@ -758,7 +758,8 @@ impl Spring {
         let len_s = 0.085 * 0.3f64.powf(k.c[1]);
         let a = frz_a(k.damp_a, frz);
         let hp_a = k.hp(frz);
-        let bl = coef(5000.0, k.sr);
+        // c3 = TENSION: the dispersion's top, 2 kHz (slack) .. 12.5 kHz (taut); 0.5 = pass 1's fixed 5 kHz
+        let bl = coef(2000.0 * 6.25f64.powf(k.c[2].clamp(0.0, 1.0)), k.sr);
         let mut out = [0.0; 2];
         let mut fb = [0.0; 2];
         for c in 0..2 {

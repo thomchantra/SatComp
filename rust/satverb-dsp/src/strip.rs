@@ -1,4 +1,5 @@
-//! The per-module sat strip (spec 19.6): [on][curve icon][shape] / STAGE, DRIVE. Family preset shapes only (no custom curve).
+//! The per-module sat strip (spec 19.6, 20.2): [on][curve icon][shape] / STAGE, DRIVE, and the extended view's BIAS, TILE,
+//! ASYM and a drawn custom curve (the shape menu's last entry, Custom; saved with presets, not a parameter).
 //!
 //! - PRE / POST: SatComp's saturator (ASYM 100 %, steep filters off, the plug-in's OS), its DRIVE gain compensated from a fixed
 //!   table per shape x drive (`comp_gain`): a rough loudness match measured once on a sine, leaving ~+1 dB at full drive so the
@@ -9,7 +10,7 @@
 //!   quiet tails crumble into the quantiser.
 
 use crate::blocks::LoopShaper;
-use satcomp_dsp::shapers::{is_periodic, shaper, CUSTOM, SHAPER_COUNT};
+use satcomp_dsp::shapers::{is_periodic, shaper, tile_applies, Curve, CUSTOM, SHAPER_COUNT};
 use satcomp_dsp::{SatParams, Saturator};
 use std::sync::OnceLock;
 
@@ -19,23 +20,47 @@ pub const LOOP: u8 = 2;
 pub const WEAR: u8 = 3;
 pub const STAGE_NAMES: [&str; 4] = ["PRE", "POST", "LOOP", "WEAR"];
 
-/// The shapes the strip offers, in menu order (SatComp's roster without Custom).
-pub const SHAPES: [i32; SHAPER_COUNT - 1] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16];
+/// The shapes the strip offers, in menu order (SatComp's menu order: Custom last).
+pub const SHAPES: [i32; SHAPER_COUNT] = satcomp_dsp::shapers::MENU_ORDER;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StripParams {
     pub on: bool,
-    /// a SatComp shaper index (Custom falls back to Tube)
+    /// a SatComp shaper index (Custom = `curve`; LOOP / WEAR read Custom as Tube)
     pub shape: i32,
     /// 0..1
     pub drive: f64,
     /// PRE / POST / LOOP / WEAR (which a module allows is up to it)
     pub stage: u8,
+    /// -1..1 (SatDiff's BIAS)
+    pub bias: f64,
+    /// 0..1: the even part kept (SatComp's ASYM; 1 = the plain curve)
+    pub asym: f64,
+    /// 0 flat, 1 mirror, 2 repeat (SatDiff's TILE; the periodic shapers tile themselves)
+    pub tile: u8,
+    /// the drawn curve (Custom)
+    pub curve: Curve,
 }
 
 impl Default for StripParams {
     fn default() -> Self {
-        Self { on: false, shape: 0, drive: 0.3, stage: PRE }
+        Self { on: false, shape: 0, drive: 0.3, stage: PRE, bias: 0.0, asym: 1.0, tile: 0, curve: Curve::linear() }
+    }
+}
+
+impl StripParams {
+    /// TILE as it acts: 0 where the shaper tiles itself.
+    pub fn effective_tile(&self) -> u8 {
+        if self.tile != 0 && tile_applies(self.shape) {
+            self.tile.min(2)
+        } else {
+            0
+        }
+    }
+
+    /// The curve the shaper table is built from (the tile mode rides on it for the factory shapes too).
+    pub fn tiled_curve(&self) -> Curve {
+        Curve { tile: self.effective_tile(), ..self.curve }
     }
 }
 
@@ -91,6 +116,32 @@ fn build(amp: f64) -> Table {
     }
 }
 
+/// The make-up gain for a drawn curve at a drive, measured the same way as the tables (once per change of curve or drive,
+/// 512 points).
+pub fn comp_gain_curve(curve: &Curve, drive: f64, post: bool) -> f64 {
+    let d = drive.clamp(0.0, 1.0);
+    if d <= 0.0 {
+        return 1.0;
+    }
+    let amp = if post { REF_POST } else { REF_AMP };
+    let pre = 10f64.powf(36.0 * d / 20.0);
+    let n = 512;
+    let mut ys = [0.0f64; 512];
+    for (i, y) in ys.iter_mut().enumerate() {
+        let x = amp * (std::f64::consts::TAU * i as f64 / n as f64).sin() * pre;
+        *y = curve.eval_tiled(if curve.tile != 0 { x } else { x.clamp(-8.0, 8.0) });
+    }
+    let mean = ys.iter().sum::<f64>() / n as f64;
+    let ei = amp * amp * 0.5 * n as f64;
+    let eo: f64 = ys.iter().map(|y| (y - mean) * (y - mean)).sum();
+    let lift = 10f64.powf(LIFT_DB * d / 20.0);
+    if eo > 1e-12 {
+        ((ei / eo).sqrt() * lift).min(64.0)
+    } else {
+        1.0
+    }
+}
+
 /// The make-up gain for a shape at a drive (0..1): roughly level-matched at the reference level, +1 dB at full drive.
 pub fn comp_gain(shape: i32, drive: f64) -> f64 {
     comp_gain_at(shape, drive, false)
@@ -135,6 +186,9 @@ impl LoopSat {
 pub struct SatStrip {
     sat: Saturator,
     p: StripParams,
+    /// (curve, drive, post) the custom comp was last measured for
+    comp_key: Option<(Curve, f64, bool)>,
+    comp_custom: f64,
     comp: f64,
     comp_s: f64,
     comp_c: f64,
@@ -144,16 +198,37 @@ impl SatStrip {
     pub fn new(sr: f64) -> Self {
         let mut sat = Saturator::new();
         sat.set_dc_comp(true);
-        Self { sat, p: StripParams::default(), comp: 1.0, comp_s: 1.0, comp_c: 1.0 - (-1.0 / (0.02 * sr)).exp() }
+        Self { sat, p: StripParams::default(), comp_key: None, comp_custom: 1.0, comp: 1.0, comp_s: 1.0, comp_c: 1.0 - (-1.0 / (0.02 * sr)).exp() }
     }
 
     pub fn set(&mut self, p: &StripParams, os: i32, sr: f64, snap: bool) {
-        let shape = if p.shape == CUSTOM { 0 } else { p.shape };
-        self.p = StripParams { shape, ..*p };
+        self.p = *p;
         let drive = p.drive.clamp(0.0, 1.0);
-        let sp = SatParams { shape, drive: drive * 100.0, asym: Some(100.0), os, mix: 100.0, ..SatParams::default() };
+        let curve = p.tiled_curve();
+        let sp = SatParams {
+            shape: p.shape,
+            curve,
+            drive: drive * 100.0,
+            bias: p.bias.clamp(-1.0, 1.0) * 100.0,
+            asym: Some(p.asym.clamp(0.0, 1.0) * 100.0),
+            os,
+            mix: 100.0,
+            ..SatParams::default()
+        };
         self.sat.derive(&sp, sr, snap, true);
-        self.comp = if drive > 0.0 { comp_gain_at(shape, drive, p.stage == POST) } else { 1.0 };
+        let post = p.stage == POST;
+        self.comp = if drive <= 0.0 {
+            1.0
+        } else if p.shape == CUSTOM {
+            let key = (curve, drive, post);
+            if self.comp_key != Some(key) {
+                self.comp_custom = comp_gain_curve(&curve, drive, post);
+                self.comp_key = Some(key);
+            }
+            self.comp_custom
+        } else {
+            comp_gain_at(p.shape, drive, post)
+        };
         if snap {
             self.comp_s = self.comp;
         }
@@ -180,13 +255,22 @@ impl SatStrip {
         [y[0] * self.comp_s, y[1] * self.comp_s]
     }
 
+    /// The loop shaper's shape: a factory one (Custom reads as Tube inside a loop).
+    fn loop_shape(&self) -> i32 {
+        if self.p.shape == CUSTOM {
+            0
+        } else {
+            self.p.shape
+        }
+    }
+
     /// LOOP / WEAR: the loop shaper for the cores (the ceiling alone when the strip is off or elsewhere).
     pub fn loop_sat(&self) -> LoopSat {
         match self.stage() {
-            Some(LOOP) => LoopSat { sh: LoopShaper::new(self.p.shape, self.p.drive), q: 0.0 },
+            Some(LOOP) => LoopSat { sh: LoopShaper::new(self.loop_shape(), self.p.drive), q: 0.0 },
             Some(WEAR) => {
                 let d = self.p.drive.clamp(0.0, 1.0);
-                LoopSat { sh: LoopShaper::new(self.p.shape, 0.5 * d), q: 2f64.powf(-(14.0 - 10.0 * d)) }
+                LoopSat { sh: LoopShaper::new(self.loop_shape(), 0.5 * d), q: 2f64.powf(-(14.0 - 10.0 * d)) }
             }
             _ => LoopSat::default(),
         }
@@ -199,7 +283,7 @@ mod tests {
 
     #[test]
     fn the_comp_table_levels_every_shape_within_a_few_db() {
-        for &s in SHAPES.iter() {
+        for &s in SHAPES.iter().filter(|s| **s != CUSTOM) {
             for d in [0.25, 0.5, 1.0] {
                 let g = comp_gain(s, d);
                 let pre = 10f64.powf(36.0 * d / 20.0);
@@ -224,9 +308,30 @@ mod tests {
     #[test]
     fn wear_quantises_harder_with_drive() {
         let mut s = SatStrip::new(48000.0);
-        s.set(&StripParams { on: true, shape: 1, drive: 1.0, stage: WEAR }, 0, 48000.0, true);
+        s.set(&StripParams { on: true, shape: 1, drive: 1.0, stage: WEAR, ..StripParams::default() }, 0, 48000.0, true);
         let l = s.loop_sat();
         assert!(l.q > 0.05);
         assert_eq!(l.tick(0.01), 0.0, "quiet tails crumble into the quantiser");
+    }
+
+    #[test]
+    fn a_drawn_curve_is_level_matched_and_bias_changes_the_sound() {
+        let sr = 48000.0;
+        let run = |p: StripParams| {
+            let mut s = SatStrip::new(sr);
+            s.set(&p, 0, sr, true);
+            let ys: Vec<f64> = (0..9600).map(|i| s.tick([REF_AMP * (std::f64::consts::TAU * 220.0 * i as f64 / sr).sin(); 2])[0]).collect();
+            ys
+        };
+        let rms = |y: &[f64]| (y[4800..].iter().map(|v| v * v).sum::<f64>() / 4800.0).sqrt();
+        // a hard-knee drawn curve (a clipper at 0.5)
+        let curve = Curve::from_points(&[(-1.0, -0.5), (-0.5, -0.5), (0.5, 0.5), (1.0, 0.5)]);
+        let p = StripParams { on: true, shape: CUSTOM, drive: 0.6, curve, ..StripParams::default() };
+        let y = run(p);
+        let db = 20.0 * (rms(&y) / (REF_AMP / 2f64.sqrt())).log10();
+        assert!(db.abs() < 2.0, "custom curve level {db:.2} dB");
+        let yb = run(StripParams { bias: 0.4, ..p });
+        let diff: f64 = y.iter().zip(&yb).skip(4800).map(|(a, b)| (a - b).abs()).sum();
+        assert!(diff > 1.0, "bias moves the curve");
     }
 }

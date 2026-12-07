@@ -6,13 +6,16 @@
 //!   with the grain shifter (SHIFT, MODE) on the ring's return path, before the loop gain. The outputs are the ring's taps,
 //!   so FEEDBACK 0 = no pitch heard (only the diffusion's own tail). SMOOTH 1 = clean grains (organ-like with the
 //!   REV modes); lower = randomised grains, whose sidebands are the noise bed under the chord (19.11).
-//! - RESONATOR: the modal bank, struck by the input.
+//! - RESONATOR: the modal bank, struck by the input; MOD / RATE vibrato and TAME (spec 20.5).
+//!
+//! Pass 3: VAPORIZE DENSITY 1..200 grains/s, LENGTH 10 ms..2 s, DETUNE 0..100 cents, PITCH on a SCALE (its random draws too);
+//! SHIMMER's SHIFT on a SCALE and MOD / RATE on its ring; OUT on the module.
 
 use crate::blocks::coef;
 use crate::cores::Knobs;
 use crate::filter::{Band, FLOOR_HZ};
-use crate::grains::{GrainSet, Grains, RATE_PER_GRAIN};
-use crate::module::{mix_gains, Ctx, Swap};
+use crate::grains::{snap_scale, GrainSet, Grains, RATE_PER_GRAIN};
+use crate::module::{mix_gains, out_gain, Ctx, OutPeaks, Swap};
 use crate::resonator::{ResoParams, Resonator};
 use crate::strip::{LoopSat, SatStrip, StripParams, POST, PRE};
 use crate::vast::Vast;
@@ -26,18 +29,20 @@ pub const SHIMMER_MODES: [&str; 4] = ["SINGLE", "DUAL", "SINGLE REV", "DUAL REV"
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VaporParams {
     pub shape: u8,
-    /// 0..1 = 1 .. 100 grains/s
+    /// 0..1 = 1 .. 200 grains/s
     pub density: f64,
-    /// 0..1 = 0 .. 50 cents of random detune per grain
+    /// 0..1 = 0 .. 100 cents of random detune per grain
     pub detune: f64,
     /// REV: the reversed share
     pub rev: f64,
-    /// 0..1 = 10 .. 1000 ms
+    /// 0..1 = 10 .. 2000 ms
     pub length: f64,
     pub length_rand: f64,
-    /// semitones -24..24, RAND 0..1 = 0 .. 24 whole semitones
+    /// PITCH, semitones -24..24 (snapped to `scale`), RAND 0..1 = 0 .. 24 st of random range landing on the scale
     pub sem: f64,
     pub sem_rand: f64,
+    /// grains::SCALE_NAMES index
+    pub scale: u8,
     /// 0..1 = 5 .. 2000 ms back
     pub pos: f64,
     pub pos_rand: f64,
@@ -59,13 +64,15 @@ impl Default for VaporParams {
     fn default() -> Self {
         Self {
             shape: 0,
-            density: 0.7,
-            detune: 0.15,
+            // pass 2's 25 grains/s, 7.5 cents and 158 ms on the wider pass-3 ranges
+            density: 0.61,
+            detune: 0.08,
             rev: 0.0,
-            length: 0.6,
+            length: 0.52,
             length_rand: 0.2,
             sem: 0.0,
             sem_rand: 0.0,
+            scale: 0,
             pos: 0.55,
             pos_rand: 0.3,
             pan: 0.0,
@@ -85,12 +92,13 @@ impl VaporParams {
     pub fn grain_set(&self) -> GrainSet {
         GrainSet {
             shape: self.shape.min(7),
-            density: 100f64.powf(self.density.clamp(0.0, 1.0)),
-            len: 0.01 * 100f64.powf(self.length.clamp(0.0, 1.0)),
+            density: 200f64.powf(self.density.clamp(0.0, 1.0)),
+            len: 0.01 * 200f64.powf(self.length.clamp(0.0, 1.0)),
             len_rand: self.length_rand,
-            sem: self.sem.clamp(-24.0, 24.0),
+            sem: snap_scale(self.scale, self.sem.clamp(-24.0, 24.0)),
             sem_rand: 24.0 * self.sem_rand.clamp(0.0, 1.0),
-            detune_ct: 50.0 * self.detune.clamp(0.0, 1.0),
+            detune_ct: 100.0 * self.detune.clamp(0.0, 1.0),
+            scale: self.scale,
             dual: false,
             rev: self.rev,
             pos: 0.005 * 400f64.powf(self.pos.clamp(0.0, 1.0)),
@@ -111,8 +119,13 @@ impl VaporParams {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShimmerParams {
-    /// semitones -24..24
+    /// semitones -24..24 (snapped to `scale`)
     pub shift: f64,
+    /// grains::SCALE_NAMES index
+    pub scale: u8,
+    /// MOD depth 0..1 and RATE (Hz) on the ring's lines (the reverb's mapping)
+    pub mod_depth: f64,
+    pub mod_rate: f64,
     pub mode: u8,
     /// 0..1.1
     pub feedback: f64,
@@ -126,7 +139,7 @@ pub struct ShimmerParams {
 impl Default for ShimmerParams {
     fn default() -> Self {
         // dark by default (~7 kHz top, the low edge open to the 8 Hz floor): kills the shifter's aliasing, lets the bed build
-        Self { shift: 12.0, mode: 0, feedback: 0.6, diffusion: 0.9, size: 0.3, smooth: 0.5, band: Band { freq: 320.0, bw: 0.97 } }
+        Self { shift: 12.0, scale: 0, mod_depth: 0.15, mod_rate: 0.4f32 as f64, mode: 0, feedback: 0.6, diffusion: 0.9, size: 0.3, smooth: 0.5, band: Band { freq: 320.0, bw: 0.97 } }
     }
 }
 
@@ -140,6 +153,8 @@ pub struct TextureParams {
     pub mix: f64,
     /// SHIMMER: PRE / POST / LOOP; RESONATOR: PRE / POST (VAPORIZE uses its MOD row)
     pub sat: StripParams,
+    /// the module's OUT, dB
+    pub out_db: f64,
 }
 
 impl Default for TextureParams {
@@ -152,6 +167,7 @@ impl Default for TextureParams {
             reso: ResoParams::default(),
             mix: 0.5,
             sat: StripParams::default(),
+            out_db: 0.0,
         }
     }
 }
@@ -183,7 +199,7 @@ impl Shimmer {
             density: 4.0 / len,
             len,
             len_rand: 0.45 * rough,
-            sem: p.shift.clamp(-24.0, 24.0),
+            sem: snap_scale(p.scale, p.shift.clamp(-24.0, 24.0)),
             detune_ct: 12.0 * rough,
             dual: p.mode == 1 || p.mode == 3,
             rev: if p.mode >= 2 { 1.0 } else { 0.0 },
@@ -199,8 +215,8 @@ impl Shimmer {
             diff: p.diffusion.clamp(0.0, 1.0),
             damp_a: if hi > 0.0 { coef(hi, sr) } else { 1.0 },
             hp_a: coef(if lo > 0.0 { lo } else { FLOOR_HZ }, sr),
-            wob: 0.15 * 0.15 * 0.003 * sr,
-            wob_inc: 0.4 / sr,
+            wob: p.mod_depth.clamp(0.0, 1.0).powi(2) * 0.003 * sr,
+            wob_inc: p.mod_rate.clamp(0.01, 20.0) / sr,
             sh: sat.sh,
             q: sat.q,
             frz_tg: ctx.frz_tg,
@@ -228,7 +244,9 @@ pub struct TextureModule {
     sat: SatStrip,
     dry_g: f64,
     wet_g: f64,
+    out_g: f64,
     pub pk: f64,
+    pub opk: OutPeaks,
 }
 
 impl TextureModule {
@@ -244,7 +262,9 @@ impl TextureModule {
             sat: SatStrip::new(sr),
             dry_g: 1.0,
             wet_g: 0.0,
+            out_g: 1.0,
             pk: 0.0,
+            opk: OutPeaks::default(),
         };
         m.set(&p, &Ctx::new(sr), true);
         m
@@ -289,6 +309,7 @@ impl TextureModule {
         self.shimmer.set(&p.shimmer, self.sat.loop_sat(), ctx);
         self.reso.set(&p.reso);
         (self.dry_g, self.wet_g) = mix_gains(p.mix);
+        self.out_g = out_gain(p.out_db);
     }
 
     pub fn begin_block(&mut self) {
@@ -315,6 +336,46 @@ impl TextureModule {
         }
         let wg = self.wet_g * sw;
         self.pk = self.pk.max(y[0].abs().max(y[1].abs()) * wg);
-        [x[0] * self.dry_g + y[0] * wg, x[1] * self.dry_g + y[1] * wg]
+        let o = [(x[0] * self.dry_g + y[0] * wg) * self.out_g, (x[1] * self.dry_g + y[1] * wg) * self.out_g];
+        self.opk.feed(o);
+        o
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grains::{snap_scale, SCALE_NAMES};
+
+    #[test]
+    fn scales_snap_to_their_intervals() {
+        let oct = 0;
+        let fifth = 1;
+        let maj = 2;
+        let chrom = SCALE_NAMES.len() as u8 - 1;
+        assert_eq!([snap_scale(oct, 5.0), snap_scale(oct, 7.0), snap_scale(oct, -13.0)], [0.0, 12.0, -12.0]);
+        assert_eq!([snap_scale(fifth, 5.0), snap_scale(fifth, 10.0), snap_scale(fifth, -3.0)], [7.0, 12.0, -5.0]);
+        assert_eq!([snap_scale(maj, 6.0), snap_scale(maj, 3.4), snap_scale(maj, -1.0)], [5.0, 4.0, -1.0]);
+        assert_eq!([snap_scale(chrom, 6.4), snap_scale(chrom, -0.6)], [6.0, -1.0]);
+    }
+
+    #[test]
+    fn the_new_grain_ranges() {
+        let g = VaporParams { density: 1.0, length: 1.0, detune: 1.0, sem: 7.0, scale: 0, ..VaporParams::default() }.grain_set();
+        assert!((g.density - 200.0).abs() < 1e-9 && (g.len - 2.0).abs() < 1e-9 && (g.detune_ct - 100.0).abs() < 1e-9);
+        assert_eq!(g.sem, 12.0, "OCT: +7 lands on the octave");
+        // dense long grains through the 64 voices stay bounded and finite
+        let sr = 48000.0;
+        let mut m = TextureModule::new(sr);
+        m.set(&TextureParams { on: true, mix: 1.0, vapor: VaporParams { density: 1.0, length: 0.8, ..VaporParams::default() }, ..TextureParams::default() }, &Ctx::new(sr), true);
+        let mut r = crate::blocks::Rng::new(5);
+        let mut pk = 0.0f64;
+        for _ in 0..96000 {
+            let x = r.next() * 0.3;
+            let y = m.tick([x, x], 0.0);
+            assert!(y[0].is_finite());
+            pk = pk.max(y[0].abs());
+        }
+        assert!(pk < 4.0 && pk > 0.01, "{pk}");
     }
 }

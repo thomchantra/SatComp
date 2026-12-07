@@ -1,10 +1,12 @@
 //! The D4 engine (spec 19): three modules in any order, then the output column.
 //!
 //! ```text
-//! in -> [looper: LOOP / L>VRB] -> module 1 -> module 2 -> module 3 -> GATE / DUCK -> MIX with the dry -> OUT GAIN
+//! in -> [looper: LOOP / L>VRB] -> slot 1 -> slot 2 -> slot 3 -> slot 4 -> MIX with the dry -> OUT GAIN
 //! ```
 //!
-//! ROUTING is a permutation of DLY / RVB / TXT, serial only (each module has its own MIX). A module off is skipped after a
+//! ROUTING is a permutation of DLY / RVB / TXT / GTE (spec 20.7), serial only (each module has its own MIX). GATE / DUCK at
+//! the end acts on the whole chain (the classic gated tail); before a module it gates what feeds it, and that module rings
+//! out on its own. A module off is skipped after a
 //! 10 ms fade (and cleared, so it starts clean when it comes back). Global MIX is a linear crossfade between the dry and the
 //! chain's output (the chain output already carries each module's own dry share, so with every module off MIX changes
 //! nothing). FREEZE: TAIL holds every module's loop and fades the dry out (18.1); LOOP / L>VRB as in pass 1. CLEAR (a
@@ -22,7 +24,8 @@ use satgate_dsp::params::DIV_BEATS;
 pub const DLY: u8 = 0;
 pub const RVB: u8 = 1;
 pub const TXT: u8 = 2;
-pub const MODULE_NAMES: [&str; 3] = ["DLY", "RVB", "TXT"];
+pub const GTE: u8 = 3;
+pub const MODULE_NAMES: [&str; 4] = ["DLY", "RVB", "TXT", "GTE"];
 
 pub const FRZ_TAIL: u8 = 0;
 pub const FRZ_LOOP: u8 = 1;
@@ -35,8 +38,8 @@ pub const SRC_MIDI: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChainParams {
-    /// module ids in signal order (a permutation of DLY, RVB, TXT)
-    pub order: [u8; 3],
+    /// slot ids in signal order (a permutation of DLY, RVB, TXT, GTE)
+    pub order: [u8; 4],
     pub delay: DelayParams,
     pub reverb: ReverbParams,
     pub texture: TextureParams,
@@ -68,7 +71,7 @@ pub struct ChainParams {
 impl Default for ChainParams {
     fn default() -> Self {
         Self {
-            order: [DLY, RVB, TXT],
+            order: [DLY, RVB, TXT, GTE],
             delay: DelayParams::default(),
             reverb: ReverbParams::default(),
             texture: TextureParams::default(),
@@ -97,12 +100,12 @@ impl Default for ChainParams {
     }
 }
 
-/// A valid routing (anything else falls back to DLY > RVB > TXT).
-pub fn valid_order(o: [u8; 3]) -> [u8; 3] {
-    let mut seen = [false; 3];
+/// A valid routing (anything else falls back to DLY > RVB > TXT > GTE).
+pub fn valid_order(o: [u8; 4]) -> [u8; 4] {
+    let mut seen = [false; 4];
     for &m in &o {
-        if m > 2 || seen[m as usize] {
-            return [DLY, RVB, TXT];
+        if m > 3 || seen[m as usize] {
+            return [DLY, RVB, TXT, GTE];
         }
         seen[m as usize] = true;
     }
@@ -130,7 +133,7 @@ pub struct Chain {
     /// CLEAR: 0 idle, 1 fading out, 2 fading in; its gain
     clr: u8,
     clr_g: f64,
-    /// peaks since the editor last read them: the input, the wet before GATE / DUCK, after it, the gate's key
+    /// peaks since the editor last read them: the input, the signal into GATE / DUCK, out of it, the gate's key
     pk: [f64; 4],
     /// output correlation (leaky sums of L*R, L*L, R*R)
     cs: [f64; 3],
@@ -248,6 +251,11 @@ impl Chain {
         std::mem::take(&mut self.pk)
     }
 
+    /// Each module's output peaks per side since the last call, in DLY, RVB, TXT order (their meters).
+    pub fn take_module_peaks(&mut self) -> [[f64; 2]; 3] {
+        [self.delay.opk.take(), self.reverb.opk.take(), self.texture.opk.take()]
+    }
+
     /// The output's L / R correlation, -1..1 (the correlation meter).
     pub fn correlation(&self) -> f64 {
         let d = (self.cs[1] * self.cs[2]).sqrt();
@@ -333,6 +341,28 @@ impl Chain {
         self.tick_key(x, None)
     }
 
+    /// GATE / DUCK on `v` (its slot), keyed by the input `x` or `key`.
+    #[inline]
+    fn gate_slot(&mut self, v: [f64; 2], x: [f64; 2], key: Option<[f64; 2]>) -> [f64; 2] {
+        self.pk[1] = self.pk[1].max(v[0].abs().max(v[1].abs()));
+        let mut w = v;
+        if self.p.gate_on {
+            let env = match self.p.gate_src {
+                SRC_MIDI => self.gate.step_held(self.notes > 0),
+                src => {
+                    let kx = if src == SRC_EXT { key.unwrap_or([0.0; 2]) } else { x };
+                    let lvl = self.det.step(kx[0].abs().max(kx[1].abs()));
+                    self.pk[3] = self.pk[3].max(lvl);
+                    self.gate.step_level(lvl)
+                }
+            };
+            let gg = if self.p.gate_mode == GATE_DUCK { 1.0 - (1.0 - self.range) * env } else { self.range + (1.0 - self.range) * env };
+            w = [v[0] * gg, v[1] * gg];
+        }
+        self.pk[2] = self.pk[2].max(w[0].abs().max(w[1].abs()));
+        w
+    }
+
     /// One sample; `key` = the external sidechain (SOURCE EXT).
     #[inline]
     pub fn tick_key(&mut self, x: [f64; 2], key: Option<[f64; 2]>) -> [f64; 2] {
@@ -378,29 +408,13 @@ impl Chain {
         };
         let frz = self.frz;
         let order = self.p.order;
+        self.pk[0] = self.pk[0].max(x[0].abs().max(x[1].abs()));
         let mut v = vin;
         for id in order {
-            v = self.module(id, v, frz);
+            v = if id == GTE { self.gate_slot(v, x, key) } else { self.module(id, v, frz) };
         }
         // the chain's own dry share counts as wet here (MIX crossfades dry against the whole chain)
-        let mut wet = [v[0] * self.clr_g, v[1] * self.clr_g];
-        let wl = wet[0].abs().max(wet[1].abs());
-        self.pk[0] = self.pk[0].max(x[0].abs().max(x[1].abs()));
-        self.pk[1] = self.pk[1].max(wl);
-        if self.p.gate_on {
-            let env = match self.p.gate_src {
-                SRC_MIDI => self.gate.step_held(self.notes > 0),
-                src => {
-                    let kx = if src == SRC_EXT { key.unwrap_or([0.0; 2]) } else { x };
-                    let lvl = self.det.step(kx[0].abs().max(kx[1].abs()));
-                    self.pk[3] = self.pk[3].max(lvl);
-                    self.gate.step_level(lvl)
-                }
-            };
-            let gg = if self.p.gate_mode == GATE_DUCK { 1.0 - (1.0 - self.range) * env } else { self.range + (1.0 - self.range) * env };
-            wet = [wet[0] * gg, wet[1] * gg];
-        }
-        self.pk[2] = self.pk[2].max(wet[0].abs().max(wet[1].abs()));
+        let wet = [v[0] * self.clr_g, v[1] * self.clr_g];
         let m = self.p.mix.clamp(0.0, 1.0);
         let y = [(dry[0] * (1.0 - m) + wet[0] * m) * self.out_g, (dry[1] * (1.0 - m) + wet[1] * m) * self.out_g];
         let c = self.cs_c;

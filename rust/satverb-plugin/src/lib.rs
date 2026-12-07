@@ -84,6 +84,8 @@ pub struct Shared {
     pub io_db: AtomicF32,
     /// each module's on / off fade 0..1 (DLY, RVB, TXT: the router chips)
     pub activity: [AtomicF32; 3],
+    /// each module's output peaks per side (DLY, RVB, TXT: their meters), fetch_max / swap(0)
+    pub mpk: [[AtomicF32; 2]; 3],
 }
 
 impl Shared {
@@ -104,6 +106,7 @@ impl Shared {
             tempo: AtomicF32::new(120.0),
             io_db: AtomicF32::new(0.0),
             activity: [AtomicF32::new(0.0), AtomicF32::new(0.0), AtomicF32::new(0.0)],
+            mpk: std::array::from_fn(|_| [AtomicF32::new(0.0), AtomicF32::new(0.0)]),
         }
     }
 }
@@ -154,12 +157,14 @@ pub struct SatVerb {
     was_playing: bool,
     /// CLEAR is momentary: a rising edge of the parameter wipes the tails
     was_clear: bool,
+    /// the drawn curves last read (the audio thread keeps them when the editor holds the lock)
+    last_curves: [satcomp_dsp::shapers::Curve; 3],
 }
 
 impl Default for SatVerb {
     fn default() -> Self {
         let params = Arc::new(SatVerbParams::default());
-        Self { params, shared: Arc::new(Shared::new()), chain: Box::new(Chain::new(48000.0)), taps: Taps::new(48000.0), was_playing: false, was_clear: false }
+        Self { params, shared: Arc::new(Shared::new()), chain: Box::new(Chain::new(48000.0)), taps: Taps::new(48000.0), was_playing: false, was_clear: false, last_curves: [satcomp_dsp::shapers::Curve::linear(); 3] }
     }
 }
 
@@ -221,7 +226,7 @@ impl Plugin for SatVerb {
             self.chain.set_tempo(bpm);
         }
         let playing = t.playing;
-        self.chain.set(&self.params.to_dsp_rt());
+        self.chain.set(&self.params.to_dsp_rt(&mut self.last_curves));
         let clear = self.params.clear.value();
         if clear && !self.was_clear {
             self.chain.clear();
@@ -319,6 +324,10 @@ impl Plugin for SatVerb {
         sh.tempo.store(e.tempo() as f32, Ordering::Relaxed);
         for (a, v) in sh.activity.iter().zip(e.activity()) {
             a.store(v as f32, Ordering::Relaxed);
+        }
+        for (dst, src) in sh.mpk.iter().zip(e.take_module_peaks()) {
+            dst[0].fetch_max(src[0] as f32, Ordering::Relaxed);
+            dst[1].fetch_max(src[1] as f32, Ordering::Relaxed);
         }
         if tp.ms_in > 1e-9 {
             sh.io_db.store((10.0 * (tp.ms_out.max(1e-12) / tp.ms_in).log10()) as f32, Ordering::Relaxed);

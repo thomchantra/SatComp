@@ -311,9 +311,9 @@ fn a_chip_click_toggles_its_module_and_a_drag_reorders() {
     let log = r.log();
     assert!(log.iter().any(|l| l.starts_with("Reverb 0.000")), "{log:?}");
     assert!(!log.iter().any(|l| l.starts_with("Routing")), "a click is not a move: {log:?}");
-    r.drag(712.0, 256.0, 782.0, 256.0); // DLY to the end: RVB > TXT > DLY = order 3
+    r.drag(712.0, 256.0, 760.0, 256.0); // DLY to the third slot: RVB > TXT > DLY > GTE = order 3
     let log = r.log();
-    let want = format!("Routing {:.3}", 3.0 / 5.0);
+    let want = format!("Routing {:.3}", 3.0 / 23.0);
     assert!(log.iter().any(|l| *l == want), "{want} in {log:?}");
 }
 

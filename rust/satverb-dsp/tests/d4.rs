@@ -1,7 +1,7 @@
 //! D4: the three-module chain (spec 19).
 
 use satverb_dsp::blocks::Rng;
-use satverb_dsp::chain::{Chain, ChainParams, DLY, RVB, TXT};
+use satverb_dsp::chain::{GTE, Chain, ChainParams, DLY, RVB, TXT};
 use satverb_dsp::delay::DelayParams;
 use satverb_dsp::reverb::{ReverbParams, VAST};
 use satverb_dsp::strip::{StripParams, LOOP, POST, PRE, SHAPES, WEAR};
@@ -80,18 +80,40 @@ fn silence_stays_silent_and_everything_stays_finite() {
 
 #[test]
 fn the_order_matters() {
-    let render = |order: [u8; 3]| {
+    let render = |order: [u8; 4]| {
         let mut c = Chain::new(SR);
         c.set(&ChainParams { order, ..all_on() });
         let mut src = noise(3, 0.3);
         run(&mut c, &mut |i| if i < 4800 { src(i) } else { [0.0; 2] }, 48000)
     };
-    let a = render([DLY, RVB, TXT]);
-    let b = render([TXT, RVB, DLY]);
+    let a = render([DLY, RVB, TXT, GTE]);
+    let b = render([TXT, RVB, DLY, GTE]);
     let d: f64 = a.iter().zip(&b).map(|(x, y)| (x[0] - y[0]).abs()).sum();
     assert!(d > 1.0, "DLY>RVB>TXT and TXT>RVB>DLY differ: {d}");
     // a broken routing falls back to the default instead of skipping a module
-    assert_eq!(satverb_dsp::chain::valid_order([RVB, RVB, TXT]), [DLY, RVB, TXT]);
+    assert_eq!(satverb_dsp::chain::valid_order([RVB, RVB, TXT, GTE]), [DLY, RVB, TXT, GTE]);
+}
+
+/// GATE before the reverb gates what feeds it (the tail rings on after the gate shuts); at the end it cuts the tail.
+#[test]
+fn the_gate_slot_gates_the_feed_or_the_tail() {
+    let render = |order: [u8; 4]| {
+        let mut c = Chain::new(SR);
+        let mut p = ChainParams { order, mix: 1.0, gate_on: true, gate_thresh_db: -40.0, gate_hold_ms: 0.0, gate_release_ms: 5.0, ..ChainParams::default() };
+        p.reverb.on = true;
+        p.reverb.mix = 1.0;
+        p.reverb.feedback = 0.9;
+        p.delay.on = false;
+        p.texture.on = false;
+        c.set(&p);
+        let mut src = noise(4, 0.3);
+        run(&mut c, &mut |i| if i < 9600 { src(i) } else { [0.0; 2] }, 48000)
+    };
+    let tail = |y: &[[f64; 2]]| y[14400..24000].iter().map(|v| v[0] * v[0]).sum::<f64>();
+    let feed = render([GTE, RVB, DLY, TXT]);
+    let end = render([DLY, RVB, TXT, GTE]);
+    assert!(tail(&feed) > 1.0, "the reverb rings on after a gate in front: {}", tail(&feed));
+    assert!(tail(&end) < 1e-3 * tail(&feed), "a gate at the end cuts the tail: {}", tail(&end));
 }
 
 #[test]
@@ -142,19 +164,19 @@ fn the_sat_strip_stays_near_level_at_every_stage() {
     let off = level(StripParams::default());
     for stage in [PRE, POST, LOOP, WEAR] {
         for &shape in SHAPES.iter().step_by(3) {
-            let db = 20.0 * (level(StripParams { on: true, shape, drive: 0.6, stage }) / off).log10();
+            let db = 20.0 * (level(StripParams { on: true, shape, drive: 0.6, stage, ..StripParams::default() }) / off).log10();
             assert!(db > -9.0 && db < 3.5, "stage {stage} shape {shape}: {db:.1} dB");
         }
     }
     // a static table is right at one level only (POST has its own, 8 dB quieter): full drive still lands near level
-    let post = 20.0 * (level(StripParams { on: true, shape: 0, drive: 1.0, stage: POST }) / off).log10();
+    let post = 20.0 * (level(StripParams { on: true, shape: 0, drive: 1.0, stage: POST, ..StripParams::default() }) / off).log10();
     assert!(post < 4.0, "POST full drive {post:.1} dB");
 }
 
 #[test]
 fn modules_can_saturate_and_stay_bounded() {
     let mut p = all_on();
-    let hot = StripParams { on: true, shape: 5, drive: 1.0, stage: PRE };
+    let hot = StripParams { on: true, shape: 5, drive: 1.0, stage: PRE, ..StripParams::default() };
     p.delay.sat = hot;
     p.delay.feedback = 1.1;
     p.reverb.sat = StripParams { stage: LOOP, ..hot };

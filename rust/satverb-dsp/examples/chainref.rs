@@ -3,7 +3,7 @@
 //! Without IN.wav it only times the chains (10 s of noise each, 512-sample blocks, % of one core at 48 kHz).
 
 use satverb_dsp::blocks::Rng;
-use satverb_dsp::chain::{Chain, ChainParams, DLY, RVB, TXT};
+use satverb_dsp::chain::{GTE, Chain, ChainParams, DLY, RVB, TXT};
 use satverb_dsp::delay::{DelayParams, DUAL};
 use satverb_dsp::reverb::{ReverbParams, CLOUD, VAST};
 use satverb_dsp::strip::{StripParams, LOOP, PRE};
@@ -20,7 +20,7 @@ fn chains() -> Vec<(&'static str, ChainParams)> {
         ..ChainParams::default()
     };
     let vast = ReverbParams { on: true, algo: VAST, diffusion: 0.95, feedback: 0.7, size: 0.8, ..ReverbParams::default() };
-    let hot = StripParams { on: true, shape: 0, drive: 0.5, stage: PRE };
+    let hot = StripParams { on: true, shape: 0, drive: 0.5, stage: PRE, ..StripParams::default() };
     vec![
         ("init", ChainParams::default()),
         ("dly_echo", ChainParams { delay: DelayParams { on: true, mix: 1.0, ..DelayParams::default() }, ..off }),
@@ -34,7 +34,7 @@ fn chains() -> Vec<(&'static str, ChainParams)> {
         (
             "vaporize_into_vast",
             ChainParams {
-                order: [TXT, RVB, DLY],
+                order: [TXT, RVB, DLY, GTE],
                 texture: TextureParams { on: true, algo: VAPORIZE, mix: 0.7, vapor: VaporParams { sem_rand: 0.5, rev: 0.3, ..VaporParams::default() }, ..TextureParams::default() },
                 reverb: vast,
                 ..off
@@ -43,7 +43,7 @@ fn chains() -> Vec<(&'static str, ChainParams)> {
         (
             "shimmer_into_vast",
             ChainParams {
-                order: [TXT, RVB, DLY],
+                order: [TXT, RVB, DLY, GTE],
                 texture: TextureParams { on: true, algo: SHIMMER, mix: 0.6, shimmer: ShimmerParams { feedback: 0.8, ..ShimmerParams::default() }, ..TextureParams::default() },
                 reverb: vast,
                 ..off
@@ -52,7 +52,7 @@ fn chains() -> Vec<(&'static str, ChainParams)> {
         (
             "dual_into_vast_into_shimmer",
             ChainParams {
-                order: [DLY, RVB, TXT],
+                order: [DLY, RVB, TXT, GTE],
                 delay: DelayParams { on: true, mode: DUAL, mix: 0.5, ..DelayParams::default() },
                 reverb: vast,
                 texture: TextureParams { on: true, algo: SHIMMER, mix: 0.4, ..TextureParams::default() },

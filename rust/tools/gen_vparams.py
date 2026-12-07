@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Generates satverb-plugin/src/params.rs and satverb-dsp/src/spec.rs (SatVerb parameters; see tools/specgen.py). Run from rust/: python3 tools/gen_vparams.py
 
-Design: docs/internal/SatVerb_spec.md section 19 (pass 2: DELAY / REVERB / TEXTURE in series, a sat strip each, GATE page,
-output column). The ids were started afresh for pass 2 (0.1a, nothing released). They are permanent once released. Slot numbers
-are the UI's addressing, in blocks: global 1..9 (+ the family's os 7, out_gain 22, bypass 26, mix 47), freeze 10..16,
-gate 20..32, DELAY 40..58, REVERB 60..75, TEXTURE 80..86, VAPORIZE 90..108, SHIMMER 110..117, RESONATOR 120..124.
+Design: docs/internal/SatVerb_spec.md sections 19 + 20 (pass 2: DELAY / REVERB / TEXTURE in series, a sat strip each, GATE page,
+output column; pass 3: GATE as a routing slot, the modules' new cells, OUT per module, the strips' BIAS / ASYM / TILE). The ids were
+started afresh for pass 2 (0.1a, nothing released); pass 3 adds to them (ORDER's first six values are pass 2's). They are permanent
+once released. Slot numbers are the UI's addressing, in blocks: global 1..9 (+ the family's os 7, out_gain 22, bypass 26, mix 47),
+freeze 10..16, gate 20..32, DELAY 40..58 + 130..136, REVERB 60..75 + 140..146, TEXTURE 80..86 + 150, VAPORIZE 90..108 + 151,
+SHIMMER 110..117 + 152..154, RESONATOR 120..124 + 155..157, the strips' extended view 160..168. The drawn curves (a strip's
+Custom shape) are persisted beside the parameters, not parameters themselves.
 Run tools/gen_shadow.py after it.
 
 Every range is linear (the editor writes linearly normalised values and does its own log travel). Percent parameters map to
@@ -17,14 +20,17 @@ def add(n, i, name, kind, mn, mx, df, step=None, unit=""):
 def pct(n, i, name, df, mx=100, mn=0):
     add(n, i, name, "f", mn, mx, df, 0.1, " %")
 
-def strip(base, pre, name, stages):
+def strip(base, pre, name, stages, ext):
     add(base, f"{pre}_sat_on", f"{name} Sat", "bool", 0, 1, 0)
-    add(base + 1, f"{pre}_sat_shape", f"{name} Sat Shape", "int", 0, 15, 0)          # params::STRIP_SHAPES (menu index)
+    add(base + 1, f"{pre}_sat_shape", f"{name} Sat Shape", "int", 0, 16, 0)          # params::STRIP_SHAPES (menu index, 16 = Custom)
     pct(base + 2, f"{pre}_sat_drive", f"{name} Sat Drive", 30)
     add(base + 3, f"{pre}_sat_stage", f"{name} Sat Stage", "int", 0, stages - 1, 0)  # PRE, POST (, LOOP, WEAR)
+    pct(ext, f"{pre}_sat_bias", f"{name} Sat Bias", 0, 100, -100)
+    pct(ext + 1, f"{pre}_sat_asym", f"{name} Sat Asym", 100)
+    add(ext + 2, f"{pre}_sat_tile", f"{name} Sat Tile", "int", 0, 2, 0)             # FLAT, MIRROR, REPEAT
 
 # GLOBAL
-add(1, "order", "Routing", "int", 0, 5, 0)                       # params::ORDER_NAMES
+add(1, "order", "Routing", "int", 0, 23, 0)                      # params::ORDER_NAMES (DLY / RVB / TXT / GTE)
 add(2, "clear", "Clear", "bool", 0, 1, 0)                        # momentary: a rising edge wipes every tail
 add(7, "os", "Oversampling", "int", 0, 2, 0)                     # x1 x2 x4, every sat stage
 pct(47, "mix", "Mix", 35)
@@ -65,7 +71,14 @@ add(51, "dly_freq", "Delay Freq", "f", 20, 20000, 1800, 1, " Hz")
 pct(52, "dly_bw", "Delay BW", 78)
 pct(53, "dly_mix", "Delay Mix", 40)
 pct(54, "dly_duck", "Delay Duck", 0)
-strip(55, "dly", "Delay", 2)
+strip(55, "dly", "Delay", 2, 160)
+pct(130, "dly_offset", "Delay Offset", 0, 100, -100)             # ECHO / PING: + = the right side longer
+pct(131, "dly_tape", "Delay Tape", 0)                            # echo modes: wow / flutter + darker repeats
+pct(132, "dly_mod", "Delay Mod", 0)
+add(133, "dly_mod_rate", "Delay Mod Rate", "f", 0.05, 10, 0.5, 0.01, " Hz")
+pct(134, "dly_tension", "Delay Tension", 50)                     # SPRING
+pct(135, "dly_chirp", "Delay Chirp", 60)                         # SPRING
+add(136, "dly_out", "Delay Out", "f", -24, 12, 0, 0.1, " dB")
 # REVERB
 add(60, "rvb_on", "Reverb", "bool", 0, 1, 1)
 add(61, "rvb_algo", "Reverb Algo", "int", 0, 5, 3)               # ROOM, PLATE, HALL, CLOUD, TANK, VAST
@@ -79,21 +92,30 @@ add(68, "rvb_mod_rate", "Reverb Mod Rate", "f", 0.05, 10, 0.5, 0.01, " Hz")
 add(69, "rvb_freq", "Reverb Freq", "f", 20, 20000, 800, 1, " Hz")
 pct(70, "rvb_bw", "Reverb BW", 89)
 pct(71, "rvb_mix", "Reverb Mix", 100)
-strip(72, "rvb", "Reverb", 4)
+strip(72, "rvb", "Reverb", 4, 163)
+add(140, "rvb_mod_shape", "Reverb Mod Shape", "int", 0, 1, 0)    # RND, SINE
+add(141, "rvb_mod_target", "Reverb Mod Target", "int", 0, 2, 2)  # LINES, DIFF, BOTH
+pct(142, "rvb_early", "Reverb Early", 50)                        # ROOM
+pct(143, "rvb_bandwidth", "Reverb Bandwidth", 70)                # PLATE
+pct(144, "rvb_spread", "Reverb Spread", 50)                      # CLOUD
+pct(145, "rvb_bloom", "Reverb Bloom", 100)                       # CLOUD
+add(146, "rvb_out", "Reverb Out", "f", -24, 12, 0, 0.1, " dB")
 # TEXTURE
 add(80, "txt_on", "Texture", "bool", 0, 1, 0)
 add(81, "txt_algo", "Texture Algo", "int", 0, 2, 0)              # VAPORIZE, SHIMMER, RESONATOR
 pct(82, "txt_mix", "Texture Mix", 50)
-strip(83, "txt", "Texture", 4)                                   # SHIMMER: PRE / POST / LOOP / WEAR; RESONATOR: PRE / POST
+strip(83, "txt", "Texture", 4, 166)                              # SHIMMER: PRE / POST / LOOP / WEAR; RESONATOR: PRE / POST
+add(150, "txt_out", "Texture Out", "f", -24, 12, 0, 0.1, " dB")
 # VAPORIZE (every RAND is a range; RAND RATE is the shared sample-and-hold clock, 100 = a fresh draw per grain)
 add(90, "vap_shape", "Grain Shape", "int", 0, 7, 0)              # HANN ..
-pct(91, "vap_density", "Grain Density", 70)                      # 1 .. 100 grains/s
-pct(92, "vap_detune", "Grain Detune", 15)                        # 0 .. 50 cents
+pct(91, "vap_density", "Grain Density", 61)                      # 1 .. 200 grains/s
+pct(92, "vap_detune", "Grain Detune", 8)                         # 0 .. 100 cents
 pct(93, "vap_rev", "Grain Reverse", 0)
-pct(94, "vap_length", "Grain Length", 60)                        # 10 .. 1000 ms
+pct(94, "vap_length", "Grain Length", 52)                        # 10 .. 2000 ms
 pct(95, "vap_len_rand", "Grain Length Rand", 20)
-add(96, "vap_sem", "Grain Semitones", "f", -24, 24, 0, 1, " st")
-pct(97, "vap_sem_rand", "Grain Semitones Rand", 0)               # 0 .. 24 whole semitones
+add(96, "vap_sem", "Grain Pitch", "f", -24, 24, 0, 1, " st")     # snapped to the SCALE
+pct(97, "vap_sem_rand", "Grain Pitch Rand", 0)                   # 0 .. 24 st, landing on the SCALE
+add(151, "vap_scale", "Grain Scale", "int", 0, 5, 0)             # OCT, 5TH, MAJ, MIN, PENT, CHROM
 pct(98, "vap_pos", "Grain Position", 55)                         # 5 .. 2000 ms back
 pct(99, "vap_pos_rand", "Grain Position Rand", 30)
 pct(100, "vap_pan", "Grain Pan", 0, 100, -100)
@@ -114,12 +136,18 @@ pct(114, "shm_size", "Shimmer Size", 30)
 pct(115, "shm_smooth", "Shimmer Smooth", 50)
 add(116, "shm_freq", "Shimmer Freq", "f", 20, 20000, 320, 1, " Hz")
 pct(117, "shm_bw", "Shimmer BW", 97)
+add(152, "shm_scale", "Shimmer Scale", "int", 0, 5, 0)
+pct(153, "shm_mod", "Shimmer Mod", 15)
+add(154, "shm_mod_rate", "Shimmer Mod Rate", "f", 0.05, 10, 0.4, 0.01, " Hz")
 # RESONATOR
 add(120, "rso_tune", "Resonator Tune", "f", 24, 96, 48, 0.1, " st")  # the lowest mode as a MIDI note
 pct(121, "rso_inharm", "Resonator Inharm", 0)                    # bowl .. bell .. cymbal
 pct(122, "rso_decay", "Resonator Decay", 70)                     # 0.2 .. 20 s
 pct(123, "rso_detune", "Resonator Detune", 35)
 pct(124, "rso_bright", "Resonator Bright", 50)
+pct(155, "rso_mod", "Resonator Mod", 0)                          # vibrato, 0 .. 50 cents
+add(156, "rso_mod_rate", "Resonator Mod Rate", "f", 0.05, 10, 5, 0.01, " Hz")
+pct(157, "rso_tame", "Resonator Tame", 25)                       # limits the accent mode and its neighbour
 
 import specgen
 
@@ -127,7 +155,8 @@ def p100(i):
     return f"self.{i}.value() as f64 / 100.0"
 
 def strip_expr(pre):
-    return f"crate::params::strip(self.{pre}_sat_on.value(), self.{pre}_sat_shape.value(), self.{pre}_sat_drive.value(), self.{pre}_sat_stage.value())"
+    return (f"crate::params::strip(self.{pre}_sat_on.value(), self.{pre}_sat_shape.value(), self.{pre}_sat_drive.value(), self.{pre}_sat_stage.value(), "
+            f"self.{pre}_sat_bias.value(), self.{pre}_sat_asym.value(), self.{pre}_sat_tile.value())")
 
 MAP = [
     "    ChainParams {",
@@ -138,6 +167,8 @@ MAP = [
     f"            feedback: {p100('dly_fb')}, xtalk: {p100('dly_xtalk')}, width: {p100('dly_width')},",
     "            band: crate::params::band(self.dly_freq.value(), self.dly_bw.value()),",
     f"            mix: {p100('dly_mix')}, duck: {p100('dly_duck')}, sat: {strip_expr('dly')},",
+    f"            offset: {p100('dly_offset')}, tape: {p100('dly_tape')}, mod_depth: {p100('dly_mod')}, mod_rate: self.dly_mod_rate.value() as f64,",
+    f"            tension: {p100('dly_tension')}, chirp: {p100('dly_chirp')}, out_db: self.dly_out.value() as f64,",
     "        },",
     "        reverb: ReverbParams {",
     "            on: self.rvb_on.value(), algo: self.rvb_algo.value() as u8, pre_ms: self.rvb_pre.value() as f64,",
@@ -145,27 +176,33 @@ MAP = [
     f"            mod_depth: {p100('rvb_mod')}, mod_rate: self.rvb_mod_rate.value() as f64,",
     "            band: crate::params::band(self.rvb_freq.value(), self.rvb_bw.value()),",
     f"            mix: {p100('rvb_mix')}, sat: {strip_expr('rvb')},",
+    "            mod_sine: self.rvb_mod_shape.value() == 1, mod_target: self.rvb_mod_target.value() as u8,",
+    f"            early: {p100('rvb_early')}, bandwidth: {p100('rvb_bandwidth')}, spread: {p100('rvb_spread')}, bloom: {p100('rvb_bloom')},",
+    "            out_db: self.rvb_out.value() as f64,",
     "        },",
     "        texture: TextureParams {",
     "            on: self.txt_on.value(), algo: self.txt_algo.value() as u8,",
     "            vapor: VaporParams {",
     f"                shape: self.vap_shape.value() as u8, density: {p100('vap_density')}, detune: {p100('vap_detune')}, rev: {p100('vap_rev')},",
     f"                length: {p100('vap_length')}, length_rand: {p100('vap_len_rand')}, sem: self.vap_sem.value() as f64, sem_rand: {p100('vap_sem_rand')},",
+    "                scale: self.vap_scale.value() as u8,",
     f"                pos: {p100('vap_pos')}, pos_rand: {p100('vap_pos_rand')}, pan: {p100('vap_pan')}, pan_rand: {p100('vap_pan_rand')},",
     f"                gain: {p100('vap_gain')}, gain_rand: {p100('vap_gain_rand')}, rand_rate: self.vap_rate.value() as f64,",
     "                fx: self.vap_fx.value() as u8, fx_shape: crate::params::strip_shape(self.vap_fx_shape.value()),",
     f"                fx_drive: {p100('vap_fx_drive')}, fx_rand: {p100('vap_fx_rand')},",
     "            },",
     "            shimmer: ShimmerParams {",
-    f"                shift: self.shm_shift.value() as f64, mode: self.shm_mode.value() as u8, feedback: {p100('shm_fb')},",
+    f"                shift: self.shm_shift.value() as f64, scale: self.shm_scale.value() as u8, mode: self.shm_mode.value() as u8, feedback: {p100('shm_fb')},",
+    f"                mod_depth: {p100('shm_mod')}, mod_rate: self.shm_mod_rate.value() as f64,",
     f"                diffusion: {p100('shm_diff')}, size: {p100('shm_size')}, smooth: {p100('shm_smooth')},",
     "                band: crate::params::band(self.shm_freq.value(), self.shm_bw.value()),",
     "            },",
     "            reso: ResoParams {",
     f"                tune: self.rso_tune.value() as f64, inharm: {p100('rso_inharm')}, decay: {p100('rso_decay')},",
-    f"                detune: {p100('rso_detune')}, bright: {p100('rso_bright')},",
+    f"                detune: {p100('rso_detune')}, bright: {p100('rso_bright')}, mod_depth: {p100('rso_mod')}, mod_rate: self.rso_mod_rate.value() as f64,",
+    f"                tame: {p100('rso_tame')},",
     "            },",
-    f"            mix: {p100('txt_mix')}, sat: {strip_expr('txt')},",
+    f"            mix: {p100('txt_mix')}, sat: {strip_expr('txt')}, out_db: self.txt_out.value() as f64,",
     "        },",
     "        os: self.os.value(),",
     "        freeze: self.freeze.value(), frz_mode: self.frz_mode.value() as u8, frz_sync: self.frz_sync.value() == 1,",
@@ -183,7 +220,13 @@ def f(x):
 
 o = []
 o.append("// GENERATED by tools/gen_vparams.py. Do not edit by hand.\n")
-o.append("use nih_plug::prelude::*;\nuse nih_plug_egui::EguiState;\nuse satverb_dsp::chain::ChainParams;\nuse std::sync::atomic::{AtomicBool, AtomicI32};\nuse std::sync::Arc;\n")
+o.append("use nih_plug::prelude::*;\nuse nih_plug_egui::EguiState;\nuse satcomp_dsp::shapers::Curve;\nuse satverb_dsp::chain::ChainParams;\nuse std::sync::atomic::{AtomicBool, AtomicI32};\nuse std::sync::Arc;\n")
+o.append("/// The strips' drawn curves as persisted: (points, `Curve::ext`) per strip, DLY / RVB / TXT.")
+o.append("pub type StripCurves = Vec<(Vec<(f32, f32)>, Vec<f32>)>;\n")
+o.append("/// Three plain (straight) curves.")
+o.append("pub fn plain_curves() -> StripCurves {\n    vec![(vec![(-1.0, -1.0), (1.0, 1.0)], Vec::new()); 3]\n}\n")
+o.append("/// The persisted curves as the engine takes them (missing = plain).")
+o.append("pub fn curves_of(c: &StripCurves) -> [Curve; 3] {\n    std::array::from_fn(|i| c.get(i).map(|(p, e)| Curve::from_parts(p, e)).unwrap_or_else(Curve::linear))\n}\n")
 o.append("/// The table lives in the shared parameter layer (satverb-dsp/src/spec.rs); the editor and presets address it from here.")
 o.append("pub use satverb_dsp::spec::{SLOTS, TABLE};\n")
 o.append("#[derive(Params)]\npub struct SatVerbParams {")
@@ -196,12 +239,13 @@ o.append('    /// Active user colour theme (`name|` + 18 hex digits) so a projec
 o.append('    /// Packed GATE scope view settings; UI-only, saved with the project.\n    #[persist = "scope-v3"]\n    pub scope: Arc<AtomicI32>,')
 o.append('    /// Page on view (0 the modules, 1 GATE); UI-only, never changes the sound.\n    #[persist = "hub-tab"]\n    pub hub_tab: Arc<AtomicI32>,')
 o.append('    /// Name of the last loaded/saved preset (display only).\n    #[persist = "preset-name"]\n    pub preset_name: Arc<parking_lot::Mutex<String>>,')
+o.append('    /// The strips\' drawn curves (their Custom shape) in DLY, RVB, TXT order, as (points, `Curve::ext`); saved with the project and\n    /// presets, not parameters.\n    #[persist = "strip-curves"]\n    pub strip_curves: Arc<parking_lot::Mutex<crate::params::StripCurves>>,')
 for n, i, name, k, mn, mx, df, st, u in P:
     o.append(f'    #[id = "{i}"]\n    pub {i}: {"IntParam" if k=="int" else "BoolParam" if k=="bool" else "FloatParam"},')
 o.append("}\n")
 o.append("impl Default for SatVerbParams {\n    /// A new instance starts from the shared defaults file (the host then restores a saved project's own look over this).\n    fn default() -> Self {\n        Self::from_defaults(satcomp_ui::appearance::load_defaults_for(\"satverb\"))\n    }\n}\n")
 o.append("impl SatVerbParams {\n    pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {\n        Self {")
-o.append("            editor_state: {\n                let (w, h) = satcomp_ui::appearance::start_size((800.0, 394.0), 1.0);\n                EguiState::from_size(w, h)\n            },")
+o.append("            editor_state: {\n                let (w, h) = satcomp_ui::appearance::start_size((crate::gui::EDITOR_W, crate::gui::EDITOR_H), 1.0);\n                EguiState::from_size(w, h)\n            },")
 o.append("            palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(-1))),")
 o.append("            light: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.light).unwrap_or(false))),")
 o.append("            font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_index()).unwrap_or(0))),")
@@ -210,6 +254,7 @@ o.append("            scope: Arc::new(AtomicI32::new((5 << 4) | (8 << 8))),")
 o.append("            hub_tab: Arc::new(AtomicI32::new(0)),")
 o.append("            custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),")
 o.append("            preset_name: Arc::new(parking_lot::Mutex::new(String::new())),")
+o.append("            strip_curves: Arc::new(parking_lot::Mutex::new(crate::params::plain_curves())),")
 for n, i, name, k, mn, mx, df, st, u in P:
     if k == "int":
         o.append(f'            {i}: IntParam::new("{name}", {int(df)}, IntRange::Linear {{ min: {int(mn)}, max: {int(mx)} }}),')
@@ -222,14 +267,31 @@ for n, i, name, k, mn, mx, df, st, u in P:
         o.append(s + ",")
 o.append("        }\n    }\n}\n")
 o.append("""impl SatVerbParams {
-    /// Snapshot for the DSP chain.
+    /// Snapshot for the DSP chain (the drawn curves locked and read).
     pub fn to_dsp(&self) -> ChainParams {
-        self.to_dsp_with()
+        let mut d = self.to_dsp_with();
+        self.with_curves(&mut d);
+        d
+    }
+
+    /// The drawn curves onto a snapshot.
+    pub fn with_curves(&self, d: &mut ChainParams) {
+        let c = curves_of(&self.strip_curves.lock());
+        d.delay.sat.curve = c[0];
+        d.reverb.sat.curve = c[1];
+        d.texture.sat.curve = c[2];
     }
 """)
-o.append("""    /// Audio-thread snapshot (the same reads: SatVerb has no drawn curves to lock).
-    pub fn to_dsp_rt(&self) -> ChainParams {
-        self.to_dsp_with()
+o.append("""    /// Audio-thread snapshot: the curves only if their lock is free this block (else `last`, the ones seen before).
+    pub fn to_dsp_rt(&self, last: &mut [Curve; 3]) -> ChainParams {
+        let mut d = self.to_dsp_with();
+        if let Some(g) = self.strip_curves.try_lock() {
+            *last = curves_of(&g);
+        }
+        d.delay.sat.curve = last[0];
+        d.reverb.sat.curve = last[1];
+        d.texture.sat.curve = last[2];
+        d
     }
 """)
 o.extend(specgen.plugin_values_fn(P, "satverb_dsp"))
@@ -253,7 +315,10 @@ specgen.write_spec("satverb-dsp/src/spec.rs", "gen_vparams.py", P,
                             "dly_div": "&crate::params::DIV_NAMES", "dly_div_r": "&crate::params::DIV_NAMES",
                             "rvb_algo": "&crate::params::RVB_ALGOS", "txt_algo": "&crate::params::TXT_ALGOS",
                             "dly_sat_shape": "&crate::params::STRIP_SHAPES", "rvb_sat_shape": "&crate::params::STRIP_SHAPES",
-                            "txt_sat_shape": "&crate::params::STRIP_SHAPES", "vap_fx_shape": "&crate::params::STRIP_SHAPES",
+                            "txt_sat_shape": "&crate::params::STRIP_SHAPES", "vap_fx_shape": "&crate::params::GRAIN_FX_SHAPES",
+                            "dly_sat_tile": "&crate::params::TILE_NAMES", "rvb_sat_tile": "&crate::params::TILE_NAMES", "txt_sat_tile": "&crate::params::TILE_NAMES",
+                            "rvb_mod_shape": "&crate::params::MOD_SHAPES", "rvb_mod_target": "&crate::params::MOD_TARGETS",
+                            "vap_scale": "&crate::params::SCALES", "shm_scale": "&crate::params::SCALES",
                             "dly_sat_stage": "&[\"PRE\", \"POST\"]", "rvb_sat_stage": "&crate::params::STAGES", "txt_sat_stage": "&crate::params::STAGES",
                             "vap_shape": "&crate::params::GRAIN_SHAPES", "vap_fx": "&crate::params::VAP_FX", "shm_mode": "&crate::params::SHIMMER_MODES"})
 slots = [p[0] for p in P]

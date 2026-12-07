@@ -18,6 +18,9 @@ use ui::{Env, Gui, State};
 /// Logical grid (units); the window scales it in quarter steps.
 pub const W: f32 = 800.0;
 pub const H: f32 = 394.0;
+/// The window at 100 % (the start size scales it).
+pub const EDITOR_W: f32 = W;
+pub const EDITOR_H: f32 = H;
 
 /// One editor frame: map the egui input into logical canvas units, draw the whole UI.
 pub(crate) fn run_frame(ctx: &egui::Context, setter: &nih_plug::prelude::ParamSetter, st: &mut State, params: &SatVerbParams, shared: &Shared) {

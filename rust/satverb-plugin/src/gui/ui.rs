@@ -13,7 +13,7 @@ use crate::presets::{self, Preset};
 use crate::Shared;
 use super::{H, W};
 use nih_plug::prelude::*;
-use satcomp_dsp::shapers::shaper;
+use satcomp_dsp::shapers::{shaper, Curve};
 use satverb_dsp::chain::{ChainParams, DLY, FRZ_TAIL, GATE_DUCK, MODULE_NAMES, RVB, SRC_MIDI, TXT};
 use satverb_dsp::delay::{DUAL, SPRING, SPRING_MS};
 use satverb_dsp::filter::Band;
@@ -1298,6 +1298,7 @@ impl<'a> Gui<'a> {
         for (n, v) in p.writes() {
             self.click_set(n, v);
         }
+        self.set_curves(&p.strip_curves());
         self.set_preset_name(&p.name);
         self.base = None;
         self.hold_until = self.now + 0.6;
@@ -1319,6 +1320,9 @@ impl<'a> Gui<'a> {
             self.base = p.map(|p| (key, p));
         }
         let Some((_, b)) = &self.base else { return false };
+        if b.strip_curves() != self.curves() {
+            return true;
+        }
         for &(n, id, mn, mx, df) in TABLE {
             if presets::EXCLUDED.contains(&id) {
                 continue;
@@ -1333,7 +1337,16 @@ impl<'a> Gui<'a> {
     }
 
     fn capture(&self, name: &str) -> Preset {
-        Preset::capture(name, |n| self.sget(n))
+        Preset::capture_with(name, |n| self.sget(n), &self.curves())
+    }
+
+    /// The strips' drawn curves (DLY, RVB, TXT).
+    fn curves(&self) -> [Curve; 3] {
+        crate::params::curves_of(&self.env.params.strip_curves.lock())
+    }
+
+    fn set_curves(&mut self, c: &[Curve; 3]) {
+        *self.env.params.strip_curves.lock() = c.iter().map(|c| (c.pts().to_vec(), c.ext())).collect();
     }
 
     fn preset_count(&self) -> usize {
@@ -2188,13 +2201,14 @@ impl<'a> Gui<'a> {
         }
     }
 
-    /// ROUTING: the three chips in signal order. Click = the module on / off (filled while on); drag a chip sideways = move it
-    /// in the order (it lands where it is dropped).
+    /// ROUTING: the four chips (DLY / RVB / TXT / GTE) in signal order. Click = the module (or the gate) on / off (filled while
+    /// on); drag a chip sideways = move it in the order (it lands where it is dropped).
     fn router(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let order = order_of((self.sget(S_ORDER) + 0.5).floor() as i32);
-        let cw = (w / 3.0).floor();
-        let ons = [D_ON, R_ON, T_ON];
-        let geom = |i: usize| (x + cw * i as f32, if i == 2 { w - 2.0 * cw } else { cw + 1.0 });
+        let n = order.len();
+        let cw = (w / n as f32).floor();
+        let ons = [D_ON, R_ON, T_ON, S_GATE_ON];
+        let geom = |i: usize| (x + cw * i as f32, if i == n - 1 { w - (n - 1) as f32 * cw } else { cw + 1.0 });
         for (i, &m) in order.iter().enumerate() {
             let (bx, bw) = geom(i);
             self.help_area("chip", bx, y, bw, h);
@@ -2216,10 +2230,10 @@ impl<'a> Gui<'a> {
             }
             let m = self.chip_drag as u8;
             if self.chip_moved {
-                let slot = (((self.mx - x) / cw).floor() as i32).clamp(0, 2) as usize;
+                let slot = (((self.mx - x) / cw).floor() as i32).clamp(0, n as i32 - 1) as usize;
                 let mut o: Vec<u8> = order.iter().copied().filter(|&v| v != m).collect();
                 o.insert(slot, m);
-                shown = [o[0], o[1], o[2]];
+                shown = [o[0], o[1], o[2], o[3]];
             }
             if !self.down {
                 if self.chip_moved {
@@ -2227,9 +2241,9 @@ impl<'a> Gui<'a> {
                         self.click_set(S_ORDER, order_index(shown) as f32);
                     }
                 } else {
-                    let n = ons[m as usize];
-                    let on = self.sget(n) > 0.5;
-                    self.click_set(n, if on { 0.0 } else { 1.0 });
+                    let k = ons[m as usize];
+                    let on = self.sget(k) > 0.5;
+                    self.click_set(k, if on { 0.0 } else { 1.0 });
                 }
                 self.chip_drag = -1;
                 self.chip_moved = false;
@@ -2240,7 +2254,7 @@ impl<'a> Gui<'a> {
             let (bx, bw) = geom(i);
             let on = self.sget(ons[m as usize]) > 0.5;
             let lifted = self.chip_drag == m as i32 && self.chip_moved;
-            let fade = self.env.shared.activity[m as usize].load(Ordering::Relaxed);
+            let fade = if (m as usize) < 3 { self.env.shared.activity[m as usize].load(Ordering::Relaxed) } else { 1.0 };
             self.setc(lifted);
             if on {
                 self.cv.fill(bx, y, bw, h);

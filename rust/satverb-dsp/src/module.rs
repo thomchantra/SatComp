@@ -83,6 +83,27 @@ pub fn mix_gains(mix: f64) -> (f64, f64) {
     (m.cos(), m.sin())
 }
 
+/// A module's OUT (dB) as a gain.
+pub fn out_gain(db: f64) -> f64 {
+    10f64.powf(db.clamp(-60.0, 24.0) / 20.0)
+}
+
+/// The module output's per-side peaks since the editor last read them (its stereo meter), kept by every module.
+#[derive(Clone, Copy, Default)]
+pub struct OutPeaks(pub [f64; 2]);
+
+impl OutPeaks {
+    #[inline]
+    pub fn feed(&mut self, y: [f64; 2]) {
+        self.0[0] = self.0[0].max(y[0].abs());
+        self.0[1] = self.0[1].max(y[1].abs());
+    }
+
+    pub fn take(&mut self) -> [f64; 2] {
+        std::mem::take(&mut self.0)
+    }
+}
+
 /// Mid / side width on a stereo pair (0 = mono, 1 = as is).
 #[inline]
 pub fn width(w: [f64; 2], amt: f64) -> [f64; 2] {
