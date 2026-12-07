@@ -192,13 +192,15 @@ pub struct SatStrip {
     comp: f64,
     comp_s: f64,
     comp_c: f64,
+    /// the shaper's input peak since the last `take_peak` (PRE / POST only: the curve animation)
+    pk: f64,
 }
 
 impl SatStrip {
     pub fn new(sr: f64) -> Self {
         let mut sat = Saturator::new();
         sat.set_dc_comp(true);
-        Self { sat, p: StripParams::default(), comp_key: None, comp_custom: 1.0, comp: 1.0, comp_s: 1.0, comp_c: 1.0 - (-1.0 / (0.02 * sr)).exp() }
+        Self { sat, p: StripParams::default(), comp_key: None, comp_custom: 1.0, comp: 1.0, comp_s: 1.0, comp_c: 1.0 - (-1.0 / (0.02 * sr)).exp(), pk: 0.0 }
     }
 
     pub fn set(&mut self, p: &StripParams, os: i32, sr: f64, snap: bool) {
@@ -242,6 +244,11 @@ impl SatStrip {
         self.sat.rewarm();
     }
 
+    /// The shaper's input peak since the last call (0 while the strip is off or in the loop).
+    pub fn take_peak(&mut self) -> f64 {
+        std::mem::take(&mut self.pk)
+    }
+
     /// The stage this strip runs at, if on.
     pub fn stage(&self) -> Option<u8> {
         self.p.on.then_some(self.p.stage)
@@ -251,6 +258,7 @@ impl SatStrip {
     #[inline]
     pub fn tick(&mut self, x: [f64; 2]) -> [f64; 2] {
         self.comp_s += (self.comp - self.comp_s) * self.comp_c;
+        self.pk = self.pk.max(x[0].abs()).max(x[1].abs());
         let y = self.sat.tick(x, true);
         [y[0] * self.comp_s, y[1] * self.comp_s]
     }

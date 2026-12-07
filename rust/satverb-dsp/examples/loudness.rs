@@ -1,5 +1,6 @@
 //! Gain staging probe (spec 22.3): each member alone in slot 1 at its defaults, fully wet (module MIX 100 %, chain MIX
-//! 100 %), fed a chord; prints the output against the input (RMS and peak, dB) while the chord plays and over its tail.
+//! 100 %), fed a chord; prints the output against the input (RMS and peak, dB) while the chord plays and over its tail,
+//! and the CPU per 512-sample block (the whole run, chord + tail; the other slot holds a switched-off member).
 //! The members' wet trims (`reverb::GAIN`, `texture::GAIN`) are set from this.
 //! `cargo run --release -p satverb-dsp --example loudness -- [CHORD.wav]` (default: wavtest/satverblab/CHORD_dry.wav, else
 //! a synthesised saw chord)
@@ -33,7 +34,7 @@ fn main() {
     let pk = |a: &[f64]| a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     let in_rms = rms(&l[..on_end], &r[..on_end]);
     println!("input: {} samples, chord to {:.2} s, RMS {:.1} dB, peak {:.1} dB", n, on_end as f64 / sr, db(in_rms), db(pk(&l)));
-    println!("{:<12} {:>9} {:>9} {:>9}", "member", "RMS on", "peak", "RMS tail");
+    println!("{:<12} {:>9} {:>9} {:>9} {:>11}", "member", "RMS on", "peak", "RMS tail", "us / block");
     for m in 0..MEMBERS as u8 {
         let mut p = ChainParams { slots: [m, if m == M_DLY { M_RSO } else { M_DLY }, 255], mix: 1.0, ..ChainParams::default() };
         p.delay.on = false;
@@ -54,6 +55,7 @@ fn main() {
         c.set(&p);
         let tail = (4.0 * sr) as usize;
         let (mut yl, mut yr) = (Vec::with_capacity(n + tail), Vec::with_capacity(n + tail));
+        let t0 = std::time::Instant::now();
         for i in 0..n + tail {
             if i % 512 == 0 {
                 c.begin_block(512);
@@ -63,8 +65,9 @@ fn main() {
             yl.push(y[0]);
             yr.push(y[1]);
         }
+        let us = t0.elapsed().as_secs_f64() * 1e6 / ((n + tail) as f64 / 512.0);
         let on = rms(&yl[..on_end], &yr[..on_end]);
         let t = rms(&yl[on_end..on_end + tail], &yr[on_end..on_end + tail]);
-        println!("{:<12} {:>+9.1} {:>+9.1} {:>+9.1}", MEMBER_NAMES[m as usize], db(on) - db(in_rms), db(pk(&yl).max(pk(&yr))) - db(pk(&l)), db(t) - db(in_rms));
+        println!("{:<12} {:>+9.1} {:>+9.1} {:>+9.1} {:>11.1}", MEMBER_NAMES[m as usize], db(on) - db(in_rms), db(pk(&yl).max(pk(&yr))) - db(pk(&l)), db(t) - db(in_rms), us);
     }
 }

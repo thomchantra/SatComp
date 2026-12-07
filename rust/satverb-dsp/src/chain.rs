@@ -282,6 +282,8 @@ pub struct Chain {
     fade_step: f64,
     /// per slot: the member in it, the one fading out of it (NONE = none) and that one's gain (1 -> 0), the crossfade step
     slot_cur: [u8; 3],
+    /// each slot's output this sample (the editor's band-graph spectra)
+    pub slot_y: [[f64; 2]; 3],
     slot_out: [u8; 3],
     slot_xg: [f64; 3],
     xf_step: f64,
@@ -323,6 +325,7 @@ impl Chain {
             fade: [0.0; MEMBERS],
             fade_step: 1.0 / (0.01 * sr),
             slot_cur: [NONE; 3],
+            slot_y: [[0.0; 2]; 3],
             slot_out: [NONE; 3],
             slot_xg: [0.0; 3],
             xf_step: 1.0 / (0.03 * sr),
@@ -515,6 +518,19 @@ impl Chain {
             all[texture_member(a as u8) as usize] = self.textures[a].opk.take();
         }
         self.slot_cur.map(|m| if m == NONE { [0.0; 2] } else { all[m as usize] })
+    }
+
+    /// Each slot's member's sat-strip input peak since the last call (the curve animations; an empty slot reads 0).
+    pub fn take_sat_peaks(&mut self) -> [f64; 3] {
+        let mut all = [0.0; MEMBERS];
+        all[M_DLY as usize] = self.delay.take_sat_peak();
+        for a in 0..RVB_N {
+            all[reverb_member(a as u8) as usize] = self.reverbs[a].take_sat_peak();
+        }
+        for a in 0..TXT_N {
+            all[texture_member(a as u8) as usize] = self.textures[a].take_sat_peak();
+        }
+        self.slot_cur.map(|m| if m == NONE { 0.0 } else { all[m as usize] })
     }
 
     /// VAPORIZE's live grains while it sits in a slot (see `Grains::snapshot`), else 0.
@@ -719,6 +735,7 @@ impl Chain {
                 v = self.gate_slot(v, x, key);
             }
             v = self.slot(i, v, frz);
+            self.slot_y[i] = v;
         }
         if gp >= 3 {
             v = self.gate_slot(v, x, key);

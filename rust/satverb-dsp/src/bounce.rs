@@ -12,7 +12,8 @@ use crate::module::Ctx;
 
 /// The most hits, and the longest train (s).
 pub const MAX_HITS: usize = 48;
-const MAX_S: f64 = 6.0;
+/// the line: 5.4 s fits 2^18 samples at 48 kHz (`Line` rounds up to a power of two; 6 s took twice that)
+const MAX_S: f64 = 5.4;
 /// The train stops once a gap falls under this (s): the ball rests.
 const MIN_GAP_S: f64 = 0.0015;
 

@@ -226,6 +226,11 @@ impl ReverbModule {
         }
     }
 
+    /// The sat strip's input peak since the last call (the curve animation).
+    pub fn take_sat_peak(&mut self) -> f64 {
+        self.sat.take_peak()
+    }
+
     pub fn clear(&mut self) {
         self.pre.iter_mut().for_each(|l| l.clear());
         self.clear_cores();
