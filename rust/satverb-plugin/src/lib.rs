@@ -158,13 +158,13 @@ pub struct SatVerb {
     /// CLEAR is momentary: a rising edge of the parameter wipes the tails
     was_clear: bool,
     /// the drawn curves last read (the audio thread keeps them when the editor holds the lock)
-    last_curves: [satcomp_dsp::shapers::Curve; 3],
+    last_curves: [satcomp_dsp::shapers::Curve; satverb_dsp::chain::MEMBERS],
 }
 
 impl Default for SatVerb {
     fn default() -> Self {
         let params = Arc::new(SatVerbParams::default());
-        Self { params, shared: Arc::new(Shared::new()), chain: Box::new(Chain::new(48000.0)), taps: Taps::new(48000.0), was_playing: false, was_clear: false, last_curves: [satcomp_dsp::shapers::Curve::linear(); 3] }
+        Self { params, shared: Arc::new(Shared::new()), chain: Box::new(Chain::new(48000.0)), taps: Taps::new(48000.0), was_playing: false, was_clear: false, last_curves: [satcomp_dsp::shapers::Curve::linear(); satverb_dsp::chain::MEMBERS] }
     }
 }
 
@@ -294,7 +294,7 @@ impl Plugin for SatVerb {
                 tp.gn += 1;
                 if tp.gn >= 16 {
                     tp.gn = 0;
-                    let n = e.texture.grains(&mut tp.grains);
+                    let n = e.grains(&mut tp.grains);
                     for (dst, src) in sh.grains.iter().zip(&tp.grains[..n]) {
                         for k in 0..3 {
                             dst[k].store(src[k], Ordering::Relaxed);
@@ -446,10 +446,11 @@ mod shadow_tests {
         let p = SatVerbParams::from_defaults(None);
         let plain = p.to_dsp();
         assert_eq!(p.to_dsp_over(&|_| None), plain);
-        let d = p.to_dsp_over(&|n| match n { 74 => Some(37.0), 61 => Some(5.0), _ => None });
-        assert_eq!(d.reverb.sat.drive, 0.37);
-        assert_eq!(d.reverb.algo, 5);
-        assert_eq!(p.to_dsp().reverb.sat.drive, plain.reverb.sat.drive, "the real parameters are untouched");
+        // CLOUD's DRIVE (its bank starts at 290: strip at + 11, DRIVE + 2) and SLOT 2
+        let d = p.to_dsp_over(&|n| match n { 303 => Some(37.0), 4 => Some(6.0), _ => None });
+        assert_eq!(d.reverbs[3].sat.drive, 0.37);
+        assert_eq!(d.slots[1], 6);
+        assert_eq!(p.to_dsp().reverbs[3].sat.drive, plain.reverbs[3].sat.drive, "the real parameters are untouched");
     }
 }
 

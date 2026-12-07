@@ -191,8 +191,10 @@ pub struct Chain {
     p_in: ChainParams,
     p: ChainParams,
     pub delay: DelayModule,
-    pub reverbs: [ReverbModule; 6],
-    pub textures: [TextureModule; 3],
+    /// the members' engines, on the heap (ten modules inline would be ~170 KB: too much for a host thread's stack in a
+    /// debug build); index = reverb / texture algo
+    pub reverbs: Vec<ReverbModule>,
+    pub textures: Vec<TextureModule>,
     /// member on / off fades and their step
     fade: [f64; MEMBERS],
     fade_step: f64,
@@ -230,8 +232,8 @@ impl Chain {
             p_in: p,
             p,
             delay: DelayModule::new(sr),
-            reverbs: std::array::from_fn(|a| ReverbModule::new(sr, a as u8)),
-            textures: std::array::from_fn(|a| TextureModule::new(sr, a as u8)),
+            reverbs: (0..6).map(|a| ReverbModule::new(sr, a)).collect(),
+            textures: (0..3).map(|a| TextureModule::new(sr, a)).collect(),
             fade: [0.0; MEMBERS],
             fade_step: 1.0 / (0.01 * sr),
             slot_cur: [NONE; 3],

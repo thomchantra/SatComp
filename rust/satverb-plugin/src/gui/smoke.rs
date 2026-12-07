@@ -254,7 +254,7 @@ fn script() -> (u64, Vec<String>) {
     r.click(530.0, 48.0); // TEXTURE tag: on
     r.drag(530.0, 156.0, 530.0, 140.0); // VAPORIZE DENSITY (the grains' footer)
     r.click(540.0, 344.0); // VAPORIZE MOD on
-    r.click(702.0, 48.0); // texture algo: next (SHIMMER)
+    r.click(702.0, 48.0); // slot 3's member: the next texture (SHIMMER)
     r.drag(520.0, 186.0, 520.0, 176.0); // SHIMMER PITCH
     r.click(795.0, 16.0); // CLEAR
     r.click(818.0, 186.0); // FREEZE
@@ -293,8 +293,8 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
     for want in [
-        "Delay ", "Delay Feedback", "Delay Mode", "Reverb Feedback", "Reverb Freq", "Reverb BW", "Reverb Sat ", "Reverb Sat Stage", "Reverb Sat Drive", "Reverb Sat Bias", "Reverb Sat Tile", "Reverb Sat Asym", "Reverb Sat Shape", "Texture ",
-        "Grain Density", "Grain FX", "Texture Algo", "Shimmer Shift", "Clear", "Freeze ", "Freeze Decay", "Routing", "Mix", "Out Gain", "Oversampling", "Bypass", "Gate ",
+        "Delay ", "Delay Feedback", "Delay Mode", "Cloud Feedback", "Cloud Freq", "Cloud BW", "Cloud Sat ", "Cloud Sat Stage", "Cloud Sat Drive", "Cloud Sat Bias", "Cloud Sat Tile", "Cloud Sat Asym", "Cloud Sat Shape", "Vaporize ",
+        "Grain Density", "Grain FX", "Slot 3", "Shimmer Shift", "Clear", "Freeze ", "Freeze Decay", "Slot 1", "Mix", "Out Gain", "Oversampling", "Bypass", "Gate ",
         "Gate Threshold",
     ] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
@@ -313,37 +313,77 @@ fn the_gate_page_switches_without_writing_parameters() {
     assert!(r.log().is_empty(), "{:?}", r.log());
 }
 
+/// A logged write of slot `name` (a member index or a choice) as nih-plug normalises it.
+fn wrote(r: &Rig, name: &str, v: f32, max: f32) -> bool {
+    let want = format!("{name} {:.3}", v / max);
+    r.log().iter().any(|l| *l == want)
+}
+
 #[test]
 fn a_chip_click_toggles_its_module_and_a_drag_reorders() {
     let mut r = Rig::new();
     r.frame(vec![]);
-    r.click(610.0, 16.0); // the second chip: RVB (on by default) -> off
+    r.click(610.0, 16.0); // the second chip: CLOUD (on by default) -> off
     let log = r.log();
-    assert!(log.iter().any(|l| l.starts_with("Reverb 0.000")), "{log:?}");
-    assert!(!log.iter().any(|l| l.starts_with("Routing")), "a click is not a move: {log:?}");
-    r.drag(570.0, 16.0, 650.0, 16.0); // DLY to the third slot: RVB > TXT > DLY > GTE = order 3
-    let log = r.log();
-    let want = format!("Routing {:.3}", 3.0 / 23.0);
-    assert!(log.iter().any(|l| *l == want), "{want} in {log:?}");
+    assert!(log.iter().any(|l| l.starts_with("Cloud 0.000")), "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("Slot")), "a click is not a move: {log:?}");
+    r.drag(570.0, 16.0, 650.0, 16.0); // DLY to the third place: CLD > VAP > DLY > GTE
+    assert!(wrote(&r, "Slot 1", 4.0, 9.0) && wrote(&r, "Slot 2", 7.0, 9.0) && wrote(&r, "Slot 3", 0.0, 9.0), "{:?}", r.log());
 }
 
 #[test]
 fn a_route_number_dropped_on_another_column_swaps_the_two() {
     let mut r = Rig::new();
     r.frame(vec![]);
-    r.drag(20.0, 48.0, 600.0, 200.0); // DLY's number onto the third column (TXT): TXT > RVB > DLY > GTE = order 5
-    let want = format!("Routing {:.3}", 5.0 / 23.0);
-    assert!(r.log().iter().any(|l| *l == want), "{want} in {:?}", r.log());
+    r.drag(20.0, 48.0, 600.0, 200.0); // DLY's number onto the third column (VAP): VAP > CLD > DLY > GTE
+    assert!(wrote(&r, "Slot 1", 7.0, 9.0) && wrote(&r, "Slot 3", 0.0, 9.0), "{:?}", r.log());
+    assert!(!r.log().iter().any(|l| l.starts_with("Slot 2") || l.starts_with("Gate Position")), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
-    r.drag(258.0, 48.0, 820.0, 48.0); // RVB's number onto GATE: DLY > GTE > TXT > RVB = order 9
-    let want = format!("Routing {:.3}", 9.0 / 23.0);
-    assert!(r.log().iter().any(|l| *l == want), "{want} in {:?}", r.log());
+    r.drag(258.0, 48.0, 820.0, 48.0); // CLOUD's number onto GATE: DLY > GTE > VAP > CLD
+    assert!(wrote(&r, "Gate Position", 1.0, 3.0) && wrote(&r, "Slot 2", 7.0, 9.0) && wrote(&r, "Slot 3", 4.0, 9.0), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
     r.drag(20.0, 48.0, 100.0, 200.0); // dropped on its own column: nothing
     assert!(r.log().is_empty(), "{:?}", r.log());
 }
+
+/// The member menu: right-click a column's tag; a free member goes into the slot, one from another slot swaps, the arrows
+/// step through the family's free members, Initialize module resets the member but not its ON.
+#[test]
+fn the_member_menu_picks_swaps_and_initializes() {
+    // menu rows (column 2, CLOUD): INITIALIZE, -, DELAY:, DELAY, REVERB:, ROOM, PLATE, HALL, CLOUD, TANK, VAST, TEXTURE:, VAP ..
+    let row = |i: usize| TAG_MENU_Y + 1.0 + 14.0 * i as f32 + 7.0;
+    let mut r = Rig::new();
+    r.frame(vec![]);
+    r.rclick(290.0, 48.0);
+    assert!(r.log().is_empty(), "opening the menu writes nothing: {:?}", r.log());
+    r.click(300.0, row(9)); // TANK
+    assert!(wrote(&r, "Slot 2", 5.0, 9.0), "{:?}", r.log());
+    let mut r = Rig::new();
+    r.frame(vec![]);
+    r.rclick(290.0, 48.0);
+    r.click(300.0, row(3)); // DELAY, which sits in slot 1: the two swap
+    assert!(wrote(&r, "Slot 1", 4.0, 9.0) && wrote(&r, "Slot 2", 0.0, 9.0), "{:?}", r.log());
+    let mut r = Rig::new();
+    r.frame(vec![]);
+    r.click(464.0, 48.0); // CLOUD's [>]: the next reverb (TANK)
+    assert!(wrote(&r, "Slot 2", 5.0, 9.0), "{:?}", r.log());
+    let mut r = Rig::new();
+    r.frame(vec![]);
+    r.drag(420.0, 156.0, 420.0, 140.0); // CLOUD FEEDBACK moved
+    r.click(290.0, 48.0); // and switched off
+    let n = r.log().len();
+    r.rclick(290.0, 48.0);
+    r.click(300.0, row(0)); // INITIALIZE MODULE
+    let log = r.log()[n..].to_vec();
+    assert!(log.iter().any(|l| *l == format!("Cloud Feedback {:.3}", 70.0 / 120.0)), "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("Cloud ") && l.split(' ').count() == 2), "ON stays: {log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("Delay") || l.starts_with("Slot") || l.starts_with("Room")), "only CLOUD's: {log:?}");
+}
+
+/// The menu's top edge under a column's tag.
+const TAG_MENU_Y: f32 = 58.0;
 
 #[test]
 fn the_curve_editor_stores_the_curve_but_writes_no_parameter_for_it() {
@@ -352,7 +392,7 @@ fn the_curve_editor_stores_the_curve_but_writes_no_parameter_for_it() {
     r.click(463.0, 344.0); // reverb sat: the extended view
     assert!(r.log().is_empty(), "{:?}", r.log());
     r.click(461.0, 75.0); // the pencil: CUSTOM
-    let want = format!("Reverb Sat Shape {:.3}", 1.0);
+    let want = format!("Cloud Sat Shape {:.3}", 1.0);
     assert!(r.log().iter().any(|l| *l == want), "{want} in {:?}", r.log());
     let before = r.params.strip_curves.lock().clone();
     let n = r.log().len();
@@ -360,7 +400,8 @@ fn the_curve_editor_stores_the_curve_but_writes_no_parameter_for_it() {
     assert_ne!(*r.params.strip_curves.lock(), before, "the curve is stored");
     assert_eq!(r.log().len(), n, "no parameter writes: {:?}", &r.log()[n..]);
     let c = crate::params::curves_of(&r.params.strip_curves.lock());
-    assert!(c[1].n > 2, "a point was added: {:?}", c[1].pts());
+    let cl = satverb_dsp::chain::M_CLOUD as usize;
+    assert!(c[cl].n > 2, "a point was added: {:?}", c[cl].pts());
     assert_eq!(c[0], satcomp_dsp::shapers::Curve::linear(), "the other strips keep theirs");
 }
 
@@ -390,7 +431,8 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 20.0, 48.0, HelpKey::Id("route".into()));
     hover(&mut r, 228.0, 110.0, HelpKey::Id("mvu".into()));
     hover(&mut r, 463.0, 344.0, HelpKey::Id("ext".into()));
-    hover(&mut r, 263.0, 356.0, HelpKey::Slot(73)); // the reverb strip's thumbnail: its SHAPE
+    hover(&mut r, 263.0, 356.0, HelpKey::Slot(302)); // CLOUD's strip thumbnail: its SHAPE (cloud_sat_shape)
+    hover(&mut r, 400.0, 48.0, HelpKey::Id("member".into()));
 }
 
 /// Renders the editor to target/satverb-ui/*.ppm (the module page with each TEXTURE algo, the GATE page) to look at the layout
@@ -400,36 +442,51 @@ fn help_mode_reports_what_is_under_the_pointer() {
 fn render_pictures() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/satverb-ui");
     std::fs::create_dir_all(&dir).unwrap();
-    for (name, algo, page, dly, txt) in [
-        ("vaporize", 0, 0, true, true),
-        ("shimmer", 1, 0, true, true),
-        ("resonator", 2, 0, false, true),
-        ("dual", 0, 0, true, false),
-        ("gate", 0, 1, false, false),
-        ("ext", 1, 0, true, true),
-        ("curve", 1, 0, true, true),
+    use satverb_dsp::chain::{M_CLOUD, M_DLY, M_PLATE, M_RSO, M_SHM, M_TANK, M_VAP, M_VAST};
+    for (name, slots, page, dly, txt) in [
+        ("vaporize", [M_DLY, M_CLOUD, M_VAP], 0, true, true),
+        ("shimmer", [M_DLY, M_CLOUD, M_SHM], 0, true, true),
+        ("resonator", [M_DLY, M_CLOUD, M_RSO], 0, false, true),
+        ("dual", [M_DLY, M_CLOUD, M_VAP], 0, true, false),
+        ("gate", [M_DLY, M_CLOUD, M_VAP], 1, false, false),
+        ("ext", [M_DLY, M_CLOUD, M_SHM], 0, true, true),
+        ("curve", [M_DLY, M_CLOUD, M_SHM], 0, true, true),
+        ("stack", [M_TANK, M_PLATE, M_CLOUD], 0, true, true),
+        ("vap_shm_vast", [M_VAP, M_SHM, M_VAST], 0, true, true),
+        ("menu", [M_DLY, M_CLOUD, M_VAP], 0, true, true),
     ] {
         // nih-plug's setters are sealed: the parameters are rebuilt at the values wanted
         let mut r = Rig::with_params(|p| {
-            p.txt_algo = IntParam::new("Texture Algo", algo, IntRange::Linear { min: 0, max: 2 });
-            p.txt_on = BoolParam::new("Texture", txt);
+            let slot = |n: &str, v: u8| IntParam::new(n, v as i32, IntRange::Linear { min: 0, max: 9 });
+            p.slot_1 = slot("Slot 1", slots[0]);
+            p.slot_2 = slot("Slot 2", slots[1]);
+            p.slot_3 = slot("Slot 3", slots[2]);
+            p.vap_on = BoolParam::new("Vaporize", txt);
+            p.shm_on = BoolParam::new("Shimmer", txt);
+            p.rso_on = BoolParam::new("Resonator", txt);
             p.dly_on = BoolParam::new("Delay", dly);
             if name == "dual" {
                 p.dly_mode = IntParam::new("Delay Mode", 2, IntRange::Linear { min: 0, max: 3 });
             }
-            p.rvb_sat_on = BoolParam::new("Reverb Sat", true);
+            p.cloud_sat_on = BoolParam::new("Cloud Sat", true);
             if name == "ext" {
-                p.rvb_sat_shape = IntParam::new("Reverb Sat Shape", 5, IntRange::Linear { min: 0, max: 16 });
-                p.rvb_sat_bias = FloatParam::new("Reverb Sat Bias", 25.0, FloatRange::Linear { min: -100.0, max: 100.0 });
-                p.rvb_sat_tile = IntParam::new("Reverb Sat Tile", 1, IntRange::Linear { min: 0, max: 2 });
+                p.cloud_sat_shape = IntParam::new("Cloud Sat Shape", 5, IntRange::Linear { min: 0, max: 16 });
+                p.cloud_sat_bias = FloatParam::new("Cloud Sat Bias", 25.0, FloatRange::Linear { min: -100.0, max: 100.0 });
+                p.cloud_sat_tile = IntParam::new("Cloud Sat Tile", 1, IntRange::Linear { min: 0, max: 2 });
             }
             if name == "curve" {
-                p.rvb_sat_shape = IntParam::new("Reverb Sat Shape", 16, IntRange::Linear { min: 0, max: 16 });
+                p.cloud_sat_shape = IntParam::new("Cloud Sat Shape", 16, IntRange::Linear { min: 0, max: 16 });
                 let lin = satcomp_dsp::shapers::Curve::linear();
                 let drawn = satcomp_dsp::shapers::Curve::from_points(&[(-1.0, -0.8), (-0.3, -0.6), (0.0, 0.0), (0.3, 0.6), (1.0, 0.8)]);
-                *p.strip_curves.lock() = [lin, drawn, lin].iter().map(|c| (c.pts().to_vec(), c.ext())).collect();
+                let mut c = vec![lin; satverb_dsp::chain::MEMBERS];
+                c[M_CLOUD as usize] = drawn;
+                *p.strip_curves.lock() = c.iter().map(|c| (c.pts().to_vec(), c.ext())).collect();
             }
         });
+        if name == "menu" {
+            r.frame(vec![]);
+            r.rclick(290.0, 48.0);
+        }
         match name {
             "ext" => r.st.open_ext(1, false),
             "curve" => r.st.open_ext(1, true),

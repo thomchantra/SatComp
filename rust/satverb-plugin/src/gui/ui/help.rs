@@ -6,12 +6,16 @@ use crate::gui::{H, W};
 use satcomp_ui::help::{common as c, h, Help, HelpKey};
 use satcomp_ui::kit::Widgets;
 
-const DLY_ON: Help = h("DELAY", "Switches the DELAY module on or off (its chip under ROUTING does the same).");
-const RVB_ON: Help = h("REVERB", "Switches the REVERB module on or off (its chip under ROUTING does the same).");
-const TXT_ON: Help = h("TEXTURE", "Switches the TEXTURE module on or off (its chip under ROUTING does the same).");
+const DLY_ON: Help = h("DELAY", "Switches DELAY on or off (its chip under ROUTING does the same).\n[Right-click] The member menu");
+const RVB_ON: Help = h("REVERB", "Switches this reverb on or off (its chip under ROUTING does the same). Each reverb keeps its own settings.\n[Right-click] The member menu");
+const TXT_ON: Help = h("TEXTURE", "Switches this texture on or off (its chip under ROUTING does the same). Each texture keeps its own settings.\n[Right-click] The member menu");
+const MEMBER: Help = h(
+    "MEMBER",
+    "Which effect sits in this slot: DELAY, a reverb (ROOM, PLATE, HALL, CLOUD, TANK, VAST) or a texture (VAPORIZE, SHIMMER, RESONATOR). Each effect is in one slot at most and keeps its settings and its on / off when it moves; one from another slot swaps with this one. A change crossfades.\n[Click arrows] The next of the family not in use\n[Click name] The member menu\n[Right-click] The member menu, with [INITIALIZE MODULE]: this effect's settings back to its defaults",
+);
+const SLOT: Help = h("SLOT", "The effect in this slot (see the member menu: right-click a column's head).");
+const GATE_POS: Help = h("GATE POSITION", "Where the gate sits in the chain: before slot 1, 2 or 3, or last.");
 const DLY_MODE: Help = h("DELAY MODE", "[ECHO] repeats, [PING] repeats bouncing left / right, [DUAL] two delays with their own RATE, [SPRING] a spring tank (RATE = its length).\n[Click arrows] Steps\n[Click name] The list");
-const RVB_ALGO: Help = h("REVERB ALGO", "[ROOM], [PLATE], [HALL], [CLOUD] (a soft bloom), [TANK] (dense, dark), [VAST] (huge: a ring of diffuse delay lines, FEEDBACK holds it).\n[Click arrows] Steps\n[Click name] The list");
-const TXT_ALGO: Help = h("TEXTURE ALGO", "[VAPORIZE] grains of what comes in, each with its own random pitch, place and pan. [SHIMMER] a loop that shifts the pitch on every pass. [RESONATOR] metal modes struck by the input, a bowl to a cymbal.\n[Click arrows] Steps\n[Click name] The list");
 const RATE: Help = h("RATE", "The delay time: in ms ([FREE]) or a note division at the host tempo ([SYNC]). SPRING: the spring's length.");
 const SYNC: Help = h("FREE / SYNC", "[FREE] sets the time in ms, [SYNC] as a note division at the host tempo. SPRING has neither.");
 const DLY_FB: Help = h("FEEDBACK", "How loud each repeat is. Past 100 % the repeats grow until the ceiling holds them.");
@@ -73,9 +77,9 @@ const FRZ_MODE: Help = h("MODE", "TAIL, LOOP or L>VRB (see FREEZE).");
 const FRZ_RATE: Help = h("RATE", "The LOOP freeze's length, in ms ([FREE]) or a note division ([SYNC]). Dimmed for TAIL.");
 const FRZ_FILTER: Help = h("FILTER", "Thins the frozen sound pass after pass.");
 const FRZ_DECAY: Help = h("DECAY", "How long the frozen sound lasts: 100 % = forever.");
-const ROUTING: Help = h("ROUTING", "The order the modules and the gate run in, left to right. GATE at the end cuts the whole tail; before a module it gates what feeds it, and that module rings out.");
-const CHIP: Help = h("ROUTING", "One module (or the gate) in the chain. The module columns follow this order.\n[Click] On / off\n[Drag sideways] Moves it in the order");
-const ROUTE: Help = h("ROUTE #", "Where this module (or the gate) sits in the chain, 1 to 4. The columns follow the order.\n[Drag onto another column] Swaps the two (onto GATE: swaps with the gate)");
+const ROUTING: Help = h("ROUTING", "The three slots and the gate, left to right as they run. GATE at the end cuts the whole tail; before an effect it gates what feeds it, and that effect rings out.");
+const CHIP: Help = h("ROUTING", "One slot's effect (or the gate) in the chain. The columns are the slots, left to right.\n[Click] On / off\n[Drag sideways] Moves it in the order");
+const ROUTE: Help = h("ROUTE #", "Where this slot (or the gate) sits in the chain, 1 to 4.\n[Drag onto another column] Swaps the two effects (onto GATE: moves the gate here)");
 const MVU: Help = h("MODULE METER", "The module's own output, left and right, with a peak hold. It turns accent for a second after an over (above 0 dBFS): pull its OUT down.");
 const EXT: Help = h("SAT VIEW", "Opens the saturator's big view: the curve as heard, BIAS / TILE and ASYM, and the curve editor (pencil).\n[Click] Opens / closes");
 const PLOT: Help = h("SAT CURVE", "The saturator's curve as heard: the shape at DRIVE around BIAS, minus what ASYM takes out, across the input. MAKEUP is the level matching at this DRIVE.");
@@ -127,8 +131,9 @@ const OUT_METER: Help = h("O", "The output level, left and right. The lamp latch
 /// The bubble for a help target, if it has one.
 pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
     Some(match key {
-        HelpKey::Slot(n) => match *n {
-            1 => ROUTING,
+        HelpKey::Slot(n) => match super::canon(*n) {
+            3..=5 => SLOT,
+            6 => GATE_POS,
             7 => OS,
             10 => FREEZE,
             11 => FRZ_MODE,
@@ -164,7 +169,6 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             57 | 74 | 85 => STRIP_DRIVE,
             58 | 75 | 86 => STAGE,
             60 => RVB_ON,
-            61 => RVB_ALGO,
             62 => PRE,
             63 => SIZE,
             64 => RVB_FB,
@@ -172,7 +176,6 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             66 => RVB_WIDTH,
             67 | 68 => MOD,
             80 => TXT_ON,
-            81 => TXT_ALGO,
             90 => SHAPE_G,
             91 => DENSITY,
             92 => DETUNE,
@@ -257,6 +260,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "in_meter" => IN_METER,
             "out_meter" => OUT_METER,
             "route" => ROUTE,
+            "member" => MEMBER,
             "mvu" => MVU,
             "ext" => EXT,
             "plot" => PLOT,
@@ -296,7 +300,7 @@ mod tests {
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "DELAY", "REVERB", "TEXTURE", "SAT", "MOD", "FREE", "SYNC", "in_out", "routing",
             "chip", "CLEAR", "FREEZE", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
-            "corr", "gonio", "in_meter", "out_meter", "route", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE",
+            "corr", "gonio", "in_meter", "out_meter", "route", "member", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }

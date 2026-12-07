@@ -1,11 +1,12 @@
-//! SatVerb editor, pass 3 (docs/internal/SatVerb_spec.md section 20, the owner's pitch #3): three equal module columns
-//! that follow ROUTING (each [#][TAG][< NAME >] over its display + module VU, three rows of cells and its sat strip: a curve
-//! thumbnail, [SAT][shape][=] / STAGE, DRIVE; the = opens the extended view: a big curve plot with the drawn-curve editor,
-//! BIAS / TILE and ASYM); a full-height I | O meter with MIX under it; the OUTPUT column ([#][GATE], the goniometer,
-//! FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, OUT GAIN). The header carries the oversampling, the preset bar, the
-//! ROUTING chips, the UI scale, CLEAR and BYPASS. [GATE] swaps the three columns for the GATE page (a mini SatGate: scope,
-//! source incl. sidechain and MIDI NOTE / CH). A module's # drags onto another column to swap the two in the order.
-//! Immediate mode on the shared widget kit.
+//! SatVerb editor, pass 4 (docs/internal/SatVerb_spec.md sections 20 + 21): three equal columns, one per slot, each the
+//! slot's member (DELAY, a reverb or a texture: [#][FAMILY][< MEMBER >] over its display + module VU, three rows of cells
+//! and its sat strip: a curve thumbnail, [SAT][shape][=] / STAGE, DRIVE; the = opens the extended view: a big curve plot
+//! with the drawn-curve editor, BIAS / TILE and ASYM). Right-click a column's head = the member menu (Initialize module,
+//! the ten members; one from another slot swaps). A full-height I | O meter with MIX under it; the OUTPUT column ([#][GATE],
+//! the goniometer, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, OUT GAIN). The header carries the oversampling, the
+//! preset bar, the ROUTING chips (the slots' members + GTE), the UI scale, CLEAR and BYPASS. [GATE] swaps the three columns
+//! for the GATE page (a mini SatGate: scope, source incl. sidechain and MIDI NOTE / CH). A column's # drags onto another
+//! column to swap their members, onto GATE to move the gate there. Immediate mode on the shared widget kit.
 
 use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
@@ -17,20 +18,28 @@ use super::{H, W};
 use nih_plug::prelude::*;
 use satcomp_dsp::shapers::{shaper, tile_applies, Curve, ShaperLut, MAX_BEND, MIN_GAP, PT_CAP};
 use satverb_dsp::strip::{comp_gain_at, comp_gain_curve, StripParams, POST};
-use satverb_dsp::chain::{ChainParams, DLY, FRZ_TAIL, GATE_DUCK, GTE, MODULE_NAMES, RVB, SRC_MIDI, TXT};
+use satverb_dsp::chain::{
+    family, reverb_algo, texture_algo, valid_slots, ChainParams, FAMILY_NAMES, FAM_DLY, FAM_RVB, FRZ_TAIL, GATE_DUCK, MEMBERS, MEMBER_NAMES, MEMBER_SHORT, M_DLY,
+    M_RSO, M_SHM, M_VAP, NONE, SRC_MIDI,
+};
 use satverb_dsp::delay::{DUAL, SPRING, SPRING_MS};
 use satverb_dsp::filter::Band;
 use satverb_dsp::params::{
-    order_index, order_of, strip_shape, DIV_BEATS, DIV_NAMES, DLY_MODES, FRZ_MODES, GATE_MODES, GATE_SOURCES, GRAIN_SHAPES, MIDI_CHANNELS, MOD_SHAPES, MOD_TARGETS,
-    ORDER_NAMES, RANGE_INF_DB, RVB_ALGOS, SCALES, SHIMMER_MODES, STAGES, SYNC_MODES, TILE_NAMES, TXT_ALGOS, VAP_FX,
+    strip_shape, DIV_BEATS, DIV_NAMES, DLY_MODES, FRZ_MODES, GATE_MODES, GATE_POS_NAMES, GATE_SOURCES, GRAIN_SHAPES, MIDI_CHANNELS, MOD_SHAPES, MOD_TARGETS,
+    RANGE_INF_DB, SCALES, SHIMMER_MODES, STAGES, SYNC_MODES, TILE_NAMES, VAP_FX,
 };
+use satverb_dsp::reverb::{CLOUD, PLATE, ROOM};
 use satverb_dsp::texture::{RESONATOR, SHIMMER, VAPORIZE};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-// parameter slots (satverb-dsp/src/spec.rs, tools/gen_vparams.py)
-const S_ORDER: usize = 1;
+// parameter slots (satverb-dsp/src/spec.rs, tools/gen_vparams.py). The REVERB / TEXTURE numbers (R_*, T_*, the strips'
+// SAT_X + 3 / + 6) are canonical: pass 3's, kept as the keys the editor's tables use; `real(member, canonical)` gives a
+// member's own slot and `canon(slot)` goes back (pass 4, spec 21: each member has its own bank).
+/// SLOT 1..3 (a member each) and GATE POS
+const S_SLOT: [usize; 3] = [3, 4, 5];
+const S_GATE_POS: usize = 6;
 const S_CLEAR: usize = 2;
 const S_OS: usize = 7;
 const S_FREEZE: usize = 10;
@@ -72,7 +81,6 @@ const D_DUCK: usize = 54;
 const D_SAT: usize = 55;
 // REVERB
 const R_ON: usize = 60;
-const R_ALGO: usize = 61;
 const R_PRE: usize = 62;
 const R_SIZE: usize = 63;
 const R_FB: usize = 64;
@@ -86,7 +94,6 @@ const R_MIX: usize = 71;
 const R_SAT: usize = 72;
 // TEXTURE
 const T_ON: usize = 80;
-const T_ALGO: usize = 81;
 const T_MIX: usize = 82;
 const T_SAT: usize = 83;
 const V_SHAPE: usize = 90;
@@ -148,6 +155,109 @@ const O_TAME: usize = 157;
 const SAT_X: usize = 160;
 /// the strips' first slot (SAT on; + 1 shape, + 2 drive, + 3 stage), per module
 const SAT_BASE: [usize; 3] = [D_SAT, R_SAT, T_SAT];
+/// a reverb member's bank: RVB_BASE + RVB_STEP * algo + offset; the canonical slot of each offset (21 / 22 = the algo's
+/// character cells, see `canon`)
+const RVB_BASE: usize = 200;
+const RVB_STEP: usize = 30;
+const RVB_CANON: [usize; 21] =
+    [R_ON, R_PRE, R_SIZE, R_FB, R_DIFF, R_WIDTH, R_MOD, R_RATE, R_FREQ, R_BW, R_MIX, R_SAT, R_SAT + 1, R_SAT + 2, R_SAT + 3, R_MOD_SHAPE, R_MOD_TGT, R_OUT, SAT_X + 3, SAT_X + 4, SAT_X + 5];
+/// a texture member's ON / MIX / OUT / strip bank: TXT_BASE + TXT_STEP * algo + offset (VAPORIZE has no strip)
+const TXT_BASE: usize = 400;
+const TXT_STEP: usize = 10;
+const TXT_CANON: [usize; 10] = [T_ON, T_MIX, T_OUT, T_SAT, T_SAT + 1, T_SAT + 2, T_SAT + 3, SAT_X + 6, SAT_X + 7, SAT_X + 8];
+/// the route token of the gate (0..2 = the slot columns)
+const GTE: u8 = 3;
+
+/// The canonical (pass-3) slot a member's own slot stands for (the identity outside the reverb / texture banks).
+pub(crate) fn canon(n: usize) -> usize {
+    if (RVB_BASE..RVB_BASE + 6 * RVB_STEP).contains(&n) {
+        let (a, o) = ((n - RVB_BASE) / RVB_STEP, (n - RVB_BASE) % RVB_STEP);
+        return match o {
+            21 => match a as u8 {
+                ROOM => R_EARLY,
+                PLATE => R_BANDW,
+                _ => R_SPREAD,
+            },
+            22 => R_BLOOM,
+            o if o < RVB_CANON.len() => RVB_CANON[o],
+            _ => n,
+        };
+    }
+    if (TXT_BASE..TXT_BASE + 3 * TXT_STEP).contains(&n) {
+        return TXT_CANON[(n - TXT_BASE) % TXT_STEP];
+    }
+    n
+}
+
+/// Member `m`'s own slot for canonical slot `c` (DELAY's and the texture cells' slots are their own).
+fn real(m: u8, c: usize) -> usize {
+    match family(m) {
+        FAM_DLY => c,
+        FAM_RVB => {
+            let b = RVB_BASE + RVB_STEP * reverb_algo(m) as usize;
+            match c {
+                R_EARLY | R_BANDW | R_SPREAD => b + 21,
+                R_BLOOM => b + 22,
+                _ => RVB_CANON.iter().position(|&x| x == c).map(|o| b + o).unwrap_or(c),
+            }
+        }
+        _ => {
+            let b = TXT_BASE + TXT_STEP * texture_algo(m) as usize;
+            TXT_CANON.iter().position(|&x| x == c).map(|o| b + o).unwrap_or(c)
+        }
+    }
+}
+
+/// The member a parameter belongs to (None: global, freeze, gate, routing).
+fn member_of(n: usize) -> Option<u8> {
+    Some(match n {
+        40..=58 | 130..=136 | 160..=162 => M_DLY,
+        n if (RVB_BASE..RVB_BASE + 6 * RVB_STEP).contains(&n) => 1 + ((n - RVB_BASE) / RVB_STEP) as u8,
+        90..=108 | 151 | 400..=402 => M_VAP,
+        110..=117 | 152..=154 | 410..=419 => M_SHM,
+        120..=124 | 155..=157 | 420..=429 => M_RSO,
+        _ => return None,
+    })
+}
+
+/// A member's ON, and its strip's first slot and BIAS (None: VAPORIZE, whose row is MOD).
+fn on_slot(m: u8) -> usize {
+    real(m, [D_ON, R_ON, T_ON][family(m) as usize])
+}
+
+fn strip_slots(m: u8) -> Option<(usize, usize)> {
+    if m == M_VAP {
+        return None;
+    }
+    let f = family(m) as usize;
+    Some((real(m, SAT_BASE[f]), real(m, SAT_X + 3 * f)))
+}
+
+/// The STAGE positions a member's strip allows.
+fn strip_stages(m: u8) -> &'static [&'static str] {
+    if m == M_DLY || m == M_RSO {
+        &STAGES[..2]
+    } else {
+        &STAGES
+    }
+}
+
+/// The ROUTING as tokens left to right: the slot columns 0..2 with the gate (GTE) at GATE POS.
+fn order4(gate_pos: u8) -> [u8; 4] {
+    let g = (gate_pos as usize).min(3);
+    let mut o = [0u8; 4];
+    let mut c = 0u8;
+    for (i, v) in o.iter_mut().enumerate() {
+        if i == g {
+            *v = GTE;
+        } else {
+            *v = c;
+            c += 1;
+        }
+    }
+    o
+}
+
 /// the strip menu's CUSTOM (the drawn curve)
 const CUSTOM_MENU: i32 = 16;
 /// curve editor: points per curve
@@ -206,7 +316,12 @@ enum MenuKind {
     Preset,
     /// VAPORIZE's MOD row: id 1..3 = a filter, 100 + menu index = SAT with that shape
     VapFx,
+    /// a slot column's member menu: id = a member (M_*), MENU_INIT = Initialize module
+    Member(usize),
 }
+
+/// the member menu's Initialize module
+const MENU_INIT: i32 = 100;
 
 /// kind: 0 selectable item, 1 header (dim, not selectable), 2 separator
 #[derive(Clone)]
@@ -264,8 +379,8 @@ pub struct State {
     meter: satcomp_ui::meter::MeterReader,
     meter_t: f64,
     scope_t: f64,
-    /// the reverb's IR preview: its worker and its last render
-    ir: ir::IrView,
+    /// the IR preview per column (a reverb member's): its worker and its last render
+    ir: [ir::IrView; 3],
     pub app: AppState,
     pub dummy_params: Arc<SatVerbParams>,
     pub dummy_shared: Arc<Shared>,
@@ -300,18 +415,18 @@ pub struct State {
     menu_check2: i32,
     /// the filter VAPORIZE's MOD switches back on to (the last one picked)
     vap_last_fx: i32,
-    /// router chips: the module pressed (-1 none), where, and whether it has moved far enough to be a drag
+    /// router chips: the route token pressed (0..2 a slot, GTE; -1 none), where, and whether it has moved far enough to be a drag
     chip_drag: i32,
     chip_x0: f32,
     chip_moved: bool,
     /// CLEAR held down
     clear_down: bool,
-    /// a route number pressed: the slot id being moved (DLY / RVB / TXT / GTE), -1 none
+    /// a route number pressed: the route token being moved (0..2 a slot column, GTE), -1 none
     route_drag: i32,
-    /// per module (DLY, RVB, TXT): its meter, and whether its sat strip's extended view is open
+    /// per slot column: its meter, and whether its sat strip's extended view is open
     mvu: [ModVu; 3],
     ext: [bool; 3],
-    /// the module whose drawn curve is being edited (-1 none); the shape was seen on CUSTOM since (another pick closes it)
+    /// the column whose drawn curve is being edited (-1 none); the shape was seen on CUSTOM since (another pick closes it)
     cedit: i32,
     edit_seen: bool,
     /// curve editor: mirror tool on (odd, or even with `even`), the dragged point, the dragged handle and whether on its ghost
@@ -351,7 +466,9 @@ impl State {
             self.scope_t = now;
             self.dscope_t = now;
             self.meter_t = now;
-            self.ir.rebase(now);
+            for v in self.ir.iter_mut() {
+                v.rebase(now);
+            }
             for v in self.mvu.iter_mut() {
                 v.hold_t = [now; 2];
                 v.clip_t = -10.0;
@@ -376,16 +493,23 @@ impl State {
             meta[n].snap = snap;
             meta[n].step = step;
         };
-        // log travel: times, frequencies, rates
+        // log travel: times, frequencies, rates (every reverb member's own slots by their canonical one)
         for n in [D_TIME, D_TIME_R, S_FRZ_MS, S_RELEASE] {
             sp(n, 1, 0, 1.0);
         }
-        for n in [D_FREQ, R_FREQ, H_FREQ] {
+        for n in [D_FREQ, H_FREQ] {
             sp(n, 1, 0, 1.0);
         }
-        sp(R_PRE, 2, 1, 0.1);
-        for n in [R_RATE, D_MOD_RATE, H_MOD_RATE, O_MOD_RATE] {
+        for n in [D_MOD_RATE, H_MOD_RATE, O_MOD_RATE] {
             sp(n, 1, 0, 0.01);
+        }
+        for &(n, ..) in TABLE {
+            match canon(n) {
+                R_FREQ => sp(n, 1, 0, 1.0),
+                R_PRE => sp(n, 2, 1, 0.1),
+                R_RATE => sp(n, 1, 0, 0.01),
+                _ => {}
+            }
         }
         sp(V_RATE, 1, 2, 0.01);
         sp(S_ATTACK, 1, 0, 0.1);
@@ -414,7 +538,7 @@ impl State {
             ]),
             meter_t: 0.0,
             scope_t: 0.0,
-            ir: ir::IrView::new(),
+            ir: std::array::from_fn(|_| ir::IrView::new()),
             app: AppState::new(),
             dummy_params: Arc::new(SatVerbParams::from_defaults(None)),
             dummy_shared: Arc::new(Shared::new()),
@@ -586,12 +710,12 @@ impl<'a> Widgets<'a> for Gui<'a> {
     }
     fn fmt(&self, n: usize, v: f32) -> String {
         let d = &self.env.dsp;
-        match n {
+        match canon(n) {
             // SPRING's RATE is its length, held to the spring's range
             D_TIME if d.delay.mode == SPRING => ms(v.clamp(SPRING_MS.0 as f32, SPRING_MS.1 as f32)),
             // the MOD row's filters read DRIVE as their frequency
-            V_FX_DRIVE if (1..=3).contains(&d.texture.vapor.fx) => hz(20.0 * 1000f32.powf(v / 100.0)),
-            _ => fmt_slot(n, v),
+            V_FX_DRIVE if (1..=3).contains(&d.textures[VAPORIZE as usize].vapor.fx) => hz(20.0 * 1000f32.powf(v / 100.0)),
+            c => fmt_slot(c, v),
         }
     }
 }
@@ -681,9 +805,10 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy. Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["Delay, reverb and texture in series, each with its own saturator.", "Tails that get dirtier as they ring :>"],
-    &["[DELAY] ECHO / PING / DUAL / SPRING. [REVERB] ROOM / PLATE / HALL / CLOUD / TANK and VAST, the huge one. [TEXTURE] VAPORIZE (granular), SHIMMER (a pitch loop) and RESONATOR (bowls to cymbals)."],
-    &["The columns follow [ROUTING]: click a chip to switch a module (or the gate) on or off, drag it to change the order, or drag a column's number onto another column to swap the two."],
+    &["Any three of ten effects in series, each with its own saturator.", "Tails that get dirtier as they ring :>"],
+    &["[DELAY] ECHO / PING / DUAL / SPRING. The reverbs ROOM, PLATE, HALL, CLOUD, TANK and VAST, the huge one. The textures VAPORIZE (granular), SHIMMER (a pitch loop) and RESONATOR (bowls to cymbals). Each keeps its own settings."],
+    &["The three columns are the slots. Right-click a column's head for the member menu (or step with its arrows); a member from another slot swaps with it. [INITIALIZE MODULE] resets that effect."],
+    &["[ROUTING]: click a chip to switch an effect (or the gate) on or off, drag it to change the order, or drag a column's number onto another column to swap the two."],
     &["Each module's [SAT] strip: a shape, [STAGE] ([PRE], [POST], in the [LOOP], or [WEAR]: every pass a little more worn) and [DRIVE], level matched. [=] opens the big view: BIAS, TILE, ASYM and your own curve (the pencil)."],
     &["[FREEZE] holds the sound: [TAIL] the tails, [LOOP] the last [RATE] of the input as a loop in place of the dry, [L>VRB] that loop into the modules only. [CLEAR] wipes every tail."],
     &["[GATE] (output column) opens the gate page: a gate or ducker, keyed by the dry, a sidechain or MIDI notes, wherever it sits in the chain."],
@@ -693,6 +818,7 @@ const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Drag] the 
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1a pass 4", &["Every effect is a member with its own settings: DELAY, six reverbs, three textures. Any three in the slots (TANK > PLATE > CLOUD, VAPORIZE > SHIMMER ...), a click-free crossfade on a change, the member menu with INITIALIZE MODULE, GATE POSITION. Presets from pass 3 load what still maps."]),
     ("v0.1a pass 3", &["Columns follow ROUTING (drag a number to swap), GATE as a routing slot, OUT per module + module meters, DELAY OFFSET / TAPE / MOD, SPRING TENSION / CHIRP, REVERB MOD SHAPE / TARGET + character cells, SCALE, RESONATOR TAME + vibrato, the SAT view: BIAS / TILE / ASYM and a drawn curve."]),
     ("v0.1a pass 2", &["DELAY, REVERB and TEXTURE in series in any order, a sat strip each, VAST, VAPORIZE, SHIMMER rebuilt, RESONATOR, the GATE page with MIDI NOTE / CH, CLEAR, correlation + goniometer."]),
     ("v0.1a", &["First version: twelve algos, saturation PRE / LOOP / POST with two scenes, three freezes, gate / duck, PRE + LOOP EQ."]),
@@ -760,7 +886,8 @@ fn secs(t: f32) -> String {
 fn fmt_slot(n: usize, v: f32) -> String {
     let p = v / 100.0;
     match n {
-        S_ORDER => choice(&ORDER_NAMES, v),
+        3..=5 => choice(&MEMBER_NAMES, v),
+        S_GATE_POS => choice(&GATE_POS_NAMES, v),
         S_OS => format!("{}x", 1 << ((v + 0.5).floor().clamp(0.0, 2.0) as i32)),
         S_OUT_GAIN => format!("{:+.1}dB", v),
         S_FRZ_MODE => choice(&FRZ_MODES, v),
@@ -783,8 +910,6 @@ fn fmt_slot(n: usize, v: f32) -> String {
         }
         S_CH => choice(&MIDI_CHANNELS, v),
         D_MODE => choice(&DLY_MODES, v),
-        R_ALGO => choice(&RVB_ALGOS, v),
-        T_ALGO => choice(&TXT_ALGOS, v),
         D_FREQ | R_FREQ | H_FREQ => hz(v),
         R_RATE | D_MOD_RATE | H_MOD_RATE | O_MOD_RATE => {
             if v >= 10.0 {
@@ -1337,6 +1462,8 @@ impl<'a> Gui<'a> {
                     MenuKind::Palette => self.set_pal(id as usize),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
                     MenuKind::Preset => self.preset_action(id),
+                    MenuKind::Member(k) if id == MENU_INIT => self.init_member(k),
+                    MenuKind::Member(k) => self.pick_member(k, id as u8),
                 }
             }
         }
@@ -1456,12 +1583,12 @@ impl<'a> Gui<'a> {
         Preset::capture_with(name, |n| self.sget(n), &self.curves())
     }
 
-    /// The strips' drawn curves (DLY, RVB, TXT).
-    fn curves(&self) -> [Curve; 3] {
+    /// The strips' drawn curves, one per member.
+    fn curves(&self) -> [Curve; MEMBERS] {
         crate::params::curves_of(&self.env.params.strip_curves.lock())
     }
 
-    fn set_curves(&mut self, c: &[Curve; 3]) {
+    fn set_curves(&mut self, c: &[Curve; MEMBERS]) {
         *self.env.params.strip_curves.lock() = c.iter().map(|c| (c.pts().to_vec(), c.ext())).collect();
     }
 
@@ -1738,43 +1865,179 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// A module's head: [#] (its place in ROUTING; drag it onto another column to swap the two), [TAG] (lit while on; click
-    /// = on / off) and [< NAME >].
-    fn module_head(&mut self, m: u8, x: f32, bd: f32, order: [u8; 4]) {
-        let (on_slot, sel, tag, names): (usize, usize, &str, &[&str]) = match m {
-            DLY => (D_ON, D_MODE, "DELAY", &DLY_MODES),
-            RVB => (R_ON, R_ALGO, "REVERB", &RVB_ALGOS),
-            _ => (T_ON, T_ALGO, "TEXTURE", &TXT_ALGOS),
-        };
-        let on = self.sget(on_slot) > 0.5;
+    /// A slot column's head: [#] (its place in ROUTING; drag it onto another column to swap the two), [TAG] (the family; lit
+    /// while the member is on; click = on / off) and [< NAME >] (DELAY: its mode; REVERB / TEXTURE: the member, the arrows
+    /// step to the next one of the family not in another slot, the name opens the member menu). Right-click the tag or the
+    /// name = the member menu (Initialize module, then the ten members).
+    fn module_head(&mut self, k: usize, m: u8, x: f32, bd: f32, order: [u8; 4]) {
         self.set_dk(bd);
-        self.route_num(m, x, TAG_Y, order);
+        self.route_num(k as u8, x, TAG_Y, order);
         let (x, w) = (x + 23.0, MOD_W - 23.0);
         self.cv.set_font(1);
+        if m == NONE {
+            // a slot left empty (a member repeated by automation): the menu fills it
+            self.help_area("member", x, TAG_Y, w, 20.0);
+            if self.hbtn(x, TAG_Y, w, 20.0, "EMPTY", 0) || (self.hit(x, TAG_Y, w, 20.0) && self.rpress && self.menu.is_none()) {
+                self.rpress = false;
+                self.open_member_menu(k, m, x, TAG_Y + 20.0);
+            }
+            return;
+        }
+        let on_s = on_slot(m);
+        let on = self.sget(on_s) > 0.5;
+        let tag = FAMILY_NAMES[family(m) as usize];
         let tw = (self.cv.text_w(tag) + 12.0).ceil();
+        if self.hit(x, TAG_Y, w, 20.0) && self.rpress && self.act == 0 && self.menu.is_none() {
+            self.rpress = false;
+            self.open_member_menu(k, m, x, TAG_Y + 20.0);
+        }
         if self.hbtn(x, TAG_Y, tw, 20.0, tag, on as u8) {
-            self.click_set(on_slot, if on { 0.0 } else { 1.0 });
+            self.click_set(on_s, if on { 0.0 } else { 1.0 });
         }
         self.dim_if(!on, bd);
-        self.arrow_sel(sel, x + tw + 3.0, TAG_Y, w - tw - 3.0, 20.0, names);
+        if m == M_DLY {
+            self.arrow_sel(D_MODE, x + tw + 3.0, TAG_Y, w - tw - 3.0, 20.0, &DLY_MODES);
+        } else {
+            self.member_sel(k, m, x + tw + 3.0, TAG_Y, w - tw - 3.0, 20.0);
+        }
         self.set_dk(bd);
     }
 
-    /// A slot's place in ROUTING (1..4) in a 20-unit box; hovered or held it shows the move arrows. Press = pick it up; it
-    /// is dropped in `route_drop`.
-    fn route_num(&mut self, slot: u8, x: f32, y: f32, order: [u8; 4]) {
-        let pos = order.iter().position(|&m| m == slot).unwrap_or(0);
+    /// The slots as the chain runs them (a repeated member leaves its later slot empty).
+    fn cols(&self) -> [u8; 3] {
+        valid_slots(self.env.dsp.slots)
+    }
+
+    /// [<] MEMBER [>]: the arrows step through the family's members not in another slot (wrapping), wheel too; the name opens
+    /// the member menu.
+    fn member_sel(&mut self, k: usize, m: u8, x: f32, y: f32, w: f32, h: f32) {
+        let aw = 16.0;
+        let cy = y + h * 0.5;
+        self.help_area("member", x, y, w, h);
+        let hv = self.hit(x, y, w, h);
+        let cols = self.cols();
+        let fam: Vec<u8> = (0..MEMBERS as u8).filter(|&v| family(v) == family(m) && (v == m || !cols.contains(&v))).collect();
+        let at = fam.iter().position(|&v| v == m).unwrap_or(0);
+        let step = |d: i32| fam[((at as i32 + d).rem_euclid(fam.len() as i32)) as usize];
+        if hv && self.wheel != 0 && self.menu.is_none() {
+            let nm = step(if self.wheel > 0 { -1 } else { 1 });
+            self.wheel = 0;
+            self.pick_member(k, nm);
+        }
+        if hv && self.press && self.act == 0 && self.menu.is_none() {
+            if self.mx < x + aw {
+                self.pick_member(k, step(-1));
+            } else if self.mx >= x + w - aw {
+                self.pick_member(k, step(1));
+            } else {
+                self.open_member_menu(k, m, x + aw, y + h);
+            }
+            self.press = false;
+        }
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.fill(x + aw, y, 1.0, h);
+        self.cv.fill(x + w - aw - 1.0, y, 1.0, h);
+        self.cv.tri((x + aw * 0.5 + 2.0, cy - 3.0), (x + aw * 0.5 + 2.0, cy + 3.0), (x + aw * 0.5 - 2.0, cy));
+        self.cv.tri((x + w - aw * 0.5 - 2.0, cy - 3.0), (x + w - aw * 0.5 - 2.0, cy + 3.0), (x + w - aw * 0.5 + 2.0, cy));
+        self.cv.set_font(1);
+        self.cv.textc(x + aw, y + ((h - 8.0) * 0.5).floor(), w - 2.0 * aw, MEMBER_NAMES[m as usize]);
+        self.setc(false);
+    }
+
+    /// The member menu for column `k`: Initialize module, then the members by family; one in another slot carries that
+    /// slot's number (picking it swaps the two).
+    fn open_member_menu(&mut self, k: usize, m: u8, x: f32, y: f32) {
+        let cols = self.cols();
+        let mut items = Vec::new();
+        if m != NONE {
+            items.push(MItem { label: "INITIALIZE MODULE".into(), kind: 0, id: MENU_INIT });
+            items.push(MItem { label: String::new(), kind: 2, id: -1 });
+        }
+        for f in 0..3u8 {
+            items.push(MItem { label: FAMILY_NAMES[f as usize].into(), kind: 1, id: -1 });
+            for v in (0..MEMBERS as u8).filter(|&v| family(v) == f) {
+                let label = match cols.iter().position(|&c| c == v) {
+                    Some(j) if j != k => format!("{}  [{}]", MEMBER_NAMES[v as usize], j + 1),
+                    _ => MEMBER_NAMES[v as usize].to_string(),
+                };
+                items.push(MItem { label, kind: 0, id: v as i32 });
+            }
+        }
+        self.menu = Some(Menu { kind: MenuKind::Member(k), x, y, items, checked: m as i32, scroll: 0 });
+    }
+
+    /// Member `nm` into slot column `k`; from another slot it swaps with the member here. Its stored ON stays (spec 21.10).
+    fn pick_member(&mut self, k: usize, nm: u8) {
+        let raw = self.env.dsp.slots;
+        let cur = self.cols()[k];
+        if nm == cur || nm as usize >= MEMBERS {
+            return;
+        }
+        if let Some(j) = (0..3).find(|&j| j != k && raw[j] == nm) {
+            self.click_set(S_SLOT[j], if cur == NONE { raw[k] as f32 } else { cur as f32 });
+        }
+        self.click_set(S_SLOT[k], nm as f32);
+        self.env.dsp.slots[k] = nm;
+    }
+
+    /// Initialize module: every parameter of column `k`'s member back to its default (its ON stays), its drawn curve straight.
+    fn init_member(&mut self, k: usize) {
+        let m = self.cols()[k];
+        if m == NONE {
+            return;
+        }
+        let on = on_slot(m);
+        for &(n, _, _, _, df) in TABLE {
+            if n != on && member_of(n) == Some(m) {
+                self.click_set(n, df);
+            }
+        }
+        let mut c = self.curves();
+        c[m as usize] = Curve::linear();
+        self.set_curves(&c);
+        if self.cedit == k as i32 {
+            self.cedit = -1;
+        }
+    }
+
+    /// Write a new ROUTING (route tokens left to right) as SLOT 1..3 + GATE POS.
+    fn set_order(&mut self, o: [u8; 4]) {
+        let raw = self.env.dsp.slots;
+        let mut slots = raw;
+        let mut i = 0;
+        for &t in o.iter().filter(|&&t| t != GTE) {
+            slots[i] = raw[t as usize];
+            i += 1;
+        }
+        let g = o.iter().position(|&t| t == GTE).unwrap_or(3);
+        for j in 0..3 {
+            if slots[j] != raw[j] {
+                self.click_set(S_SLOT[j], slots[j] as f32);
+            }
+        }
+        if g as u8 != self.env.dsp.gate_pos {
+            self.click_set(S_GATE_POS, g as f32);
+        }
+        self.env.dsp.slots = slots;
+        self.env.dsp.gate_pos = g as u8;
+    }
+
+    /// A route token's place in ROUTING (1..4) in a 20-unit box; hovered or held it shows the move arrows. Press = pick it
+    /// up; it is dropped in `route_drop`.
+    fn route_num(&mut self, tok: u8, x: f32, y: f32, order: [u8; 4]) {
+        let pos = order.iter().position(|&m| m == tok).unwrap_or(0);
         let (w, h) = (20.0, 20.0);
         self.help_area("route", x, y, w, h);
         let hv = self.hit(x, y, w, h) && self.menu.is_none();
         if hv && self.press && self.act == 0 {
-            self.route_drag = slot as i32;
+            self.route_drag = tok as i32;
             self.act = 1131;
             self.vt1 = 0;
             self.vt2 = 0;
             self.press = false;
         }
-        let held = self.route_drag == slot as i32;
+        let held = self.route_drag == tok as i32;
         self.setc(held);
         if held || hv {
             self.cv.fill(x, y, w, h);
@@ -1792,9 +2055,9 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// Where a picked-up route number is dropped: on a module column (anywhere in it) or on the output column's GATE row,
-    /// the two slots swap places in the order. The column under the pointer is framed while it would take the drop.
-    fn route_drop(&mut self, cols: [u8; 3], order: [u8; 4], modules_shown: bool) {
+    /// Where a picked-up route number is dropped: on a slot column (anywhere in it) the two slots' members swap; on the
+    /// output column's GATE row the column and the gate swap places. The target is framed while it would take the drop.
+    fn route_drop(&mut self, order: [u8; 4], modules_shown: bool) {
         if self.route_drag < 0 {
             return;
         }
@@ -1802,9 +2065,9 @@ impl<'a> Gui<'a> {
         let (top, bot) = (TAG_Y - 3.0, STRIP_Y + STRIP_H + 3.0);
         let mut target: Option<(u8, f32, f32, f32, f32)> = None;
         if modules_shown {
-            for (i, &m) in cols.iter().enumerate() {
+            for i in 0..3 {
                 if self.hit(COL_X[i] - 3.0, top, MOD_W + 6.0, bot - top) {
-                    target = Some((m, COL_X[i] - 3.0, top, MOD_W + 6.0, bot - top));
+                    target = Some((i as u8, COL_X[i] - 3.0, top, MOD_W + 6.0, bot - top));
                 }
             }
         }
@@ -1823,7 +2086,7 @@ impl<'a> Gui<'a> {
                 let (a, b) = (o.iter().position(|&m| m == from), o.iter().position(|&m| m == to));
                 if let (Some(a), Some(b)) = (a, b) {
                     o.swap(a, b);
-                    self.click_set(S_ORDER, order_index(o) as f32);
+                    self.set_order(o);
                 }
             }
             self.route_drag = -1;
@@ -1983,8 +2246,9 @@ impl<'a> Gui<'a> {
     /// A module's sat strip: the curve thumbnail, then [SAT][SHAPE][=] over [STAGE][DRIVE] (`stages`: the positions this
     /// module allows). [=] opens / closes the extended view (`sat_ext`).
     #[allow(clippy::too_many_arguments)]
-    fn strip(&mut self, k: usize, x: f32, y: f32, w: f32, stages: &[&str], bd: f32) {
-        let base = SAT_BASE[k];
+    fn strip(&mut self, k: usize, m: u8, x: f32, y: f32, w: f32, bd: f32) {
+        let Some((base, _)) = strip_slots(m) else { return };
+        let stages = strip_stages(m);
         let on = self.sget(base) > 0.5;
         let rh = (STRIP_H * 0.5).floor();
         self.dim_if(!on, bd);
@@ -2024,13 +2288,13 @@ impl<'a> Gui<'a> {
         self.set_dk(bd);
     }
 
-    /// The strip's parameters as the module runs them (DLY, RVB, TXT).
+    /// The strip of column `k`'s member as it runs.
     fn strip_view(&self, k: usize) -> StripParams {
-        let d = &self.env.dsp;
-        match k {
-            0 => d.delay.sat,
-            1 => d.reverb.sat,
-            _ => d.texture.sat,
+        let m = self.cols()[k];
+        if m == NONE {
+            StripParams::default()
+        } else {
+            self.env.dsp.strip(m)
         }
     }
 
@@ -2278,7 +2542,7 @@ impl<'a> Gui<'a> {
     fn grain_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
-        let v = self.env.dsp.texture.vapor;
+        let v = self.env.dsp.textures[VAPORIZE as usize].vapor;
         let buf = satverb_dsp::grains::BUF_S as f32;
         let (cx, half_w) = (x + (w * 0.5).floor(), (w * 0.5).floor() - 3.0);
         let pos = 0.005 * 400f32.powf(v.pos as f32);
@@ -2327,7 +2591,7 @@ impl<'a> Gui<'a> {
     fn shimmer_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
-        let s = self.env.dsp.texture.shimmer;
+        let s = self.env.dsp.textures[SHIMMER as usize].shimmer;
         let (lo, hi) = (-36.0f32, 48.0f32);
         let sx = |st: f32| x + 3.0 + (st - lo) / (hi - lo) * (w - 6.0);
         let (base, span) = (y + h - 3.0, h - 18.0);
@@ -2378,7 +2642,7 @@ impl<'a> Gui<'a> {
     fn reso_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
-        let r = self.env.dsp.texture.reso;
+        let r = self.env.dsp.textures[RESONATOR as usize].reso;
         let f0 = 440.0 * 2f64.powf((r.tune - 69.0) / 12.0);
         let fx = |f: f64| x + 3.0 + ((f / 20.0).ln() / 1000f64.ln()).clamp(0.0, 1.0) as f32 * (w - 6.0);
         let (base, span) = (y + h - 3.0, h - 18.0);
@@ -2549,27 +2813,29 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ module columns
-    /// One module in the column at `x`. `theme`: the theme editor's cell grid takes this column's rows.
-    fn module_col(&mut self, m: u8, x: f32, bd: f32, theme: bool, order: [u8; 4]) {
-        let k = m as usize;
+    /// Slot column `k` (member `m`) at `x`. `theme`: the theme editor's cell grid takes this column's rows.
+    fn module_col(&mut self, k: usize, m: u8, x: f32, bd: f32, theme: bool, order: [u8; 4]) {
         let d = self.env.dsp;
-        let (on, vap) = match m {
-            DLY => (d.delay.on, false),
-            RVB => (d.reverb.on, false),
-            _ => (d.texture.on, d.texture.algo == VAPORIZE),
-        };
-        self.module_head(m, x, bd, order);
+        self.module_head(k, m, x, bd, order);
+        if m == NONE {
+            self.set_dk(bd * 0.35);
+            self.setc(false);
+            self.cv.boxr(x, DISP_Y, MOD_W, STRIP_Y + STRIP_H - DISP_Y);
+            self.set_dk(bd);
+            return;
+        }
+        let (on, vap) = (d.member_on(m), m == M_VAP);
         self.dim_if(!on, bd);
         let bdm = self.dk;
         // the extended view (not for VAPORIZE: its row is MOD, not a sat strip)
         let ext = self.ext[k] && !theme && !vap;
         if ext {
-            self.sat_ext(k, x);
+            self.sat_ext(k, m, x);
         } else {
-            match m {
-                DLY => self.delay_body(x, theme),
-                RVB => self.reverb_body(x, theme),
-                _ => self.texture_body(x, theme),
+            match family(m) {
+                FAM_DLY => self.delay_body(k, x, theme),
+                FAM_RVB => self.reverb_body(k, m, x, theme),
+                _ => self.texture_body(k, m, x, theme),
             }
             self.module_vu(k, x + MOD_W - VU_W, DISP_Y, VU_W, DISP_H);
             if theme {
@@ -2577,19 +2843,17 @@ impl<'a> Gui<'a> {
             }
         }
         self.set_dk(bdm);
-        match m {
-            DLY => self.strip(0, x, STRIP_Y, MOD_W, &STAGES[..2], bdm),
-            RVB => self.strip(1, x, STRIP_Y, MOD_W, &STAGES, bdm),
-            _ if vap => self.vap_mod_row(x, STRIP_Y, MOD_W, bdm),
-            _ if d.texture.algo == RESONATOR => self.strip(2, x, STRIP_Y, MOD_W, &STAGES[..2], bdm),
-            _ => self.strip(2, x, STRIP_Y, MOD_W, &STAGES, bdm),
+        if vap {
+            self.vap_mod_row(x, STRIP_Y, MOD_W, bdm);
+        } else {
+            self.strip(k, m, x, STRIP_Y, MOD_W, bdm);
         }
         self.set_dk(bd);
     }
 
     /// DELAY: DUCK / scope / FREE | SYNC; RATE, FEEDBACK, OFFSET (SPRING: TENSION; DUAL: RATE L, RATE R, FDBK / XTALK); the
     /// band, WIDTH, TAPE (SPRING: CHIRP); FREQ / BW, MOD / RATE, MIX / OUT.
-    fn delay_body(&mut self, x: f32, theme: bool) {
+    fn delay_body(&mut self, k: usize, x: f32, theme: bool) {
         let d = self.env.dsp.delay;
         self.delay_viz(x, DISP_Y, DISP_W, DISP_H);
         if theme {
@@ -2611,7 +2875,7 @@ impl<'a> Gui<'a> {
                 self.cell(D_OFFSET, c(2), R1, CW, CH, "OFFSET");
             }
         }
-        self.band_graph(D_FREQ, D_BW, c(0), R2, CW, CH, 1120);
+        self.band_graph(D_FREQ, D_BW, c(0), R2, CW, CH, 1120 + k as i32);
         self.cell(D_WIDTH, c(1), R2, CW, CH, "WIDTH");
         if spring {
             self.cell(D_CHIRP, c(2), R2, CW, CH, "CHIRP");
@@ -2625,37 +2889,38 @@ impl<'a> Gui<'a> {
 
     /// REVERB: the IR over SIZE / FEEDBACK; PRE-DLY, DIFFUSION, WIDTH; the band, MOD SHAPE / TARGET, the algo's character
     /// cell (ROOM EARLY, PLATE BANDWIDTH, CLOUD SPREAD / BLOOM); FREQ / BW, MOD / RATE, MIX / OUT.
-    fn reverb_body(&mut self, x: f32, theme: bool) {
-        let algo = self.env.dsp.reverb.algo as usize;
+    fn reverb_body(&mut self, k: usize, m: u8, x: f32, theme: bool) {
+        let algo = reverb_algo(m);
+        let r = |c: usize| real(m, c);
         let fy = DISP_Y + DISP_H - 16.0;
-        self.draw_ir(x, DISP_Y, DISP_W, DISP_H - 15.0);
+        self.draw_ir(k, algo, x, DISP_Y, DISP_W, DISP_H - 15.0);
         self.help_area("ir", x, DISP_Y, DISP_W, DISP_H - 15.0);
         let hw = (DISP_W * 0.5).floor();
-        self.cell1(R_SIZE, x, fy, hw + 1.0, 16.0, "SIZE");
-        self.cell1(R_FB, x + hw, fy, DISP_W - hw, 16.0, "FEEDBACK");
+        self.cell1(r(R_SIZE), x, fy, hw + 1.0, 16.0, "SIZE");
+        self.cell1(r(R_FB), x + hw, fy, DISP_W - hw, 16.0, "FEEDBACK");
         if theme {
             return;
         }
         let c = |i: usize| x + CS * i as f32;
-        self.cell(R_PRE, c(0), R1, CW, CH, "PRE-DLY");
-        self.cell(R_DIFF, c(1), R1, CW, CH, "DIFFUSION");
-        self.cell(R_WIDTH, c(2), R1, CW, CH, "WIDTH");
-        self.band_graph(R_FREQ, R_BW, c(0), R2, CW, CH, 1121);
-        self.choice2(R_MOD_SHAPE, R_MOD_TGT, c(1), R2, "SHAPE", "TGT", &MOD_SHAPES, &MOD_TARGETS);
-        match RVB_ALGOS.get(algo).copied() {
-            Some("ROOM") => self.cell(R_EARLY, c(2), R2, CW, CH, "EARLY"),
-            Some("PLATE") => self.cell(R_BANDW, c(2), R2, CW, CH, "BANDWIDTH"),
-            Some("CLOUD") => self.cell2(R_SPREAD, R_BLOOM, c(2), R2, CW, CH, "SPREAD", "BLOOM"),
+        self.cell(r(R_PRE), c(0), R1, CW, CH, "PRE-DLY");
+        self.cell(r(R_DIFF), c(1), R1, CW, CH, "DIFFUSION");
+        self.cell(r(R_WIDTH), c(2), R1, CW, CH, "WIDTH");
+        self.band_graph(r(R_FREQ), r(R_BW), c(0), R2, CW, CH, 1120 + k as i32);
+        self.choice2(r(R_MOD_SHAPE), r(R_MOD_TGT), c(1), R2, "SHAPE", "TGT", &MOD_SHAPES, &MOD_TARGETS);
+        match algo {
+            ROOM => self.cell(r(R_EARLY), c(2), R2, CW, CH, "EARLY"),
+            PLATE => self.cell(r(R_BANDW), c(2), R2, CW, CH, "BANDWIDTH"),
+            CLOUD => self.cell2(r(R_SPREAD), r(R_BLOOM), c(2), R2, CW, CH, "SPREAD", "BLOOM"),
             _ => self.empty_cell(c(2), R2),
         }
-        self.cell2(R_FREQ, R_BW, c(0), R3, CW, CH, "FREQ", "BW");
-        self.cell2(R_MOD, R_RATE, c(1), R3, CW, CH, "MOD", "RATE");
-        self.cell2(R_MIX, R_OUT, c(2), R3, CW, CH, "MIX", "OUT");
+        self.cell2(r(R_FREQ), r(R_BW), c(0), R3, CW, CH, "FREQ", "BW");
+        self.cell2(r(R_MOD), r(R_RATE), c(1), R3, CW, CH, "MOD", "RATE");
+        self.cell2(r(R_MIX), r(R_OUT), c(2), R3, CW, CH, "MIX", "OUT");
     }
 
     /// TEXTURE: VAPORIZE, SHIMMER or RESONATOR.
-    fn texture_body(&mut self, x: f32, theme: bool) {
-        let algo = self.env.dsp.texture.algo;
+    fn texture_body(&mut self, k: usize, m: u8, x: f32, theme: bool) {
+        let algo = texture_algo(m);
         let c = |i: usize| x + CS * i as f32;
         let fy = DISP_Y + DISP_H - 16.0;
         match algo {
@@ -2691,7 +2956,7 @@ impl<'a> Gui<'a> {
                 self.val_choice(H_SHIFT, H_SCALE, c(0), R1, "PITCH", "SCALE", &SCALES);
                 self.cell(H_FB, c(1), R1, CW, CH, "FEEDBACK");
                 self.cell(H_SMOOTH, c(2), R1, CW, CH, "SMOOTH");
-                self.band_graph(H_FREQ, H_BW, c(0), R2, CW, CH, 1122);
+                self.band_graph(H_FREQ, H_BW, c(0), R2, CW, CH, 1120 + k as i32);
                 self.cell(H_DIFF, c(1), R2, CW, CH, "DIFFUSION");
                 self.cell(H_SIZE, c(2), R2, CW, CH, "SIZE");
                 self.cell2(H_FREQ, H_BW, c(0), R3, CW, CH, "FREQ", "BW");
@@ -2713,14 +2978,14 @@ impl<'a> Gui<'a> {
                 self.cell2(O_MOD, O_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
             }
         }
-        self.cell2(T_MIX, T_OUT, c(2), R3, CW, CH, "MIX", "OUT");
+        self.cell2(real(m, T_MIX), real(m, T_OUT), c(2), R3, CW, CH, "MIX", "OUT");
     }
 
     // ------------------------------------------------------------------ the sat strip's extended view
     /// The extended view over the display and the first two rows: the curve as heard (DRIVE, MAKEUP) with the pencil that
     /// opens the drawn-curve editor (and picks CUSTOM); BIAS / TILE and ASYM in the third row.
-    fn sat_ext(&mut self, k: usize, x: f32) {
-        let base = SAT_BASE[k];
+    fn sat_ext(&mut self, k: usize, m: u8, x: f32) {
+        let Some((base, bs)) = strip_slots(m) else { return };
         let (px, py, pw, ph) = (x, DISP_Y, MOD_W, R2 + CH - DISP_Y);
         let custom = (self.sget(base + 1) + 0.5).floor() as i32 == CUSTOM_MENU;
         if self.cedit == k as i32 {
@@ -2739,7 +3004,7 @@ impl<'a> Gui<'a> {
                 self.edit_seen = false;
                 self.click_set(base + 1, CUSTOM_MENU as f32);
                 // the mirror tool is the default, unless the stored curve is lopsided: opening must not alter it
-                self.sym_mode = self.curves()[k].is_odd();
+                self.sym_mode = self.curves()[m as usize].is_odd();
                 self.even = false;
             }
             self.press = false;
@@ -2763,7 +3028,6 @@ impl<'a> Gui<'a> {
             self.cv.textr_n(px, py + ph - 13.0, pw - 4.0, &format!("MAKEUP {:+.1}dB", if mk.abs() < 0.05 { 0.0 } else { mk }));
             self.cv.text(px + 4.0, py + ph - 13.0, STRIP_UP[(self.sget(base + 1) + 0.5).floor().clamp(0.0, 16.0) as usize]);
         }
-        let bs = SAT_X + 3 * k;
         self.bias_tile(bs, bs + 2, base + 1, x, R3, CW + CS, CH);
         self.cell(bs + 1, x + 2.0 * CS, R3, CW, CH, "ASYM");
     }
@@ -2895,8 +3159,12 @@ impl<'a> Gui<'a> {
     /// segment (double-click straightens it). The end points move in y only. The curve is stored with the plug-in's state
     /// and with presets, not as a parameter.
     fn draw_curve_edit(&mut self, k: usize, x: f32, y: f32, w: f32, h: f32) {
+        let mem = self.cols()[k] as usize;
+        if mem >= MEMBERS {
+            return;
+        }
         let mut all = self.curves();
-        let mut c = all[k];
+        let mut c = all[mem];
         let before = c;
         let mut lin = c.linear;
         if let Some(i) = self.seg(x + 3.0, y + 3.0, 104.0, 16.0, &["LINEAR", "CURVE"], if lin { 0 } else { 1 }) {
@@ -3078,7 +3346,7 @@ impl<'a> Gui<'a> {
         c = if sym { Curve::from_half(&hv, &hb, self.even, lin) } else { Curve::from_points_bends(&hv, &hb, lin) };
         c.tile = before.tile;
         if c != before {
-            all[k] = c;
+            all[mem] = c;
             self.set_curves(&all);
         }
         // identity and the +-1 frame (dotted), the curve, then the points
@@ -3216,19 +3484,21 @@ impl<'a> Gui<'a> {
         }
     }
 
-    /// ROUTING: the four chips (DLY / RVB / TXT / GTE) in signal order. Click = the module (or the gate) on / off (filled while
-    /// on); drag a chip sideways = move it in the order (it lands where it is dropped).
+    /// ROUTING: the four chips (the three slots' members by short name, and GTE) in signal order. Click = the member (or the
+    /// gate) on / off (filled while on); drag a chip sideways = move it in the order (it lands where it is dropped).
     fn router(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let order = order_of((self.sget(S_ORDER) + 0.5).floor() as i32);
+        let order = order4(self.env.dsp.gate_pos);
+        let cols = self.cols();
         let n = order.len();
         let cw = (w / n as f32).floor();
-        let ons = [D_ON, R_ON, T_ON, S_GATE_ON];
+        // a token's ON slot (None: an empty slot)
+        let on_of = |t: u8| if t == GTE { Some(S_GATE_ON) } else if cols[t as usize] == NONE { None } else { Some(on_slot(cols[t as usize])) };
         let geom = |i: usize| (x + cw * i as f32, if i == n - 1 { w - (n - 1) as f32 * cw } else { cw + 1.0 });
-        for (i, &m) in order.iter().enumerate() {
+        for (i, &t) in order.iter().enumerate() {
             let (bx, bw) = geom(i);
             self.help_area("chip", bx, y, bw, h);
             if self.hit(bx, y, bw, h) && self.press && self.act == 0 && self.menu.is_none() {
-                self.chip_drag = m as i32;
+                self.chip_drag = t as i32;
                 self.chip_x0 = self.mx;
                 self.chip_moved = false;
                 self.act = 1130;
@@ -3243,20 +3513,19 @@ impl<'a> Gui<'a> {
             if (self.mx - self.chip_x0).abs() > 4.0 {
                 self.chip_moved = true;
             }
-            let m = self.chip_drag as u8;
+            let t = self.chip_drag as u8;
             if self.chip_moved {
                 let slot = (((self.mx - x) / cw).floor() as i32).clamp(0, n as i32 - 1) as usize;
-                let mut o: Vec<u8> = order.iter().copied().filter(|&v| v != m).collect();
-                o.insert(slot, m);
+                let mut o: Vec<u8> = order.iter().copied().filter(|&v| v != t).collect();
+                o.insert(slot, t);
                 shown = [o[0], o[1], o[2], o[3]];
             }
             if !self.down {
                 if self.chip_moved {
                     if shown != order {
-                        self.click_set(S_ORDER, order_index(shown) as f32);
+                        self.set_order(shown);
                     }
-                } else {
-                    let k = ons[m as usize];
+                } else if let Some(k) = on_of(t) {
                     let on = self.sget(k) > 0.5;
                     self.click_set(k, if on { 0.0 } else { 1.0 });
                 }
@@ -3265,11 +3534,12 @@ impl<'a> Gui<'a> {
             }
         }
         self.cv.set_font(1);
-        for (i, &m) in shown.iter().enumerate() {
+        for (i, &t) in shown.iter().enumerate() {
             let (bx, bw) = geom(i);
-            let on = self.sget(ons[m as usize]) > 0.5;
-            let lifted = self.chip_drag == m as i32 && self.chip_moved;
-            let fade = if (m as usize) < 3 { self.env.shared.activity[m as usize].load(Ordering::Relaxed) } else { 1.0 };
+            let on = on_of(t).map(|k| self.sget(k) > 0.5).unwrap_or(false);
+            let lifted = self.chip_drag == t as i32 && self.chip_moved;
+            let fade = if t < 3 { self.env.shared.activity[t as usize].load(Ordering::Relaxed) } else { 1.0 };
+            let name = if t == GTE { "GTE" } else if cols[t as usize] == NONE { "--" } else { MEMBER_SHORT[cols[t as usize] as usize] };
             self.setc(lifted);
             if on {
                 self.cv.fill(bx, y, bw, h);
@@ -3277,7 +3547,7 @@ impl<'a> Gui<'a> {
             } else {
                 self.cv.boxr(bx, y, bw, h);
             }
-            self.cv.textc(bx, y + ((h - 8.0) * 0.5).floor(), bw, MODULE_NAMES[m as usize]);
+            self.cv.textc(bx, y + ((h - 8.0) * 0.5).floor(), bw, name);
             // still fading in or out: a bar at the fade's level
             if fade > 0.01 && fade < 0.99 {
                 self.cv.fill(bx + 2.0, y + h - 3.0, ((bw - 4.0) * fade).floor().max(1.0), 1.0);
@@ -3374,16 +3644,9 @@ impl<'a> Gui<'a> {
         self.set_dk(bd);
     }
 
-    /// The modules in ROUTING order (GATE skipped) and the whole order.
+    /// The slot columns' members and the ROUTING as route tokens.
     fn columns(&self) -> ([u8; 3], [u8; 4]) {
-        let order = order_of((self.sget(S_ORDER) + 0.5).floor() as i32);
-        let mut cols = [DLY, RVB, TXT];
-        let mut i = 0;
-        for &m in order.iter().filter(|&&m| m != GTE) {
-            cols[i] = m;
-            i += 1;
-        }
-        (cols, order)
+        (self.cols(), order4(self.env.dsp.gate_pos))
     }
 
     fn main_page(&mut self, byp: bool, editing: bool) {
@@ -3394,7 +3657,7 @@ impl<'a> Gui<'a> {
         let modules_shown = !page || editing;
         if modules_shown {
             for (i, &m) in cols.iter().enumerate() {
-                self.module_col(m, COL_X[i], bd, editing && i == 1, order);
+                self.module_col(i, m, COL_X[i], bd, editing && i == 1, order);
             }
         } else {
             self.gate_page(bd);
@@ -3419,7 +3682,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.fill(COL_MTR, STRIP_Y - 7.0, COL_OUT + OUT_W - COL_MTR, 1.0);
         self.cell_o(S_OUT_GAIN, COL_OUT, STRIP_Y, OUT_W, STRIP_H, "OUT GAIN");
-        self.route_drop(cols, order, modules_shown);
+        self.route_drop(order, modules_shown);
     }
 
     /// About page signal flow: IN > the three modules in their order > GATE > OUT. A stage lights while it is on.
@@ -3430,19 +3693,26 @@ impl<'a> Gui<'a> {
         self.cv.set_font(1);
         self.cv.text(x + 6.0, y + 5.0, "SIGNAL FLOW");
         let d = self.env.dsp;
-        let order = satverb_dsp::chain::valid_order(d.order);
-        let on = |m: u8| match m {
-            DLY => d.delay.on,
-            RVB => d.reverb.on,
-            _ => d.texture.on,
-        };
+        let cols = valid_slots(d.slots);
+        let on = |m: u8| m != NONE && d.member_on(m);
         let name = |m: u8| match m {
-            DLY => DLY_MODES[(d.delay.mode as usize).min(3)],
-            RVB => RVB_ALGOS[(d.reverb.algo as usize).min(5)],
-            _ => TXT_ALGOS[(d.texture.algo as usize).min(2)],
+            NONE => "--",
+            M_DLY => DLY_MODES[(d.delay.mode as usize).min(3)],
+            _ => MEMBER_NAMES[m as usize],
         };
-        let names = ["IN", name(order[0]), name(order[1]), name(order[2]), "GATE", "OUT"];
-        let lit = [false, on(order[0]), on(order[1]), on(order[2]), d.gate_on, false];
+        let mut names = vec!["IN"];
+        let mut lit = vec![false];
+        for &t in order4(d.gate_pos).iter() {
+            if t == GTE {
+                names.push("GATE");
+                lit.push(d.gate_on);
+            } else {
+                names.push(name(cols[t as usize]));
+                lit.push(on(cols[t as usize]));
+            }
+        }
+        names.push("OUT");
+        lit.push(false);
         let n = names.len();
         let bw: Vec<f32> = names.iter().map(|s| self.cv.text_w(s) + 10.0).collect();
         let gap = ((w - 24.0 - bw.iter().sum::<f32>()) / (n - 1) as f32).max(4.0);
@@ -3475,7 +3745,7 @@ impl<'a> Gui<'a> {
             self.setc(false);
         }
         self.set_dk(prev);
-        self.cv.text(x + 6.0, y + h - 15.0, "EACH MODULE HAS ITS OWN SATURATOR: STAGE SAYS WHERE");
+        self.cv.text(x + 6.0, y + h - 15.0, "ANY THREE OF TEN EFFECTS, EACH WITH ITS OWN SATURATOR");
         let _ = byp;
     }
 
