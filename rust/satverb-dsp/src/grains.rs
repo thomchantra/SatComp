@@ -209,8 +209,8 @@ impl Grains {
         self.spawn = 0.0;
     }
 
-    /// The live grains as (position back 0..1 of the buffer, age 0..1), for the viz.
-    /// The live grains for the editor, without allocating: per grain (position back in the buffer 0..1, age 0..1, pan -1..1).
+    /// The live grains for the editor, without allocating: per grain (position back in the buffer 0..1, negative for a
+    /// reversed grain; age 0..1; pan -1..1).
     /// Returns how many were written.
     pub fn snapshot(&self, out: &mut [[f32; 3]]) -> usize {
         let cap = self.buf[0].cap();
@@ -220,7 +220,9 @@ impl Grains {
                 break;
             }
             let pan = (v.gr - v.gl) / (v.gr + v.gl).max(1e-9);
-            out[n] = [(v.d / cap) as f32, (v.age / v.len) as f32, pan as f32];
+            // a reversed grain (it walks back through the buffer) is published with its position negated
+            let pos = ((v.d / cap) as f32).max(1e-6);
+            out[n] = [if v.step > 1.0 { -pos } else { pos }, (v.age / v.len) as f32, pan as f32];
             n += 1;
         }
         n

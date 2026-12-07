@@ -62,7 +62,7 @@ pub struct Shared {
     pub dscope: Arc<ScopeRing>,
     /// the output, every 8th sample, for the goniometer
     pub gonio: Arc<XyRing>,
-    /// VAPORIZE's live grains (position 0..1 back in its buffer, age 0..1, pan -1..1) and how many, about 30 times a second
+    /// VAPORIZE's live grains (position 0..1 back in its buffer, negative when reversed; age 0..1; pan -1..1) and how many, about 30 times a second
     pub grains: [[AtomicF32; 3]; GRAINS],
     pub n_grains: AtomicUsize,
     /// per 2 ms bucket: the wet after GATE / DUCK and before it (pre - out = what the gate took), for the GATE scope
