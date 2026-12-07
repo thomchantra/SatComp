@@ -14,7 +14,7 @@
 use crate::blocks::coef;
 use crate::cores::Knobs;
 use crate::filter::{Band, FLOOR_HZ};
-use crate::grains::{snap_scale, GrainSet, Grains, RATE_PER_GRAIN};
+use crate::grains::{pitch_pool, snap_scale, GrainSet, Grains, RATE_PER_GRAIN};
 use crate::module::{mix_gains, out_gain, Ctx, OutPeaks};
 use crate::resonator::{ResoParams, Resonator};
 use crate::strip::{LoopSat, SatStrip, StripParams, POST, PRE};
@@ -38,10 +38,11 @@ pub struct VaporParams {
     /// 0..1 = 10 .. 2000 ms
     pub length: f64,
     pub length_rand: f64,
-    /// PITCH, semitones -24..24 (snapped to `scale`), RAND 0..1 = 0 .. 24 st of random range landing on the scale
+    /// PITCH, semitones -24..24 (snapped to the set `scale`), RAND 0..1 = 0 .. 24 st of random range, every draw a set member
+    /// (past 12 st the root's octaves count twice: `pitch_pool`)
     pub sem: f64,
     pub sem_rand: f64,
-    /// grains::SCALE_NAMES index
+    /// grains::SET_NAMES index
     pub scale: u8,
     /// 0..1 = 5 .. 2000 ms back
     pub pos: f64,
@@ -90,13 +91,17 @@ impl Default for VaporParams {
 
 impl VaporParams {
     pub fn grain_set(&self) -> GrainSet {
+        let sem = snap_scale(self.scale, self.sem.clamp(-24.0, 24.0));
+        let (pool, n_pool) = pitch_pool(self.scale, sem, 24.0 * self.sem_rand.clamp(0.0, 1.0));
         GrainSet {
             shape: self.shape.min(7),
             density: 200f64.powf(self.density.clamp(0.0, 1.0)),
             len: 0.01 * 200f64.powf(self.length.clamp(0.0, 1.0)),
             len_rand: self.length_rand,
-            sem: snap_scale(self.scale, self.sem.clamp(-24.0, 24.0)),
+            sem,
             sem_rand: 24.0 * self.sem_rand.clamp(0.0, 1.0),
+            pool,
+            n_pool,
             detune_ct: 100.0 * self.detune.clamp(0.0, 1.0),
             scale: self.scale,
             dual: false,
@@ -119,9 +124,9 @@ impl VaporParams {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShimmerParams {
-    /// semitones -24..24 (snapped to `scale`)
+    /// semitones -24..24 (snapped to the set `scale`)
     pub shift: f64,
-    /// grains::SCALE_NAMES index
+    /// grains::SET_NAMES index
     pub scale: u8,
     /// MOD depth 0..1 and RATE (Hz) on the ring's lines (the reverb's mapping)
     pub mod_depth: f64,
@@ -349,18 +354,39 @@ impl TextureModule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grains::{snap_scale, SCALE_NAMES};
+    use crate::grains::{pitch_pool, snap_scale, SET_CHROM, SET_NAMES};
 
     #[test]
-    fn scales_snap_to_their_intervals() {
-        let oct = 0;
-        let fifth = 1;
-        let maj = 2;
-        let chrom = SCALE_NAMES.len() as u8 - 1;
+    fn sets_snap_to_their_intervals() {
+        let set = |n: &str| SET_NAMES.iter().position(|s| *s == n).unwrap() as u8;
+        let (oct, fifth, maj, dom7) = (set("OCT"), set("5TH"), set("MAJ"), set("DOM7"));
         assert_eq!([snap_scale(oct, 5.0), snap_scale(oct, 7.0), snap_scale(oct, -13.0)], [0.0, 12.0, -12.0]);
         assert_eq!([snap_scale(fifth, 5.0), snap_scale(fifth, 10.0), snap_scale(fifth, -3.0)], [7.0, 12.0, -5.0]);
-        assert_eq!([snap_scale(maj, 6.0), snap_scale(maj, 3.4), snap_scale(maj, -1.0)], [5.0, 4.0, -1.0]);
-        assert_eq!([snap_scale(chrom, 6.4), snap_scale(chrom, -0.6)], [6.0, -1.0]);
+        assert_eq!([snap_scale(maj, 6.0), snap_scale(maj, 3.4), snap_scale(maj, -1.0)], [7.0, 4.0, 0.0]);
+        assert_eq!([snap_scale(dom7, 9.0), snap_scale(dom7, -2.0)], [10.0, -2.0]);
+        assert_eq!([snap_scale(SET_CHROM, 6.4), snap_scale(SET_CHROM, -0.6)], [6.0, -1.0]);
+    }
+
+    /// A random draw picks a set member in reach; past an octave the root's octaves are in the pool twice.
+    #[test]
+    fn the_pitch_pool_holds_set_members_and_doubles_the_root_octaves_past_12() {
+        let set = |n: &str| SET_NAMES.iter().position(|s| *s == n).unwrap() as u8;
+        let (p, n) = pitch_pool(set("5TH"), 0.0, 12.0);
+        assert_eq!(&p[..n as usize], &[-12, -5, 0, 7, 12]);
+        // around PITCH +7: still the set counted from what plays (no 14 = a 9th)
+        let (p, n) = pitch_pool(set("5TH"), 7.0, 12.0);
+        assert_eq!(&p[..n as usize], &[-5, 0, 7, 12, 19]);
+        let (p, n) = pitch_pool(set("5TH"), 0.0, 19.0);
+        let v = &p[..n as usize];
+        assert_eq!(v.iter().filter(|&&s| s == 12).count(), 2, "{v:?}");
+        assert_eq!(v.iter().filter(|&&s| s == -12).count(), 2, "{v:?}");
+        assert!(v.contains(&19) && v.contains(&-17) && !v.contains(&24), "{v:?}");
+        let (p, n) = pitch_pool(set("MAJ7"), 0.0, 24.0);
+        let v = &p[..n as usize];
+        assert!(v.iter().all(|s| [0, 4, 7, 11].contains(&(*s as i32).rem_euclid(12))), "{v:?}");
+        assert_eq!(v.iter().filter(|&&s| s == 24).count(), 2);
+        assert_eq!(pitch_pool(SET_CHROM, 24.0, 24.0).1, 53);
+        assert_eq!(pitch_pool(set("OCT"), 0.0, 0.0).1, 1);
     }
 
     #[test]

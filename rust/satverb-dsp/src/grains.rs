@@ -20,14 +20,57 @@ pub const FX_LPF: u8 = 1;
 pub const FX_BPF: u8 = 2;
 pub const FX_HPF: u8 = 3;
 pub const FX_SAT: u8 = 4;
-/// The pitch scales (spec 20.5): PITCH and its random draws land on these intervals from the input (no key: the shift is
-/// relative to what plays).
-pub const SCALE_NAMES: [&str; 6] = ["OCT", "5TH", "MAJ", "MIN", "PENT", "CHROM"];
-const SCALE_STEPS: [&[i32]; 6] = [&[0], &[0, 7], &[0, 2, 4, 5, 7, 9, 11], &[0, 2, 3, 5, 7, 8, 10], &[0, 2, 4, 7, 9], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]];
+/// The interval sets (spec 21.4, label SET): PITCH and its random draws land on these intervals from what plays (no key:
+/// the shift is relative). Chord tones, not scales: a random draw stays consonant and turns any material into a chord.
+pub const SET_NAMES: [&str; 11] = ["OCT", "5TH", "4TH", "SUS", "MAJ", "MIN", "7TH", "DOM7", "MAJ7", "MIN7", "CHROM"];
+const SET_STEPS: [&[i32]; 11] = [
+    &[0],
+    &[0, 7],
+    &[0, 5],
+    &[0, 5, 7],
+    &[0, 4, 7],
+    &[0, 3, 7],
+    &[0, 7, 10],
+    &[0, 4, 7, 10],
+    &[0, 4, 7, 11],
+    &[0, 3, 7, 10],
+    &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+];
+/// every semitone (SHIMMER's grains, which take no draw)
+pub const SET_CHROM: u8 = 10;
+/// the most entries a random pitch pool holds: CHROM over +-24 st (49) plus the root's four octaves
+pub const POOL_CAP: usize = 64;
 
-/// `st` semitones moved to the nearest interval of `scale` (ties go toward 0).
+/// The random pitch pool for `set` within +-`range` semitones of `center` (PITCH, already on the set): every set member in
+/// reach (counted from what plays, so a draw never leaves the set), and once the range passes an octave PITCH's octaves
+/// (+-12, +-24 in reach) a second time, so draws double the root more often ("wider pitch doubling", owner 21.10). A draw
+/// picks one entry, evenly; entries are absolute semitones.
+pub fn pitch_pool(set: u8, center: f64, range: f64) -> ([i8; POOL_CAP], u8) {
+    let steps = SET_STEPS[(set as usize).min(SET_STEPS.len() - 1)];
+    let c = center.round().clamp(-24.0, 24.0) as i32;
+    let r = range.clamp(0.0, 24.0).floor() as i32;
+    let mut pool = [0i8; POOL_CAP];
+    let mut n = 0usize;
+    for st in (c - r)..=(c + r) {
+        if steps.contains(&st.rem_euclid(12)) && n < POOL_CAP {
+            pool[n] = st as i8;
+            n += 1;
+        }
+    }
+    if r > 12 {
+        for o in [-24i32, -12, 12, 24] {
+            if o.abs() <= r && n < POOL_CAP {
+                pool[n] = (c + o) as i8;
+                n += 1;
+            }
+        }
+    }
+    (pool, n as u8)
+}
+
+/// `st` semitones moved to the nearest interval of `scale` (an interval set; ties go toward 0).
 pub fn snap_scale(scale: u8, st: f64) -> f64 {
-    let steps = SCALE_STEPS[(scale as usize).min(SCALE_STEPS.len() - 1)];
+    let steps = SET_STEPS[(scale as usize).min(SET_STEPS.len() - 1)];
     let c = st.round() as i32;
     let mut best = 0i32;
     let mut bd = f64::MAX;
@@ -76,11 +119,14 @@ pub struct GrainSet {
     /// grain length, s, and its random range 0..1 (up to x/÷ 3)
     pub len: f64,
     pub len_rand: f64,
-    /// pitch, semitones; its random range (0..24 st, landing on `scale`); DETUNE = random cents (0..100)
+    /// pitch, semitones (on the set); its random range (0..24 st) and the pool a draw picks from (`pitch_pool`); DETUNE =
+    /// random cents (0..100)
     pub sem: f64,
     pub sem_rand: f64,
+    pub pool: [i8; POOL_CAP],
+    pub n_pool: u8,
     pub detune_ct: f64,
-    /// SCALE_NAMES index
+    /// SET_NAMES index
     pub scale: u8,
     /// DUAL: each grain goes +sem or -sem alternately
     pub dual: bool,
@@ -116,7 +162,9 @@ impl Default for GrainSet {
             sem: 0.0,
             sem_rand: 0.0,
             detune_ct: 0.0,
-            scale: 5,
+            pool: [0; POOL_CAP],
+            n_pool: 0,
+            scale: SET_CHROM,
             dual: false,
             rev: 0.0,
             pos: 0.1,
@@ -245,14 +293,16 @@ impl Grains {
         let u = |x: f64| 0.5 * (x + 1.0);
         let len = (s.len * 3f64.powf(s.len_rand.clamp(0.0, 1.0) * self.draw(R_LEN, pg))).clamp(0.004, 2.0) * sr;
         let mut sem = s.sem;
+        if s.sem_rand > 0.0 && s.n_pool > 0 {
+            let n = s.n_pool as usize;
+            let k = ((u(self.draw(R_SEM, pg)) * n as f64) as usize).min(n - 1);
+            sem = s.pool[k] as f64;
+        }
         if s.dual {
             self.flip = !self.flip;
             if self.flip {
                 sem = -sem;
             }
-        }
-        if s.sem_rand > 0.0 {
-            sem = snap_scale(s.scale, sem + s.sem_rand.clamp(0.0, 24.0) * self.draw(R_SEM, pg));
         }
         sem += s.detune_ct.clamp(0.0, 100.0) * 0.01 * self.draw(R_DET, pg);
         let r = 2f64.powf(sem / 12.0);

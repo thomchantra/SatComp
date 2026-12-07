@@ -7,7 +7,7 @@ use satcomp_dsp::shapers::SHAPER_NAMES as N;
 
 pub use crate::chain::{MEMBER_NAMES as MEMBERS, MEMBER_SHORT};
 pub use crate::delay::MODE_NAMES as DLY_MODES;
-pub use crate::grains::{FX_NAMES as VAP_FX, SCALE_NAMES as SCALES, SHAPE_NAMES as GRAIN_SHAPES};
+pub use crate::grains::{FX_NAMES as VAP_FX, SET_NAMES as SETS, SHAPE_NAMES as GRAIN_SHAPES};
 pub use crate::reverb::{ALGO_NAMES as RVB_ALGOS, MOD_SHAPES, MOD_TARGETS};
 pub use crate::texture::{ALGO_NAMES as TXT_ALGOS, SHIMMER_MODES};
 pub use satgate_dsp::params::{DIV_BEATS, DIV_NAMES};

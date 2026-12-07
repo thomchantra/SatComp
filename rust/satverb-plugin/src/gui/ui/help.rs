@@ -42,8 +42,11 @@ const DENSITY: Help = h("DENSITY", "How many grains start each second (1 to 200)
 const DETUNE: Help = h("DETUNE", "A random detune per grain, up to 100 cents: the chorus that makes the cloud.");
 const REV: Help = h("REV", "The share of grains played backwards.");
 const LENGTH: Help = h("LENGTH / RAND", "How long a grain is (10 ms to 2 s); [RAND] how far each grain may stretch from it.");
-const SEM: Help = h("PITCH / RAND", "Shifts every grain, on the SCALE; [RAND] each grain a random interval up to two octaves either way, landing on the SCALE.");
-const SCALE: Help = h("SCALE", "The intervals PITCH and its random draws land on, counted from what plays: [OCT] octaves, [5TH] fifths and octaves, [MAJ] / [MIN] / [PENT] those scales, [CHROM] every semitone.\n[Click] The list");
+const SEM: Help = h("PITCH / RAND", "Shifts every grain, on the SET; [RAND] each grain a random set member up to two octaves either way.");
+const SCALE: Help = h(
+    "SET",
+    "The intervals PITCH and its random draws land on, counted from what plays: [OCT] octaves, [5TH], [4TH], [SUS] (4th + 5th), the chords [MAJ], [MIN], [7TH] (5th + b7), [DOM7], [MAJ7], [MIN7], or [CHROM] every semitone. Random draws pick only set members, so a set turns any sound into its chord; past 12 st of PITCH RAND the root's octaves come up twice as often.\n[Right-click] The list",
+);
 const RAND_RATE: Help = h("RAND RATE", "How often the random values change (each parameter has its own): slow = the cloud drifts, [GRAIN] = a fresh draw for every grain.");
 const PAN: Help = h("PAN / RAND", "Where the grains sit; [RAND] how far each grain may stray (it spreads a mono source in time too).");
 const GAIN: Help = h("GAIN / RAND", "The grains' level; [RAND] each grain a little quieter at random.");
@@ -51,7 +54,7 @@ const POS: Help = h("POS / RAND", "How far back the grains start reading (5 ms t
 const VAP_FX: Help = h("MOD", "A filter or a saturator on every grain, with its own random amount. [FREQ] / [DRIVE] sets it, [RAND] how much each grain varies.\n[Click MOD] On / off\n[Click name] The list");
 const VAP_FX_DRIVE: Help = h("FREQ / DRIVE", "The grain filter's frequency, or the grain saturator's drive.");
 const VAP_FX_RAND: Help = h("RAND", "How much each grain's filter or drive varies (and its wet amount).");
-const SHIFT: Help = h("PITCH", "The pitch shift on each pass, on the SCALE (+12 = an octave up).");
+const SHIFT: Help = h("PITCH", "The pitch shift on each pass, on the SET (+12 = an octave up).");
 const SHM_MODE: Help = h("MODE", "[SINGLE] one shift, [DUAL] up and down in turn, the [REV] modes play the shifted grains backwards (smooth, organ-like).");
 const SHM_FB: Help = h("FEEDBACK", "How much comes round the loop to be shifted again. 0 = no pitch heard, only the diffusion.");
 const SMOOTH: Help = h("SMOOTH", "Clean grains at 100 %; lower = rougher grains, a noise bed under the chord.");

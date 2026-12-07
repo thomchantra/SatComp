@@ -26,7 +26,7 @@ use satverb_dsp::delay::{DUAL, SPRING, SPRING_MS};
 use satverb_dsp::filter::Band;
 use satverb_dsp::params::{
     strip_shape, DIV_BEATS, DIV_NAMES, DLY_MODES, FRZ_MODES, GATE_MODES, GATE_POS_NAMES, GATE_SOURCES, GRAIN_SHAPES, MIDI_CHANNELS, MOD_SHAPES, MOD_TARGETS,
-    RANGE_INF_DB, SCALES, SHIMMER_MODES, STAGES, SYNC_MODES, TILE_NAMES, VAP_FX,
+    RANGE_INF_DB, SETS, SHIMMER_MODES, STAGES, SYNC_MODES, TILE_NAMES, VAP_FX,
 };
 use satverb_dsp::reverb::{CLOUD, PLATE, ROOM};
 use satverb_dsp::texture::{RESONATOR, SHIMMER, VAPORIZE};
@@ -930,7 +930,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
         }
         R_MOD_SHAPE => choice(&MOD_SHAPES, v),
         R_MOD_TGT => choice(&MOD_TARGETS, v),
-        V_SCALE | H_SCALE => choice(&SCALES, v),
+        V_SCALE | H_SCALE => choice(&SETS, v),
         n if (SAT_X..SAT_X + 9).contains(&n) && (n - SAT_X) % 3 == 2 => choice(&TILE_NAMES, v),
         n if (SAT_X..SAT_X + 9).contains(&n) && (n - SAT_X) % 3 == 0 => format!("{:+.0}%", v),
         n if n == D_SAT + 1 || n == R_SAT + 1 || n == T_SAT + 1 => choice(&STRIP_UP, v),
@@ -2943,7 +2943,7 @@ impl<'a> Gui<'a> {
                 self.cell2(V_PAN, V_PAN_R, c(0), R2, CW, CH, "PAN", "RAND");
                 self.cell2(V_GAIN, V_GAIN_R, c(1), R2, CW, CH, "GAIN", "RAND");
                 self.cell(V_RATE, c(2), R2, CW, CH, "RAND RATE");
-                self.val_choice(V_SEM, V_SCALE, c(0), R3, "PITCH", "SCALE", &SCALES);
+                self.val_choice(V_SEM, V_SCALE, c(0), R3, "PITCH", "SET", &SETS);
                 self.cell(V_SEM_R, c(1), R3, CW, CH, "PITCH RAND");
             }
             SHIMMER => {
@@ -2953,7 +2953,7 @@ impl<'a> Gui<'a> {
                 if theme {
                     return;
                 }
-                self.val_choice(H_SHIFT, H_SCALE, c(0), R1, "PITCH", "SCALE", &SCALES);
+                self.val_choice(H_SHIFT, H_SCALE, c(0), R1, "PITCH", "SET", &SETS);
                 self.cell(H_FB, c(1), R1, CW, CH, "FEEDBACK");
                 self.cell(H_SMOOTH, c(2), R1, CW, CH, "SMOOTH");
                 self.band_graph(H_FREQ, H_BW, c(0), R2, CW, CH, 1120 + k as i32);

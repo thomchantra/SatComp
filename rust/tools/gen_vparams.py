@@ -119,9 +119,9 @@ pct(92, "vap_detune", "Grain Detune", 8)                         # 0 .. 100 cent
 pct(93, "vap_rev", "Grain Reverse", 0)
 pct(94, "vap_length", "Grain Length", 52)                        # 10 .. 2000 ms
 pct(95, "vap_len_rand", "Grain Length Rand", 20)
-add(96, "vap_sem", "Grain Pitch", "f", -24, 24, 0, 1, " st")     # snapped to the SCALE
-pct(97, "vap_sem_rand", "Grain Pitch Rand", 0)                   # 0 .. 24 st, landing on the SCALE
-add(151, "vap_scale", "Grain Scale", "int", 0, 5, 0)             # OCT, 5TH, MAJ, MIN, PENT, CHROM
+add(96, "vap_sem", "Grain Pitch", "f", -24, 24, 0, 1, " st")     # snapped to the SET
+pct(97, "vap_sem_rand", "Grain Pitch Rand", 0)                   # 0 .. 24 st, each draw a SET member (grains::pitch_pool)
+add(151, "vap_scale", "Grain Set", "int", 0, 10, 0)              # grains::SET_NAMES (OCT .. CHROM)
 pct(98, "vap_pos", "Grain Position", 55)                         # 5 .. 2000 ms back
 pct(99, "vap_pos_rand", "Grain Position Rand", 30)
 pct(100, "vap_pan", "Grain Pan", 0, 100, -100)
@@ -145,7 +145,7 @@ pct(114, "shm_size", "Shimmer Size", 30)
 pct(115, "shm_smooth", "Shimmer Smooth", 50)
 add(116, "shm_freq", "Shimmer Freq", "f", 20, 20000, 320, 1, " Hz")
 pct(117, "shm_bw", "Shimmer BW", 97)
-add(152, "shm_scale", "Shimmer Scale", "int", 0, 5, 0)
+add(152, "shm_scale", "Shimmer Set", "int", 0, 10, 0)
 pct(153, "shm_mod", "Shimmer Mod", 15)
 add(154, "shm_mod_rate", "Shimmer Mod Rate", "f", 0.05, 10, 0.4, 0.01, " Hz")
 add(410, "shm_on", "Shimmer", "bool", 0, 1, 1)
@@ -342,7 +342,7 @@ CHOICES = {"slot_1": "&crate::params::MEMBERS", "slot_2": "&crate::params::MEMBE
            "gate_mode": "&crate::params::GATE_MODES", "gate_src": "&crate::params::GATE_SOURCES", "gate_ch": "&crate::params::MIDI_CHANNELS",
            "dly_mode": "&crate::params::DLY_MODES", "dly_sync": "&crate::params::SYNC_MODES",
            "dly_div": "&crate::params::DIV_NAMES", "dly_div_r": "&crate::params::DIV_NAMES", "vap_fx_shape": "&crate::params::GRAIN_FX_SHAPES",
-           "vap_scale": "&crate::params::SCALES", "shm_scale": "&crate::params::SCALES", "dly_sat_stage": "&[\"PRE\", \"POST\"]",
+           "vap_scale": "&crate::params::SETS", "shm_scale": "&crate::params::SETS", "dly_sat_stage": "&[\"PRE\", \"POST\"]",
            "rso_sat_stage": "&[\"PRE\", \"POST\"]", "shm_sat_stage": "&crate::params::STAGES",
            "vap_shape": "&crate::params::GRAIN_SHAPES", "vap_fx": "&crate::params::VAP_FX", "shm_mode": "&crate::params::SHIMMER_MODES"}
 for pre in ["dly", "shm", "rso"] + [r[0] for r in REVERBS]:
