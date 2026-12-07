@@ -4,7 +4,7 @@
 
 use super::{Gui, VU_RANGES};
 use satcomp_ui::kit::Widgets;
-use satverb_dsp::chain::{Chain, ChainParams, FRZ_TAIL, M_ROOM, NONE};
+use satverb_dsp::chain::{reverb_member, Chain, ChainParams, FRZ_TAIL, NONE, RVB_N};
 use satverb_dsp::params::RVB_ALGOS;
 use satverb_dsp::reverb::ReverbParams;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,8 +49,8 @@ impl IrView {
     /// The preview's settings: reverb member `algo` alone (on, all wet), at the chain's OS, no freeze, no gate (what the
     /// tail is, not how it is played).
     fn key(d: &ChainParams, algo: u8) -> ChainParams {
-        let a = (algo as usize).min(5);
-        let mut k = ChainParams { slots: [M_ROOM + a as u8, NONE, NONE], os: d.os, mix: 1.0, ..ChainParams::default() };
+        let a = (algo as usize).min(RVB_N - 1);
+        let mut k = ChainParams { slots: [reverb_member(a as u8), NONE, NONE], os: d.os, mix: 1.0, ..ChainParams::default() };
         k.reverbs[a] = ReverbParams { on: true, mix: 1.0, ..d.reverbs[a] };
         k
     }
@@ -58,7 +58,7 @@ impl IrView {
     /// Per frame: note a change, start a render once the settings rest for a moment, pick up a finished one.
     pub fn update(&mut self, d: &ChainParams, algo: u8, tempo: f64, now: f64) {
         let k = Self::key(d, algo);
-        let ks = format!("{:?}|{}", k.reverbs[(algo as usize).min(5)], k.os);
+        let ks = format!("{:?}|{}", k.reverbs[(algo as usize).min(RVB_N - 1)], k.os);
         if self.want != ks {
             self.want = ks;
             self.t_change = now;

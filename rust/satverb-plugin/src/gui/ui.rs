@@ -1,14 +1,15 @@
-//! SatVerb editor, pass 4 (docs/internal/SatVerb_spec.md sections 20 + 21): three equal columns, one per slot, each the
-//! slot's member (DELAY, a reverb or a texture: [#][FAMILY][< MEMBER >] over its display + module VU, three rows of cells
+//! SatVerb editor, pass 5 (docs/internal/SatVerb_spec.md sections 20 - 22): three equal columns, one per slot, each the
+//! slot's member (a delay, a reverb or a texture: [#][FAMILY][S][< MEMBER >] over its display + module VU, three rows of cells
 //! and its sat strip: a curve thumbnail, [SAT][shape][=] / STAGE, DRIVE; the = opens the extended view: a big curve plot
 //! with the drawn-curve editor, BIAS / TILE and ASYM). Right-click a column's head = the member menu (Initialize module,
-//! the ten members; one from another slot swaps). A full-height I | O meter with MIX under it; the OUTPUT column ([#][GATE],
-//! the goniometer, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, OUT GAIN). The header carries the oversampling, the
+//! the sixteen members; one from another slot swaps). MUTE over the I | O meters (faders for IN / OUT GAIN), MIX | IN | OUT
+//! under them; the OUTPUT column ([#][GATE], the goniometer, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY). The header carries the oversampling, the
 //! preset bar, the ROUTING chips (the slots' members + GTE), the UI scale, CLEAR and BYPASS. [GATE] swaps the three columns
 //! for the GATE page (a mini SatGate: scope, source incl. sidechain and MIDI NOTE / CH). A column's # drags onto another
 //! column to swap their members, onto GATE to move the gate there. Immediate mode on the shared widget kit.
 
 use satcomp_ui::canvas::Canvas;
+use satcomp_ui::spectrum::Spectrum;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
 use satcomp_ui::appearance::{AppState, AppearanceUi, CellGrid, Rect};
 use crate::params::{SatVerbParams, SLOTS, TABLE};
@@ -19,18 +20,18 @@ use nih_plug::prelude::*;
 use satcomp_dsp::shapers::{shaper, tile_applies, Curve, ShaperLut, MAX_BEND, MIN_GAP, PT_CAP};
 use satverb_dsp::strip::{comp_gain_at, comp_gain_curve, StripParams, POST};
 use satverb_dsp::chain::{
-    family, reverb_algo, texture_algo, valid_slots, ChainParams, FAMILY_NAMES, FAM_DLY, FAM_RVB, FRZ_TAIL, GATE_DUCK, MEMBERS, MEMBER_NAMES, MEMBER_SHORT, M_DLY,
-    M_RSO, M_SHM, M_VAP, NONE, SRC_MIDI,
+    engine, family, reverb_algo, reverb_member, texture_algo, texture_member, valid_slots, ChainParams, ENG_DLY, ENG_RVB, FAMILY_MEMBERS, FAMILY_NAMES, FRZ_TAIL,
+    GATE_DUCK, MEMBERS, MEMBER_NAMES, MEMBER_SHORT, M_BOUNCE, M_DLY, M_DROP, M_GDLY, M_RAIN, M_RSO, M_SHM, M_VAP, NONE, SRC_MIDI,
 };
 use satverb_dsp::delay::{DUAL, SPRING, SPRING_MS};
 use satverb_dsp::filter::Band;
 use satverb_dsp::params::{
     strip_shape, DIV_BEATS, DIV_NAMES, DLY_MODES, FRZ_MODES, GATE_MODES, GATE_POS_NAMES, GATE_SOURCES, GRAIN_SHAPES, MIDI_CHANNELS, MOD_SHAPES, MOD_TARGETS,
-    RANGE_INF_DB, SETS, SHIMMER_MODES, STAGES, SYNC_MODES, TILE_NAMES, VAP_FX,
+    GDL_RATIOS, RAIN_COLORS, RAIN_MODES, RANGE_INF_DB, SETS, SHIMMER_MODES, STAGES, SYNC_MODES, TILE_NAMES, VAP_FX,
 };
 use satverb_dsp::resonator::{track_transpose, TRACK_NAMES, TRACK_OFF};
-use satverb_dsp::reverb::{CLOUD, PLATE, ROOM};
-use satverb_dsp::texture::{RESONATOR, SHIMMER, VAPORIZE};
+use satverb_dsp::reverb::{CHAMBER, CLOUD, PLATE, ROOM, TILE};
+use satverb_dsp::texture::{BOUNCE, GRAIN_DELAY, RAIN, RESONATOR, SHIMMER, VAPORIZE, WATERDROP};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -157,27 +158,103 @@ const O_TRACK: usize = 430;
 const SAT_X: usize = 160;
 /// the strips' first slot (SAT on; + 1 shape, + 2 drive, + 3 stage), per module
 const SAT_BASE: [usize; 3] = [D_SAT, R_SAT, T_SAT];
-/// a reverb member's bank: RVB_BASE + RVB_STEP * algo + offset; the canonical slot of each offset (21 / 22 = the algo's
-/// character cells, see `canon`)
-const RVB_BASE: usize = 200;
+/// a reverb member's bank: `rvb_bank(algo) + offset` (ROOM .. VAST at 200 + 30 * algo, CHAMBER / TILE at 500 + 30 *
+/// (algo - 6)); the canonical slot of each offset (21 / 22 = the algo's character cells, see `canon`)
 const RVB_STEP: usize = 30;
 const RVB_CANON: [usize; 21] =
     [R_ON, R_PRE, R_SIZE, R_FB, R_DIFF, R_WIDTH, R_MOD, R_RATE, R_FREQ, R_BW, R_MIX, R_SAT, R_SAT + 1, R_SAT + 2, R_SAT + 3, R_MOD_SHAPE, R_MOD_TGT, R_OUT, SAT_X + 3, SAT_X + 4, SAT_X + 5];
-/// a texture member's ON / MIX / OUT / strip bank: TXT_BASE + TXT_STEP * algo + offset (VAPORIZE has no strip)
-const TXT_BASE: usize = 400;
+/// a texture-engine member's ON / MIX / OUT / strip bank: `txt_bank(algo) + offset` (VAPORIZE .. RESONATOR at 400 + 10 *
+/// algo, RAIN .. GRAIN DELAY at 440 + 10 * (algo - 3); VAPORIZE has no strip)
 const TXT_STEP: usize = 10;
 const TXT_CANON: [usize; 10] = [T_ON, T_MIX, T_OUT, T_SAT, T_SAT + 1, T_SAT + 2, T_SAT + 3, SAT_X + 6, SAT_X + 7, SAT_X + 8];
+/// TILE's FLUTTER (a canonical key of its own: bank + 21 like ROOM's EARLY)
+const R_FLUTTER: usize = 147;
 /// the route token of the gate (0..2 = the slot columns)
 const GTE: u8 = 3;
+// pass 5 members' cells (their own slots)
+const RN_MODE: usize = 600;
+const RN_COLOR: usize = 601;
+const RN_LEVEL: usize = 602;
+const RN_RESP: usize = 603;
+const RN_CRACKLE: usize = 604;
+const RN_DENS: usize = 605;
+const RN_WIDTH: usize = 606;
+const RN_MOD: usize = 607;
+const RN_MOD_RATE: usize = 608;
+const RN_FREQ: usize = 609;
+const RN_BW: usize = 610;
+const DP_SENS: usize = 620;
+const DP_SIZE: usize = 621;
+const DP_SIZE_R: usize = 622;
+const DP_RISE: usize = 623;
+const DP_DECAY: usize = 624;
+const DP_COUNT: usize = 625;
+const DP_SPREAD: usize = 626;
+const DP_WIDTH: usize = 627;
+const DP_CAVE: usize = 628;
+const DP_CAVE_SIZE: usize = 629;
+const DP_FREQ: usize = 630;
+const DP_BW: usize = 631;
+const BN_SYNC: usize = 640;
+const BN_DROP: usize = 641;
+const BN_DIV: usize = 642;
+const BN_ELASTIC: usize = 643;
+const BN_HITS: usize = 644;
+const BN_STIFF: usize = 645;
+const BN_SPREAD: usize = 646;
+const BN_JITTER: usize = 647;
+const BN_FREQ: usize = 648;
+const BN_BW: usize = 649;
+const GD_SYNC: usize = 660;
+const GD_TIME: usize = 661;
+const GD_DIV: usize = 662;
+const GD_SIZE: usize = 663;
+const GD_DENS: usize = 664;
+const GD_SPRAY: usize = 665;
+const GD_FB: usize = 666;
+const GD_REV: usize = 667;
+const GD_SPREAD: usize = 668;
+const GD_STACK: usize = 669;
+const GD_RATIO: usize = 670;
+const GD_FREQ: usize = 671;
+const GD_BW: usize = 672;
+const O_DAMP: usize = 431;
+const O_GLIDE: usize = 432;
+/// IN GAIN and MUTE (pass 5)
+const S_IN_GAIN: usize = 33;
+const S_MUTE: usize = 34;
+
+fn rvb_bank(a: u8) -> usize {
+    if a < 6 { 200 + RVB_STEP * a as usize } else { 500 + RVB_STEP * (a as usize - 6) }
+}
+fn txt_bank(a: u8) -> usize {
+    if a < 3 { 400 + TXT_STEP * a as usize } else { 440 + TXT_STEP * (a as usize - 3) }
+}
+/// The reverb algo and bank offset of slot `n`, if it is in a reverb bank.
+fn rvb_of(n: usize) -> Option<(u8, usize)> {
+    match n {
+        200..=379 => Some((((n - 200) / RVB_STEP) as u8, (n - 200) % RVB_STEP)),
+        500..=559 => Some((6 + ((n - 500) / RVB_STEP) as u8, (n - 500) % RVB_STEP)),
+        _ => None,
+    }
+}
+/// The texture-engine algo and bank offset of slot `n`, if it is in a texture bank.
+fn txt_of(n: usize) -> Option<(u8, usize)> {
+    match n {
+        400..=429 => Some((((n - 400) / TXT_STEP) as u8, (n - 400) % TXT_STEP)),
+        440..=479 => Some((3 + ((n - 440) / TXT_STEP) as u8, (n - 440) % TXT_STEP)),
+        _ => None,
+    }
+}
 
 /// The canonical (pass-3) slot a member's own slot stands for (the identity outside the reverb / texture banks).
 pub(crate) fn canon(n: usize) -> usize {
-    if (RVB_BASE..RVB_BASE + 6 * RVB_STEP).contains(&n) {
-        let (a, o) = ((n - RVB_BASE) / RVB_STEP, (n - RVB_BASE) % RVB_STEP);
+    if let Some((a, o)) = rvb_of(n) {
         return match o {
-            21 => match a as u8 {
-                ROOM => R_EARLY,
+            21 => match a {
+                ROOM | CHAMBER => R_EARLY,
                 PLATE => R_BANDW,
+                TILE => R_FLUTTER,
                 _ => R_SPREAD,
             },
             22 => R_BLOOM,
@@ -185,26 +262,26 @@ pub(crate) fn canon(n: usize) -> usize {
             _ => n,
         };
     }
-    if (TXT_BASE..TXT_BASE + 3 * TXT_STEP).contains(&n) {
-        return TXT_CANON[(n - TXT_BASE) % TXT_STEP];
+    if let Some((_, o)) = txt_of(n) {
+        return TXT_CANON[o];
     }
     n
 }
 
 /// Member `m`'s own slot for canonical slot `c` (DELAY's and the texture cells' slots are their own).
 fn real(m: u8, c: usize) -> usize {
-    match family(m) {
-        FAM_DLY => c,
-        FAM_RVB => {
-            let b = RVB_BASE + RVB_STEP * reverb_algo(m) as usize;
+    match engine(m) {
+        ENG_DLY => c,
+        ENG_RVB => {
+            let b = rvb_bank(reverb_algo(m));
             match c {
-                R_EARLY | R_BANDW | R_SPREAD => b + 21,
+                R_EARLY | R_BANDW | R_SPREAD | R_FLUTTER => b + 21,
                 R_BLOOM => b + 22,
                 _ => RVB_CANON.iter().position(|&x| x == c).map(|o| b + o).unwrap_or(c),
             }
         }
         _ => {
-            let b = TXT_BASE + TXT_STEP * texture_algo(m) as usize;
+            let b = txt_bank(texture_algo(m));
             TXT_CANON.iter().position(|&x| x == c).map(|o| b + o).unwrap_or(c)
         }
     }
@@ -212,32 +289,41 @@ fn real(m: u8, c: usize) -> usize {
 
 /// The member a parameter belongs to (None: global, freeze, gate, routing).
 fn member_of(n: usize) -> Option<u8> {
+    if let Some((a, _)) = rvb_of(n) {
+        return Some(reverb_member(a));
+    }
+    if let Some((a, _)) = txt_of(n) {
+        return Some(texture_member(a));
+    }
     Some(match n {
         40..=58 | 130..=136 | 160..=162 => M_DLY,
-        n if (RVB_BASE..RVB_BASE + 6 * RVB_STEP).contains(&n) => 1 + ((n - RVB_BASE) / RVB_STEP) as u8,
-        90..=108 | 151 | 400..=402 => M_VAP,
-        110..=117 | 152..=154 | 410..=419 => M_SHM,
-        120..=124 | 155..=157 | 420..=430 => M_RSO,
+        90..=108 | 151 => M_VAP,
+        110..=117 | 152..=154 => M_SHM,
+        120..=124 | 155..=157 | 430..=432 => M_RSO,
+        600..=610 => M_RAIN,
+        620..=631 => M_DROP,
+        640..=649 => M_BOUNCE,
+        660..=672 => M_GDLY,
         _ => return None,
     })
 }
 
 /// A member's ON, and its strip's first slot and BIAS (None: VAPORIZE, whose row is MOD).
 fn on_slot(m: u8) -> usize {
-    real(m, [D_ON, R_ON, T_ON][family(m) as usize])
+    real(m, [D_ON, R_ON, T_ON][engine(m) as usize])
 }
 
 fn strip_slots(m: u8) -> Option<(usize, usize)> {
     if m == M_VAP {
         return None;
     }
-    let f = family(m) as usize;
+    let f = engine(m) as usize;
     Some((real(m, SAT_BASE[f]), real(m, SAT_X + 3 * f)))
 }
 
-/// The STAGE positions a member's strip allows.
+/// The STAGE positions a member's strip allows (no loop to put it in: PRE / POST).
 fn strip_stages(m: u8) -> &'static [&'static str] {
-    if m == M_DLY || m == M_RSO {
+    if matches!(m, M_DLY | M_RSO | M_RAIN | M_DROP | M_BOUNCE | M_GDLY) {
         &STAGES[..2]
     } else {
         &STAGES
@@ -428,6 +514,11 @@ pub struct State {
     /// per slot column: its meter, and whether its sat strip's extended view is open
     mvu: [ModVu; 3],
     ext: [bool; 3],
+    /// per slot column: its sat strip's input peak, falling (the curve animations)
+    sat_disp: [f32; 3],
+    /// per slot column: its output's mid and side spectra (the band graph's underlay)
+    spec_mid: [Spectrum; 3],
+    spec_side: [Spectrum; 3],
     /// the column whose drawn curve is being edited (-1 none); the shape was seen on CUSTOM since (another pick closes it)
     cedit: i32,
     edit_seen: bool,
@@ -469,6 +560,9 @@ impl State {
             self.dscope_t = now;
             self.meter_t = now;
             for v in self.ir.iter_mut() {
+                v.rebase(now);
+            }
+            for v in self.spec_mid.iter_mut().chain(self.spec_side.iter_mut()) {
                 v.rebase(now);
             }
             for v in self.mvu.iter_mut() {
@@ -574,6 +668,9 @@ impl State {
             route_drag: -1,
             mvu: [ModVu { clip_t: -10.0, ..Default::default() }; 3],
             ext: [false; 3],
+            sat_disp: [0.0; 3],
+            spec_mid: std::array::from_fn(|_| Spectrum::new()),
+            spec_side: std::array::from_fn(|_| Spectrum::new()),
             cedit: -1,
             edit_seen: false,
             sym_mode: true,
@@ -809,19 +906,26 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy. Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["Any three of ten effects in series, each with its own saturator.", "Tails that get dirtier as they ring :>"],
-    &["[DELAY] ECHO / PING / DUAL / SPRING. The reverbs ROOM, PLATE, HALL, CLOUD, TANK and VAST, the huge one. The textures VAPORIZE (granular), SHIMMER (a pitch loop) and RESONATOR (bowls to cymbals). Each keeps its own settings."],
+    &["Any three of sixteen effects in series, each with its own saturator.", "Tails that get dirtier as they ring :>"],
+    &["The delays: [DELAY] (ECHO / PING / DUAL / SPRING), BOUNCE (a ball coming to rest) and GRAIN DELAY. The reverbs ROOM, CHAMBER, TILE, PLATE, HALL, CLOUD, TANK and VAST, the huge one. The textures VAPORIZE (granular), SHIMMER (a pitch loop), RESONATOR (bowls to cymbals), RAIN (a noise floor or a rain of its own) and WATERDROP (drops struck by the attacks). Each keeps its own settings."],
     &["The three columns are the slots. Right-click a column's head for the member menu (or step with its arrows); a member from another slot swaps with it. [INITIALIZE MODULE] resets that effect."],
     &["[ROUTING]: click a chip to switch an effect (or the gate) on or off, drag it to change the order, or drag a column's number onto another column to swap the two."],
     &["Each module's [SAT] strip: a shape, [STAGE] ([PRE], [POST], in the [LOOP], or [WEAR]: every pass a little more worn) and [DRIVE], level matched. [=] opens the big view: BIAS, TILE, ASYM and your own curve (the pencil)."],
     &["[FREEZE] holds the sound: [TAIL] the tails, [LOOP] the last [RATE] of the input as a loop in place of the dry, [L>VRB] that loop into the modules only. [CLEAR] wipes every tail."],
     &["[GATE] (output column) opens the gate page: a gate or ducker, keyed by the dry, a sidechain or MIDI notes, wherever it sits in the chain."],
+    &["[S] solos a slot (the others pass through, the gate still applies). [MUTE] cuts the input and lets the tails ring out."],
     &["== Meters ==", "[I] hatched, [O] solid; a meter per module beside its display; the correlation over the goniometer"],
 ];
-const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Drag] the GATE scope to zoom it and set its time window", "[Drag] a band graph: x = FREQ, y = BW"];
+const ABOUT_MISC: &[&str] = &[
+    "[Drag] the I / O meters: IN / OUT GAIN; a module's meter: its OUT",
+    "[Right-click] a meter to cycle its range",
+    "[Drag] the GATE scope to zoom it and set its time window",
+    "[Drag] a band graph: x = FREQ, y = BW",
+];
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1a pass 5", &["Six new members: CHAMBER, TILE, BOUNCE, GRAIN DELAY, RAIN, WATERDROP. RESONATOR DAMP + GLIDE. SOLO per slot, MUTE, IN GAIN; the meters are faders (I / O = IN / OUT GAIN, a module's = its OUT); MIX | IN | OUT squares. Loudness matched across members. The sat curves move with the signal; the band graphs show the module's sound (sum, and the side in the accent). Fixes: DAW bypass flip-flop, the UI stalling while a host menu is open (macOS), a blown-up editor after a wake / display change (macOS)."]),
     ("v0.1a pass 4", &["Every effect is a member with its own settings: DELAY, six reverbs, three textures. Any three in the slots (TANK > PLATE > CLOUD, VAPORIZE > SHIMMER ...), a click-free crossfade on a change, the member menu with INITIALIZE MODULE, GATE POSITION. Presets from pass 3 load what still maps."]),
     ("v0.1a pass 3", &["Columns follow ROUTING (drag a number to swap), GATE as a routing slot, OUT per module + module meters, DELAY OFFSET / TAPE / MOD, SPRING TENSION / CHIRP, REVERB MOD SHAPE / TARGET + character cells, SCALE, RESONATOR TAME + vibrato, the SAT view: BIAS / TILE / ASYM and a drawn curve."]),
     ("v0.1a pass 2", &["DELAY, REVERB and TEXTURE in series in any order, a sat strip each, VAST, VAPORIZE, SHIMMER rebuilt, RESONATOR, the GATE page with MIDI NOTE / CH, CLEAR, correlation + goniometer."]),
@@ -893,7 +997,8 @@ fn fmt_slot(n: usize, v: f32) -> String {
         3..=5 => choice(&MEMBER_NAMES, v),
         S_GATE_POS => choice(&GATE_POS_NAMES, v),
         S_OS => format!("{}x", 1 << ((v + 0.5).floor().clamp(0.0, 2.0) as i32)),
-        S_OUT_GAIN => format!("{:+.1}dB", v),
+        // the 44-unit squares: the unit is in their labels
+        S_OUT_GAIN | S_IN_GAIN => format!("{:+.1}", v),
         S_FRZ_MODE => choice(&FRZ_MODES, v),
         S_FRZ_SYNC | D_SYNC => choice(&SYNC_MODES, v),
         S_FRZ_DIV | D_DIV | D_DIV_R => choice(&DIV_NAMES, v),
@@ -974,6 +1079,37 @@ fn fmt_slot(n: usize, v: f32) -> String {
         O_TUNE => note_name((v + 0.5).floor() as i32),
         O_TRACK => choice(&TRACK_NAMES, v),
         O_DEC => secs(0.2 * 100f32.powf(p)),
+        O_GLIDE => {
+            if v >= 1000.0 { format!("{:.1}s", v * 0.001) } else { format!("{:.0}ms", v) }
+        }
+        BN_DROP | GD_TIME => ms(v),
+        S_MUTE => choice(&["OFF", "ON"], v),
+        RN_MODE => choice(&RAIN_MODES, v),
+        RN_COLOR => choice(&RAIN_COLORS, v),
+        RN_LEVEL | DP_SENS => format!("{:.1}dB", v),
+        RN_RESP => ms(5.0 * 400f32.powf(p)),
+        RN_DENS => {
+            let d = 2.0 * 200f32.powf(p);
+            if d >= 10.0 { format!("{:.0}/s", d) } else { format!("{:.1}/s", d) }
+        }
+        GD_DENS => {
+            let d = 2.0 * 50f32.powf(p);
+            if d >= 10.0 { format!("{:.0}/s", d) } else { format!("{:.1}/s", d) }
+        }
+        RN_FREQ | DP_FREQ | BN_FREQ | GD_FREQ => hz(v),
+        RN_MOD_RATE => {
+            if v >= 0.1 { format!("{:.1}Hz", v) } else { format!("{:.2}Hz", v) }
+        }
+        DP_SIZE => hz(400.0 * 10f32.powf(p)),
+        DP_DECAY => ms(10.0 * 40f32.powf(p)),
+        DP_SPREAD => ms(800.0 * p),
+        DP_COUNT => format!("x{:.0}", v),
+        BN_HITS => format!("{:.0}", v),
+        BN_SYNC | GD_SYNC => choice(&SYNC_MODES, v),
+        BN_DIV | GD_DIV => choice(&DIV_NAMES, v),
+        GD_SIZE => ms(10.0 * 50f32.powf(p)),
+        GD_STACK => choice(&["OFF", "ON"], v),
+        GD_RATIO => choice(&GDL_RATIOS, v),
         _ => format!("{:.0}%", v),
     }
 }
@@ -1231,8 +1367,8 @@ impl<'a> Gui<'a> {
     }
 
 
-    /// Input level, hatched L / R bars. The IN lamp lights for 1 s after any sample over 0 dBFS. Click the bars to cycle the
-    /// range.
+    /// Input level, hatched L / R bars. The IN lamp lights for 1 s after any sample over 0 dBFS. Drag the bars = IN GAIN (its
+    /// line), right-click = cycle the range. Dimmed while MUTE cuts the input.
     fn in_meter(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let sh = self.env.shared;
         let pa = sh.ipk[0].swap(0.0, Ordering::Relaxed);
@@ -1242,9 +1378,13 @@ impl<'a> Gui<'a> {
         }
         let lamp = 14.0;
         let (by, bh) = (y + lamp + 2.0, h - lamp - 2.0);
-        if self.hit(x, by, w, bh) && self.press && self.act == 0 {
+        if self.hit(x, by, w, bh) && self.rpress && self.act == 0 && self.menu.is_none() {
             self.vu_ri = (self.vu_ri + 1) % VU_RANGES.len();
-            self.press = false;
+            self.rpress = false;
+        }
+        let keep = self.dk;
+        if self.sget(S_MUTE) > 0.5 {
+            self.set_dk(keep * 0.35);
         }
         self.ivl = pa.max(self.ivl * 0.85);
         self.ivr = pb.max(self.ivr * 0.85);
@@ -1280,10 +1420,13 @@ impl<'a> Gui<'a> {
         }
         let clip = self.now - self.iclip_t < 1.0;
         self.lamp(x, y, w, lamp, "I", clip, true);
+        self.set_dk(keep);
+        self.gain_line(S_IN_GAIN, x, by, w, bh);
         self.help_area("in_meter", x, y, w, h);
     }
 
-    /// Stereo output level with peak holds; the OUT lamp latches on an over (click it to reset).
+    /// Stereo output level with peak holds; the OUT lamp latches on an over (click it to reset). Drag the bars = OUT GAIN (its
+    /// line), right-click = cycle the range.
     fn out_meter(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let sh = self.env.shared;
         let pa = sh.opk[0].swap(0.0, Ordering::Relaxed);
@@ -1299,9 +1442,9 @@ impl<'a> Gui<'a> {
             self.hl_r = 0.0;
             self.press = false;
         }
-        if self.hit(x, by, w, bh) && self.press && self.act == 0 {
+        if self.hit(x, by, w, bh) && self.rpress && self.act == 0 && self.menu.is_none() {
             self.vu_ri = (self.vu_ri + 1) % VU_RANGES.len();
-            self.press = false;
+            self.rpress = false;
         }
         self.ovl = pa.max(self.ovl * 0.85);
         self.ovr = pb.max(self.ovr * 0.85);
@@ -1335,6 +1478,7 @@ impl<'a> Gui<'a> {
         self.meter_ticks(x + w, by, bh);
         let clip = self.clip_lat;
         self.lamp(x, y, w, lamp, "O", clip, true);
+        self.gain_line(S_OUT_GAIN, x, by, w, bh);
         self.help_area("out_meter", x, y, w, h);
     }
 
@@ -1873,7 +2017,7 @@ impl<'a> Gui<'a> {
     /// A slot column's head: [#] (its place in ROUTING; drag it onto another column to swap the two), [TAG] (the family; lit
     /// while the member is on; click = on / off) and [< NAME >] (DELAY: its mode; REVERB / TEXTURE: the member, the arrows
     /// step to the next one of the family not in another slot, the name opens the member menu). Right-click the tag or the
-    /// name = the member menu (Initialize module, then the ten members).
+    /// name = the member menu (Initialize module, then the sixteen members). [S] solos the slot.
     fn module_head(&mut self, k: usize, m: u8, x: f32, bd: f32, order: [u8; 4]) {
         self.set_dk(bd);
         self.route_num(k as u8, x, TAG_Y, order);
@@ -1899,11 +2043,19 @@ impl<'a> Gui<'a> {
         if self.hbtn(x, TAG_Y, tw, 20.0, tag, on as u8) {
             self.click_set(on_s, if on { 0.0 } else { 1.0 });
         }
+        // [S]: solo this slot (a mute macro over the other two; the gate still applies; saved with the project)
+        let solo = self.env.params.solo.load(Ordering::Relaxed);
+        let sx = x + tw + 2.0;
+        if self.hbtn(sx, TAG_Y, 18.0, 20.0, "S", (solo & (1 << k) != 0) as u8) {
+            self.env.params.solo.store((solo ^ (1 << k)) & 7, Ordering::Relaxed);
+        }
+        self.help_area("solo", sx, TAG_Y, 18.0, 20.0);
         self.dim_if(!on, bd);
+        let (mx, mw) = (sx + 20.0, w - tw - 22.0);
         if m == M_DLY {
-            self.arrow_sel(D_MODE, x + tw + 3.0, TAG_Y, w - tw - 3.0, 20.0, &DLY_MODES);
+            self.arrow_sel(D_MODE, mx, TAG_Y, mw, 20.0, &DLY_MODES);
         } else {
-            self.member_sel(k, m, x + tw + 3.0, TAG_Y, w - tw - 3.0, 20.0);
+            self.member_sel(k, m, mx, TAG_Y, mw, 20.0);
         }
         self.set_dk(bd);
     }
@@ -1921,7 +2073,7 @@ impl<'a> Gui<'a> {
         self.help_area("member", x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let cols = self.cols();
-        let fam: Vec<u8> = (0..MEMBERS as u8).filter(|&v| family(v) == family(m) && (v == m || !cols.contains(&v))).collect();
+        let fam: Vec<u8> = FAMILY_MEMBERS[family(m) as usize].iter().copied().filter(|&v| v == m || !cols.contains(&v)).collect();
         let at = fam.iter().position(|&v| v == m).unwrap_or(0);
         let step = |d: i32| fam[((at as i32 + d).rem_euclid(fam.len() as i32)) as usize];
         if hv && self.wheel != 0 && self.menu.is_none() {
@@ -1961,7 +2113,7 @@ impl<'a> Gui<'a> {
         }
         for f in 0..3u8 {
             items.push(MItem { label: FAMILY_NAMES[f as usize].into(), kind: 1, id: -1 });
-            for v in (0..MEMBERS as u8).filter(|&v| family(v) == f) {
+            for &v in FAMILY_MEMBERS[f as usize] {
                 let label = match cols.iter().position(|&c| c == v) {
                     Some(j) if j != k => format!("{}  [{}]", MEMBER_NAMES[v as usize], j + 1),
                     _ => MEMBER_NAMES[v as usize].to_string(),
@@ -2148,6 +2300,30 @@ impl<'a> Gui<'a> {
         }
         let (f, b) = (self.sget(nf), self.sget(nb));
         let band = Band { freq: f as f64, bw: b as f64 / 100.0 };
+        // the slot's output under it (SatDiff's colour viewport): the sum in the UI colour, the side in the accent, faint
+        let k = (act - 1120).clamp(0, 2) as usize;
+        {
+            let sh = self.env.shared;
+            let sr = sh.sample_rate.load(Ordering::Relaxed).max(8000.0);
+            let now = self.now;
+            let (rm, rs) = (sh.slot_mid[k].clone(), sh.slot_side[k].clone());
+            self.s.spec_mid[k].update(now, rm.w.load(Ordering::Acquire), |i| rm.get(i));
+            self.s.spec_side[k].update(now, rs.w.load(Ordering::Acquire), |i| rs.get(i));
+            let cols = (w - 2.0) as usize;
+            let keep = self.dk;
+            for accent in [false, true] {
+                let db = if accent { self.s.spec_side[k].columns(cols, sr) } else { self.s.spec_mid[k].columns(cols, sr) };
+                self.set_dk(keep * 0.3);
+                self.setc(accent);
+                for (i, v) in db.iter().enumerate() {
+                    let bar = (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 3.0)).floor();
+                    if bar > 0.0 {
+                        self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
+                    }
+                }
+            }
+            self.set_dk(keep);
+        }
         self.setc(self.act == act);
         self.cv.boxr(x, y, w, h);
         // the response: 0 dB near the top, -30 dB at the bottom
@@ -2260,15 +2436,18 @@ impl<'a> Gui<'a> {
         self.sat_curve(k, x, y, THUMB, STRIP_H, false);
         self.help_slot(base + 1, x, y, THUMB, STRIP_H);
         let (rx, rw) = (x + THUMB - 1.0, w - THUMB + 1.0);
+        let mw = 18.0;
+        // the dimmed boxes first, SAT and [=] over them: their shared 1-unit edges stay lit (pass 5)
+        self.dim_if(!on, bd);
+        self.drop(base + 1, rx + 29.0, y, rw - 29.0 - mw + 1.0, rh + 1.0, "", &STRIP_UP, false);
+        let hw = (rw * 0.5).floor();
+        self.stage_row(base + 3, rx, y + rh, hw + 1.0, STRIP_H - rh, stages);
+        self.cell1(base + 2, rx + hw, y + rh, rw - hw, STRIP_H - rh, "DRIVE");
         self.set_dk(bd);
         if self.hbtn(rx, y, 30.0, rh + 1.0, "SAT", on as u8) {
             self.click_set(base, if on { 0.0 } else { 1.0 });
         }
-        self.dim_if(!on, bd);
-        let mw = 18.0;
-        self.drop(base + 1, rx + 29.0, y, rw - 29.0 - mw + 1.0, rh + 1.0, "", &STRIP_UP, false);
         // [=]: the extended view (works with the strip off too: the curve can be set up first)
-        self.set_dk(bd);
         let ex = rx + rw - mw;
         let open = self.ext[k];
         if self.hbtn(ex, y, mw, rh + 1.0, "", open as u8) {
@@ -2286,10 +2465,7 @@ impl<'a> Gui<'a> {
         for i in 0..3 {
             self.cv.fill(ex + 5.0, y + 7.0 + 4.0 * i as f32, mw - 10.0, 1.0);
         }
-        self.dim_if(!on, bd);
-        let hw = (rw * 0.5).floor();
-        self.stage_row(base + 3, rx, y + rh, hw + 1.0, STRIP_H - rh, stages);
-        self.cell1(base + 2, rx + hw, y + rh, rw - hw, STRIP_H - rh, "DRIVE");
+        self.setc(false);
         self.set_dk(bd);
     }
 
@@ -2337,9 +2513,30 @@ impl<'a> Gui<'a> {
                 })
                 .collect()
         };
-        self.setc(true);
-        for p in pts.windows(2) {
+        // the curve in the UI colour; the stretch the signal covers now (the strip's input peak) in the accent (SatEQ's
+        // thumbnail: doubled; SatDiff's plot: a dot at each end)
+        let pk = if sp.on { self.s.sat_disp[k].min(1.0) } else { 0.0 };
+        let live = pk > 0.002;
+        for (i, p) in pts.windows(2).enumerate() {
+            let vx = -1.0 + 2.0 * (i as f32 + 0.5) / n as f32;
+            let hot = live && vx.abs() <= pk;
+            self.setc(hot);
             self.cv.line(p[0].0, p[0].1, p[1].0, p[1].1);
+            if hot && !big {
+                self.cv.line(p[0].0, p[0].1 + 1.0, p[1].0, p[1].1 + 1.0);
+            }
+        }
+        if live && big {
+            self.setc(true);
+            let l = &self.s.luts[k];
+            let dot = |vx: f64| {
+                let v = vx * pre + b;
+                let vy = (l.eval(v) * (1.0 - r) - r * l.eval(2.0 * b - v)).clamp(-1.0, 1.0);
+                (ix + (vx as f32 + 1.0) * 0.5 * (iw - 1.0), iy + (1.0 - (vy as f32 + 1.0) * 0.5) * (ih - 1.0))
+            };
+            let (a, c) = (dot(pk as f64), dot(-(pk as f64)));
+            self.cv.fill(a.0 - 1.0, a.1 - 1.0, 3.0, 3.0);
+            self.cv.fill(c.0 - 1.0, c.1 - 1.0, 3.0, 3.0);
         }
         self.setc(false);
     }
@@ -2372,16 +2569,6 @@ impl<'a> Gui<'a> {
         }
         self.help_slot(V_FX, x, y, THUMB, STRIP_H);
         let (rx, rw) = (x + THUMB - 1.0, w - THUMB + 1.0);
-        self.set_dk(bd);
-        if self.hbtn(rx, y, 30.0, rh + 1.0, "MOD", on as u8) {
-            if on {
-                self.vap_last_fx = fx;
-                self.click_set(V_FX, 0.0);
-            } else {
-                let last = self.vap_last_fx.clamp(1, 4);
-                self.click_set(V_FX, last as f32);
-            }
-        }
         self.dim_if(!on, bd);
         let label = match fx {
             1..=3 => VAP_FX[fx as usize].to_string(),
@@ -2415,6 +2602,17 @@ impl<'a> Gui<'a> {
         let hw = (rw * 0.5).floor();
         self.cell1(V_FX_DRIVE, rx, y + rh, hw + 1.0, STRIP_H - rh, if fx == 4 { "DRIVE" } else { "FREQ" });
         self.cell1(V_FX_RAND, rx + hw, y + rh, rw - hw, STRIP_H - rh, "RAND");
+        // MOD over the dimmed boxes (its shared edges stay lit)
+        self.set_dk(bd);
+        if self.hbtn(rx, y, 30.0, rh + 1.0, "MOD", on as u8) {
+            if on {
+                self.vap_last_fx = fx;
+                self.click_set(V_FX, 0.0);
+            } else {
+                let last = self.vap_last_fx.clamp(1, 4);
+                self.click_set(V_FX, last as f32);
+            }
+        }
         self.set_dk(bd);
     }
 
@@ -2437,20 +2635,17 @@ impl<'a> Gui<'a> {
     fn delay_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let d = self.env.dsp.delay;
         self.cell1(D_DUCK, x, y, w, 16.0, "DUCK");
-        self.delay_scope(x, y + 15.0, w, h - 30.0);
-        self.help_area("dscope", x, y + 15.0, w, h - 30.0);
+        // SPRING has no FREE / SYNC (its RATE is the spring's length): the scope takes the row
         let spring = d.mode == SPRING;
-        let keep = self.dk;
-        if spring {
-            self.set_dk(keep * 0.35);
-        }
-        if let Some(i) = self.seg(x, y + h - 16.0, w, 16.0, &SYNC_MODES, d.sync as usize) {
-            if !spring {
+        let sh = if spring { h - 15.0 } else { h - 30.0 };
+        self.delay_scope(x, y + 15.0, w, sh);
+        self.help_area("dscope", x, y + 15.0, w, sh);
+        if !spring {
+            if let Some(i) = self.seg(x, y + h - 16.0, w, 16.0, &SYNC_MODES, d.sync as usize) {
                 self.click_set(D_SYNC, i as f32);
+                self.press = false;
             }
-            self.press = false;
         }
-        self.set_dk(keep);
     }
 
     fn delay_scope(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -2680,6 +2875,193 @@ impl<'a> Gui<'a> {
         self.cv.textr(x, y + 4.0, w - 4.0, kind);
     }
 
+    /// The tempo-synced or free time of a pass-5 member, ms.
+    fn member_ms(&self, sync: bool, ms: f64, div: usize) -> f64 {
+        let tempo = (self.env.shared.tempo.load(Ordering::Relaxed) as f64).max(20.0);
+        if sync { DIV_BEATS[div.min(DIV_BEATS.len() - 1)] * 60000.0 / tempo } else { ms }
+    }
+
+    /// RAIN: droplets falling (more with DENSITY, a few struck in the accent by CRACKLE) over the noise's slope (WHITE flat,
+    /// PINK -3 dB / oct, BROWN -6) at its LEVEL.
+    fn rain_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let r = self.env.dsp.textures[RAIN as usize].rain;
+        let hash = |i: u32, s: u32| -> f32 {
+            let mut v = i.wrapping_mul(0x9E37_79B9) ^ s.wrapping_mul(0x85EB_CA6B);
+            v ^= v >> 15;
+            v = v.wrapping_mul(0x2C1B_3C6D);
+            v ^= v >> 12;
+            (v & 0xFFFF) as f32 / 65535.0
+        };
+        // the noise slope: 0 dB at the left (20 Hz) .. down by colour toward 20 kHz, placed by LEVEL (-60 .. 0 dB)
+        let lvl = ((r.level_db as f32 + 60.0) / 60.0).clamp(0.0, 1.0);
+        let tilt = [0.0f32, 0.3, 0.6][(r.color as usize).min(2)];
+        let (py0, ph) = (y + 3.0, h - 6.0);
+        let keep = self.dk;
+        self.set_dk(keep * 0.45);
+        self.setc(false);
+        let n = (w - 2.0) as usize;
+        for c in 0..n {
+            let t = c as f32 / n as f32;
+            let v = (lvl - tilt * t).clamp(0.0, 1.0);
+            let jag = (hash(c as u32, (self.now * 20.0) as u32) - 0.5) * 0.08;
+            let hh = ((v + jag).clamp(0.0, 1.0) * ph * 0.6).floor();
+            if hh > 0.0 {
+                self.cv.fill(x + 1.0 + c as f32, py0 + ph - hh, 1.0, 1.0);
+            }
+        }
+        self.set_dk(keep);
+        // droplets: 2 .. 40 streaks, each on its own column and speed
+        let drops = (2.0 + 38.0 * r.density.clamp(0.0, 1.0) as f32) as u32;
+        let crack = r.crackle.clamp(0.0, 1.0) as f32;
+        for i in 0..drops {
+            let fx = x + 2.0 + (hash(i, 1) * (w - 5.0)).floor();
+            let sp = 0.6 + 0.8 * hash(i, 2);
+            let ph0 = (self.now as f32 * sp + hash(i, 3)).fract();
+            let fy = y + 2.0 + (ph0 * (h - 8.0)).floor();
+            let cycle = (self.now as f32 * sp + hash(i, 3)).floor() as u32;
+            self.setc(hash(i, 100 + cycle) < crack * 0.35);
+            self.cv.fill(fx, fy, 1.0, 3.0);
+        }
+        self.setc(false);
+        self.cv.set_font(1);
+        self.cv.text_n(x + 4.0, y + 4.0, &format!("{} {:.0}dB", RAIN_MODES[(r.mode as usize).min(1)], r.level_db));
+    }
+
+    /// WATERDROP: what one attack strikes, as stems across SPREAD (COUNT drops, the first the tallest), each topped by its
+    /// drop (bigger = lower PITCH); the time window under it.
+    fn drops_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let d = self.env.dsp.textures[WATERDROP as usize].drops;
+        let spread = 0.8 * d.spread.clamp(0.0, 1.0) as f32;
+        let win = (spread * 1.25).max(0.1);
+        let (bx, bw) = (x + 6.0, w - 12.0);
+        let (base, span) = (y + h - 14.0, h - 30.0);
+        let n = d.count.clamp(1, 12);
+        let hash = |i: u32| -> f32 {
+            let mut v = i.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995;
+            v ^= v >> 13;
+            v = v.wrapping_mul(0x2C1B_3C6D);
+            (v & 0xFFFF) as f32 / 65535.0
+        };
+        self.cv.fill(x + 1.0, base, w - 2.0, 1.0);
+        for i in 0..n {
+            let t = if i == 0 { 0.0 } else { spread * hash(i as u32) };
+            let a = if i == 0 { 1.0 } else { 0.45 + 0.45 * hash(i as u32 + 40) };
+            let px = (bx + t / win * bw).floor();
+            let hh = (a * span).floor().max(3.0);
+            let rnd = (hash(i as u32 + 80) - 0.5) * d.size_rand.clamp(0.0, 1.0) as f32;
+            let rad = (1.5 + 3.0 * (1.0 - (d.size as f32 + rnd).clamp(0.0, 1.0))).floor();
+            self.setc(i == 0);
+            self.cv.fill(px, base - hh, 1.0, hh);
+            self.cv.disc(px + 0.5, base - hh, rad);
+        }
+        self.setc(false);
+        self.cv.set_font(1);
+        self.cv.text_n(x + 4.0, y + 4.0, &format!("x{}", n));
+        self.cv.textr_n(x, y + 4.0, w - 4.0, &ms(spread * 1000.0));
+        self.cv.text_n(x + 4.0, y + h - 11.0, "0");
+        self.cv.textr_n(x, y + h - 11.0, w - 4.0, &ms(win * 1000.0));
+    }
+
+    /// BOUNCE: the hits of the ball, each sooner and quieter by ELASTIC, the drop time first.
+    fn bounce_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let b = self.env.dsp.textures[BOUNCE as usize].bounce;
+        let drop = self.member_ms(b.sync, b.drop_ms, b.div).clamp(5.0, 3000.0) / 1000.0;
+        let mut t = [0.0; satverb_dsp::bounce::MAX_HITS];
+        let n = b.hit_times(drop, &mut t);
+        if n == 0 {
+            return;
+        }
+        let end = (t[n - 1] * 1.08) as f32;
+        let r = b.ratio() as f32;
+        let (bx, bw) = (x + 3.0, w - 6.0);
+        let (base, span) = (y + h - 3.0, h - 18.0);
+        // the ball's arcs between hits: half parabolas scaled by each hit's height
+        let keep = self.dk;
+        self.set_dk(keep * 0.35);
+        self.setc(false);
+        let mut prev = 0.0f32;
+        let mut amp = 1.0f32;
+        for &ti in &t[..n] {
+            let (x0, x1) = (bx + prev / end * bw, bx + ti as f32 / end * bw);
+            let steps = ((x1 - x0) / 2.0).ceil().max(1.0) as i32;
+            let mut lp: Option<(f32, f32)> = None;
+            for s in 0..=steps {
+                let u = s as f32 / steps as f32;
+                let yy = base - amp * span * if prev == 0.0 { 1.0 - u * u } else { 4.0 * u * (1.0 - u) };
+                let p = (x0 + (x1 - x0) * u, yy);
+                if let Some(o) = lp {
+                    self.cv.line(o.0, o.1, p.0, p.1);
+                }
+                lp = Some(p);
+            }
+            prev = ti as f32;
+            amp *= r;
+        }
+        self.set_dk(keep);
+        self.setc(false);
+        let mut a = 1.0f32;
+        for &ti in &t[..n] {
+            let px = (bx + ti as f32 / end * bw).floor();
+            let hh = (a * span).floor().max(1.0);
+            self.cv.fill(px, base - hh, 1.0, hh);
+            a *= r.sqrt();
+        }
+        self.cv.set_font(1);
+        self.cv.text_n(x + 4.0, y + 4.0, &ms(drop as f32 * 1000.0));
+        self.cv.textr_n(x, y + 4.0, w - 4.0, &format!("{} HITS", n));
+    }
+
+    /// GRAIN DELAY: the grains around TIME (spread by SPRAY, their width by SIZE), the repeats fading by FEEDBACK; STACK's
+    /// second delay at TIME x RATIO in the lower half.
+    fn gdly_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let g = self.env.dsp.textures[GRAIN_DELAY as usize].gdly;
+        let ta = self.member_ms(g.sync, g.time_ms, g.div).clamp(2.0, 2500.0) as f32 / 1000.0;
+        let tb = (ta * g.ratio_f() as f32).clamp(0.002, 3.5);
+        let fb = (g.feedback as f32).clamp(0.0, 1.0);
+        let reps = if fb < 0.05 { 1 } else { (1.0 + (0.05f32.ln() / fb.ln())).clamp(1.0, 6.0) as usize };
+        let end = (if g.stack { ta.max(tb) } else { ta } * (reps as f32 + 0.3)).max(0.05);
+        let (bx, bw) = (x + 3.0, w - 6.0);
+        let size = 0.01 * 50f32.powf(g.size.clamp(0.0, 1.0) as f32);
+        let spray = g.spray.clamp(0.0, 1.0) as f32;
+        let dens = (2.0 + 10.0 * g.density.clamp(0.0, 1.0) as f32) as u32;
+        let hash = |i: u32, s: u32| -> f32 {
+            let mut v = i.wrapping_mul(0x9E37_79B9) ^ s.wrapping_mul(0x85EB_CA6B);
+            v ^= v >> 15;
+            v = v.wrapping_mul(0x2C1B_3C6D);
+            (v & 0xFFFF) as f32 / 65535.0
+        };
+        let lanes: &[(f32, f32, f32)] = if g.stack { &[(ta, y + 3.0, h * 0.5 - 4.0), (tb, y + h * 0.5 + 1.0, h * 0.5 - 4.0)] } else { &[(ta, y + 3.0, h - 6.0)] };
+        let keep = self.dk;
+        for (li, &(t, ly, lh)) in lanes.iter().enumerate() {
+            let mut a = 1.0f32;
+            for rep in 1..=reps {
+                self.set_dk(keep * (0.3 + 0.7 * a));
+                self.setc(false);
+                let c = bx + t * rep as f32 / end * bw;
+                for i in 0..dens {
+                    let off = (hash(i, rep as u32 * 7 + li as u32) - 0.5) * spray * t / end * bw;
+                    let gw = (size / end * bw).clamp(1.0, 14.0);
+                    let gy = ly + (hash(i, 99 + rep as u32) * (lh - 3.0)).floor();
+                    self.cv.fill((c + off - gw * 0.5).floor(), gy, gw.ceil(), 2.0);
+                }
+                a *= fb;
+            }
+        }
+        self.set_dk(keep);
+        self.setc(false);
+        self.cv.set_font(1);
+        let s = if g.stack { format!("{} + {}", ms(ta * 1000.0), ms(tb * 1000.0)) } else { ms(ta * 1000.0) };
+        self.cv.text_n(x + 4.0, y + 4.0, &s);
+    }
+
     /// A grain window's shape, small (VAPORIZE's SHAPE icon), in the accent colour.
     fn window_icon(&mut self, x: f32, y: f32, w: f32, h: f32, shape: i32) {
         self.setc(false);
@@ -2755,9 +3137,11 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ module meters
-    /// A module's own output meter beside its display: L | R with a falling peak hold; the whole meter holds the accent for
-    /// a second after an over (> 0 dBFS).
+    /// A module's own output meter beside its display: L | R with a falling peak hold (UI colour); the whole meter holds the
+    /// accent for a second after an over (> 0 dBFS), the only accent on it. Drag it = the member's OUT (its level line).
     fn module_vu(&mut self, k: usize, x: f32, y: f32, w: f32, h: f32) {
+        let m = self.cols()[k];
+        let out_n = if m == NONE { None } else { Some(real(m, [D_OUT, R_OUT, T_OUT][engine(m) as usize])) };
         let sh = self.env.shared;
         let p = [sh.mpk[k][0].swap(0.0, Ordering::Relaxed), sh.mpk[k][1].swap(0.0, Ordering::Relaxed)];
         let now = self.now;
@@ -2790,13 +3174,45 @@ impl<'a> Gui<'a> {
             if fh > 0.0 {
                 self.cv.fill(bx, by + bh - fh, bw, fh);
             }
-            if vu.hold[i] > 0.0001 {
-                self.setc(true);
+            if vu.hold[i] > 0.0001 && !clip {
+                self.setc(false);
                 let t = self.lvf(vu.hold[i]);
                 self.cv.fill(bx, by + bh - 1.0 - ((bh - 1.0) * t).floor(), bw, 1.0);
             }
         }
         self.setc(false);
+        if let Some(n) = out_n {
+            self.gain_line(n, x, y, w, h);
+        }
+    }
+
+    /// A meter as a fader for gain slot `n`: press = drag it (vertical, relative; double-click = default; wheel steps), and
+    /// its level as a line across the meter (the slot's travel over the meter's height): notches at both edges, dotted
+    /// across while hovered or held.
+    fn gain_line(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
+        let hv = self.hit(x, y, w, h) && self.menu.is_none();
+        if hv && self.press && self.act == 0 {
+            self.begin_drag(n);
+            self.press = false;
+        }
+        if hv && self.wheel != 0 && self.act == 0 {
+            self.wheel_adj(n);
+        }
+        let v = self.sget(n);
+        let t = self.n2t(n, v);
+        let ly = (y + h - 2.0 - (h - 4.0) * t).floor();
+        let held = self.act == n as i32;
+        self.setc(false);
+        if held || hv {
+            let mut xx = x + 1.0;
+            while xx < x + w - 1.0 {
+                self.cv.fill(xx, ly, 1.0, 1.0);
+                xx += 2.0;
+            }
+        }
+        let nw = if held { 4.0 } else { 3.0 };
+        self.cv.fill(x, ly - 1.0, nw, 3.0);
+        self.cv.fill(x + w - nw, ly - 1.0, nw, 3.0);
     }
 
     // ------------------------------------------------------------------ cells
@@ -2820,6 +3236,53 @@ impl<'a> Gui<'a> {
         self.cell2(n1, n2, x, y, CW, CH, l1, l2);
     }
 
+    /// MIX over OUT with OUT as a lit block (the gain-stage cells' inverted fill, as OUT GAIN).
+    fn mix_out(&mut self, na: usize, nb: usize, x: f32, y: f32) {
+        let (w, h) = (CW, CH);
+        let hh = (h * 0.5).floor();
+        self.help_slot(na, x, y, w, hh);
+        self.help_slot(nb, x, y + hh, w, h - hh);
+        let (ha, hb) = (self.hit(x, y, w, hh), self.hit(x, y + hh, w, h - hh));
+        if ha && self.press && self.act == 0 {
+            self.begin_drag(na);
+        }
+        if hb && self.press && self.act == 0 {
+            self.begin_drag(nb);
+        }
+        if ha && self.wheel != 0 {
+            self.wheel_adj(na);
+        }
+        if hb && self.wheel != 0 {
+            self.wheel_adj(nb);
+        }
+        let act = self.act;
+        let (va, vb) = (self.sget(na), self.sget(nb));
+        let (sa, sb) = (self.fmt(na, va), self.fmt(nb, vb));
+        let (ta, tb) = (self.n2t(na, va), self.n2t(nb, vb));
+        self.setc(act == na as i32);
+        self.cv.boxr(x, y, w, hh + 1.0);
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + 3.0, "MIX");
+        self.cv.textr_n(x, y + 3.0, w - 3.0, &sa);
+        self.cv.fill(x + 2.0, y + hh - 3.0, ((ta * (w - 4.0)).floor()).max(1.0), 1.0);
+        self.setc(act == nb as i32);
+        self.cv.fill(x, y + hh, w, h - hh);
+        self.cv.setbg();
+        self.cv.text(x + 3.0, y + hh + 3.0, "OUT");
+        self.cv.textr_n(x, y + hh + 3.0, w - 3.0, &sb);
+        self.cv.fill(x + 2.0, y + h - 4.0, ((tb * (w - 4.0)).floor()).max(1.0), 2.0);
+        self.setc(false);
+    }
+
+    /// A choice over a value (TRACK / GLIDE): the top half steps by wheel and lists on right-click.
+    #[allow(clippy::too_many_arguments)]
+    fn choice_val(&mut self, n1: usize, n2: usize, x: f32, y: f32, l1: &str, l2: &str, names1: &[&str]) {
+        let hh = (CH * 0.5).floor();
+        self.rclick_list(n1, x, y, CW, hh, Some(names1));
+        self.wheel_int(n1, x, y, CW, hh);
+        self.cell2(n1, n2, x, y, CW, CH, l1, l2);
+    }
+
     // ------------------------------------------------------------------ module columns
     /// Slot column `k` (member `m`) at `x`. `theme`: the theme editor's cell grid takes this column's rows.
     fn module_col(&mut self, k: usize, m: u8, x: f32, bd: f32, theme: bool, order: [u8; 4]) {
@@ -2833,16 +3296,20 @@ impl<'a> Gui<'a> {
             return;
         }
         let (on, vap) = (d.member_on(m), m == M_VAP);
-        self.dim_if(!on, bd);
+        let spk = self.env.shared.spk[k].swap(0.0, Ordering::Relaxed);
+        self.s.sat_disp[k] = if spk.is_finite() { spk.max(self.s.sat_disp[k] * 0.88) } else { 0.0 };
+        // soloed out: another slot's S is lit (it fades like off)
+        let solo = self.env.params.solo.load(Ordering::Relaxed) & 7;
+        self.dim_if(!on || (solo != 0 && solo & (1 << k) == 0), bd);
         let bdm = self.dk;
         // the extended view (not for VAPORIZE: its row is MOD, not a sat strip)
         let ext = self.ext[k] && !theme && !vap;
         if ext {
             self.sat_ext(k, m, x);
         } else {
-            match family(m) {
-                FAM_DLY => self.delay_body(k, x, theme),
-                FAM_RVB => self.reverb_body(k, m, x, theme),
+            match engine(m) {
+                ENG_DLY => self.delay_body(k, x, theme),
+                ENG_RVB => self.reverb_body(k, m, x, theme),
                 _ => self.texture_body(k, m, x, theme),
             }
             self.module_vu(k, x + MOD_W - VU_W, DISP_Y, VU_W, DISP_H);
@@ -2892,7 +3359,7 @@ impl<'a> Gui<'a> {
         }
         self.cell2(D_FREQ, D_BW, c(0), R3, CW, CH, "FREQ", "BW");
         self.cell2(D_MOD, D_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
-        self.cell2(D_MIX, D_OUT, c(2), R3, CW, CH, "MIX", "OUT");
+        self.mix_out(D_MIX, D_OUT, c(2), R3);
     }
 
     /// REVERB: the IR over SIZE / FEEDBACK; PRE-DLY, DIFFUSION, WIDTH; the band, MOD SHAPE / TARGET, the algo's character
@@ -2916,14 +3383,15 @@ impl<'a> Gui<'a> {
         self.band_graph(r(R_FREQ), r(R_BW), c(0), R2, CW, CH, 1120 + k as i32);
         self.choice2(r(R_MOD_SHAPE), r(R_MOD_TGT), c(1), R2, "SHAPE", "TGT", &MOD_SHAPES, &MOD_TARGETS);
         match algo {
-            ROOM => self.cell(r(R_EARLY), c(2), R2, CW, CH, "EARLY"),
+            ROOM | CHAMBER => self.cell(r(R_EARLY), c(2), R2, CW, CH, "EARLY"),
+            TILE => self.cell(r(R_FLUTTER), c(2), R2, CW, CH, "FLUTTER"),
             PLATE => self.cell(r(R_BANDW), c(2), R2, CW, CH, "BANDWIDTH"),
             CLOUD => self.cell2(r(R_SPREAD), r(R_BLOOM), c(2), R2, CW, CH, "SPREAD", "BLOOM"),
             _ => self.empty_cell(c(2), R2),
         }
         self.cell2(r(R_FREQ), r(R_BW), c(0), R3, CW, CH, "FREQ", "BW");
         self.cell2(r(R_MOD), r(R_RATE), c(1), R3, CW, CH, "MOD", "RATE");
-        self.cell2(r(R_MIX), r(R_OUT), c(2), R3, CW, CH, "MIX", "OUT");
+        self.mix_out(r(R_MIX), r(R_OUT), c(2), R3);
     }
 
     /// TEXTURE: VAPORIZE, SHIMMER or RESONATOR.
@@ -2970,6 +3438,99 @@ impl<'a> Gui<'a> {
                 self.cell2(H_FREQ, H_BW, c(0), R3, CW, CH, "FREQ", "BW");
                 self.cell2(H_MOD, H_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
             }
+            RAIN => {
+                let mode = self.env.dsp.textures[RAIN as usize].rain.mode as usize;
+                if let Some(i) = self.seg(x, DISP_Y, DISP_W, 16.0, &RAIN_MODES, mode) {
+                    self.click_set(RN_MODE, i as f32);
+                    self.press = false;
+                }
+                self.help_slot(RN_MODE, x, DISP_Y, DISP_W, 16.0);
+                self.rain_viz(x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                self.help_area("rain", x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                let color = self.env.dsp.textures[RAIN as usize].rain.color as usize;
+                if let Some(i) = self.seg(x, fy, DISP_W, 16.0, &RAIN_COLORS, color) {
+                    self.click_set(RN_COLOR, i as f32);
+                    self.press = false;
+                }
+                self.help_slot(RN_COLOR, x, fy, DISP_W, 16.0);
+                if theme {
+                    return;
+                }
+                let floor = mode == 0;
+                self.cell(RN_LEVEL, c(0), R1, CW, CH, if floor { "FLOOR" } else { "LEVEL" });
+                let keep = self.dk;
+                self.dim_if(!floor, keep);
+                self.cell(RN_RESP, c(1), R1, CW, CH, "RESPONSE");
+                self.set_dk(keep);
+                self.cell(RN_CRACKLE, c(2), R1, CW, CH, "CRACKLE");
+                self.band_graph(RN_FREQ, RN_BW, c(0), R2, CW, CH, 1120 + k as i32);
+                self.cell(RN_DENS, c(1), R2, CW, CH, "DENSITY");
+                self.cell(RN_WIDTH, c(2), R2, CW, CH, "WIDTH");
+                self.cell2(RN_FREQ, RN_BW, c(0), R3, CW, CH, "FREQ", "BW");
+                self.cell2(RN_MOD, RN_MOD_RATE, c(1), R3, CW, CH, "GUST", "RATE");
+            }
+            WATERDROP => {
+                self.cell1(DP_SENS, x, DISP_Y, DISP_W, 16.0, "SENS");
+                self.drops_viz(x, DISP_Y + 15.0, DISP_W, DISP_H - 15.0);
+                self.help_area("drops", x, DISP_Y + 15.0, DISP_W, DISP_H - 15.0);
+                if theme {
+                    return;
+                }
+                self.cell(DP_RISE, c(0), R1, CW, CH, "RISE");
+                self.cell(DP_DECAY, c(1), R1, CW, CH, "DECAY");
+                self.wheel_int(DP_COUNT, c(2), R1, CW, CH);
+                self.cell(DP_COUNT, c(2), R1, CW, CH, "COUNT");
+                self.band_graph(DP_FREQ, DP_BW, c(0), R2, CW, CH, 1120 + k as i32);
+                self.cell2(DP_SPREAD, DP_WIDTH, c(1), R2, CW, CH, "TIME", "WIDTH");
+                self.cell2(DP_CAVE, DP_CAVE_SIZE, c(2), R2, CW, CH, "CAVE", "SIZE");
+                self.cell2(DP_FREQ, DP_BW, c(0), R3, CW, CH, "FREQ", "BW");
+                self.cell2(DP_SIZE, DP_SIZE_R, c(1), R3, CW, CH, "TONE", "RAND");
+            }
+            BOUNCE => {
+                let b = self.env.dsp.textures[BOUNCE as usize].bounce;
+                self.cell1(BN_JITTER, x, DISP_Y, DISP_W, 16.0, "JITTER");
+                self.bounce_viz(x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                self.help_area("bounce", x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                if let Some(i) = self.seg(x, fy, DISP_W, 16.0, &SYNC_MODES, b.sync as usize) {
+                    self.click_set(BN_SYNC, i as f32);
+                    self.press = false;
+                }
+                if theme {
+                    return;
+                }
+                self.rate_cell(BN_DROP, BN_DIV, c(0), R1, "DROP", b.sync);
+                self.cell(BN_ELASTIC, c(1), R1, CW, CH, "ELASTIC");
+                self.wheel_int(BN_HITS, c(2), R1, CW, CH);
+                self.cell(BN_HITS, c(2), R1, CW, CH, "HITS");
+                self.band_graph(BN_FREQ, BN_BW, c(0), R2, CW, CH, 1120 + k as i32);
+                self.cell(BN_STIFF, c(1), R2, CW, CH, "STIFF");
+                self.cell(BN_SPREAD, c(2), R2, CW, CH, "SPREAD");
+                self.cell2(BN_FREQ, BN_BW, c(0), R3, CW, CH, "FREQ", "BW");
+                self.empty_cell(c(1), R3);
+            }
+            GRAIN_DELAY => {
+                let g = self.env.dsp.textures[GRAIN_DELAY as usize].gdly;
+                let hw = (DISP_W * 0.5).floor();
+                self.cell1(GD_SIZE, x, DISP_Y, hw + 1.0, 16.0, "SIZE");
+                self.cell1(GD_DENS, x + hw, DISP_Y, DISP_W - hw, 16.0, "DENSITY");
+                self.gdly_viz(x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                self.help_area("gdly", x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                if let Some(i) = self.seg(x, fy, DISP_W, 16.0, &SYNC_MODES, g.sync as usize) {
+                    self.click_set(GD_SYNC, i as f32);
+                    self.press = false;
+                }
+                if theme {
+                    return;
+                }
+                self.rate_cell(GD_TIME, GD_DIV, c(0), R1, "TIME", g.sync);
+                self.cell(GD_FB, c(1), R1, CW, CH, "FEEDBACK");
+                self.cell(GD_SPRAY, c(2), R1, CW, CH, "SPRAY");
+                self.band_graph(GD_FREQ, GD_BW, c(0), R2, CW, CH, 1120 + k as i32);
+                self.cell(GD_REV, c(1), R2, CW, CH, "REVERSE");
+                self.cell(GD_SPREAD, c(2), R2, CW, CH, "SPREAD");
+                self.cell2(GD_FREQ, GD_BW, c(0), R3, CW, CH, "FREQ", "BW");
+                self.choice2(GD_STACK, GD_RATIO, c(1), R3, "STACK", "RATIO", &["OFF", "ON"], &GDL_RATIOS);
+            }
             _ => {
                 self.reso_viz(x, DISP_Y, DISP_W, DISP_H);
                 self.help_area("reso", x, DISP_Y, DISP_W, DISP_H);
@@ -2981,15 +3542,13 @@ impl<'a> Gui<'a> {
                 self.cell(O_INH, c(1), R1, CW, CH, "INHARM");
                 self.cell(O_DEC, c(2), R1, CW, CH, "DECAY");
                 self.cell(O_DET, c(0), R2, CW, CH, "DETUNE");
-                self.cell(O_BRI, c(1), R2, CW, CH, "BRIGHT");
+                self.cell2(O_BRI, O_DAMP, c(1), R2, CW, CH, "BRIGHT", "DAMP");
                 self.cell(O_TAME, c(2), R2, CW, CH, "TAME");
-                self.rclick_list(O_TRACK, c(0), R3, CW, CH, Some(&TRACK_NAMES));
-                self.wheel_int(O_TRACK, c(0), R3, CW, CH);
-                self.cell(O_TRACK, c(0), R3, CW, CH, "TRACK");
+                self.choice_val(O_TRACK, O_GLIDE, c(0), R3, "TRACK", "GLIDE", &TRACK_NAMES);
                 self.cell2(O_MOD, O_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
             }
         }
-        self.cell2(real(m, T_MIX), real(m, T_OUT), c(2), R3, CW, CH, "MIX", "OUT");
+        self.mix_out(real(m, T_MIX), real(m, T_OUT), c(2), R3);
     }
 
     // ------------------------------------------------------------------ the sat strip's extended view
@@ -3390,11 +3949,10 @@ impl<'a> Gui<'a> {
             lx = qx;
             ly = qy;
         }
-        // the stretch of the curve the module's signal covers at the current drive and bias (its output peak as the gauge)
+        // the stretch of the curve the module's signal covers at the current drive and bias (the strip's input peak)
         {
             let sp = self.strip_view(k);
-            let vu = self.s.mvu[k];
-            let (g, b, pk) = (10f64.powf(36.0 * sp.drive.clamp(0.0, 1.0) / 20.0), sp.bias, vu.v[0].max(vu.v[1]).min(1.0) as f64);
+            let (g, b, pk) = (10f64.powf(36.0 * sp.drive.clamp(0.0, 1.0) / 20.0), sp.bias, self.s.sat_disp[k].min(1.0) as f64);
             if sp.on && pk > 0.0005 {
                 let (lo, hi) = ((b - pk * g).max(-1.0) as f32, (b + pk * g).min(1.0) as f32);
                 if hi > lo {
@@ -3673,12 +4231,20 @@ impl<'a> Gui<'a> {
         } else {
             self.gate_page(bd);
         }
-        // ---------- meters: I | O full height, MIX under them
+        // ---------- meters: MUTE over I | O (faders for IN / OUT GAIN), MIX | IN | OUT as three squares under them
         self.set_dk(bd);
-        let mh = R3 + CH - TAG_Y;
-        self.in_meter(COL_MTR, TAG_Y, 20.0, mh);
-        self.out_meter(COL_MTR + 22.0, TAG_Y, 20.0, mh);
-        self.cell(S_MIX, COL_MTR, STRIP_Y, 42.0, STRIP_H, "MIX");
+        let muted = self.sget(S_MUTE) > 0.5;
+        if self.hbtn(COL_MTR, TAG_Y, 42.0, 20.0, "MUTE", if muted { 2 } else { 0 }) {
+            self.click_set(S_MUTE, if muted { 0.0 } else { 1.0 });
+        }
+        let my = TAG_Y + 26.0;
+        let mh = R3 + CH - my;
+        self.in_meter(COL_MTR, my, 20.0, mh);
+        self.out_meter(COL_MTR + 22.0, my, 20.0, mh);
+        let sq = STRIP_H;
+        let gap = ((COL_OUT + OUT_W - COL_MTR - 3.0 * sq) * 0.5).floor();
+        self.cell(S_MIX, COL_MTR, STRIP_Y, sq, STRIP_H, "MIX");
+        self.cell_o(S_IN_GAIN, COL_MTR + sq + gap, STRIP_Y, sq, STRIP_H, "IN dB");
 
         // ---------- OUTPUT: [#][GATE], correlation + goniometer, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, OUT GAIN
         self.route_num(GTE, COL_OUT, TAG_Y, order);
@@ -3692,7 +4258,7 @@ impl<'a> Gui<'a> {
         self.cell2(S_FRZ_FILTER, S_FRZ_DECAY, COL_OUT, R3, OUT_W, CH, "FILTER", "DECAY");
         self.setc(false);
         self.cv.fill(COL_MTR, STRIP_Y - 7.0, COL_OUT + OUT_W - COL_MTR, 1.0);
-        self.cell_o(S_OUT_GAIN, COL_OUT, STRIP_Y, OUT_W, STRIP_H, "OUT GAIN");
+        self.cell_o(S_OUT_GAIN, COL_OUT + OUT_W - sq, STRIP_Y, sq, STRIP_H, "OUT dB");
         self.route_drop(order, modules_shown);
     }
 
@@ -3756,7 +4322,7 @@ impl<'a> Gui<'a> {
             self.setc(false);
         }
         self.set_dk(prev);
-        self.cv.text(x + 6.0, y + h - 15.0, "ANY THREE OF TEN EFFECTS, EACH WITH ITS OWN SATURATOR");
+        self.cv.text(x + 6.0, y + h - 15.0, "ANY THREE OF SIXTEEN EFFECTS, EACH WITH ITS OWN SATURATOR");
         let _ = byp;
     }
 

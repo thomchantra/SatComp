@@ -9,7 +9,7 @@ mod presets;
 
 use nih_plug::prelude::*;
 use params::SatVerbParams;
-use satcomp_dsp::{MeterRing, ScopeRing};
+use satcomp_dsp::{MeterRing, ScopeRing, TapRing};
 use satverb_dsp::chain::Chain;
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -88,6 +88,11 @@ pub struct Shared {
     pub reso_root: AtomicF32,
     /// each module's output peaks per side (DLY, RVB, TXT: their meters), fetch_max / swap(0)
     pub mpk: [[AtomicF32; 2]; 3],
+    /// each slot's sat-strip input peak (the curve animations), fetch_max / swap(0)
+    pub spk: [AtomicF32; 3],
+    /// each slot's output as mid and side ((L+R)/2, (L-R)/2), for the band graphs' spectra
+    pub slot_mid: [Arc<TapRing>; 3],
+    pub slot_side: [Arc<TapRing>; 3],
 }
 
 impl Shared {
@@ -110,6 +115,9 @@ impl Shared {
             activity: [AtomicF32::new(0.0), AtomicF32::new(0.0), AtomicF32::new(0.0)],
             reso_root: AtomicF32::new(48.0),
             mpk: std::array::from_fn(|_| [AtomicF32::new(0.0), AtomicF32::new(0.0)]),
+            spk: std::array::from_fn(|_| AtomicF32::new(0.0)),
+            slot_mid: std::array::from_fn(|_| Arc::new(TapRing::new())),
+            slot_side: std::array::from_fn(|_| Arc::new(TapRing::new())),
         }
     }
 }
@@ -279,6 +287,10 @@ impl Plugin for SatVerb {
             let y = if bypass { x } else { y };
             l[i] = y[0] as f32;
             r[i] = y[1] as f32;
+            for (k, o) in e.slot_y.iter().enumerate() {
+                sh.slot_mid[k].push((0.5 * (o[0] + o[1])) as f32);
+                sh.slot_side[k].push((0.5 * (o[0] - o[1])) as f32);
+            }
             for c in 0..2 {
                 tp.ipk[c] = tp.ipk[c].max(x[c].abs() as f32);
                 tp.opk[c] = tp.opk[c].max(y[c].abs() as f32);
@@ -335,6 +347,9 @@ impl Plugin for SatVerb {
         for (dst, src) in sh.mpk.iter().zip(e.take_module_peaks()) {
             dst[0].fetch_max(src[0] as f32, Ordering::Relaxed);
             dst[1].fetch_max(src[1] as f32, Ordering::Relaxed);
+        }
+        for (dst, src) in sh.spk.iter().zip(e.take_sat_peaks()) {
+            dst.fetch_max(src as f32, Ordering::Relaxed);
         }
         if tp.ms_in > 1e-9 {
             sh.io_db.store((10.0 * (tp.ms_out.max(1e-12) / tp.ms_in).log10()) as f32, Ordering::Relaxed);

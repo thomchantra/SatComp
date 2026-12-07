@@ -11,7 +11,7 @@ const RVB_ON: Help = h("REVERB", "Switches this reverb on or off (its chip under
 const TXT_ON: Help = h("TEXTURE", "Switches this texture on or off (its chip under ROUTING does the same). Each texture keeps its own settings.\n[Right-click] The member menu");
 const MEMBER: Help = h(
     "MEMBER",
-    "Which effect sits in this slot: DELAY, a reverb (ROOM, PLATE, HALL, CLOUD, TANK, VAST) or a texture (VAPORIZE, SHIMMER, RESONATOR). Each effect is in one slot at most and keeps its settings and its on / off when it moves; one from another slot swaps with this one. A change crossfades.\n[Click arrows] The next of the family not in use\n[Click name] The member menu\n[Right-click] The member menu, with [INITIALIZE MODULE]: this effect's settings back to its defaults",
+    "Which effect sits in this slot: a delay (DELAY, BOUNCE, GRAIN DELAY), a reverb (ROOM, CHAMBER, TILE, PLATE, HALL, CLOUD, TANK, VAST) or a texture (VAPORIZE, SHIMMER, RESONATOR, RAIN, WATERDROP). Each effect is in one slot at most and keeps its settings and its on / off when it moves; one from another slot swaps with this one. A change crossfades.\n[Click arrows] The next of the family not in use\n[Click name] The member menu\n[Right-click] The member menu, with [INITIALIZE MODULE]: this effect's settings back to its defaults",
 );
 const SLOT: Help = h("SLOT", "The effect in this slot (see the member menu: right-click a column's head).");
 const GATE_POS: Help = h("GATE POSITION", "Where the gate sits in the chain: before slot 1, 2 or 3, or last.");
@@ -70,7 +70,7 @@ const STRIP_SHAPE: Help = h("SHAPE", "The saturator's curve: the family's shapes
 const STAGE: Help = h("STAGE", "Where the saturator sits: [PRE] before the module, [POST] after it, [LOOP] inside its feedback (level-neutral: it colours every pass and holds FEEDBACK past 100 %), [WEAR] in the loop with a bit loss per pass, so quiet tails crumble.\n[Click] Next\n[Right-click] The list");
 const STRIP_DRIVE: Help = h("DRIVE", "How hard the saturator is driven (level matched).");
 const MIX: Help = h("MIX", "Blends the whole wet with the dry (in series, the last module's output is the wet).");
-const OUT_GAIN: Help = h("OUT GAIN", "Sets the final output level.");
+const OUT_GAIN: Help = h("OUT", "OUT GAIN: the final output level, dB. Also on the O meter.");
 const CLEAR: Help = h("CLEAR", "Wipes every tail at once (a quick fade, then silence): the panic button.");
 const FREEZE: Help = h(
     "FREEZE",
@@ -83,7 +83,7 @@ const FRZ_DECAY: Help = h("DECAY", "How long the frozen sound lasts: 100 % = for
 const ROUTING: Help = h("ROUTING", "The three slots and the gate, left to right as they run. GATE at the end cuts the whole tail; before an effect it gates what feeds it, and that effect rings out.");
 const CHIP: Help = h("ROUTING", "One slot's effect (or the gate) in the chain. The columns are the slots, left to right.\n[Click] On / off\n[Drag sideways] Moves it in the order");
 const ROUTE: Help = h("ROUTE #", "Where this slot (or the gate) sits in the chain, 1 to 4.\n[Drag onto another column] Swaps the two effects (onto GATE: moves the gate here)");
-const MVU: Help = h("MODULE METER", "The module's own output, left and right, with a peak hold. It turns accent for a second after an over (above 0 dBFS): pull its OUT down.");
+const MVU: Help = h("MODULE METER", "The module's own output, left and right, with a peak hold. It turns accent for a second after an over (above 0 dBFS): pull its OUT down. The notches mark OUT.\n[Drag] OUT\n[Wheel] OUT\n[Double-click] OUT back to 0 dB");
 const EXT: Help = h("SAT VIEW", "Opens the saturator's big view: the curve as heard, BIAS / TILE and ASYM, and the curve editor (pencil).\n[Click] Opens / closes");
 const PLOT: Help = h("SAT CURVE", "The saturator's curve as heard: the shape at DRIVE around BIAS, minus what ASYM takes out, across the input. MAKEUP is the level matching at this DRIVE.");
 const PENCIL: Help = h("DRAW", "Draws your own curve: switches the shape to CUSTOM and opens the curve editor. The curve is saved with the project and with presets.");
@@ -99,9 +99,8 @@ const TAPE: Help = h("TAPE", "ECHO / PING / DUAL: tape wow and flutter on the re
 const DLY_MOD: Help = h("MOD / RATE", "Smooth random movement of the delay lines (a gentle chorus on the repeats); SPRING: the spring's wobble. [RATE] how fast.");
 const TENSION: Help = h("TENSION", "SPRING: slack and dark at 0, taut and bright at 100 %.");
 const CHIRP: Help = h("CHIRP", "SPRING: how strongly the spring's drip sweeps down.");
-const OUT_M: Help = h("OUT", "The module's output level, after its MIX.");
+const OUT_M: Help = h("OUT", "The module's output level, after its MIX (also: drag the module's meter).");
 const MOD_SHAPE: Help = h("SHAPE / TARGET", "The movement's shape: [RND] smooth random, [SINE] a steady swing. [TARGET] what moves: the [LINES], the diffusers ([DIFF]) or [BOTH].");
-const EARLY: Help = h("EARLY", "ROOM: the level of the early reflections.");
 const BANDWIDTH: Help = h("BANDWIDTH", "PLATE: how bright the plate is fed.");
 const SPREAD: Help = h("SPREAD / BLOOM", "CLOUD: [SPREAD] extra movement for a wider, chorused tail; [BLOOM] diffusion inside the loop, so the tail swells.");
 const SHM_MOD: Help = h("MOD / RATE", "Random movement of the loop's lines (SHIMMER). [RATE] how fast.");
@@ -132,8 +131,48 @@ const SCOPE: Help = h(
 );
 const CORR: Help = h("CORRELATION", "How alike left and right are: right = mono-like, the middle = wide, left (accent) = out of phase.");
 const GONIO: Help = h("GONIOMETER", "The output's stereo picture: up = mid, across = side. A line = mono, a wide cloud = a wide tail.");
-const IN_METER: Help = h("I", "The input level, left and right. The lamp lights after an over.\n[Click] Cycles the meter range");
-const OUT_METER: Help = h("O", "The output level, left and right. The lamp latches after an over.\n[Click lamp] Resets it");
+const IN_METER: Help = h("I", "The input level, left and right, and IN GAIN (the notches). The lamp lights after an over. Dimmed while MUTE cuts the input.\n[Drag] IN GAIN\n[Double-click] IN GAIN back to 0 dB\n[Right-click] Cycles the meter range");
+const OUT_METER: Help = h("O", "The output level, left and right, and OUT GAIN (the notches). The lamp latches after an over.\n[Drag] OUT GAIN\n[Double-click] OUT GAIN back to 0 dB\n[Click lamp] Resets it\n[Right-click] Cycles the meter range");
+const IN_GAIN: Help = h("IN", "IN GAIN: the level into the chain, dB, before every module (the dry follows it too). Also on the I meter.");
+const MUTE: Help = h("MUTE", "Cuts the input (the dry and what feeds the modules); the tails ring out (not a bypass). The I meter dims while it is on.");
+const SOLO: Help = h("SOLO", "Solo this slot to tune it alone: the slots not soloed pass their input through (two soloed run in series). The gate still applies. Saved with the project.");
+const FLUTTER: Help = h("FLUTTER", "TILE: the flutter echo between two hard, close walls (the bathroom ring).");
+const EARLY_C: Help = h("EARLY", "ROOM / CHAMBER: the level of the early reflections.");
+const DAMP: Help = h("DAMP", "How much faster the high modes die than the low ones: wood and cloth at 100 %, glass and metal at 0.");
+const GLIDE: Help = h("GLIDE", "TRACK: how long the bank takes to slide to a new note (0 = a jump).");
+const RAIN_MODE: Help = h("FLOOR / GEN", "[FLOOR] noise follows the input, LEVEL under it (silence in, silence out): a floor for the tails to work on. [GEN] a steady rain at LEVEL, whatever plays.");
+const RAIN_COLOR: Help = h("COLOR", "The noise: [WHITE] bright hiss, [PINK] even (-3 dB / oct), [BROWN] dark rumble (-6 dB / oct). The band shapes it further.");
+const RAIN_LEVEL: Help = h("FLOOR / LEVEL", "FLOOR: how far under the input the noise sits. GEN: the rain's level.");
+const RAIN_RESP: Help = h("RESPONSE", "FLOOR: how fast the noise follows the input (5 ms to 2 s): short = it rides every note, long = a slow swell.");
+const CRACKLE: Help = h("CRACKLE", "Droplets: sharp single clicks scattered through the noise.");
+const RAIN_DENS: Help = h("DENSITY", "How many droplets fall each second (2 to 400).");
+const RAIN_WIDTH: Help = h("WIDTH", "The stereo width of the rain: 0 = mono.");
+const GUST: Help = h("GUST / RATE", "Slow swells of the noise, like gusts of rain. [RATE] how fast.");
+const RAIN_VIZ: Help = h("RAIN", "The droplets falling (DENSITY; CRACKLE strikes some in the accent) over the noise's slope at its LEVEL.");
+const SENS: Help = h("SENS", "WATERDROP: how hard an attack must hit to strike drops.");
+const DROP_PITCH: Help = h("TONE / RAND", "The drops' size: low = big, deep drops, high = small, high ones. [RAND] how much each drop strays.");
+const RISE: Help = h("RISE", "How far each drop's pitch rises (the bubble's bloop).");
+const DROP_DECAY: Help = h("DECAY", "How long a drop rings (10 to 400 ms).");
+const COUNT: Help = h("COUNT", "How many drops one attack strikes (1 to 12).");
+const DROP_SPREAD: Help = h("TIME / WIDTH", "How far the drops scatter after the attack (up to 800 ms); [WIDTH] how far across the stereo field.");
+const CAVE: Help = h("CAVE / SIZE", "Drops in a cave: a short echoing space around them. [SIZE] how big.");
+const DROPS_VIZ: Help = h("WATERDROP", "What one attack strikes: COUNT drops across SPREAD, the first the tallest; bigger heads = a lower TONE.");
+const BNC_DROP: Help = h("DROP", "The time to the first bounce, in ms ([FREE]) or a note division ([SYNC]).");
+const ELASTIC: Help = h("ELASTIC", "How much each bounce keeps: low = the ball dies quickly, high = a long, tightening rattle.");
+const HITS: Help = h("HITS", "How many bounces at most (2 to 48).");
+const STIFF: Help = h("STIFF", "Rubber to steel: soft, dark hits at 0, hard, bright ones at 100 %.");
+const BNC_SPREAD: Help = h("SPREAD", "How far the bounces wander across the stereo field.");
+const JITTER: Help = h("JITTER", "Uneven bounces: each one a little early or late.");
+const BOUNCE_VIZ: Help = h("BOUNCE", "The ball's bounces: each sooner and quieter by ELASTIC, the first after DROP.");
+const GD_TIME: Help = h("TIME", "The delay time, in ms ([FREE]) or a note division ([SYNC]).");
+const GD_SIZE: Help = h("SIZE", "How long each grain is (10 to 500 ms): short = a stutter, long = a smeared echo.");
+const GD_DENS: Help = h("DENSITY", "How many grains start each second (2 to 100).");
+const SPRAY: Help = h("SPRAY", "How far each grain may stray from TIME: a blurred, scattered echo.");
+const GD_FB: Help = h("FEEDBACK", "How much of the grains come round again: each pass re-grained.");
+const GD_REV: Help = h("REVERSE", "The share of grains played backwards.");
+const GD_SPREAD: Help = h("SPREAD", "How far the grains scatter across the stereo field.");
+const STACK: Help = h("STACK / RATIO", "A second grain delay in series at TIME x [RATIO], for rhythms and longer, denser echoes.");
+const GDLY_VIZ: Help = h("GRAIN DELAY", "The grains around TIME (spread by SPRAY, as wide as SIZE) and their repeats fading by FEEDBACK; STACK's second delay in the lower half.");
 
 /// The bubble for a help target, if it has one.
 pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
@@ -214,7 +253,8 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             135 => CHIRP,
             136 | 146 | 150 => OUT_M,
             140 | 141 => MOD_SHAPE,
-            142 => EARLY,
+            142 => EARLY_C,
+            147 => FLUTTER,
             143 => BANDWIDTH,
             144 | 145 => SPREAD,
             151 | 152 => SCALE,
@@ -222,6 +262,42 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             155 | 156 => RSO_MOD,
             157 => TAME,
             430 => TRACK,
+            33 => IN_GAIN,
+            34 => MUTE,
+            431 => DAMP,
+            432 => GLIDE,
+            600 => RAIN_MODE,
+            601 => RAIN_COLOR,
+            602 => RAIN_LEVEL,
+            603 => RAIN_RESP,
+            604 => CRACKLE,
+            605 => RAIN_DENS,
+            606 => RAIN_WIDTH,
+            607 | 608 => GUST,
+            609 | 630 | 648 | 671 => FREQ,
+            610 | 631 | 649 | 672 => BW,
+            620 => SENS,
+            621 | 622 => DROP_PITCH,
+            623 => RISE,
+            624 => DROP_DECAY,
+            625 => COUNT,
+            626 | 627 => DROP_SPREAD,
+            628 | 629 => CAVE,
+            640 | 660 => SYNC,
+            641 | 642 => BNC_DROP,
+            643 => ELASTIC,
+            644 => HITS,
+            645 => STIFF,
+            646 => BNC_SPREAD,
+            647 => JITTER,
+            661 | 662 => GD_TIME,
+            663 => GD_SIZE,
+            664 => GD_DENS,
+            665 => SPRAY,
+            666 => GD_FB,
+            667 => GD_REV,
+            668 => GD_SPREAD,
+            669 | 670 => STACK,
             160 | 163 | 166 => BIAS,
             161 | 164 | 167 => ASYM,
             162 | 165 | 168 => TILE,
@@ -274,6 +350,14 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "plot" => PLOT,
             "pencil" => PENCIL,
             "curve" | "LINEAR" | "CURVE" => CURVE,
+            "MUTE" => MUTE,
+            "solo" | "S" => SOLO,
+            "rain" => RAIN_VIZ,
+            "drops" => DROPS_VIZ,
+            "bounce" => BOUNCE_VIZ,
+            "gdly" => GDLY_VIZ,
+            "FLOOR" | "GEN" => RAIN_MODE,
+            "WHITE" | "PINK" | "BROWN" => RAIN_COLOR,
             _ => return None,
         },
     })
@@ -308,7 +392,8 @@ mod tests {
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "DELAY", "REVERB", "TEXTURE", "SAT", "MOD", "FREE", "SYNC", "in_out", "routing",
             "chip", "CLEAR", "FREEZE", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
-            "corr", "gonio", "in_meter", "out_meter", "route", "member", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE",
+            "corr", "gonio", "in_meter", "out_meter", "route", "member", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE", "MUTE", "solo", "S", "rain",
+            "drops", "bounce", "gdly", "FLOOR", "GEN", "WHITE", "PINK", "BROWN",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }

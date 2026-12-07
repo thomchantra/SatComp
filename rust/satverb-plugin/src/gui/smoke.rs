@@ -260,7 +260,11 @@ fn script() -> (u64, Vec<String>) {
     r.click(818.0, 186.0); // FREEZE
     r.drag(818.0, 308.0, 818.0, 315.0); // freeze DECAY (down from 100 %)
     r.drag(740.0, 360.0, 740.0, 350.0); // MIX
-    r.drag(818.0, 360.0, 818.0, 350.0); // OUT GAIN
+    r.drag(792.0, 360.0, 792.0, 350.0); // IN GAIN
+    r.drag(842.0, 360.0, 842.0, 350.0); // OUT GAIN
+    r.click(741.0, 48.0); // MUTE on
+    r.click(741.0, 48.0); // and off
+    r.drag(731.0, 200.0, 731.0, 190.0); // the I meter as a fader: IN GAIN
     r.click(213.0, 16.0); // oversampling list
     r.click(220.0, 61.0); // 4x
     r.click(840.0, 16.0); // BYPASS on
@@ -294,7 +298,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     assert_eq!(h1, h2, "frames differ between two identical runs");
     for want in [
         "Delay ", "Delay Feedback", "Delay Mode", "Cloud Feedback", "Cloud Freq", "Cloud BW", "Cloud Sat ", "Cloud Sat Stage", "Cloud Sat Drive", "Cloud Sat Bias", "Cloud Sat Tile", "Cloud Sat Asym", "Cloud Sat Shape", "Vaporize ",
-        "Grain Density", "Grain FX", "Slot 3", "Shimmer Shift", "Clear", "Freeze ", "Freeze Decay", "Slot 1", "Mix", "Out Gain", "Oversampling", "Bypass", "Gate ",
+        "Grain Density", "Grain FX", "Slot 3", "Shimmer Shift", "Clear", "Freeze ", "Freeze Decay", "Slot 1", "Mix", "In Gain", "Out Gain", "Mute", "Oversampling", "Bypass", "Gate ",
         "Gate Threshold",
     ] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
@@ -328,7 +332,7 @@ fn a_chip_click_toggles_its_module_and_a_drag_reorders() {
     assert!(log.iter().any(|l| l.starts_with("Cloud 0.000")), "{log:?}");
     assert!(!log.iter().any(|l| l.starts_with("Slot")), "a click is not a move: {log:?}");
     r.drag(570.0, 16.0, 650.0, 16.0); // DLY to the third place: CLD > VAP > DLY > GTE
-    assert!(wrote(&r, "Slot 1", 4.0, 9.0) && wrote(&r, "Slot 2", 7.0, 9.0) && wrote(&r, "Slot 3", 0.0, 9.0), "{:?}", r.log());
+    assert!(wrote(&r, "Slot 1", 4.0, 15.0) && wrote(&r, "Slot 2", 7.0, 15.0) && wrote(&r, "Slot 3", 0.0, 15.0), "{:?}", r.log());
 }
 
 #[test]
@@ -336,12 +340,12 @@ fn a_route_number_dropped_on_another_column_swaps_the_two() {
     let mut r = Rig::new();
     r.frame(vec![]);
     r.drag(20.0, 48.0, 600.0, 200.0); // DLY's number onto the third column (VAP): VAP > CLD > DLY > GTE
-    assert!(wrote(&r, "Slot 1", 7.0, 9.0) && wrote(&r, "Slot 3", 0.0, 9.0), "{:?}", r.log());
+    assert!(wrote(&r, "Slot 1", 7.0, 15.0) && wrote(&r, "Slot 3", 0.0, 15.0), "{:?}", r.log());
     assert!(!r.log().iter().any(|l| l.starts_with("Slot 2") || l.starts_with("Gate Position")), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
     r.drag(258.0, 48.0, 820.0, 48.0); // CLOUD's number onto GATE: DLY > GTE > VAP > CLD
-    assert!(wrote(&r, "Gate Position", 1.0, 3.0) && wrote(&r, "Slot 2", 7.0, 9.0) && wrote(&r, "Slot 3", 4.0, 9.0), "{:?}", r.log());
+    assert!(wrote(&r, "Gate Position", 1.0, 3.0) && wrote(&r, "Slot 2", 7.0, 15.0) && wrote(&r, "Slot 3", 4.0, 15.0), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
     r.drag(20.0, 48.0, 100.0, 200.0); // dropped on its own column: nothing
@@ -352,23 +356,24 @@ fn a_route_number_dropped_on_another_column_swaps_the_two() {
 /// step through the family's free members, Initialize module resets the member but not its ON.
 #[test]
 fn the_member_menu_picks_swaps_and_initializes() {
-    // menu rows (column 2, CLOUD): INITIALIZE, -, DELAY:, DELAY, REVERB:, ROOM, PLATE, HALL, CLOUD, TANK, VAST, TEXTURE:, VAP ..
+    // menu rows (column 2, CLOUD): INITIALIZE, -, DELAY:, DELAY, BOUNCE, GRAIN DELAY, REVERB:, ROOM, CHAMBER, TILE, PLATE, HALL,
+    // CLOUD, TANK, VAST, TEXTURE:, VAP ..
     let row = |i: usize| TAG_MENU_Y + 1.0 + 14.0 * i as f32 + 7.0;
     let mut r = Rig::new();
     r.frame(vec![]);
     r.rclick(290.0, 48.0);
     assert!(r.log().is_empty(), "opening the menu writes nothing: {:?}", r.log());
-    r.click(300.0, row(9)); // TANK
-    assert!(wrote(&r, "Slot 2", 5.0, 9.0), "{:?}", r.log());
+    r.click(300.0, row(13)); // TANK
+    assert!(wrote(&r, "Slot 2", 5.0, 15.0), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
     r.rclick(290.0, 48.0);
     r.click(300.0, row(3)); // DELAY, which sits in slot 1: the two swap
-    assert!(wrote(&r, "Slot 1", 4.0, 9.0) && wrote(&r, "Slot 2", 0.0, 9.0), "{:?}", r.log());
+    assert!(wrote(&r, "Slot 1", 4.0, 15.0) && wrote(&r, "Slot 2", 0.0, 15.0), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
     r.click(464.0, 48.0); // CLOUD's [>]: the next reverb (TANK)
-    assert!(wrote(&r, "Slot 2", 5.0, 9.0), "{:?}", r.log());
+    assert!(wrote(&r, "Slot 2", 5.0, 15.0), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
     r.drag(420.0, 156.0, 420.0, 140.0); // CLOUD FEEDBACK moved
@@ -380,6 +385,41 @@ fn the_member_menu_picks_swaps_and_initializes() {
     assert!(log.iter().any(|l| *l == format!("Cloud Feedback {:.3}", 70.0 / 120.0)), "{log:?}");
     assert!(!log.iter().any(|l| l.starts_with("Cloud ") && l.split(' ').count() == 2), "ON stays: {log:?}");
     assert!(!log.iter().any(|l| l.starts_with("Delay") || l.starts_with("Slot") || l.starts_with("Room")), "only CLOUD's: {log:?}");
+}
+
+/// SOLO: the S between a column's tag and its member selector toggles that slot's bit in the persisted solo mask (not a
+/// host parameter: no write); the meters drag IN / OUT GAIN; a module meter drags that member's OUT.
+#[test]
+fn solo_mute_and_the_meter_faders() {
+    use satcomp_ui::help::HelpKey;
+    use std::sync::atomic::Ordering;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    // find column 2's S with the help mode (its x depends on the tag's text width)
+    r.click(463.0, 16.0);
+    let mut sx = None;
+    for x in (250..340).step_by(2) {
+        r.frame(vec![Event::PointerMoved(Rig::at(x as f32, 48.0))]);
+        if r.st.kit.help_hit.as_ref() == Some(&HelpKey::Id("solo".into())) {
+            sx = Some(x as f32 + 1.0);
+            break;
+        }
+    }
+    r.click(463.0, 16.0);
+    let sx = sx.expect("an S button in column 2's head");
+    let n = r.log().len();
+    r.click(sx, 48.0);
+    assert_eq!(r.params.solo.load(Ordering::Relaxed), 2, "column 2 soloed");
+    r.click(sx, 48.0);
+    assert_eq!(r.params.solo.load(Ordering::Relaxed), 0, "and back");
+    assert_eq!(r.log().len(), n, "solo is not a host parameter: {:?}", &r.log()[n..]);
+    r.drag(753.0, 200.0, 753.0, 180.0); // the O meter
+    assert!(r.log()[n..].iter().any(|l| l.starts_with("Out Gain")), "{:?}", &r.log()[n..]);
+    let n = r.log().len();
+    r.drag(229.0, 120.0, 229.0, 100.0); // column 1's meter (DELAY): its OUT
+    assert!(r.log()[n..].iter().any(|l| l.starts_with("Delay Out")), "{:?}", &r.log()[n..]);
 }
 
 /// The menu's top edge under a column's tag.
@@ -442,7 +482,7 @@ fn help_mode_reports_what_is_under_the_pointer() {
 fn render_pictures() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/satverb-ui");
     std::fs::create_dir_all(&dir).unwrap();
-    use satverb_dsp::chain::{M_CLOUD, M_DLY, M_PLATE, M_RSO, M_SHM, M_TANK, M_VAP, M_VAST};
+    use satverb_dsp::chain::{M_BOUNCE, M_CHAMBER, M_CLOUD, M_DLY, M_DROP, M_GDLY, M_PLATE, M_RAIN, M_RSO, M_SHM, M_TANK, M_TILE, M_VAP, M_VAST};
     for (name, slots, page, dly, txt) in [
         ("vaporize", [M_DLY, M_CLOUD, M_VAP], 0, true, true),
         ("shimmer", [M_DLY, M_CLOUD, M_SHM], 0, true, true),
@@ -454,10 +494,13 @@ fn render_pictures() {
         ("stack", [M_TANK, M_PLATE, M_CLOUD], 0, true, true),
         ("vap_shm_vast", [M_VAP, M_SHM, M_VAST], 0, true, true),
         ("menu", [M_DLY, M_CLOUD, M_VAP], 0, true, true),
+        ("pass5_a", [M_BOUNCE, M_CHAMBER, M_RAIN], 0, true, true),
+        ("pass5_b", [M_GDLY, M_TILE, M_DROP], 0, true, true),
+        ("spring_solo", [M_DLY, M_CLOUD, M_RSO], 0, true, true),
     ] {
         // nih-plug's setters are sealed: the parameters are rebuilt at the values wanted
         let mut r = Rig::with_params(|p| {
-            let slot = |n: &str, v: u8| IntParam::new(n, v as i32, IntRange::Linear { min: 0, max: 9 });
+            let slot = |n: &str, v: u8| IntParam::new(n, v as i32, IntRange::Linear { min: 0, max: 15 });
             p.slot_1 = slot("Slot 1", slots[0]);
             p.slot_2 = slot("Slot 2", slots[1]);
             p.slot_3 = slot("Slot 3", slots[2]);
@@ -467,6 +510,14 @@ fn render_pictures() {
             p.dly_on = BoolParam::new("Delay", dly);
             if name == "dual" {
                 p.dly_mode = IntParam::new("Delay Mode", 2, IntRange::Linear { min: 0, max: 3 });
+            }
+            if name == "spring_solo" {
+                p.dly_mode = IntParam::new("Delay Mode", 3, IntRange::Linear { min: 0, max: 3 });
+                p.mute = BoolParam::new("Mute", true);
+                p.solo.store(2, std::sync::atomic::Ordering::Relaxed);
+            }
+            if name == "pass5_b" {
+                p.gdl_stack = IntParam::new("Grain Delay Stack", 1, IntRange::Linear { min: 0, max: 1 });
             }
             p.cloud_sat_on = BoolParam::new("Cloud Sat", true);
             if name == "ext" {
