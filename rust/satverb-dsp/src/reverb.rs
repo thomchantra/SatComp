@@ -23,9 +23,15 @@ pub const HALL: u8 = 2;
 pub const CLOUD: u8 = 3;
 pub const TANK: u8 = 4;
 pub const VAST: u8 = 5;
-pub const ALGO_NAMES: [&str; 6] = ["ROOM", "PLATE", "HALL", "CLOUD", "TANK", "VAST"];
-/// Wet trims so the algos sit near each other (verbbench's noise measure for the pass-1 cores; VAST by verbref).
-const GAIN: [f64; 6] = [0.923, 1.135, 1.288, 1.462, 1.288, 1.0];
+/// Pass 5 (spec 22.4): FDN kinds of their own.
+pub const CHAMBER: u8 = 6;
+pub const TILE: u8 = 7;
+pub const ALGOS: usize = 8;
+pub const ALGO_NAMES: [&str; ALGOS] = ["ROOM", "PLATE", "HALL", "CLOUD", "TANK", "VAST", "CHAMBER", "TILE"];
+/// Wet trims so the algos sit near each other: verbbench's noise measure for the pass-1 cores, VAST by verbref, then (pass 5,
+/// spec 22.3) times a chord trim from `examples/loudness.rs` so a member fully wet plays a chord back near the level it
+/// came in (saw chord, CHORD_dry and STAB_dry; PLATE -2.5, HALL -3.5, CLOUD -1.5, TANK -4, CHAMBER -1, TILE -3 dB).
+const GAIN: [f64; ALGOS] = [0.923, 1.135 * 0.75, 1.288 * 0.67, 1.462 * 0.84, 1.288 * 0.63, 1.0, 0.89, 0.71];
 pub const MOD_SHAPES: [&str; 2] = ["RND", "SINE"];
 pub const MOD_TARGETS: [&str; 3] = ["LINES", "DIFF", "BOTH"];
 pub const TGT_LINES: u8 = 0;
@@ -58,6 +64,8 @@ pub struct ReverbParams {
     pub bandwidth: f64,
     pub spread: f64,
     pub bloom: f64,
+    /// TILE's FLUTTER (CHAMBER reads `early`)
+    pub flutter: f64,
     /// the module's OUT, dB
     pub out_db: f64,
 }
@@ -66,7 +74,8 @@ impl ReverbParams {
     /// The core's character cells for an algo.
     pub fn cells(&self, algo: u8) -> [f64; 3] {
         match algo {
-            ROOM => [self.early, 0.0, 0.0],
+            ROOM | CHAMBER => [self.early, 0.0, 0.0],
+            TILE => [self.flutter, 0.0, 0.0],
             PLATE => [self.bandwidth, 0.0, 0.0],
             CLOUD => [self.spread, self.bloom, 0.0],
             _ => [0.0; 3],
@@ -95,6 +104,7 @@ impl Default for ReverbParams {
             bandwidth: 0.7,
             spread: 0.5,
             bloom: 1.0,
+            flutter: 0.4,
             out_db: 0.0,
         }
     }
@@ -128,7 +138,7 @@ impl ReverbParams {
     /// a slot is heard: spec 21.2).
     /// A member's defaults (tools/gen_vparams.py's RDEF mirrors them): the old per-algo factory presets' settings.
     pub fn member(algo: u8) -> Self {
-        let algo = algo.min(VAST);
+        let algo = algo.min(TILE);
         let d = Self { algo, ..Self::default() };
         match algo {
             ROOM => Self { size: 0.3, feedback: 0.3, ..d },
@@ -136,15 +146,17 @@ impl ReverbParams {
             HALL => Self { pre_ms: 20.0, size: 0.85, feedback: 0.85, ..d },
             TANK => Self { feedback: 0.85, ..d },
             VAST => Self { size: 0.8, diffusion: 0.95, mod_depth: 0.45, ..d },
+            CHAMBER => Self { pre_ms: 8.0, size: 0.5, feedback: 0.6, diffusion: 0.9, mod_depth: 0.2, early: 0.6, band: Band { freq: 900.0, bw: 0.85 }, ..d },
+            TILE => Self { pre_ms: 2.0, size: 0.35, feedback: 0.5, diffusion: 0.55, mod_depth: 0.1, band: Band { freq: 2500.0, bw: 0.92 }, ..d },
             _ => d,
         }
     }
 }
 
 impl ReverbModule {
-    /// The member for `algo` (ROOM .. VAST).
+    /// The member for `algo` (ROOM .. TILE).
     pub fn new(sr: f64, algo: u8) -> Self {
-        let algo = algo.min(VAST);
+        let algo = algo.min(TILE);
         let p = ReverbParams::member(algo);
         let core = match algo {
             PLATE => Core::Plate(Box::new(Plate::new(sr))),
@@ -186,9 +198,11 @@ impl ReverbModule {
                 ROOM => cores::ROOM,
                 CLOUD => cores::CLOUD,
                 TANK => cores::TANK,
+                CHAMBER => cores::CHAMBER,
+                TILE => cores::TILE,
                 _ => cores::HALL,
             };
-            f.hadamard = matches!(algo, ROOM | TANK);
+            f.hadamard = matches!(algo, ROOM | TANK | CHAMBER | TILE);
         }
         self.kn.c = self.p.cells(algo);
         self.clear_cores();

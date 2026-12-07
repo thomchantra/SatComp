@@ -39,11 +39,15 @@ pub struct ResoParams {
     pub tame: f64,
     /// TRACK_OFF, TRACK_MIDI, TRACK_AUDIO
     pub track: u8,
+    /// DAMP 0..1 (pass 5): the material's high-frequency loss, by absolute frequency (BRIGHT works by mode number), and
+    /// GLIDE (ms) between tracked notes (was a fixed 30 ms)
+    pub damp: f64,
+    pub glide_ms: f64,
 }
 
 impl Default for ResoParams {
     fn default() -> Self {
-        Self { tune: 48.0, inharm: 0.0, decay: 0.7, detune: 0.35, bright: 0.5, mod_depth: 0.0, mod_rate: 5.0, tame: 0.25, track: TRACK_OFF }
+        Self { tune: 48.0, inharm: 0.0, decay: 0.7, detune: 0.35, bright: 0.5, mod_depth: 0.0, mod_rate: 5.0, tame: 0.25, track: TRACK_OFF, damp: 0.0, glide_ms: 30.0 }
     }
 }
 
@@ -53,8 +57,7 @@ pub const TRACK_AUDIO: u8 = 2;
 pub const TRACK_NAMES: [&str; 3] = ["OFF", "MIDI", "AUDIO"];
 /// While tracking, TUNE is a transpose around this note.
 pub const TRACK_CENTER: f64 = 48.0;
-/// The glide between tracked notes, s, and how often the bank is retuned during it (samples).
-const GLIDE_S: f64 = 0.03;
+/// How often the bank is retuned during a glide (samples).
 const RETUNE_EVERY: u32 = 32;
 
 /// The transpose TUNE stands for while tracking, semitones.
@@ -286,7 +289,7 @@ impl Resonator {
             t60: 1.0,
             note_tgt: f64::NAN,
             note_cur: f64::NAN,
-            glide_c: 1.0 - (-(RETUNE_EVERY as f64) / (GLIDE_S * sr)).exp(),
+            glide_c: 1.0 - (-(RETUNE_EVERY as f64) / (0.03 * sr)).exp(),
             retune_n: 0,
             yin: Box::new(Yin::new(sr)),
         };
@@ -331,12 +334,14 @@ impl Resonator {
         let f0 = 440.0 * 2f64.powf((self.root() - 69.0) / 12.0);
         let br = self.p.bright.clamp(0.0, 1.0);
         let dt = 0.006 * self.p.detune.clamp(0.0, 1.0);
+        let damp = self.p.damp.clamp(0.0, 1.0);
         for i in 0..MODES {
             let f = f0 * ratio(i, self.p.inharm);
             self.on[i] = f < self.sr * 0.45;
             // upper modes ring shorter and softer the darker it is
             let k = i as f64 / (MODES - 1) as f64;
-            let t = self.t60 / (1.0 + 4.0 * k * (1.0 - br));
+            // DAMP: the loss grows with frequency (up to 1/25 of the ring at 8 kHz)
+            let t = self.t60 / (1.0 + 4.0 * k * (1.0 - br)) / (1.0 + 3.0 * damp * damp * (f / 1000.0));
             self.amp[i] = 1.0 / (1.0 + 6.0 * k * (1.0 - br) * (1.0 - br)) / (1.0 + i as f64 * 0.15);
             let d = dt * (1.0 + 0.3 * k);
             self.r[i][0].set(f * (1.0 + d), t, self.sr);
@@ -352,6 +357,8 @@ impl Resonator {
             self.yin.freq = None;
         }
         self.p = *p;
+        // GLIDE 0 = a jump (one retune step)
+        self.glide_c = if p.glide_ms <= 0.5 { 1.0 } else { 1.0 - (-(RETUNE_EVERY as f64) / (p.glide_ms * 0.001 * self.sr)).exp() };
         self.t60 = 0.2 * 100f64.powf(p.decay.clamp(0.0, 1.0));
         // TAME 0 = off; up to 1 the limit falls from -6 to -24 dBFS per tamed mode
         self.tame = p.tame.clamp(0.0, 1.0);

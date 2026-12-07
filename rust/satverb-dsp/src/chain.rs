@@ -12,6 +12,11 @@
 //! cleared, so it starts clean when it comes back). Global MIX is a linear crossfade between the dry and the chain's output.
 //! FREEZE: TAIL holds every member's loop and fades the dry out (18.1); LOOP / L>VRB as in pass 1. CLEAR (a momentary
 //! button, `clear`): fade the wet out, wipe every line, buffer and capture, fade back in.
+//!
+//! Pass 5 (spec 22): six more members (CHAMBER, TILE; BOUNCE, GRAIN DELAY in the DELAY family; RAIN, WATERDROP), IN GAIN at
+//! the very input (the I meter reads after it), MUTE (the input into everything fades out, dry and chain alike, while the
+//! tails ring on: not a bypass) and SOLO (per slot: the soloed slots run, the others pass their input through; the gate
+//! still acts).
 
 use crate::delay::{DelayModule, DelayParams};
 use crate::freeze::Looper;
@@ -22,7 +27,8 @@ use crate::texture::{TextureModule, TextureParams};
 use satgate_dsp::gate::{Detector, Gate};
 use satgate_dsp::params::DIV_BEATS;
 
-/// Members (spec 21.1): DELAY, the reverbs (1 + reverb algo), the textures (7 + texture algo).
+/// Members (spec 21.1, 22.4). The pass-4 ten keep their numbers (saved slots); pass 5's six follow. The families and the
+/// menus' order come from `family` / `FAMILY_MEMBERS`, the engines from `reverb_algo` / `texture_algo`.
 pub const M_DLY: u8 = 0;
 pub const M_ROOM: u8 = 1;
 pub const M_PLATE: u8 = 2;
@@ -33,32 +39,95 @@ pub const M_VAST: u8 = 6;
 pub const M_VAP: u8 = 7;
 pub const M_SHM: u8 = 8;
 pub const M_RSO: u8 = 9;
-pub const MEMBERS: usize = 10;
+pub const M_CHAMBER: u8 = 10;
+pub const M_TILE: u8 = 11;
+pub const M_BOUNCE: u8 = 12;
+pub const M_GDLY: u8 = 13;
+pub const M_RAIN: u8 = 14;
+pub const M_DROP: u8 = 15;
+pub const MEMBERS: usize = 16;
 /// An empty slot (a duplicate, or a value out of range).
 pub const NONE: u8 = 255;
-pub const MEMBER_NAMES: [&str; MEMBERS] = ["DELAY", "ROOM", "PLATE", "HALL", "CLOUD", "TANK", "VAST", "VAPORIZE", "SHIMMER", "RESONATOR"];
+pub const MEMBER_NAMES: [&str; MEMBERS] = [
+    "DELAY", "ROOM", "PLATE", "HALL", "CLOUD", "TANK", "VAST", "VAPORIZE", "SHIMMER", "RESONATOR", "CHAMBER", "TILE", "BOUNCE", "GRAIN DELAY",
+    "RAIN", "WATERDROP",
+];
 /// The chips' short names.
-pub const MEMBER_SHORT: [&str; MEMBERS] = ["DLY", "ROOM", "PLT", "HALL", "CLD", "TNK", "VST", "VAP", "SHM", "RSO"];
+pub const MEMBER_SHORT: [&str; MEMBERS] = ["DLY", "ROOM", "PLT", "HALL", "CLD", "TNK", "VST", "VAP", "SHM", "RSO", "CHM", "TILE", "BNC", "GDL", "RAIN", "DRP"];
 /// Families: DELAY, REVERB, TEXTURE.
 pub const FAM_DLY: u8 = 0;
 pub const FAM_RVB: u8 = 1;
 pub const FAM_TXT: u8 = 2;
 pub const FAMILY_NAMES: [&str; 3] = ["DELAY", "REVERB", "TEXTURE"];
 
+/// Each family's members in menu / stepping order.
+pub const FAMILY_MEMBERS: [&[u8]; 3] = [
+    &[M_DLY, M_BOUNCE, M_GDLY],
+    &[M_ROOM, M_CHAMBER, M_TILE, M_PLATE, M_HALL, M_CLOUD, M_TANK, M_VAST],
+    &[M_VAP, M_SHM, M_RSO, M_RAIN, M_DROP],
+];
+
+/// The family a member is shown in.
 pub fn family(m: u8) -> u8 {
     match m {
-        M_DLY => FAM_DLY,
-        M_ROOM..=M_VAST => FAM_RVB,
+        M_DLY | M_BOUNCE | M_GDLY => FAM_DLY,
+        M_ROOM..=M_VAST | M_CHAMBER | M_TILE => FAM_RVB,
         _ => FAM_TXT,
     }
 }
 
-/// A reverb member's algo (`reverb::ROOM` ..) / a texture member's algo (`texture::VAPORIZE` ..).
+/// The engine kind a member runs on: the DELAY module, a ReverbModule or a TextureModule (BOUNCE / GRAIN DELAY are
+/// TextureModule engines although they show in the DELAY family).
+pub const ENG_DLY: u8 = 0;
+pub const ENG_RVB: u8 = 1;
+pub const ENG_TXT: u8 = 2;
+pub fn engine(m: u8) -> u8 {
+    match m {
+        M_DLY => ENG_DLY,
+        M_ROOM..=M_VAST | M_CHAMBER | M_TILE => ENG_RVB,
+        _ => ENG_TXT,
+    }
+}
+
+/// A reverb member's algo (`reverb::ROOM` .. `reverb::TILE`) / a texture-engine member's algo (`texture::VAPORIZE` ..
+/// `texture::GRAIN_DELAY`).
 pub fn reverb_algo(m: u8) -> u8 {
-    m.saturating_sub(M_ROOM).min(5)
+    match m {
+        M_ROOM..=M_VAST => m - M_ROOM,
+        M_CHAMBER => crate::reverb::CHAMBER,
+        M_TILE => crate::reverb::TILE,
+        _ => 0,
+    }
 }
 pub fn texture_algo(m: u8) -> u8 {
-    m.saturating_sub(M_VAP).min(2)
+    use crate::texture as t;
+    match m {
+        M_VAP..=M_RSO => m - M_VAP,
+        M_RAIN => t::RAIN,
+        M_DROP => t::WATERDROP,
+        M_BOUNCE => t::BOUNCE,
+        M_GDLY => t::GRAIN_DELAY,
+        _ => 0,
+    }
+}
+
+/// The member for a reverb algo / a texture-engine algo (the inverse of the two above).
+pub fn reverb_member(a: u8) -> u8 {
+    match a {
+        crate::reverb::CHAMBER => M_CHAMBER,
+        crate::reverb::TILE => M_TILE,
+        a => M_ROOM + a.min(5),
+    }
+}
+pub fn texture_member(a: u8) -> u8 {
+    use crate::texture as t;
+    match a {
+        t::RAIN => M_RAIN,
+        t::WATERDROP => M_DROP,
+        t::BOUNCE => M_BOUNCE,
+        t::GRAIN_DELAY => M_GDLY,
+        a => M_VAP + a.min(2),
+    }
 }
 
 pub const FRZ_TAIL: u8 = 0;
@@ -77,10 +146,10 @@ pub struct ChainParams {
     /// where GATE / DUCK sits: 0 before slot 1 .. 3 after slot 3
     pub gate_pos: u8,
     pub delay: DelayParams,
-    /// the reverb members, by reverb algo (ROOM .. VAST)
-    pub reverbs: [ReverbParams; 6],
-    /// the texture members, by texture algo (VAPORIZE, SHIMMER, RESONATOR)
-    pub textures: [TextureParams; 3],
+    /// the reverb members, by reverb algo (ROOM .. VAST, CHAMBER, TILE)
+    pub reverbs: [ReverbParams; RVB_N],
+    /// the texture-engine members, by texture algo (VAPORIZE, SHIMMER, RESONATOR, RAIN, WATERDROP, BOUNCE, GRAIN DELAY)
+    pub textures: [TextureParams; TXT_N],
     /// OS for every sat stage: 0 off, 1 x2, 2 x4
     pub os: i32,
     pub freeze: bool,
@@ -104,7 +173,17 @@ pub struct ChainParams {
     pub gate_channel: u8,
     pub mix: f64,
     pub out_db: f64,
+    /// IN GAIN, dB (pass 5)
+    pub in_db: f64,
+    /// MUTE: the input fades out of everything; the tails ring on
+    pub mute: bool,
+    /// SOLO per slot (bit i = slot i): any set = only those run, the others pass through. Saved with the project, not a
+    /// parameter (the plug-in sets it from its persisted field).
+    pub solo: u8,
 }
+
+pub const RVB_N: usize = crate::reverb::ALGOS;
+pub const TXT_N: usize = crate::texture::ALGOS;
 
 impl Default for ChainParams {
     fn default() -> Self {
@@ -135,6 +214,9 @@ impl Default for ChainParams {
             gate_channel: 0,
             mix: 0.35,
             out_db: 0.0,
+            in_db: 0.0,
+            mute: false,
+            solo: 0,
         }
     }
 }
@@ -142,26 +224,26 @@ impl Default for ChainParams {
 impl ChainParams {
     /// A member's ON.
     pub fn member_on(&self, m: u8) -> bool {
-        match family(m) {
-            FAM_DLY => self.delay.on,
-            FAM_RVB => self.reverbs[reverb_algo(m) as usize].on,
+        match engine(m) {
+            ENG_DLY => self.delay.on,
+            ENG_RVB => self.reverbs[reverb_algo(m) as usize].on,
             _ => self.textures[texture_algo(m) as usize].on,
         }
     }
 
     /// A member's sat strip (VAPORIZE has none in the editor; its field is unused).
     pub fn strip_mut(&mut self, m: u8) -> &mut crate::strip::StripParams {
-        match family(m) {
-            FAM_DLY => &mut self.delay.sat,
-            FAM_RVB => &mut self.reverbs[reverb_algo(m) as usize].sat,
+        match engine(m) {
+            ENG_DLY => &mut self.delay.sat,
+            ENG_RVB => &mut self.reverbs[reverb_algo(m) as usize].sat,
             _ => &mut self.textures[texture_algo(m) as usize].sat,
         }
     }
 
     pub fn strip(&self, m: u8) -> crate::strip::StripParams {
-        match family(m) {
-            FAM_DLY => self.delay.sat,
-            FAM_RVB => self.reverbs[reverb_algo(m) as usize].sat,
+        match engine(m) {
+            ENG_DLY => self.delay.sat,
+            ENG_RVB => self.reverbs[reverb_algo(m) as usize].sat,
             _ => self.textures[texture_algo(m) as usize].sat,
         }
     }
@@ -191,8 +273,8 @@ pub struct Chain {
     p_in: ChainParams,
     p: ChainParams,
     pub delay: DelayModule,
-    /// the members' engines, on the heap (ten modules inline would be ~170 KB: too much for a host thread's stack in a
-    /// debug build); index = reverb / texture algo
+    /// the members' engines, on the heap (the modules inline would be far too much for a host thread's stack in a debug
+    /// build); index = reverb / texture algo
     pub reverbs: Vec<ReverbModule>,
     pub textures: Vec<TextureModule>,
     /// member on / off fades and their step
@@ -222,6 +304,10 @@ pub struct Chain {
     cs: [f64; 3],
     cs_c: f64,
     snap: bool,
+    /// IN GAIN, MUTE's gain (1 = open) and its step, SOLO's mask as running
+    in_g: f64,
+    mute_g: f64,
+    solo: u8,
 }
 
 impl Chain {
@@ -232,8 +318,8 @@ impl Chain {
             p_in: p,
             p,
             delay: DelayModule::new(sr),
-            reverbs: (0..6).map(|a| ReverbModule::new(sr, a)).collect(),
-            textures: (0..3).map(|a| TextureModule::new(sr, a)).collect(),
+            reverbs: (0..RVB_N as u8).map(|a| ReverbModule::new(sr, a)).collect(),
+            textures: (0..TXT_N as u8).map(|a| TextureModule::new(sr, a)).collect(),
             fade: [0.0; MEMBERS],
             fade_step: 1.0 / (0.01 * sr),
             slot_cur: [NONE; 3],
@@ -255,6 +341,9 @@ impl Chain {
             cs: [0.0; 3],
             cs_c: 1.0 - (-1.0 / (0.3 * sr)).exp(),
             snap: true,
+            in_g: 1.0,
+            mute_g: 1.0,
+            solo: 0,
         };
         c.set(&p);
         c.fade = std::array::from_fn(|m| if p.member_on(m as u8) { 1.0 } else { 0.0 });
@@ -300,9 +389,9 @@ impl Chain {
             }
             let sn = snap || !self.active[m as usize];
             self.active[m as usize] = true;
-            match family(m) {
-                FAM_DLY => self.delay.set(&q.delay, &ctx, sn),
-                FAM_RVB => {
+            match engine(m) {
+                ENG_DLY => self.delay.set(&q.delay, &ctx, sn),
+                ENG_RVB => {
                     let a = reverb_algo(m) as usize;
                     self.reverbs[a].set(&q.reverbs[a], &ctx, sn)
                 }
@@ -316,6 +405,8 @@ impl Chain {
         self.gate.set(q.gate_thresh_db, q.gate_hyst_db, q.gate_attack_ms, q.gate_hold_ms, q.gate_release_ms, sr);
         self.range = if q.gate_range_db <= -89.0 { 0.0 } else { 10f64.powf(q.gate_range_db.min(0.0) / 20.0) };
         self.out_g = 10f64.powf(q.out_db / 20.0);
+        self.in_g = 10f64.powf(q.in_db.clamp(-60.0, 24.0) / 20.0);
+        self.solo = q.solo & 7;
         self.p = q;
         self.snap = false;
     }
@@ -361,9 +452,9 @@ impl Chain {
     }
 
     fn clear_member(&mut self, m: u8) {
-        match family(m) {
-            FAM_DLY => self.delay.clear(),
-            FAM_RVB => self.reverbs[reverb_algo(m) as usize].clear(),
+        match engine(m) {
+            ENG_DLY => self.delay.clear(),
+            ENG_RVB => self.reverbs[reverb_algo(m) as usize].clear(),
             _ => self.textures[texture_algo(m) as usize].clear(),
         }
     }
@@ -416,12 +507,12 @@ impl Chain {
     /// Each slot's member's output peaks per side since the last call (the module meters; an empty slot reads 0).
     pub fn take_module_peaks(&mut self) -> [[f64; 2]; 3] {
         let mut all = [[0.0; 2]; MEMBERS];
-        all[0] = self.delay.opk.take();
-        for a in 0..6 {
-            all[1 + a] = self.reverbs[a].opk.take();
+        all[M_DLY as usize] = self.delay.opk.take();
+        for a in 0..RVB_N {
+            all[reverb_member(a as u8) as usize] = self.reverbs[a].opk.take();
         }
-        for a in 0..3 {
-            all[7 + a] = self.textures[a].opk.take();
+        for a in 0..TXT_N {
+            all[texture_member(a as u8) as usize] = self.textures[a].opk.take();
         }
         self.slot_cur.map(|m| if m == NONE { [0.0; 2] } else { all[m as usize] })
     }
@@ -482,18 +573,19 @@ impl Chain {
             if !self.active[m] {
                 continue;
             }
-            match family(m as u8) {
-                FAM_DLY => self.delay.begin_block(),
-                FAM_RVB => self.reverbs[reverb_algo(m as u8) as usize].begin_block(),
+            match engine(m as u8) {
+                ENG_DLY => self.delay.begin_block(),
+                ENG_RVB => self.reverbs[reverb_algo(m as u8) as usize].begin_block(),
                 _ => self.textures[texture_algo(m as u8) as usize].begin_block(),
             }
         }
     }
 
-    /// One member, with its on / off fade (a member switched off is cleared once silent).
+    /// One member, with its on / off fade (a member switched off is cleared once silent). `solo_off`: its slot is muted
+    /// by another slot's SOLO (it fades out as if switched off).
     #[inline]
-    fn member(&mut self, m: u8, x: [f64; 2], frz: f64) -> [f64; 2] {
-        let on = self.p.member_on(m);
+    fn member(&mut self, m: u8, x: [f64; 2], frz: f64, solo_off: bool) -> [f64; 2] {
+        let on = self.p.member_on(m) && !solo_off;
         let f = &mut self.fade[m as usize];
         if on {
             *f = (*f + self.fade_step).min(1.0);
@@ -507,9 +599,9 @@ impl Chain {
             return x;
         }
         let g = self.fade[m as usize];
-        let y = match family(m) {
-            FAM_DLY => self.delay.tick(x, frz),
-            FAM_RVB => self.reverbs[reverb_algo(m) as usize].tick(x, frz),
+        let y = match engine(m) {
+            ENG_DLY => self.delay.tick(x, frz),
+            ENG_RVB => self.reverbs[reverb_algo(m) as usize].tick(x, frz),
             _ => self.textures[texture_algo(m) as usize].tick(x, frz),
         };
         if g >= 1.0 {
@@ -523,7 +615,8 @@ impl Chain {
     #[inline]
     fn slot(&mut self, i: usize, x: [f64; 2], frz: f64) -> [f64; 2] {
         let cur = self.slot_cur[i];
-        let y = if cur == NONE { x } else { self.member(cur, x, frz) };
+        let solo_off = self.solo != 0 && self.solo & (1 << i) == 0;
+        let y = if cur == NONE { x } else { self.member(cur, x, frz, solo_off) };
         let g = self.slot_xg[i];
         if g <= 0.0 {
             return y;
@@ -531,7 +624,7 @@ impl Chain {
         let g = (g - self.xf_step).max(0.0);
         self.slot_xg[i] = g;
         let out = self.slot_out[i];
-        let yo = if out == NONE { x } else { self.member(out, x, frz) };
+        let yo = if out == NONE { x } else { self.member(out, x, frz, solo_off) };
         if g == 0.0 && out != NONE {
             self.clear_member(out);
             self.slot_out[i] = NONE;
@@ -589,6 +682,13 @@ impl Chain {
             }
             _ => {}
         }
+        // IN GAIN, then MUTE: the input fades out of everything (dry and chain); what is ringing rings on
+        let mt = if self.p.mute { 0.0 } else { 1.0 };
+        if self.mute_g != mt {
+            self.mute_g = if mt > self.mute_g { (self.mute_g + self.fade_step).min(1.0) } else { (self.mute_g - self.fade_step).max(0.0) };
+        }
+        let g = self.in_g * self.mute_g;
+        let x = [x[0] * g, x[1] * g];
         let (freeze, mode) = (self.p.freeze, self.p.frz_mode);
         let target = if freeze && mode == FRZ_TAIL { 1.0 } else { 0.0 };
         self.frz += (target - self.frz) * self.frz_c;

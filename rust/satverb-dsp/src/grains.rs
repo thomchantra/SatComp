@@ -257,6 +257,12 @@ impl Grains {
         self.spawn = 0.0;
     }
 
+    /// Treat the whole (silent) buffer as written: grains may read anywhere back at once (GRAIN DELAY: a grain TIME back
+    /// reads silence until the input gets there, instead of being pulled forward onto the fresh input).
+    pub fn fill(&mut self) {
+        self.written = self.buf[0].cap();
+    }
+
     /// The live grains for the editor, without allocating: per grain (position back in the buffer 0..1, negative for a
     /// reversed grain; age 0..1; pan -1..1).
     /// Returns how many were written.

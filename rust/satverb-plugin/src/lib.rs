@@ -229,7 +229,10 @@ impl Plugin for SatVerb {
             self.chain.set_tempo(bpm);
         }
         let playing = t.playing;
-        self.chain.set(&self.params.to_dsp_rt(&mut self.last_curves));
+        let mut cp = self.params.to_dsp_rt(&mut self.last_curves);
+        // SOLO is saved with the project, not a parameter (spec 22.3)
+        cp.solo = (self.params.solo.load(Ordering::Relaxed) & 7) as u8;
+        self.chain.set(&cp);
         let clear = self.params.clear.value();
         if clear && !self.was_clear {
             self.chain.clear();

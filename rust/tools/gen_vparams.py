@@ -8,7 +8,9 @@ places the gate). The ids are permanent once released (0.1a: nothing released ye
 Slot numbers are the UI's addressing, in blocks: global 1..9 (routing 3..6, os 7, out_gain 22, bypass 26, mix 47), freeze 10..16,
 gate 20..32, DELAY 40..58 + 130..136 + its strip's extended view 160..162, VAPORIZE 90..108 + 151 + 400..402, SHIMMER 110..117 +
 152..154 + 410..419, RESONATOR 120..124 + 155..157 + 420..430, the reverbs 200 + 30 * algo (ROOM 200 .. VAST 350, 23 each at
-most). The drawn curves (a strip's Custom shape) are persisted beside the parameters, one per member, not parameters themselves.
+most). Pass 5 (spec 22): CHAMBER / TILE banks at 500 / 530 (rvb_base), RAIN / WATERDROP / BOUNCE / GRAIN DELAY take
+texture-style banks at 440 / 450 / 460 / 470 (txt_base) and their cells at 600 / 620 / 640 / 660; RESONATOR DAMP / GLIDE
+431 / 432; IN GAIN 33, MUTE 34. The drawn curves (a strip's Custom shape) are persisted beside the parameters, one per member, not parameters themselves.
 Run tools/gen_shadow.py after it.
 
 Every range is linear (the editor writes linearly normalised values and does its own log travel). Percent parameters map to
@@ -31,15 +33,17 @@ def strip(base, pre, name, stages, ext):
     add(ext + 2, f"{pre}_sat_tile", f"{name} Sat Tile", "int", 0, 2, 0)             # FLAT, MIRROR, REPEAT
 
 # GLOBAL
-add(3, "slot_1", "Slot 1", "int", 0, 9, 0)                       # params::MEMBERS (chain::M_*)
-add(4, "slot_2", "Slot 2", "int", 0, 9, 4)
-add(5, "slot_3", "Slot 3", "int", 0, 9, 7)
+add(3, "slot_1", "Slot 1", "int", 0, 15, 0)                      # params::MEMBERS (chain::M_*)
+add(4, "slot_2", "Slot 2", "int", 0, 15, 4)
+add(5, "slot_3", "Slot 3", "int", 0, 15, 7)
 add(6, "gate_pos", "Gate Position", "int", 0, 3, 3)               # params::GATE_POS_NAMES (3 = after slot 3)
 add(2, "clear", "Clear", "bool", 0, 1, 0)                        # momentary: a rising edge wipes every tail
 add(7, "os", "Oversampling", "int", 0, 2, 0)                     # x1 x2 x4, every sat stage
 pct(47, "mix", "Mix", 35)
 add(22, "out_gain", "Out Gain", "f", -24, 12, 0, 0.1, " dB")
 add(26, "bypass", "Bypass", "bool", 0, 1, 0)
+add(33, "in_gain", "In Gain", "f", -24, 24, 0, 0.1, " dB")
+add(34, "mute", "Mute", "bool", 0, 1, 0)                          # the input out of everything, the tails ring on
 # FREEZE (output column)
 add(10, "freeze", "Freeze", "bool", 0, 1, 0)
 add(11, "frz_mode", "Freeze Mode", "int", 0, 2, 0)               # TAIL, LOOP, L>VRB
@@ -85,11 +89,17 @@ pct(135, "dly_chirp", "Delay Chirp", 60)                         # SPRING
 add(136, "dly_out", "Delay Out", "f", -24, 12, 0, 0.1, " dB")
 # REVERB members (ROOM .. VAST = reverb::ALGO_NAMES order); each its own bank at 200 + 30 * algo. Defaults per member
 # (reverb::ReverbParams::member mirrors them): what the old per-algo factory presets set.
-REVERBS = [("room", "Room"), ("plate", "Plate"), ("hall", "Hall"), ("cloud", "Cloud"), ("tank", "Tank"), ("vast", "Vast")]
+REVERBS = [("room", "Room"), ("plate", "Plate"), ("hall", "Hall"), ("cloud", "Cloud"), ("tank", "Tank"), ("vast", "Vast"),
+           ("chamber", "Chamber"), ("tile", "Tile")]
 RDEF = [dict(size=30, fb=30), dict(pre=30, size=50, fb=55), dict(pre=20, size=85, fb=85), dict(),
-        dict(fb=85), dict(size=80, diff=95, mod=45)]
+        dict(fb=85), dict(size=80, diff=95, mod=45),
+        dict(pre=8, size=50, fb=60, diff=90, mod=20, freq=900, bw=85), dict(pre=2, size=35, fb=50, diff=55, mod=10, freq=2500, bw=92)]
+def rvb_base(a):
+    return 200 + 30 * a if a < 6 else 500 + 30 * (a - 6)
+def txt_base(a):
+    return 400 + 10 * a if a < 3 else 440 + 10 * (a - 3)
 for a, (pre, name) in enumerate(REVERBS):
-    b, d = 200 + 30 * a, dict(pre=12, size=60, fb=70, diff=80, mod=30) | RDEF[a]
+    b, d = rvb_base(a), dict(pre=12, size=60, fb=70, diff=80, mod=30, freq=800, bw=89) | RDEF[a]
     add(b, f"{pre}_on", name, "bool", 0, 1, 1)
     add(b + 1, f"{pre}_pre", f"{name} Pre-Delay", "f", 0, 500, d["pre"], 0.1, " ms")
     pct(b + 2, f"{pre}_size", f"{name} Size", d["size"])
@@ -98,8 +108,8 @@ for a, (pre, name) in enumerate(REVERBS):
     pct(b + 5, f"{pre}_width", f"{name} Width", 100)
     pct(b + 6, f"{pre}_mod", f"{name} Mod", d["mod"])
     add(b + 7, f"{pre}_mod_rate", f"{name} Mod Rate", "f", 0.05, 10, 0.5, 0.01, " Hz")
-    add(b + 8, f"{pre}_freq", f"{name} Freq", "f", 20, 20000, 800, 1, " Hz")
-    pct(b + 9, f"{pre}_bw", f"{name} BW", 89)
+    add(b + 8, f"{pre}_freq", f"{name} Freq", "f", 20, 20000, d["freq"], 1, " Hz")
+    pct(b + 9, f"{pre}_bw", f"{name} BW", d["bw"])
     pct(b + 10, f"{pre}_mix", f"{name} Mix", 100)
     strip(b + 11, pre, name, 4, b + 18)                          # PRE / POST / LOOP / WEAR
     add(b + 15, f"{pre}_mod_shape", f"{name} Mod Shape", "int", 0, 1, 0)      # RND, SINE
@@ -112,6 +122,10 @@ for a, (pre, name) in enumerate(REVERBS):
     if pre == "cloud":
         pct(b + 21, "cloud_spread", "Cloud Spread", 50)
         pct(b + 22, "cloud_bloom", "Cloud Bloom", 100)
+    if pre == "chamber":
+        pct(b + 21, "chamber_early", "Chamber Early", 60)
+    if pre == "tile":
+        pct(b + 21, "tile_flutter", "Tile Flutter", 40)
 # VAPORIZE (every RAND is a range; RAND RATE is the shared sample-and-hold clock, 100 = a fresh draw per grain)
 add(90, "vap_shape", "Grain Shape", "int", 0, 7, 0)              # HANN ..
 pct(91, "vap_density", "Grain Density", 61)                      # 1 .. 200 grains/s
@@ -167,6 +181,66 @@ pct(421, "rso_mix", "Resonator Mix", 50)
 add(422, "rso_out", "Resonator Out", "f", -24, 12, 0, 0.1, " dB")
 strip(423, "rso", "Resonator", 2, 427)                           # PRE / POST
 add(430, "rso_track", "Resonator Track", "int", 0, 2, 0)         # OFF, MIDI, AUDIO (resonator::TRACK_NAMES)
+pct(431, "rso_damp", "Resonator Damp", 0)                        # high-frequency loss by absolute frequency
+add(432, "rso_glide", "Resonator Glide", "f", 0, 2000, 30, 1, " ms")  # between tracked notes
+# Pass 5 texture-engine members: a bank each (on, mix, out, strip, bias / asym / tile) + their cells
+NEWTX = [("rain", "Rain", 3, 50), ("drp", "Waterdrop", 4, 50), ("bnc", "Bounce", 5, 50), ("gdl", "Grain Delay", 6, 40)]
+for pre, name, a, mix in NEWTX:
+    b = txt_base(a)
+    add(b, f"{pre}_on", name, "bool", 0, 1, 1)
+    pct(b + 1, f"{pre}_mix", f"{name} Mix", mix)
+    add(b + 2, f"{pre}_out", f"{name} Out", "f", -24, 12, 0, 0.1, " dB")
+    strip(b + 3, pre, name, 2, b + 7)                            # PRE / POST
+# RAIN
+add(600, "rain_mode", "Rain Mode", "int", 0, 1, 0)               # FLOOR, GEN (rain::MODE_NAMES)
+add(601, "rain_color", "Rain Color", "int", 0, 2, 1)             # WHITE, PINK, BROWN
+add(602, "rain_level", "Rain Level", "f", -60, 0, -24, 0.1, " dB")
+pct(603, "rain_resp", "Rain Response", 35)                       # 5 .. 2000 ms
+pct(604, "rain_crackle", "Rain Crackle", 20)
+pct(605, "rain_density", "Rain Density", 50)                     # 2 .. 400 droplets/s
+pct(606, "rain_width", "Rain Width", 100)
+pct(607, "rain_mod", "Rain Mod", 20)
+add(608, "rain_mod_rate", "Rain Mod Rate", "f", 0.05, 10, 0.3, 0.01, " Hz")
+add(609, "rain_freq", "Rain Freq", "f", 20, 20000, 2500, 1, " Hz")
+pct(610, "rain_bw", "Rain BW", 85)
+# WATERDROP
+add(620, "drp_sens", "Waterdrop Sens", "f", -60, 0, -30, 0.1, " dB")
+pct(621, "drp_size", "Waterdrop Size", 50)                       # large (low) .. small (high)
+pct(622, "drp_size_rand", "Waterdrop Size Rand", 40)
+pct(623, "drp_rise", "Waterdrop Rise", 50)
+pct(624, "drp_decay", "Waterdrop Decay", 40)                     # 10 .. 400 ms
+add(625, "drp_count", "Waterdrop Count", "int", 1, 12, 4)
+pct(626, "drp_spread", "Waterdrop Spread", 35)                   # 0 .. 800 ms
+pct(627, "drp_width", "Waterdrop Width", 80)
+pct(628, "drp_cave", "Waterdrop Cave", 30)
+pct(629, "drp_cave_size", "Waterdrop Cave Size", 50)
+add(630, "drp_freq", "Waterdrop Freq", "f", 20, 20000, 2000, 1, " Hz")
+pct(631, "drp_bw", "Waterdrop BW", 100)
+# BOUNCE
+add(640, "bnc_sync", "Bounce Sync", "int", 0, 1, 0)              # FREE, SYNC
+add(641, "bnc_drop", "Bounce Drop", "f", 5, 2000, 300, 1, " ms")
+add(642, "bnc_div", "Bounce Division", "int", 0, 19, 7)
+pct(643, "bnc_elastic", "Bounce Elasticity", 60)                 # ratio 0.3 .. 0.95
+add(644, "bnc_hits", "Bounce Hits", "int", 2, 48, 24)
+pct(645, "bnc_stiff", "Bounce Stiffness", 50)
+pct(646, "bnc_spread", "Bounce Spread", 50)
+pct(647, "bnc_jitter", "Bounce Jitter", 0)
+add(648, "bnc_freq", "Bounce Freq", "f", 20, 20000, 2000, 1, " Hz")
+pct(649, "bnc_bw", "Bounce BW", 100)
+# GRAIN DELAY
+add(660, "gdl_sync", "Grain Delay Sync", "int", 0, 1, 1)
+add(661, "gdl_time", "Grain Delay Time", "f", 1, 2000, 375, 1, " ms")
+add(662, "gdl_div", "Grain Delay Division", "int", 0, 19, 7)
+pct(663, "gdl_size", "Grain Delay Size", 45)                     # 10 .. 500 ms
+pct(664, "gdl_density", "Grain Delay Density", 55)               # 2 .. 100 grains/s
+pct(665, "gdl_spray", "Grain Delay Spray", 15)
+pct(666, "gdl_fb", "Grain Delay Feedback", 40, 110)
+pct(667, "gdl_rev", "Grain Delay Reverse", 0)
+pct(668, "gdl_spread", "Grain Delay Spread", 60)
+add(669, "gdl_stack", "Grain Delay Stack", "int", 0, 1, 0)       # OFF, ON
+add(670, "gdl_ratio", "Grain Delay Ratio", "int", 0, 8, 5)       # graindelay::RATIO_NAMES (5 = 3/2)
+add(671, "gdl_freq", "Grain Delay Freq", "f", 20, 20000, 1500, 1, " Hz")
+pct(672, "gdl_bw", "Grain Delay BW", 85)
 import specgen
 
 def p100(i):
@@ -176,7 +250,7 @@ def strip_expr(pre):
     return (f"crate::params::strip(self.{pre}_sat_on.value(), self.{pre}_sat_shape.value(), self.{pre}_sat_drive.value(), self.{pre}_sat_stage.value(), "
             f"self.{pre}_sat_bias.value(), self.{pre}_sat_asym.value(), self.{pre}_sat_tile.value())")
 
-CELLS = {"room": ["early"], "plate": ["bandwidth"], "cloud": ["spread", "bloom"]}
+CELLS = {"room": ["early"], "plate": ["bandwidth"], "cloud": ["spread", "bloom"], "chamber": ["early"], "tile": ["flutter"]}
 REVERB_MAP = ["        reverbs: ["]
 for a, (pre, name) in enumerate(REVERBS):
     cells = "".join(f" {c}: {p100(pre + '_' + c)}," for c in CELLS.get(pre, []))
@@ -238,8 +312,46 @@ MAP = [
     f"                    tune: self.rso_tune.value() as f64, inharm: {p100('rso_inharm')}, decay: {p100('rso_decay')},",
     f"                    detune: {p100('rso_detune')}, bright: {p100('rso_bright')}, mod_depth: {p100('rso_mod')}, mod_rate: self.rso_mod_rate.value() as f64,",
     f"                    tame: {p100('rso_tame')}, track: self.rso_track.value() as u8,",
+    f"                    damp: {p100('rso_damp')}, glide_ms: self.rso_glide.value() as f64,",
     "                },",
     "                ..TextureParams::member(2)",
+    "            },",
+    "            TextureParams {",
+    f"                on: self.rain_on.value(), algo: 3, mix: {p100('rain_mix')}, out_db: self.rain_out.value() as f64, sat: {strip_expr('rain')},",
+    "                rain: RainParams {",
+    "                    mode: self.rain_mode.value() as u8, color: self.rain_color.value() as u8, level_db: self.rain_level.value() as f64,",
+    f"                    response: {p100('rain_resp')}, crackle: {p100('rain_crackle')}, density: {p100('rain_density')}, width: {p100('rain_width')},",
+    f"                    mod_depth: {p100('rain_mod')}, mod_rate: self.rain_mod_rate.value() as f64, band: crate::params::band(self.rain_freq.value(), self.rain_bw.value()),",
+    "                },",
+    "                ..TextureParams::member(3)",
+    "            },",
+    "            TextureParams {",
+    f"                on: self.drp_on.value(), algo: 4, mix: {p100('drp_mix')}, out_db: self.drp_out.value() as f64, sat: {strip_expr('drp')},",
+    "                drops: DropParams {",
+    f"                    sens_db: self.drp_sens.value() as f64, size: {p100('drp_size')}, size_rand: {p100('drp_size_rand')}, rise: {p100('drp_rise')},",
+    f"                    decay: {p100('drp_decay')}, count: self.drp_count.value() as usize, spread: {p100('drp_spread')}, width: {p100('drp_width')},",
+    f"                    cave: {p100('drp_cave')}, cave_size: {p100('drp_cave_size')}, band: crate::params::band(self.drp_freq.value(), self.drp_bw.value()),",
+    "                },",
+    "                ..TextureParams::member(4)",
+    "            },",
+    "            TextureParams {",
+    f"                on: self.bnc_on.value(), algo: 5, mix: {p100('bnc_mix')}, out_db: self.bnc_out.value() as f64, sat: {strip_expr('bnc')},",
+    "                bounce: BounceParams {",
+    "                    sync: self.bnc_sync.value() == 1, drop_ms: self.bnc_drop.value() as f64, div: self.bnc_div.value() as usize,",
+    f"                    elastic: {p100('bnc_elastic')}, hits: self.bnc_hits.value() as usize, stiff: {p100('bnc_stiff')}, spread: {p100('bnc_spread')},",
+    f"                    jitter: {p100('bnc_jitter')}, band: crate::params::band(self.bnc_freq.value(), self.bnc_bw.value()),",
+    "                },",
+    "                ..TextureParams::member(5)",
+    "            },",
+    "            TextureParams {",
+    f"                on: self.gdl_on.value(), algo: 6, mix: {p100('gdl_mix')}, out_db: self.gdl_out.value() as f64, sat: {strip_expr('gdl')},",
+    "                gdly: GrainDelayParams {",
+    "                    sync: self.gdl_sync.value() == 1, time_ms: self.gdl_time.value() as f64, div: self.gdl_div.value() as usize,",
+    f"                    size: {p100('gdl_size')}, density: {p100('gdl_density')}, spray: {p100('gdl_spray')}, feedback: {p100('gdl_fb')},",
+    f"                    reverse: {p100('gdl_rev')}, spread: {p100('gdl_spread')}, stack: self.gdl_stack.value() == 1, ratio: self.gdl_ratio.value() as u8,",
+    "                    band: crate::params::band(self.gdl_freq.value(), self.gdl_bw.value()),",
+    "                },",
+    "                ..TextureParams::member(6)",
     "            },",
     "        ],",
     "        os: self.os.value(),",
@@ -250,6 +362,7 @@ MAP = [
     "        gate_hold_ms: self.gate_hold.value() as f64, gate_release_ms: self.gate_release.value() as f64, gate_range_db: self.gate_range.value() as f64,",
     "        gate_note: self.gate_note.value(), gate_channel: self.gate_ch.value() as u8,",
     f"        mix: {p100('mix')}, out_db: self.out_gain.value() as f64,",
+    "        in_db: self.in_gain.value() as f64, mute: self.mute.value(), solo: 0,",
     "    }",
 ]
 
@@ -276,6 +389,7 @@ o.append('    /// UI font index (see `satcomp_ui::canvas::FONT_NAMES`); UI-only,
 o.append('    /// Active user colour theme (`name|` + 18 hex digits) so a project keeps its look on a machine without the themes file.\n    #[persist = "custom-theme"]\n    pub custom_theme: Arc<parking_lot::Mutex<String>>,')
 o.append('    /// Packed GATE scope view settings; UI-only, saved with the project.\n    #[persist = "scope-v3"]\n    pub scope: Arc<AtomicI32>,')
 o.append('    /// Page on view (0 the modules, 1 GATE); UI-only, never changes the sound.\n    #[persist = "hub-tab"]\n    pub hub_tab: Arc<AtomicI32>,')
+o.append('    /// SOLO per slot column (bit i = slot i); saved with the project, not with presets, not automatable (spec 22.3).\n    #[persist = "solo"]\n    pub solo: Arc<AtomicI32>,')
 o.append('    /// Name of the last loaded/saved preset (display only).\n    #[persist = "preset-name"]\n    pub preset_name: Arc<parking_lot::Mutex<String>>,')
 o.append('    /// The strips\' drawn curves (their Custom shape), one per member (`chain::M_*`), as (points, `Curve::ext`); saved with the project and\n    /// presets, not parameters.\n    #[persist = "strip-curves"]\n    pub strip_curves: Arc<parking_lot::Mutex<crate::params::StripCurves>>,')
 for n, i, name, k, mn, mx, df, st, u in P:
@@ -290,6 +404,7 @@ o.append("            font: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.face_in
 o.append("            fft_solid: Arc::new(AtomicBool::new(d.as_ref().map(|d| d.fill_solid).unwrap_or(true))),")
 o.append("            scope: Arc::new(AtomicI32::new((5 << 4) | (8 << 8))),")
 o.append("            hub_tab: Arc::new(AtomicI32::new(0)),")
+o.append("            solo: Arc::new(AtomicI32::new(0)),")
 o.append("            custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),")
 o.append("            preset_name: Arc::new(parking_lot::Mutex::new(String::new())),")
 o.append("            strip_curves: Arc::new(parking_lot::Mutex::new(crate::params::plain_curves())),")
@@ -345,8 +460,13 @@ CHOICES = {"slot_1": "&crate::params::MEMBERS", "slot_2": "&crate::params::MEMBE
            "dly_div": "&crate::params::DIV_NAMES", "dly_div_r": "&crate::params::DIV_NAMES", "vap_fx_shape": "&crate::params::GRAIN_FX_SHAPES",
            "vap_scale": "&crate::params::SETS", "shm_scale": "&crate::params::SETS", "dly_sat_stage": "&[\"PRE\", \"POST\"]",
            "rso_sat_stage": "&[\"PRE\", \"POST\"]", "shm_sat_stage": "&crate::params::STAGES",
-           "vap_shape": "&crate::params::GRAIN_SHAPES", "vap_fx": "&crate::params::VAP_FX", "shm_mode": "&crate::params::SHIMMER_MODES", "rso_track": "&crate::params::TRACK_NAMES"}
-for pre in ["dly", "shm", "rso"] + [r[0] for r in REVERBS]:
+           "vap_shape": "&crate::params::GRAIN_SHAPES", "vap_fx": "&crate::params::VAP_FX", "shm_mode": "&crate::params::SHIMMER_MODES", "rso_track": "&crate::params::TRACK_NAMES",
+           "rain_mode": "&crate::params::RAIN_MODES", "rain_color": "&crate::params::RAIN_COLORS", "bnc_sync": "&crate::params::SYNC_MODES",
+           "bnc_div": "&crate::params::DIV_NAMES", "gdl_sync": "&crate::params::SYNC_MODES", "gdl_div": "&crate::params::DIV_NAMES",
+           "gdl_stack": "&[\"OFF\", \"ON\"]", "gdl_ratio": "&crate::params::GDL_RATIOS"}
+for pre, *_ in NEWTX:
+    CHOICES[f"{pre}_sat_stage"] = "&[\"PRE\", \"POST\"]"
+for pre in ["dly", "shm", "rso"] + [r[0] for r in REVERBS] + [t[0] for t in NEWTX]:
     CHOICES[f"{pre}_sat_shape"] = "&crate::params::STRIP_SHAPES"
     CHOICES[f"{pre}_sat_tile"] = "&crate::params::TILE_NAMES"
 for pre, _ in REVERBS:
@@ -355,8 +475,9 @@ for pre, _ in REVERBS:
     CHOICES[f"{pre}_mod_target"] = "&crate::params::MOD_TARGETS"
 specgen.write_spec("satverb-dsp/src/spec.rs", "gen_vparams.py", P,
                    ["use crate::chain::ChainParams;", "use crate::delay::DelayParams;", "use crate::resonator::ResoParams;", "use crate::reverb::ReverbParams;",
-                    "use crate::texture::{ShimmerParams, TextureParams, VaporParams};"], "ChainParams", "", MAP,
-                   doc="SatVerb pass 4: members in three slots (spec 21).",
+                    "use crate::texture::{ShimmerParams, TextureParams, VaporParams};", "use crate::rain::RainParams;", "use crate::drops::DropParams;",
+                    "use crate::bounce::BounceParams;", "use crate::graindelay::GrainDelayParams;"], "ChainParams", "", MAP,
+                   doc="SatVerb pass 5: sixteen members in three slots (spec 21, 22).",
                    choices=CHOICES)
 slots = [p[0] for p in P]
 assert len(slots) == len(set(slots)), "slot used twice"

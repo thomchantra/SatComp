@@ -3,16 +3,20 @@
 //! Spec: docs/internal/SatVerb_spec.md (draft 2).
 
 pub mod blocks;
+pub mod bounce;
 pub mod chain;
 pub mod cores;
 pub mod delay;
+pub mod drops;
 pub mod engine;
 pub mod filter;
 pub mod freeze;
+pub mod graindelay;
 pub mod grains;
 pub mod module;
 pub mod params;
 pub mod preset;
+pub mod rain;
 pub mod resonator;
 pub mod reverb;
 pub mod spec;

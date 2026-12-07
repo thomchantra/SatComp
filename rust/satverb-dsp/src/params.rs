@@ -11,6 +11,8 @@ pub use crate::grains::{FX_NAMES as VAP_FX, SET_NAMES as SETS, SHAPE_NAMES as GR
 pub use crate::reverb::{ALGO_NAMES as RVB_ALGOS, MOD_SHAPES, MOD_TARGETS};
 pub use crate::resonator::TRACK_NAMES;
 pub use crate::texture::{ALGO_NAMES as TXT_ALGOS, SHIMMER_MODES};
+pub use crate::rain::{COLOR_NAMES as RAIN_COLORS, MODE_NAMES as RAIN_MODES};
+pub use crate::graindelay::RATIO_NAMES as GDL_RATIOS;
 pub use satgate_dsp::params::{DIV_BEATS, DIV_NAMES};
 
 pub const STAGES: [&str; 4] = crate::strip::STAGE_NAMES;

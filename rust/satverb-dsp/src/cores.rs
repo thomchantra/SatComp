@@ -266,21 +266,45 @@ pub const HALL: u8 = 1;
 pub const CLOUD: u8 = 2;
 pub const TANK: u8 = 3;
 pub const SHIMMER: u8 = 4;
+/// Pass 5 (spec 22.4): CHAMBER (a mid-size live room: dense, even early reflections, smooth build) and TILE (a small
+/// hard-walled room, a bathroom: short lines, little absorption, a flutter echo between parallel walls).
+pub const CHAMBER: u8 = 5;
+pub const TILE: u8 = 6;
 
-/// Line lengths (ms) at SIZE 1x, mutually prime-ish, and each kind's size range.
-const FDN_MS: [[f64; 8]; 4] = [
+/// Line lengths (ms) at SIZE 1x, mutually prime-ish, and each kind's size range (rows: ROOM, HALL, CLOUD, TANK, CHAMBER,
+/// TILE; SHIMMER uses HALL's, see `row`).
+const FDN_MS: [[f64; 8]; 6] = [
     [7.1, 11.3, 13.7, 17.9, 19.3, 23.1, 27.7, 31.3],
     [29.7, 37.1, 41.1, 43.7, 53.3, 61.9, 71.3, 79.7],
     [61.3, 73.1, 89.9, 101.3, 127.1, 149.3, 167.9, 199.1],
     [29.7, 37.1, 41.1, 43.7, 0.0, 0.0, 0.0, 0.0],
+    [17.3, 19.9, 23.3, 26.9, 29.3, 33.1, 37.9, 41.3],
+    [4.3, 5.9, 6.7, 7.9, 9.1, 10.7, 12.1, 13.9],
 ];
-const FDN_SIZE: [(f64, f64); 4] = [(0.4, 1.6), (0.5, 2.0), (0.6, 2.5), (0.3, 2.0)];
+const FDN_SIZE: [(f64, f64); 6] = [(0.4, 1.6), (0.5, 2.0), (0.6, 2.5), (0.3, 2.0), (0.5, 1.8), (0.5, 2.2)];
+
+/// A kind's row in the tables.
+fn row(kind: u8) -> usize {
+    match kind {
+        SHIMMER => HALL as usize,
+        CHAMBER => 4,
+        TILE => 5,
+        k => k as usize,
+    }
+}
 const FDN_AP_MS: [f64; 4] = [1.3, 2.9, 4.3, 6.1];
 /// ROOM's early reflections (ms, gain) per side.
 const ER: [[(f64, f64); 6]; 2] = [
     [(4.3, 0.84), (9.7, -0.63), (15.1, 0.51), (21.7, -0.41), (28.9, 0.3), (37.3, -0.22)],
     [(5.9, 0.8), (11.9, -0.66), (17.3, 0.48), (24.1, -0.38), (31.7, 0.28), (40.1, -0.2)],
 ];
+/// CHAMBER's early reflections: denser and more even than ROOM's (a live room with diffusing walls).
+const ER_CHAMBER: [[(f64, f64); 6]; 2] = [
+    [(3.1, 0.62), (5.3, -0.58), (8.9, 0.55), (12.7, -0.5), (17.9, 0.46), (23.3, -0.42)],
+    [(3.7, 0.6), (6.1, -0.57), (10.1, 0.54), (14.3, -0.49), (19.1, 0.45), (25.7, -0.41)],
+];
+/// TILE's flutter echo, ms at SIZE 0.5 (the round trip between two parallel walls), per side.
+const FLUTTER_MS: [f64; 2] = [9.7, 10.9];
 
 /// The feedback delay network behind ROOM, HALL, CLOUD, TANK and SHIMMER: 8 lines (TANK: SatFilt's 4), Householder mix, a
 /// damping low-pass and a fixed low cut in each line, the loop shaper on every line, 4 input allpasses per side.
@@ -302,6 +326,9 @@ pub struct Fdn {
     bloom: Vec<Ap>,
     shift: [Shifter; 2],
     er: [Line; 2],
+    /// TILE: the flutter echo, a comb per side
+    flut: [Line; 2],
+    flut_lp: [OnePole; 2],
 }
 
 impl Fdn {
@@ -322,6 +349,8 @@ impl Fdn {
             bloom: [3.7, 5.3, 7.1, 8.9, 4.1, 5.9, 7.7, 9.7].iter().map(|&m| ap(m)).collect(),
             shift: [Shifter::new(sr), Shifter::new(sr)],
             er: [Line::new((0.05 * sr) as usize), Line::new((0.05 * sr) as usize)],
+            flut: [Line::new((0.04 * sr) as usize), Line::new((0.04 * sr) as usize)],
+            flut_lp: [OnePole::default(); 2],
         }
     }
 
@@ -334,11 +363,13 @@ impl Fdn {
         self.bloom.iter_mut().for_each(|a| a.line.clear());
         self.shift.iter_mut().for_each(|s| s.clear());
         self.er.iter_mut().for_each(|l| l.clear());
+        self.flut.iter_mut().for_each(|l| l.clear());
+        self.flut_lp.iter_mut().for_each(|f| f.reset());
     }
 
     /// The line lengths for this kind and SIZE (call per block).
     pub fn set(&mut self, k: &Knobs) {
-        let ki = if self.kind == SHIMMER { HALL } else { self.kind } as usize;
+        let ki = row(self.kind);
         self.n = if self.kind == TANK { 4 } else { 8 };
         let (lo, hi) = FDN_SIZE[ki];
         let s = lo * (hi / lo).powf(k.size);
@@ -386,14 +417,36 @@ impl Fdn {
                 out[i % 2] += s * r[i] * sc;
             }
         }
-        if self.kind == ROOM && k.c[0] > 0.0 {
+        if (self.kind == ROOM || self.kind == CHAMBER) && k.c[0] > 0.0 {
+            let tab = if self.kind == CHAMBER { &ER_CHAMBER } else { &ER };
+            for c in 0..2 {
+                self.er[c].push(x[c]);
+                let mut e = 0.0;
+                for (t, g) in tab[c] {
+                    e += self.er[c].read(t * ms * (0.5 + k.size)) * g;
+                }
+                out[c] += e * k.c[0] * 0.7;
+            }
+        }
+        if self.kind == TILE {
+            // the flutter: a comb per side on the input, bright (hard walls), FLUTTER = its feedback and level; TILE also
+            // keeps a fixed set of strong early reflections (ROOM's pattern, short)
+            let fl = k.c[0].clamp(0.0, 1.0);
+            let fa = coef(9000.0, k.sr);
             for c in 0..2 {
                 self.er[c].push(x[c]);
                 let mut e = 0.0;
                 for (t, g) in ER[c] {
-                    e += self.er[c].read(t * ms * (0.5 + k.size)) * g;
+                    e += self.er[c].read(t * ms * (0.25 + 0.5 * k.size)) * g;
                 }
-                out[c] += e * k.c[0] * 0.7;
+                out[c] += e * 0.6;
+                if fl > 0.0 {
+                    let d = (FLUTTER_MS[c] * ms * (0.5 + k.size)).min(self.flut[c].cap() - 4.0);
+                    let z = self.flut[c].read(d);
+                    let v = self.flut_lp[c].lp(z, fa);
+                    self.flut[c].push(x[c] * (1.0 - frz) + v * (0.55 + 0.4 * fl));
+                    out[c] += z * fl * 0.8;
+                }
             }
         }
         // damping, decay, Householder mix

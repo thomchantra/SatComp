@@ -8,10 +8,18 @@
 //!   REV modes); lower = randomised grains, whose sidebands are the noise bed under the chord (19.11).
 //! - RESONATOR: the modal bank, struck by the input; MOD / RATE vibrato and TAME (spec 20.5).
 //!
+//! Pass 5 (spec 22.4): the module also hosts RAIN and WATERDROP (TEXTURE family) and BOUNCE and GRAIN DELAY (shown in
+//! the DELAY family, `chain::family`): every engine here shares the module's strip, MIX and OUT. RAIN adds its noise to
+//! the dry (MIX = the noise amount, the dry stays at unity).
+//!
 //! Pass 3: VAPORIZE DENSITY 1..200 grains/s, LENGTH 10 ms..2 s, DETUNE 0..100 cents, PITCH on a SCALE (its random draws too);
 //! SHIMMER's SHIFT on a SCALE and MOD / RATE on its ring; OUT on the module.
 
 use crate::blocks::coef;
+use crate::bounce::{Bounce, BounceParams};
+use crate::drops::{DropParams, Drops};
+use crate::graindelay::{GrainDelay, GrainDelayParams};
+use crate::rain::{Rain, RainParams};
 use crate::cores::Knobs;
 use crate::filter::{Band, FLOOR_HZ};
 use crate::grains::{pitch_pool, snap_scale, GrainSet, Grains, RATE_PER_GRAIN};
@@ -23,7 +31,16 @@ use crate::vast::Vast;
 pub const VAPORIZE: u8 = 0;
 pub const SHIMMER: u8 = 1;
 pub const RESONATOR: u8 = 2;
-pub const ALGO_NAMES: [&str; 3] = ["VAPORIZE", "SHIMMER", "RESONATOR"];
+pub const RAIN: u8 = 3;
+pub const WATERDROP: u8 = 4;
+pub const BOUNCE: u8 = 5;
+pub const GRAIN_DELAY: u8 = 6;
+pub const ALGOS: usize = 7;
+pub const ALGO_NAMES: [&str; ALGOS] = ["VAPORIZE", "SHIMMER", "RESONATOR", "RAIN", "WATERDROP", "BOUNCE", "GRAIN DELAY"];
+/// Wet trims per engine (spec 22.3 gain staging): a dense chord through each member at its defaults comes out near the
+/// level it went in (chainref's loudness probe, `examples/loudness.rs`).
+/// (SHIMMER -1 dB; RESONATOR -9 dB: a chord landing on its modes rang about +9 .. +12 dB hot.)
+const GAIN: [f64; ALGOS] = [1.0, 0.89, 0.355, 1.0, 1.0, 1.0, 1.0];
 pub const SHIMMER_MODES: [&str; 4] = ["SINGLE", "DUAL", "SINGLE REV", "DUAL REV"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -155,6 +172,10 @@ pub struct TextureParams {
     pub vapor: VaporParams,
     pub shimmer: ShimmerParams,
     pub reso: ResoParams,
+    pub rain: RainParams,
+    pub drops: DropParams,
+    pub bounce: BounceParams,
+    pub gdly: GrainDelayParams,
     pub mix: f64,
     /// SHIMMER: PRE / POST / LOOP; RESONATOR: PRE / POST (VAPORIZE uses its MOD row)
     pub sat: StripParams,
@@ -170,6 +191,10 @@ impl Default for TextureParams {
             vapor: VaporParams::default(),
             shimmer: ShimmerParams::default(),
             reso: ResoParams::default(),
+            rain: RainParams::default(),
+            drops: DropParams::default(),
+            bounce: BounceParams::default(),
+            gdly: GrainDelayParams::default(),
             mix: 0.5,
             sat: StripParams::default(),
             out_db: 0.0,
@@ -244,6 +269,10 @@ enum Engine {
     Vapor(Box<Grains>),
     Shimmer(Box<Shimmer>),
     Reso(Box<Resonator>),
+    Rain(Box<Rain>),
+    Drops(Box<Drops>),
+    Bounce(Box<Bounce>),
+    GrainDelay(Box<GrainDelay>),
 }
 
 /// A TEXTURE member (spec 21.1): VAPORIZE, SHIMMER or RESONATOR, fixed at construction, with its own MIX, OUT and strip.
@@ -264,18 +293,24 @@ impl TextureParams {
     /// A member's defaults (its algo set; VAPORIZE, the default chain's texture, starts off as before, SHIMMER / RESONATOR on
     /// so a member picked into a slot is heard: spec 21.2).
     pub fn member(algo: u8) -> Self {
-        let algo = algo.min(RESONATOR);
-        Self { algo, on: algo != VAPORIZE, ..Self::default() }
+        let algo = algo.min(GRAIN_DELAY);
+        // (tools/gen_vparams.py's NEWTX mix column mirrors these)
+        let mix = if algo == GRAIN_DELAY { 0.4 } else { 0.5 };
+        Self { algo, on: algo != VAPORIZE, mix, ..Self::default() }
     }
 }
 
 impl TextureModule {
     pub fn new(sr: f64, algo: u8) -> Self {
-        let algo = algo.min(RESONATOR);
+        let algo = algo.min(GRAIN_DELAY);
         let p = TextureParams::member(algo);
         let eng = match algo {
             VAPORIZE => Engine::Vapor(Box::new(Grains::new(sr, 23))),
             SHIMMER => Engine::Shimmer(Box::new(Shimmer::new(sr))),
+            RAIN => Engine::Rain(Box::new(Rain::new(sr))),
+            WATERDROP => Engine::Drops(Box::new(Drops::new(sr))),
+            BOUNCE => Engine::Bounce(Box::new(Bounce::new(sr))),
+            GRAIN_DELAY => Engine::GrainDelay(Box::new(GrainDelay::new(sr))),
             _ => Engine::Reso(Box::new(Resonator::new(sr))),
         };
         let mut m = Self { p, algo, eng, vset: GrainSet::default(), sat: SatStrip::new(sr), dry_g: 1.0, wet_g: 0.0, out_g: 1.0, pk: 0.0, opk: OutPeaks::default() };
@@ -319,6 +354,10 @@ impl TextureModule {
             Engine::Vapor(g) => g.clear(),
             Engine::Shimmer(s) => s.clear(),
             Engine::Reso(r) => r.clear(),
+            Engine::Rain(r) => r.clear(),
+            Engine::Drops(d) => d.clear(),
+            Engine::Bounce(b) => b.clear(),
+            Engine::GrainDelay(g) => g.clear(),
         }
         self.sat.clear();
     }
@@ -327,7 +366,7 @@ impl TextureModule {
         self.p = TextureParams { algo: self.algo, ..*p };
         let p = self.p;
         let mut sp = p.sat;
-        if self.algo == RESONATOR && sp.stage > POST {
+        if self.algo >= RESONATOR && sp.stage > POST {
             sp.stage = PRE;
         }
         self.sat.set(&sp, ctx.os, ctx.sr, snap);
@@ -336,8 +375,16 @@ impl TextureModule {
             Engine::Vapor(_) => self.vset = p.vapor.grain_set(),
             Engine::Shimmer(s) => s.set(&p.shimmer, ls, ctx),
             Engine::Reso(r) => r.set(&p.reso),
+            Engine::Rain(r) => r.set(&p.rain),
+            Engine::Drops(d) => d.set(&p.drops),
+            Engine::Bounce(b) => b.set(&p.bounce, ctx),
+            Engine::GrainDelay(g) => g.set(&p.gdly, ctx),
         }
         (self.dry_g, self.wet_g) = mix_gains(p.mix);
+        if self.algo == RAIN {
+            // additive: the noise rides under the untouched dry
+            (self.dry_g, self.wet_g) = (1.0, p.mix.clamp(0.0, 1.0));
+        }
         self.out_g = out_gain(p.out_db);
     }
 
@@ -354,11 +401,15 @@ impl TextureModule {
             Engine::Vapor(g) => g.tick(v, frz < 0.999, &self.vset),
             Engine::Shimmer(s) => s.tick(v, frz),
             Engine::Reso(r) => r.tick([v[0] * (1.0 - frz), v[1] * (1.0 - frz)]),
+            Engine::Rain(r) => r.tick(v, frz),
+            Engine::Drops(d) => d.tick(v, frz),
+            Engine::Bounce(b) => b.tick(v, frz),
+            Engine::GrainDelay(g) => g.tick(v, frz),
         };
         if stage == Some(POST) {
             y = self.sat.tick(y);
         }
-        let wg = self.wet_g;
+        let wg = self.wet_g * GAIN[self.algo as usize];
         self.pk = self.pk.max(y[0].abs().max(y[1].abs()) * wg);
         let o = [(x[0] * self.dry_g + y[0] * wg) * self.out_g, (x[1] * self.dry_g + y[1] * wg) * self.out_g];
         self.opk.feed(o);
