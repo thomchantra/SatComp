@@ -234,44 +234,54 @@ fn script() -> (u64, Vec<String>) {
     for _ in 0..4 {
         r.frame(vec![]);
     }
-    r.click(20.0, 48.0); // DELAY tag: on
+    r.click(50.0, 48.0); // DELAY tag: on
     r.drag(122.0, 205.0, 122.0, 190.0); // delay FEEDBACK
-    r.click(150.0, 48.0); // delay mode: next (PING)
-    r.drag(360.0, 205.0, 360.0, 190.0); // reverb FEEDBACK
-    r.drag(190.0, 250.0, 220.0, 235.0); // reverb band graph (FREQ + BW)
-    r.click(185.0, 344.0); // reverb SAT on
-    r.click(200.0, 367.0); // reverb STAGE: next
-    r.drag(330.0, 367.0, 330.0, 350.0); // reverb DRIVE
-    r.click(422.0, 48.0); // TEXTURE tag: on
-    r.drag(442.0, 205.0, 442.0, 190.0); // VAPORIZE DENSITY
-    r.click(430.0, 344.0); // VAPORIZE MOD on
-    r.click(624.0, 48.0); // texture algo: next (SHIMMER)
-    r.drag(442.0, 205.0, 442.0, 195.0); // SHIMMER SHIFT
-    r.click(744.0, 48.0); // CLEAR
-    r.click(744.0, 74.0); // FREEZE
-    r.drag(744.0, 205.0, 744.0, 215.0); // freeze DECAY (down from 100 %)
-    r.click(712.0, 256.0); // the first chip (DLY): off
-    r.drag(712.0, 256.0, 782.0, 256.0); // and moved to the end
-    r.drag(744.0, 300.0, 744.0, 288.0); // MIX
-    r.drag(744.0, 360.0, 744.0, 350.0); // OUT GAIN
-    r.click(665.0, 16.0); // oversampling list
-    r.click(670.0, 59.0); // 4x
-    r.click(744.0, 16.0); // BYPASS on
-    r.click(744.0, 16.0); // and off
-    r.click(300.0, 16.0); // preset dropdown
-    r.click(300.0, 16.0);
-    r.click(540.0, 16.0); // the GATE page
+    r.click(226.0, 48.0); // delay mode: next (PING)
+    r.drag(420.0, 156.0, 420.0, 140.0); // reverb FEEDBACK (the IR's footer)
+    r.drag(270.0, 250.0, 300.0, 235.0); // reverb band graph (FREQ + BW)
+    r.click(305.0, 344.0); // reverb SAT on
+    r.click(320.0, 367.0); // reverb STAGE: next
+    r.drag(420.0, 367.0, 420.0, 350.0); // reverb DRIVE
+    r.click(463.0, 344.0); // reverb sat: the extended view
+    r.drag(300.0, 285.0, 300.0, 270.0); // BIAS
+    r.click(330.0, 308.0); // TILE: MIRROR
+    r.drag(440.0, 300.0, 440.0, 310.0); // ASYM
+    r.click(461.0, 75.0); // the pencil: the curve editor (CUSTOM)
+    r.click(330.0, 150.0); // a point added
+    r.drag(330.0, 150.0, 340.0, 120.0); // and moved
+    r.click(461.0, 75.0); // the editor closed
+    r.click(463.0, 344.0); // and the extended view
+    r.click(530.0, 48.0); // TEXTURE tag: on
+    r.drag(530.0, 156.0, 530.0, 140.0); // VAPORIZE DENSITY (the grains' footer)
+    r.click(540.0, 344.0); // VAPORIZE MOD on
+    r.click(702.0, 48.0); // texture algo: next (SHIMMER)
+    r.drag(520.0, 186.0, 520.0, 176.0); // SHIMMER PITCH
+    r.click(795.0, 16.0); // CLEAR
+    r.click(818.0, 186.0); // FREEZE
+    r.drag(818.0, 308.0, 818.0, 315.0); // freeze DECAY (down from 100 %)
+    r.drag(740.0, 360.0, 740.0, 350.0); // MIX
+    r.drag(818.0, 360.0, 818.0, 350.0); // OUT GAIN
+    r.click(213.0, 16.0); // oversampling list
+    r.click(220.0, 61.0); // 4x
+    r.click(840.0, 16.0); // BYPASS on
+    r.click(840.0, 16.0); // and off
+    r.click(340.0, 16.0); // preset dropdown
+    r.click(340.0, 16.0);
+    r.click(840.0, 48.0); // the GATE page
     r.click(46.0, 48.0); // GATE ON
     r.drag(300.0, 150.0, 340.0, 130.0); // scope viewport
     r.drag(50.0, 360.0, 50.0, 345.0); // THRESHOLD
-    r.click(540.0, 16.0); // back to the modules
+    r.click(840.0, 48.0); // back to the modules
     r.click(60.0, 16.0); // About page on
     for _ in 0..3 {
         r.frame(vec![]);
     }
     r.click(60.0, 16.0); // and off
-    r.rclick(792.0, 386.0); // grip: size menu
-    r.rclick(792.0, 386.0);
+    r.click(570.0, 16.0); // the first chip (DLY): off
+    r.drag(570.0, 16.0, 700.0, 16.0); // and moved to the end
+    r.drag(20.0, 48.0, 600.0, 200.0); // a route number onto the third column: a swap
+    r.rclick(866.0, 386.0); // grip: size menu
+    r.rclick(866.0, 386.0);
     r.reopen_editor();
     r.frame(vec![]);
     (r.hash, r.log())
@@ -283,7 +293,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
     for want in [
-        "Delay ", "Delay Feedback", "Delay Mode", "Reverb Feedback", "Reverb Freq", "Reverb BW", "Reverb Sat ", "Reverb Sat Stage", "Reverb Sat Drive", "Texture ",
+        "Delay ", "Delay Feedback", "Delay Mode", "Reverb Feedback", "Reverb Freq", "Reverb BW", "Reverb Sat ", "Reverb Sat Stage", "Reverb Sat Drive", "Reverb Sat Bias", "Reverb Sat Tile", "Reverb Sat Asym", "Reverb Sat Shape", "Texture ",
         "Grain Density", "Grain FX", "Texture Algo", "Shimmer Shift", "Clear", "Freeze ", "Freeze Decay", "Routing", "Mix", "Out Gain", "Oversampling", "Bypass", "Gate ",
         "Gate Threshold",
     ] {
@@ -296,9 +306,9 @@ fn the_gate_page_switches_without_writing_parameters() {
     let mut r = Rig::new();
     r.frame(vec![]);
     let page = |r: &Rig| r.params.hub_tab.load(std::sync::atomic::Ordering::Relaxed);
-    r.click(540.0, 16.0);
+    r.click(840.0, 48.0);
     assert_eq!(page(&r), 1, "the GATE page");
-    r.click(540.0, 16.0);
+    r.click(840.0, 48.0);
     assert_eq!(page(&r), 0, "back to the modules");
     assert!(r.log().is_empty(), "{:?}", r.log());
 }
@@ -307,14 +317,51 @@ fn the_gate_page_switches_without_writing_parameters() {
 fn a_chip_click_toggles_its_module_and_a_drag_reorders() {
     let mut r = Rig::new();
     r.frame(vec![]);
-    r.click(744.0, 256.0); // the middle chip: RVB (on by default) -> off
+    r.click(610.0, 16.0); // the second chip: RVB (on by default) -> off
     let log = r.log();
     assert!(log.iter().any(|l| l.starts_with("Reverb 0.000")), "{log:?}");
     assert!(!log.iter().any(|l| l.starts_with("Routing")), "a click is not a move: {log:?}");
-    r.drag(712.0, 256.0, 760.0, 256.0); // DLY to the third slot: RVB > TXT > DLY > GTE = order 3
+    r.drag(570.0, 16.0, 650.0, 16.0); // DLY to the third slot: RVB > TXT > DLY > GTE = order 3
     let log = r.log();
     let want = format!("Routing {:.3}", 3.0 / 23.0);
     assert!(log.iter().any(|l| *l == want), "{want} in {log:?}");
+}
+
+#[test]
+fn a_route_number_dropped_on_another_column_swaps_the_two() {
+    let mut r = Rig::new();
+    r.frame(vec![]);
+    r.drag(20.0, 48.0, 600.0, 200.0); // DLY's number onto the third column (TXT): TXT > RVB > DLY > GTE = order 5
+    let want = format!("Routing {:.3}", 5.0 / 23.0);
+    assert!(r.log().iter().any(|l| *l == want), "{want} in {:?}", r.log());
+    let mut r = Rig::new();
+    r.frame(vec![]);
+    r.drag(258.0, 48.0, 820.0, 48.0); // RVB's number onto GATE: DLY > GTE > TXT > RVB = order 9
+    let want = format!("Routing {:.3}", 9.0 / 23.0);
+    assert!(r.log().iter().any(|l| *l == want), "{want} in {:?}", r.log());
+    let mut r = Rig::new();
+    r.frame(vec![]);
+    r.drag(20.0, 48.0, 100.0, 200.0); // dropped on its own column: nothing
+    assert!(r.log().is_empty(), "{:?}", r.log());
+}
+
+#[test]
+fn the_curve_editor_stores_the_curve_but_writes_no_parameter_for_it() {
+    let mut r = Rig::new();
+    r.frame(vec![]);
+    r.click(463.0, 344.0); // reverb sat: the extended view
+    assert!(r.log().is_empty(), "{:?}", r.log());
+    r.click(461.0, 75.0); // the pencil: CUSTOM
+    let want = format!("Reverb Sat Shape {:.3}", 1.0);
+    assert!(r.log().iter().any(|l| *l == want), "{want} in {:?}", r.log());
+    let before = r.params.strip_curves.lock().clone();
+    let n = r.log().len();
+    r.drag(330.0, 150.0, 345.0, 110.0); // a point added and dragged
+    assert_ne!(*r.params.strip_curves.lock(), before, "the curve is stored");
+    assert_eq!(r.log().len(), n, "no parameter writes: {:?}", &r.log()[n..]);
+    let c = crate::params::curves_of(&r.params.strip_curves.lock());
+    assert!(c[1].n > 2, "a point was added: {:?}", c[1].pts());
+    assert_eq!(c[0], satcomp_dsp::shapers::Curve::linear(), "the other strips keep theirs");
 }
 
 #[test]
@@ -324,7 +371,7 @@ fn help_mode_reports_what_is_under_the_pointer() {
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    r.click(491.0, 16.0); // ?
+    r.click(463.0, 16.0); // ?
     assert!(r.st.kit.help_on);
     let hover = |r: &mut Rig, x: f32, y: f32, want: HelpKey| {
         r.frame(vec![Event::PointerMoved(Rig::at(x, y))]);
@@ -334,12 +381,16 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 122.0, 205.0, HelpKey::Slot(48)); // delay FEEDBACK
     hover(&mut r, 300.0, 110.0, HelpKey::Id("ir".into()));
     hover(&mut r, 520.0, 100.0, HelpKey::Id("grains".into()));
-    hover(&mut r, 442.0, 205.0, HelpKey::Slot(91)); // DENSITY
-    hover(&mut r, 190.0, 245.0, HelpKey::Id("band".into()));
-    hover(&mut r, 744.0, 210.0, HelpKey::Slot(16)); // freeze DECAY
-    hover(&mut r, 744.0, 16.0, HelpKey::Id("BYPASS".into()));
-    hover(&mut r, 712.0, 256.0, HelpKey::Id("chip".into()));
-    hover(&mut r, 664.0, 370.0, HelpKey::Id("gonio".into()));
+    hover(&mut r, 530.0, 156.0, HelpKey::Slot(91)); // DENSITY
+    hover(&mut r, 270.0, 245.0, HelpKey::Id("band".into()));
+    hover(&mut r, 818.0, 310.0, HelpKey::Slot(16)); // freeze DECAY
+    hover(&mut r, 840.0, 16.0, HelpKey::Id("BYPASS".into()));
+    hover(&mut r, 570.0, 16.0, HelpKey::Id("chip".into()));
+    hover(&mut r, 818.0, 110.0, HelpKey::Id("gonio".into()));
+    hover(&mut r, 20.0, 48.0, HelpKey::Id("route".into()));
+    hover(&mut r, 228.0, 110.0, HelpKey::Id("mvu".into()));
+    hover(&mut r, 463.0, 344.0, HelpKey::Id("ext".into()));
+    hover(&mut r, 263.0, 356.0, HelpKey::Slot(73)); // the reverb strip's thumbnail: its SHAPE
 }
 
 /// Renders the editor to target/satverb-ui/*.ppm (the module page with each TEXTURE algo, the GATE page) to look at the layout
@@ -349,7 +400,15 @@ fn help_mode_reports_what_is_under_the_pointer() {
 fn render_pictures() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/satverb-ui");
     std::fs::create_dir_all(&dir).unwrap();
-    for (name, algo, page, dly, txt) in [("vaporize", 0, 0, true, true), ("shimmer", 1, 0, true, true), ("resonator", 2, 0, false, true), ("dual", 0, 0, true, false), ("gate", 0, 1, false, false)] {
+    for (name, algo, page, dly, txt) in [
+        ("vaporize", 0, 0, true, true),
+        ("shimmer", 1, 0, true, true),
+        ("resonator", 2, 0, false, true),
+        ("dual", 0, 0, true, false),
+        ("gate", 0, 1, false, false),
+        ("ext", 1, 0, true, true),
+        ("curve", 1, 0, true, true),
+    ] {
         // nih-plug's setters are sealed: the parameters are rebuilt at the values wanted
         let mut r = Rig::with_params(|p| {
             p.txt_algo = IntParam::new("Texture Algo", algo, IntRange::Linear { min: 0, max: 2 });
@@ -359,7 +418,23 @@ fn render_pictures() {
                 p.dly_mode = IntParam::new("Delay Mode", 2, IntRange::Linear { min: 0, max: 3 });
             }
             p.rvb_sat_on = BoolParam::new("Reverb Sat", true);
+            if name == "ext" {
+                p.rvb_sat_shape = IntParam::new("Reverb Sat Shape", 5, IntRange::Linear { min: 0, max: 16 });
+                p.rvb_sat_bias = FloatParam::new("Reverb Sat Bias", 25.0, FloatRange::Linear { min: -100.0, max: 100.0 });
+                p.rvb_sat_tile = IntParam::new("Reverb Sat Tile", 1, IntRange::Linear { min: 0, max: 2 });
+            }
+            if name == "curve" {
+                p.rvb_sat_shape = IntParam::new("Reverb Sat Shape", 16, IntRange::Linear { min: 0, max: 16 });
+                let lin = satcomp_dsp::shapers::Curve::linear();
+                let drawn = satcomp_dsp::shapers::Curve::from_points(&[(-1.0, -0.8), (-0.3, -0.6), (0.0, 0.0), (0.3, 0.6), (1.0, 0.8)]);
+                *p.strip_curves.lock() = [lin, drawn, lin].iter().map(|c| (c.pts().to_vec(), c.ext())).collect();
+            }
         });
+        match name {
+            "ext" => r.st.open_ext(1, false),
+            "curve" => r.st.open_ext(1, true),
+            _ => {}
+        }
         r.params.hub_tab.store(page, std::sync::atomic::Ordering::Relaxed);
         for _ in 0..30 {
             r.frame(vec![]);

@@ -30,7 +30,7 @@ const RVB_WIDTH: Help = h("WIDTH", "The stereo width of the tail: 0 = mono.");
 const MOD: Help = h("MOD / RATE", "Random movement of the lines and the diffusers: a livelier, less metallic tail. [RATE] how fast.");
 const IR: Help = h("IR PREVIEW", "The reverb's tail: an impulse rendered in the background, its level against time (the top is its peak, the floor 72 dB under it), with RT60. The accent bar on the right is the live wet level.");
 const DSCOPE: Help = h("DELAY SCOPE", "What comes in (faint) and the repeats over it, newest on the right. The ticks mark the delay time back from now: RATE (L) on top, RATE R at the bottom.");
-const GRAINS: Help = h("GRAINS", "VAPORIZE's live grains: now on the right, further back to the left; up / down = pan; a dot swells with its window. The dotted line is POS, the faint one how far POS RAND reaches.");
+const GRAINS: Help = h("GRAINS", "VAPORIZE's live grains from the middle out: the centre line is now, further out = further back. Forward grains go right, reversed ones left; up / down = pan; a dot swells with its window. The dotted lines are POS, the faint ones how far POS RAND reaches.");
 const SHIMMER_VIZ: Help = h("SHIMMER", "The pitches the loop builds: each pass shifts again (DUAL: up and down in turn), fainter by FEEDBACK. The outlined bar is the input's pitch.");
 const RESO_VIZ: Help = h("RESONATOR", "The modes: from TUNE up, spaced by INHARM. Taller = rings longer and louder (BRIGHT); the pairs split with DETUNE.");
 const SHAPE_G: Help = h("SHAPE", "The grains' window: HANN is the smoothest, the hard shapes click and buzz.");
@@ -59,7 +59,7 @@ const DECAY_R: Help = h("DECAY", "How long the modes ring (0.2 to 20 s).");
 const DETUNE_R: Help = h("DETUNE", "Splits each mode into a beating pair, like a real bowl.");
 const BRIGHT: Help = h("BRIGHT", "How long and loud the upper modes ring against the lowest.");
 const SAT_ON: Help = h("SAT", "Switches the module's saturator on or off. Its level is matched, so it adds harmonics, not loudness.");
-const STRIP_SHAPE: Help = h("SHAPE", "The saturator's curve (the family's shapes; the icon draws it at the current DRIVE).\n[Click] The list\n[Wheel] Steps");
+const STRIP_SHAPE: Help = h("SHAPE", "The saturator's curve: the family's shapes, or CUSTOM (your own, drawn in the SAT view). The picture draws it as heard.\n[Click] The list\n[Wheel] Steps");
 const STAGE: Help = h("STAGE", "Where the saturator sits: [PRE] before the module, [POST] after it, [LOOP] inside its feedback (level-neutral: it colours every pass and holds FEEDBACK past 100 %), [WEAR] in the loop with a bit loss per pass, so quiet tails crumble.\n[Click] Next\n[Right-click] The list");
 const STRIP_DRIVE: Help = h("DRIVE", "How hard the saturator is driven (level matched).");
 const MIX: Help = h("MIX", "Blends the whole wet with the dry (in series, the last module's output is the wet).");
@@ -74,7 +74,16 @@ const FRZ_RATE: Help = h("RATE", "The LOOP freeze's length, in ms ([FREE]) or a 
 const FRZ_FILTER: Help = h("FILTER", "Thins the frozen sound pass after pass.");
 const FRZ_DECAY: Help = h("DECAY", "How long the frozen sound lasts: 100 % = forever.");
 const ROUTING: Help = h("ROUTING", "The order the modules and the gate run in, left to right. GATE at the end cuts the whole tail; before a module it gates what feeds it, and that module rings out.");
-const CHIP: Help = h("ROUTING", "One module (or the gate) in the chain.\n[Click] On / off\n[Drag sideways] Moves it in the order");
+const CHIP: Help = h("ROUTING", "One module (or the gate) in the chain. The module columns follow this order.\n[Click] On / off\n[Drag sideways] Moves it in the order");
+const ROUTE: Help = h("ROUTE #", "Where this module (or the gate) sits in the chain, 1 to 4. The columns follow the order.\n[Drag onto another column] Swaps the two (onto GATE: swaps with the gate)");
+const MVU: Help = h("MODULE METER", "The module's own output, left and right, with a peak hold. It turns accent for a second after an over (above 0 dBFS): pull its OUT down.");
+const EXT: Help = h("SAT VIEW", "Opens the saturator's big view: the curve as heard, BIAS / TILE and ASYM, and the curve editor (pencil).\n[Click] Opens / closes");
+const PLOT: Help = h("SAT CURVE", "The saturator's curve as heard: the shape at DRIVE around BIAS, minus what ASYM takes out, across the input. MAKEUP is the level matching at this DRIVE.");
+const PENCIL: Help = h("DRAW", "Draws your own curve: switches the shape to CUSTOM and opens the curve editor. The curve is saved with the project and with presets.");
+const CURVE: Help = h(
+    "CURVE EDITOR",
+    "Your own saturator curve (shape CUSTOM). [LINEAR] / [CURVE] straight or smooth segments; the tools: free, odd mirror, even mirror.\n[Click] Adds a point\n[Drag] Moves a point, or bends a segment by its hollow handle\n[Double-click] Removes a point / straightens a segment\n[x] Closes the editor",
+);
 const IN_OUT: Help = h("I>O", "The output level against the input level over the last moment, in dB.");
 const OS: Help = h("OVERSAMPLING", "The oversampling of every saturator (PRE, POST and the grain saturator). Higher reduces aliasing at a higher CPU cost.");
 const GATE: Help = h("GATE", "Opens the GATE page: a gate or ducker on the wet.\n[Click] Shows / hides the page\n[Click square] Switches the gate on or off");
@@ -247,6 +256,12 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "gonio" => GONIO,
             "in_meter" => IN_METER,
             "out_meter" => OUT_METER,
+            "route" => ROUTE,
+            "mvu" => MVU,
+            "ext" => EXT,
+            "plot" => PLOT,
+            "pencil" => PENCIL,
+            "curve" | "LINEAR" | "CURVE" => CURVE,
             _ => return None,
         },
     })
@@ -281,7 +296,7 @@ mod tests {
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "DELAY", "REVERB", "TEXTURE", "SAT", "MOD", "FREE", "SYNC", "in_out", "routing",
             "chip", "CLEAR", "FREEZE", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
-            "corr", "gonio", "in_meter", "out_meter",
+            "corr", "gonio", "in_meter", "out_meter", "route", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }

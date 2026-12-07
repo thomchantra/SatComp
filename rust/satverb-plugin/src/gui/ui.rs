@@ -1,9 +1,11 @@
-//! SatVerb editor, pass 2 (docs/internal/SatVerb_spec.md section 19, the owner's pitch #2 mockup drawn at 125 %): three
-//! module columns in a row, DELAY | REVERB | TEXTURE, each [TAG][< NAME >] over its display, three rows of cells and its sat
-//! strip ([SAT][curve][shape] / STAGE, DRIVE; VAPORIZE has its MOD row in its place); a full-height I | O meter with the
-//! correlation bar and the goniometer under it; the OUTPUT column (CLEAR, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY,
-//! ROUTING chips, MIX, OUT GAIN). The GATE header button swaps the three columns for the GATE page (a mini SatGate: scope,
-//! source incl. sidechain and MIDI NOTE / CH). Immediate mode on the shared widget kit.
+//! SatVerb editor, pass 3 (docs/internal/SatVerb_spec.md section 20, the owner's pitch #3): three equal module columns
+//! that follow ROUTING (each [#][TAG][< NAME >] over its display + module VU, three rows of cells and its sat strip: a curve
+//! thumbnail, [SAT][shape][=] / STAGE, DRIVE; the = opens the extended view: a big curve plot with the drawn-curve editor,
+//! BIAS / TILE and ASYM); a full-height I | O meter with MIX under it; the OUTPUT column ([#][GATE], the goniometer,
+//! FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, OUT GAIN). The header carries the oversampling, the preset bar, the
+//! ROUTING chips, the UI scale, CLEAR and BYPASS. [GATE] swaps the three columns for the GATE page (a mini SatGate: scope,
+//! source incl. sidechain and MIDI NOTE / CH). A module's # drags onto another column to swap the two in the order.
+//! Immediate mode on the shared widget kit.
 
 use satcomp_ui::canvas::Canvas;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
@@ -13,13 +15,14 @@ use crate::presets::{self, Preset};
 use crate::Shared;
 use super::{H, W};
 use nih_plug::prelude::*;
-use satcomp_dsp::shapers::{shaper, Curve};
-use satverb_dsp::chain::{ChainParams, DLY, FRZ_TAIL, GATE_DUCK, MODULE_NAMES, RVB, SRC_MIDI, TXT};
+use satcomp_dsp::shapers::{shaper, tile_applies, Curve, ShaperLut, MAX_BEND, MIN_GAP, PT_CAP};
+use satverb_dsp::strip::{comp_gain_at, comp_gain_curve, StripParams, POST};
+use satverb_dsp::chain::{ChainParams, DLY, FRZ_TAIL, GATE_DUCK, GTE, MODULE_NAMES, RVB, SRC_MIDI, TXT};
 use satverb_dsp::delay::{DUAL, SPRING, SPRING_MS};
 use satverb_dsp::filter::Band;
 use satverb_dsp::params::{
-    order_index, order_of, strip_shape, DIV_BEATS, DIV_NAMES, DLY_MODES, FRZ_MODES, GATE_MODES, GATE_SOURCES, GRAIN_SHAPES, MIDI_CHANNELS, ORDER_NAMES, RANGE_INF_DB,
-    RVB_ALGOS, SHIMMER_MODES, STAGES, SYNC_MODES, TXT_ALGOS, VAP_FX,
+    order_index, order_of, strip_shape, DIV_BEATS, DIV_NAMES, DLY_MODES, FRZ_MODES, GATE_MODES, GATE_SOURCES, GRAIN_SHAPES, MIDI_CHANNELS, MOD_SHAPES, MOD_TARGETS,
+    ORDER_NAMES, RANGE_INF_DB, RVB_ALGOS, SCALES, SHIMMER_MODES, STAGES, SYNC_MODES, TILE_NAMES, TXT_ALGOS, VAP_FX,
 };
 use satverb_dsp::texture::{RESONATOR, SHIMMER, VAPORIZE};
 use std::ops::{Deref, DerefMut};
@@ -118,23 +121,57 @@ const O_INH: usize = 121;
 const O_DEC: usize = 122;
 const O_DET: usize = 123;
 const O_BRI: usize = 124;
+// pass 3 (spec 20)
+const D_OFFSET: usize = 130;
+const D_TAPE: usize = 131;
+const D_MOD: usize = 132;
+const D_MOD_RATE: usize = 133;
+const D_TENSION: usize = 134;
+const D_CHIRP: usize = 135;
+const D_OUT: usize = 136;
+const R_MOD_SHAPE: usize = 140;
+const R_MOD_TGT: usize = 141;
+const R_EARLY: usize = 142;
+const R_BANDW: usize = 143;
+const R_SPREAD: usize = 144;
+const R_BLOOM: usize = 145;
+const R_OUT: usize = 146;
+const T_OUT: usize = 150;
+const V_SCALE: usize = 151;
+const H_SCALE: usize = 152;
+const H_MOD: usize = 153;
+const H_MOD_RATE: usize = 154;
+const O_MOD: usize = 155;
+const O_MOD_RATE: usize = 156;
+const O_TAME: usize = 157;
+/// the strips' BIAS, ASYM, TILE: `SAT_X + 3 * module` (DLY, RVB, TXT)
+const SAT_X: usize = 160;
+/// the strips' first slot (SAT on; + 1 shape, + 2 drive, + 3 stage), per module
+const SAT_BASE: [usize; 3] = [D_SAT, R_SAT, T_SAT];
+/// the strip menu's CUSTOM (the drawn curve)
+const CUSTOM_MENU: i32 = 16;
+/// curve editor: points per curve
+const DRAW_PTS: usize = PT_CAP;
 
 /// `hub_tab`: the modules or the GATE page.
 const PAGE_GATE: i32 = 1;
 
 // layout (logical units, the mockup's 125 % frame at 100 %): the three module columns, the meter column, the output column
-const COL_D: f32 = 10.0;
-const COL_R: f32 = 170.0;
-const COL_T: f32 = 408.0;
-const COL_MTR: f32 = 644.0;
-const COL_OUT: f32 = 698.0;
+/// the three module columns, left to right in ROUTING order
+const COL_X: [f32; 3] = [10.0, 248.0, 486.0];
+const MOD_W: f32 = 224.0;
+const COL_MTR: f32 = 720.0;
+const COL_OUT: f32 = 772.0;
 const OUT_W: f32 = 92.0;
+/// a module's VU beside its display, the display's width left of it
+const VU_W: f32 = 11.0;
+const DISP_W: f32 = MOD_W - VU_W - 2.0;
+/// the sat strip's curve thumbnail
+const THUMB: f32 = 44.0;
 /// a cell and the step between cells
 const CW: f32 = 68.0;
 const CS: f32 = 78.0;
 const CH: f32 = 42.0;
-const MOD2_W: f32 = 146.0;
-const MOD3_W: f32 = 224.0;
 const HEAD_Y: f32 = 8.0;
 const TAG_Y: f32 = 38.0;
 const DISP_Y: f32 = 64.0;
@@ -145,10 +182,20 @@ const R3: f32 = 276.0;
 const STRIP_Y: f32 = 334.0;
 const STRIP_H: f32 = 44.0;
 
-/// The strip's shapes as the menu shows them (`params::STRIP_SHAPES`, upper case).
-const STRIP_UP: [&str; 16] = [
+/// The strip's shapes as the menu shows them (`params::STRIP_SHAPES`, upper case; the grain saturator has all but CUSTOM).
+const STRIP_UP: [&str; 17] = [
     "TUBE", "SOFT", "RATIONAL", "ATAN", "HARD", "TRI FOLD", "SINE FOLD", "CROSSOVER", "CHEBY", "WRAP", "RECTIFY", "BITCRUSH", "ASYM FOLD", "DIODE", "RATIO 2:1", "RATIO 4:1",
+    "CUSTOM",
 ];
+
+/// A module's meter: level and peak hold per side, when each hold was set, the last over.
+#[derive(Clone, Copy, Default)]
+struct ModVu {
+    v: [f32; 2],
+    hold: [f32; 2],
+    hold_t: [f64; 2],
+    clip_t: f64,
+}
 
 #[derive(Clone, Copy)]
 enum MenuKind {
@@ -259,6 +306,22 @@ pub struct State {
     chip_moved: bool,
     /// CLEAR held down
     clear_down: bool,
+    /// a route number pressed: the slot id being moved (DLY / RVB / TXT / GTE), -1 none
+    route_drag: i32,
+    /// per module (DLY, RVB, TXT): its meter, and whether its sat strip's extended view is open
+    mvu: [ModVu; 3],
+    ext: [bool; 3],
+    /// the module whose drawn curve is being edited (-1 none); the shape was seen on CUSTOM since (another pick closes it)
+    cedit: i32,
+    edit_seen: bool,
+    /// curve editor: mirror tool on (odd, or even with `even`), the dragged point, the dragged handle and whether on its ghost
+    sym_mode: bool,
+    even: bool,
+    cpt: usize,
+    chd: usize,
+    chg: bool,
+    /// the strips' shaper tables, for the curve pictures
+    luts: [ShaperLut; 3],
     // window resize grip
     resizing: bool,
     resize_off: (f32, f32),
@@ -289,6 +352,10 @@ impl State {
             self.dscope_t = now;
             self.meter_t = now;
             self.ir.rebase(now);
+            for v in self.mvu.iter_mut() {
+                v.hold_t = [now; 2];
+                v.clip_t = -10.0;
+            }
         }
     }
 
@@ -317,7 +384,9 @@ impl State {
             sp(n, 1, 0, 1.0);
         }
         sp(R_PRE, 2, 1, 0.1);
-        sp(R_RATE, 1, 0, 0.01);
+        for n in [R_RATE, D_MOD_RATE, H_MOD_RATE, O_MOD_RATE] {
+            sp(n, 1, 0, 0.01);
+        }
         sp(V_RATE, 1, 2, 0.01);
         sp(S_ATTACK, 1, 0, 0.1);
         sp(S_HOLD, 2, 1, 1.0);
@@ -376,6 +445,17 @@ impl State {
             chip_x0: 0.0,
             chip_moved: false,
             clear_down: false,
+            route_drag: -1,
+            mvu: [ModVu { clip_t: -10.0, ..Default::default() }; 3],
+            ext: [false; 3],
+            cedit: -1,
+            edit_seen: false,
+            sym_mode: true,
+            even: false,
+            cpt: 0,
+            chd: 0,
+            chg: false,
+            luts: std::array::from_fn(|_| ShaperLut::new(0)),
             resizing: false,
             resize_off: (0.0, 0.0),
             ptr_pt: (0.0, 0.0),
@@ -438,6 +518,15 @@ impl State {
         }
         for _ in 0..16 {
             d.meter.push([0.3, 1.0, 0.4, 0.3, -1.0, 0.0]);
+        }
+    }
+
+    /// Tests: open strip `k`'s extended view, and its curve editor with `edit`.
+    #[cfg(test)]
+    pub(crate) fn open_ext(&mut self, k: usize, edit: bool) {
+        self.ext[k] = true;
+        if edit {
+            self.cedit = k as i32;
         }
     }
 
@@ -594,16 +683,17 @@ impl<'a> DerefMut for Gui<'a> {
 const ABOUT_TEXT: &[&[&str]] = &[
     &["Delay, reverb and texture in series, each with its own saturator.", "Tails that get dirtier as they ring :>"],
     &["[DELAY] ECHO / PING / DUAL / SPRING. [REVERB] ROOM / PLATE / HALL / CLOUD / TANK and VAST, the huge one. [TEXTURE] VAPORIZE (granular), SHIMMER (a pitch loop) and RESONATOR (bowls to cymbals)."],
-    &["Click a module's tag, or its chip under [ROUTING], to switch it on or off. Drag a chip to change the order."],
-    &["Each module's [SAT] strip: a shape, [STAGE] (where it sits: [PRE], [POST], in the [LOOP], or [WEAR]: every pass a little more worn) and [DRIVE], level matched."],
+    &["The columns follow [ROUTING]: click a chip to switch a module (or the gate) on or off, drag it to change the order, or drag a column's number onto another column to swap the two."],
+    &["Each module's [SAT] strip: a shape, [STAGE] ([PRE], [POST], in the [LOOP], or [WEAR]: every pass a little more worn) and [DRIVE], level matched. [=] opens the big view: BIAS, TILE, ASYM and your own curve (the pencil)."],
     &["[FREEZE] holds the sound: [TAIL] the tails, [LOOP] the last [RATE] of the input as a loop in place of the dry, [L>VRB] that loop into the modules only. [CLEAR] wipes every tail."],
-    &["[GATE] (header) opens the gate page: a gate or ducker on the wet, keyed by the dry, a sidechain or MIDI notes."],
-    &["== Meters ==", "[I] hatched, [O] solid; the correlation over the goniometer"],
+    &["[GATE] (output column) opens the gate page: a gate or ducker, keyed by the dry, a sidechain or MIDI notes, wherever it sits in the chain."],
+    &["== Meters ==", "[I] hatched, [O] solid; a meter per module beside its display; the correlation over the goniometer"],
 ];
 const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Drag] the GATE scope to zoom it and set its time window", "[Drag] a band graph: x = FREQ, y = BW"];
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1a pass 3", &["Columns follow ROUTING (drag a number to swap), GATE as a routing slot, OUT per module + module meters, DELAY OFFSET / TAPE / MOD, SPRING TENSION / CHIRP, REVERB MOD SHAPE / TARGET + character cells, SCALE, RESONATOR TAME + vibrato, the SAT view: BIAS / TILE / ASYM and a drawn curve."]),
     ("v0.1a pass 2", &["DELAY, REVERB and TEXTURE in series in any order, a sat strip each, VAST, VAPORIZE, SHIMMER rebuilt, RESONATOR, the GATE page with MIDI NOTE / CH, CLEAR, correlation + goniometer."]),
     ("v0.1a", &["First version: twelve algos, saturation PRE / LOOP / POST with two scenes, three freezes, gate / duck, PRE + LOOP EQ."]),
 ];
@@ -696,17 +786,43 @@ fn fmt_slot(n: usize, v: f32) -> String {
         R_ALGO => choice(&RVB_ALGOS, v),
         T_ALGO => choice(&TXT_ALGOS, v),
         D_FREQ | R_FREQ | H_FREQ => hz(v),
-        R_RATE => if v >= 10.0 { format!("{:.0}Hz", v) } else { format!("{:.1}Hz", v) },
-        n if n == D_SAT + 1 || n == R_SAT + 1 || n == T_SAT + 1 || n == V_FX_SHAPE => choice(&STRIP_UP, v),
+        R_RATE | D_MOD_RATE | H_MOD_RATE | O_MOD_RATE => {
+            if v >= 10.0 {
+                format!("{:.0}Hz", v)
+            } else if v >= 0.1 {
+                format!("{:.1}Hz", v)
+            } else {
+                format!("{:.2}Hz", v)
+            }
+        }
+        D_OUT | R_OUT | T_OUT => format!("{:+.1}dB", v),
+        D_OFFSET => {
+            if v.abs() < 0.05 {
+                "0%".into()
+            } else {
+                format!("{}+{:.0}%", if v < 0.0 { "L" } else { "R" }, v.abs() * 0.5)
+            }
+        }
+        R_MOD_SHAPE => choice(&MOD_SHAPES, v),
+        R_MOD_TGT => choice(&MOD_TARGETS, v),
+        V_SCALE | H_SCALE => choice(&SCALES, v),
+        n if (SAT_X..SAT_X + 9).contains(&n) && (n - SAT_X) % 3 == 2 => choice(&TILE_NAMES, v),
+        n if (SAT_X..SAT_X + 9).contains(&n) && (n - SAT_X) % 3 == 0 => format!("{:+.0}%", v),
+        n if n == D_SAT + 1 || n == R_SAT + 1 || n == T_SAT + 1 => choice(&STRIP_UP, v),
+        V_FX_SHAPE => choice(&STRIP_UP[..16], v),
         n if n == D_SAT + 3 || n == R_SAT + 3 || n == T_SAT + 3 => choice(&STAGES, v),
         V_SHAPE => choice(&GRAIN_SHAPES, v),
         V_FX => choice(&VAP_FX, v),
         H_MODE => choice(&SHIMMER_MODES, v),
-        V_DENS => format!("{:.1}/s", 100f32.powf(p)),
-        V_LEN => ms(10.0 * 100f32.powf(p)),
+        V_DENS => {
+            let d = 200f32.powf(p);
+            if d >= 10.0 { format!("{:.0}/s", d) } else { format!("{:.1}/s", d) }
+        }
+        V_LEN => ms(10.0 * 200f32.powf(p)),
         V_POS => ms(5.0 * 400f32.powf(p)),
-        V_DET => format!("{:.0}ct", 50.0 * p),
-        V_SEM | H_SHIFT => format!("{:+.0}st", v),
+        V_DET => format!("{:.0}ct", 100.0 * p),
+        // in semitones (the unit is left off: PITCH +12 fits its half cell next to SCALE)
+        V_SEM | H_SHIFT => format!("{:+.0}", v),
         V_SEM_R => format!("+-{:.0}st", (24.0 * p).round()),
         V_RATE => {
             if v >= 99.95 {
@@ -1494,9 +1610,12 @@ impl<'a> Gui<'a> {
     }
 
 
-    /// Preset bar (header): save | name dropdown | prev next | ?
-    fn preset_bar(&mut self, y: f32, h: f32) {
-        let (sx, nx, nw, ax, qx) = (180.0, 198.0, 240.0, 440.0, 482.0);
+    /// Preset bar (header), `w` wide from `x`: save | name dropdown | prev next | ?
+    fn preset_bar(&mut self, x: f32, w: f32, y: f32, h: f32) {
+        let qx = x + w - h;
+        let ax = qx - 4.0 - 2.0 * h;
+        let (sx, nx) = (x, x + h);
+        let nw = ax - 2.0 - nx;
         if self.hbtn(sx, y, h, h, "", 0) {
             self.pending = 2;
         }
@@ -1619,8 +1738,9 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// A module's head: [TAG] (lit while on; click = on / off) and [< NAME >].
-    fn module_head(&mut self, m: u8, x: f32, w: f32, bd: f32) {
+    /// A module's head: [#] (its place in ROUTING; drag it onto another column to swap the two), [TAG] (lit while on; click
+    /// = on / off) and [< NAME >].
+    fn module_head(&mut self, m: u8, x: f32, bd: f32, order: [u8; 4]) {
         let (on_slot, sel, tag, names): (usize, usize, &str, &[&str]) = match m {
             DLY => (D_ON, D_MODE, "DELAY", &DLY_MODES),
             RVB => (R_ON, R_ALGO, "REVERB", &RVB_ALGOS),
@@ -1628,14 +1748,86 @@ impl<'a> Gui<'a> {
         };
         let on = self.sget(on_slot) > 0.5;
         self.set_dk(bd);
+        self.route_num(m, x, TAG_Y, order);
+        let (x, w) = (x + 23.0, MOD_W - 23.0);
         self.cv.set_font(1);
         let tw = (self.cv.text_w(tag) + 12.0).ceil();
         if self.hbtn(x, TAG_Y, tw, 20.0, tag, on as u8) {
             self.click_set(on_slot, if on { 0.0 } else { 1.0 });
         }
         self.dim_if(!on, bd);
-        self.arrow_sel(sel, x + tw + 4.0, TAG_Y, w - tw - 4.0, 20.0, names);
+        self.arrow_sel(sel, x + tw + 3.0, TAG_Y, w - tw - 3.0, 20.0, names);
         self.set_dk(bd);
+    }
+
+    /// A slot's place in ROUTING (1..4) in a 20-unit box; hovered or held it shows the move arrows. Press = pick it up; it
+    /// is dropped in `route_drop`.
+    fn route_num(&mut self, slot: u8, x: f32, y: f32, order: [u8; 4]) {
+        let pos = order.iter().position(|&m| m == slot).unwrap_or(0);
+        let (w, h) = (20.0, 20.0);
+        self.help_area("route", x, y, w, h);
+        let hv = self.hit(x, y, w, h) && self.menu.is_none();
+        if hv && self.press && self.act == 0 {
+            self.route_drag = slot as i32;
+            self.act = 1131;
+            self.vt1 = 0;
+            self.vt2 = 0;
+            self.press = false;
+        }
+        let held = self.route_drag == slot as i32;
+        self.setc(held);
+        if held || hv {
+            self.cv.fill(x, y, w, h);
+            self.cv.setbg();
+            // <->
+            let cy = y + (h * 0.5).floor();
+            self.cv.fill(x + 5.0, cy, w - 10.0, 1.0);
+            self.cv.tri((x + 3.0, cy + 0.5), (x + 7.0, cy - 3.0), (x + 7.0, cy + 4.0));
+            self.cv.tri((x + w - 3.0, cy + 0.5), (x + w - 7.0, cy - 3.0), (x + w - 7.0, cy + 4.0));
+        } else {
+            self.cv.boxr(x, y, w, h);
+            self.cv.set_font(2);
+            self.cv.textc_n(x, y + ((h - 8.0) * 0.5).floor(), w, &format!("{}", pos + 1));
+        }
+        self.setc(false);
+    }
+
+    /// Where a picked-up route number is dropped: on a module column (anywhere in it) or on the output column's GATE row,
+    /// the two slots swap places in the order. The column under the pointer is framed while it would take the drop.
+    fn route_drop(&mut self, cols: [u8; 3], order: [u8; 4], modules_shown: bool) {
+        if self.route_drag < 0 {
+            return;
+        }
+        let from = self.route_drag as u8;
+        let (top, bot) = (TAG_Y - 3.0, STRIP_Y + STRIP_H + 3.0);
+        let mut target: Option<(u8, f32, f32, f32, f32)> = None;
+        if modules_shown {
+            for (i, &m) in cols.iter().enumerate() {
+                if self.hit(COL_X[i] - 3.0, top, MOD_W + 6.0, bot - top) {
+                    target = Some((m, COL_X[i] - 3.0, top, MOD_W + 6.0, bot - top));
+                }
+            }
+        }
+        if self.hit(COL_OUT - 3.0, top, OUT_W + 6.0, 26.0) {
+            target = Some((GTE, COL_OUT - 3.0, top, OUT_W + 6.0, 26.0));
+        }
+        let target = target.filter(|t| t.0 != from);
+        if let Some((_, x, y, w, h)) = target {
+            self.setc(true);
+            self.cv.boxr(x, y, w, h);
+            self.setc(false);
+        }
+        if !self.down {
+            if let Some((to, ..)) = target {
+                let mut o = order;
+                let (a, b) = (o.iter().position(|&m| m == from), o.iter().position(|&m| m == to));
+                if let (Some(a), Some(b)) = (a, b) {
+                    o.swap(a, b);
+                    self.click_set(S_ORDER, order_index(o) as f32);
+                }
+            }
+            self.route_drag = -1;
+        }
     }
 
     /// A box with nothing in it (a module with fewer controls than cells), dimmed.
@@ -1788,33 +1980,131 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// A module's sat strip: [SAT][curve][SHAPE] over [STAGE][DRIVE] (`stages`: the positions this module allows).
-    fn strip(&mut self, base: usize, x: f32, y: f32, w: f32, stages: &[&str], bd: f32) {
+    /// A module's sat strip: the curve thumbnail, then [SAT][SHAPE][=] over [STAGE][DRIVE] (`stages`: the positions this
+    /// module allows). [=] opens / closes the extended view (`sat_ext`).
+    #[allow(clippy::too_many_arguments)]
+    fn strip(&mut self, k: usize, x: f32, y: f32, w: f32, stages: &[&str], bd: f32) {
+        let base = SAT_BASE[k];
         let on = self.sget(base) > 0.5;
         let rh = (STRIP_H * 0.5).floor();
+        self.dim_if(!on, bd);
+        self.sat_curve(k, x, y, THUMB, STRIP_H, false);
+        self.help_slot(base + 1, x, y, THUMB, STRIP_H);
+        let (rx, rw) = (x + THUMB - 1.0, w - THUMB + 1.0);
         self.set_dk(bd);
-        if self.hbtn(x, y, 30.0, rh + 1.0, "SAT", on as u8) {
+        if self.hbtn(rx, y, 30.0, rh + 1.0, "SAT", on as u8) {
             self.click_set(base, if on { 0.0 } else { 1.0 });
         }
         self.dim_if(!on, bd);
-        let shape = strip_shape((self.sget(base + 1) + 0.5).floor() as i32);
-        let drive = self.sget(base + 2) / 100.0;
-        self.curve_icon(x + 29.0, y, 20.0, rh + 1.0, shape, drive);
-        self.help_slot(base + 1, x + 29.0, y, 20.0, rh + 1.0);
-        self.drop(base + 1, x + 48.0, y, w - 48.0, rh + 1.0, "", &STRIP_UP, false);
-        let hw = (w * 0.5).floor();
-        self.stage_row(base + 3, x, y + rh, hw + 1.0, STRIP_H - rh, stages);
-        self.cell1(base + 2, x + hw, y + rh, w - hw, STRIP_H - rh, "DRIVE");
+        let mw = 18.0;
+        self.drop(base + 1, rx + 29.0, y, rw - 29.0 - mw + 1.0, rh + 1.0, "", &STRIP_UP, false);
+        // [=]: the extended view (works with the strip off too: the curve can be set up first)
+        self.set_dk(bd);
+        let ex = rx + rw - mw;
+        let open = self.ext[k];
+        if self.hbtn(ex, y, mw, rh + 1.0, "", open as u8) {
+            self.ext[k] = !open;
+            if open && self.cedit == k as i32 {
+                self.cedit = -1;
+            }
+        }
+        self.help_area("ext", ex, y, mw, rh + 1.0);
+        if open || self.hit(ex, y, mw, rh + 1.0) {
+            self.cv.setbg();
+        } else {
+            self.setc(false);
+        }
+        for i in 0..3 {
+            self.cv.fill(ex + 5.0, y + 7.0 + 4.0 * i as f32, mw - 10.0, 1.0);
+        }
+        self.dim_if(!on, bd);
+        let hw = (rw * 0.5).floor();
+        self.stage_row(base + 3, rx, y + rh, hw + 1.0, STRIP_H - rh, stages);
+        self.cell1(base + 2, rx + hw, y + rh, rw - hw, STRIP_H - rh, "DRIVE");
         self.set_dk(bd);
     }
 
-    /// VAPORIZE's MOD row in place of a sat strip: [MOD][icon][FX] over DRIVE (FREQ for the filters) and RAND.
+    /// The strip's parameters as the module runs them (DLY, RVB, TXT).
+    fn strip_view(&self, k: usize) -> StripParams {
+        let d = &self.env.dsp;
+        match k {
+            0 => d.delay.sat,
+            1 => d.reverb.sat,
+            _ => d.texture.sat,
+        }
+    }
+
+    /// The strip's curve as heard (accent): the shaper at DRIVE around BIAS with ASYM's share of the even part taken out
+    /// (SatDiff's plot formula), across the input +-1. `big`: the extended view's plot (grid and centre cross).
+    fn sat_curve(&mut self, k: usize, x: f32, y: f32, w: f32, h: f32, big: bool) {
+        let sp = self.strip_view(k);
+        self.s.luts[k].sync(sp.shape, &sp.tiled_curve());
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let (ix, iy, iw, ih) = if big { (x + 1.0, y + 1.0, w - 2.0, h - 2.0) } else { (x + 3.0, y + 3.0, w - 6.0, h - 6.0) };
+        if big {
+            self.grid10(ix, iy, iw, ih);
+            self.setc(false);
+            for i in 0..(w / 2.0).floor() as i32 {
+                self.cv.fill(x + i as f32 * 2.0, y + (h / 2.0).floor(), 1.0, 1.0);
+            }
+            for i in 0..(h / 2.0).floor() as i32 {
+                self.cv.fill(x + (w / 2.0).floor(), y + i as f32 * 2.0, 1.0, 1.0);
+            }
+        }
+        let pre = 10f64.powf(36.0 * sp.drive.clamp(0.0, 1.0) / 20.0);
+        let b = sp.bias.clamp(-1.0, 1.0);
+        let r = 0.5 * (1.0 - sp.asym.clamp(0.0, 1.0));
+        // one point per pixel column: a tiled or folding curve under drive turns many times across the plot
+        let n = (iw as usize).max(24);
+        let pts: Vec<(f32, f32)> = {
+            let l = &self.s.luts[k];
+            (0..=n)
+                .map(|i| {
+                    let vx = -1.0 + 2.0 * i as f64 / n as f64;
+                    let v = vx * pre + b;
+                    let vy = (l.eval(v) * (1.0 - r) - r * l.eval(2.0 * b - v)).clamp(-1.0, 1.0);
+                    (ix + (vx as f32 + 1.0) * 0.5 * (iw - 1.0), iy + (1.0 - (vy as f32 + 1.0) * 0.5) * (ih - 1.0))
+                })
+                .collect()
+        };
+        self.setc(true);
+        for p in pts.windows(2) {
+            self.cv.line(p[0].0, p[0].1, p[1].0, p[1].1);
+        }
+        self.setc(false);
+    }
+
+    /// The make-up gain the strip applies at its DRIVE, dB (the level matching).
+    fn strip_makeup_db(&self, k: usize) -> f64 {
+        let sp = self.strip_view(k);
+        let post = sp.stage == POST;
+        let g = if sp.drive <= 0.0 {
+            1.0
+        } else if sp.shape == satcomp_dsp::shapers::CUSTOM {
+            comp_gain_curve(&sp.tiled_curve(), sp.drive, post)
+        } else {
+            comp_gain_at(sp.shape, sp.drive, post)
+        };
+        20.0 * g.max(1e-9).log10()
+    }
+
+    /// VAPORIZE's MOD row in place of a sat strip: the icon, then [MOD][FX] over DRIVE (FREQ for the filters) and RAND.
     fn vap_mod_row(&mut self, x: f32, y: f32, w: f32, bd: f32) {
         let fx = ((self.sget(V_FX) + 0.5).floor() as i32).clamp(0, 4);
         let on = fx > 0;
         let rh = (STRIP_H * 0.5).floor();
+        let menu = ((self.sget(V_FX_SHAPE) + 0.5).floor() as i32).clamp(0, 15);
+        self.dim_if(!on, bd);
+        if fx == 4 {
+            self.curve_icon(x, y, THUMB, STRIP_H, strip_shape(menu), self.sget(V_FX_DRIVE) / 100.0);
+        } else {
+            self.filter_icon(x, y, THUMB, STRIP_H, fx);
+        }
+        self.help_slot(V_FX, x, y, THUMB, STRIP_H);
+        let (rx, rw) = (x + THUMB - 1.0, w - THUMB + 1.0);
         self.set_dk(bd);
-        if self.hbtn(x, y, 30.0, rh + 1.0, "MOD", on as u8) {
+        if self.hbtn(rx, y, 30.0, rh + 1.0, "MOD", on as u8) {
             if on {
                 self.vap_last_fx = fx;
                 self.click_set(V_FX, 0.0);
@@ -1824,18 +2114,12 @@ impl<'a> Gui<'a> {
             }
         }
         self.dim_if(!on, bd);
-        let menu = ((self.sget(V_FX_SHAPE) + 0.5).floor() as i32).clamp(0, 15);
-        if fx == 4 {
-            self.curve_icon(x + 29.0, y, 20.0, rh + 1.0, strip_shape(menu), self.sget(V_FX_DRIVE) / 100.0);
-        } else {
-            self.filter_icon(x + 29.0, y, 20.0, rh + 1.0, fx);
-        }
         let label = match fx {
             1..=3 => VAP_FX[fx as usize].to_string(),
             4 => format!("SAT:{}", STRIP_UP[menu as usize]),
             _ => "OFF".to_string(),
         };
-        let (dx, dw, dh) = (x + 48.0, w - 48.0, rh + 1.0);
+        let (dx, dw, dh) = (rx + 29.0, rw - 29.0, rh + 1.0);
         self.help_slot(V_FX, dx, y, dw, dh);
         let hv = self.hit(dx, y, dw, dh);
         if hv && (self.press || self.rpress) && self.act == 0 && self.menu.is_none() {
@@ -1845,7 +2129,7 @@ impl<'a> Gui<'a> {
             }
             items.push(MItem { label: String::new(), kind: 2, id: -1 });
             items.push(MItem { label: "SATURATE".into(), kind: 1, id: -1 });
-            for (i, s) in STRIP_UP.iter().enumerate() {
+            for (i, s) in STRIP_UP[..16].iter().enumerate() {
                 items.push(MItem { label: format!("SAT:{s}"), kind: 0, id: 100 + i as i32 });
             }
             let checked = if fx == 4 { 100 + menu } else { fx };
@@ -1859,9 +2143,9 @@ impl<'a> Gui<'a> {
         self.cv.tri((tx - 3.0, ty), (tx + 3.0, ty), (tx, ty + 4.0));
         self.cv.set_font(1);
         self.cv.textc(dx, y + ((dh - 8.0) * 0.5).floor(), dw - 10.0, &label);
-        let hw = (w * 0.5).floor();
-        self.cell1(V_FX_DRIVE, x, y + rh, hw + 1.0, STRIP_H - rh, if fx == 4 { "DRIVE" } else { "FREQ" });
-        self.cell1(V_FX_RAND, x + hw, y + rh, w - hw, STRIP_H - rh, "RAND");
+        let hw = (rw * 0.5).floor();
+        self.cell1(V_FX_DRIVE, rx, y + rh, hw + 1.0, STRIP_H - rh, if fx == 4 { "DRIVE" } else { "FREQ" });
+        self.cell1(V_FX_RAND, rx + hw, y + rh, rw - hw, STRIP_H - rh, "RAND");
         self.set_dk(bd);
     }
 
@@ -1881,7 +2165,7 @@ impl<'a> Gui<'a> {
 
     /// The DELAY's display: DUCK across the top, the transient scope (the input faint, the repeats over it, the delay time
     /// ticked along the edges: L on top, R at the bottom), FREE | SYNC under it.
-    fn delay_viz(&mut self, x: f32, y: f32, w: f32, h: f32, bd: f32) {
+    fn delay_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let d = self.env.dsp.delay;
         self.cell1(D_DUCK, x, y, w, 16.0, "DUCK");
         self.delay_scope(x, y + 15.0, w, h - 30.0);
@@ -1898,7 +2182,6 @@ impl<'a> Gui<'a> {
             self.press = false;
         }
         self.set_dk(keep);
-        let _ = bd;
     }
 
     fn delay_scope(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -1989,24 +2272,30 @@ impl<'a> Gui<'a> {
         self.cv.text_n(x + 4.0, y + 6.0, &s);
     }
 
-    /// VAPORIZE's grains: time runs right to left (now at the right edge, the buffer's start at the left), pan up / down, a
-    /// grain's dot swells with its window. POS is the dotted line, POS RAND's reach the faint one.
+    /// VAPORIZE's grains from the middle out: now is the centre line, further back in the buffer further out; forward grains
+    /// to the right, reversed ones to the left; pan up / down; a grain's dot swells with its window. POS is the dotted line
+    /// (both sides), POS RAND's reach the faint one.
     fn grain_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         let v = self.env.dsp.texture.vapor;
         let buf = satverb_dsp::grains::BUF_S as f32;
-        let gx = |s: f32| x + w - 3.0 - (s / buf).clamp(0.0, 1.0) * (w - 6.0);
+        let (cx, half_w) = (x + (w * 0.5).floor(), (w * 0.5).floor() - 3.0);
         let pos = 0.005 * 400f32.powf(v.pos as f32);
         let keep = self.dk;
+        self.set_dk(keep * 0.35);
+        self.setc(false);
+        self.cv.fill(cx, y + 1.0, 1.0, h - 2.0);
         for (s, faint) in [(pos, 0.6f32), (pos * (1.0 + v.pos_rand as f32), 0.3)] {
             self.set_dk(keep * faint);
             self.setc(false);
-            let px = gx(s).floor();
-            let mut yy = y + 2.0;
-            while yy < y + h - 2.0 {
-                self.cv.fill(px, yy, 1.0, 1.0);
-                yy += 3.0;
+            let off = ((s / buf).clamp(0.0, 1.0) * half_w).floor();
+            for px in [cx + off, cx - off] {
+                let mut yy = y + 2.0;
+                while yy < y + h - 2.0 {
+                    self.cv.fill(px, yy, 1.0, 1.0);
+                    yy += 3.0;
+                }
             }
         }
         self.set_dk(keep);
@@ -2020,12 +2309,17 @@ impl<'a> Gui<'a> {
                 continue;
             }
             let r = 1.0 + 2.5 * (std::f32::consts::PI * age.clamp(0.0, 1.0)).sin();
-            let px = x + w - 3.0 - p.clamp(0.0, 1.0) * (w - 6.0);
+            let px = cx + p.clamp(-1.0, 1.0) * half_w;
             self.cv.disc(px, cy - pan.clamp(-1.0, 1.0) * half, r);
         }
         self.cv.set_font(1);
         self.cv.text_n(x + 4.0, y + 4.0, &format!("{} GRAINS", n));
         self.cv.textr_n(x, y + 4.0, w - 4.0, &format!("POS {}", ms(pos * 1000.0)));
+        self.set_dk(keep * 0.5);
+        self.setc(false);
+        self.cv.text(x + 4.0, y + h - 12.0, "REV");
+        self.cv.textr(x, y + h - 12.0, w - 4.0, "FWD");
+        self.set_dk(keep);
     }
 
     /// SHIMMER: the pitch ladder the loop builds. Each pass shifts again (DUAL alternates up and down), each fainter by
@@ -2188,6 +2482,727 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
+    // ------------------------------------------------------------------ module meters
+    /// A module's own output meter beside its display: L | R with a falling peak hold; the whole meter holds the accent for
+    /// a second after an over (> 0 dBFS).
+    fn module_vu(&mut self, k: usize, x: f32, y: f32, w: f32, h: f32) {
+        let sh = self.env.shared;
+        let p = [sh.mpk[k][0].swap(0.0, Ordering::Relaxed), sh.mpk[k][1].swap(0.0, Ordering::Relaxed)];
+        let now = self.now;
+        {
+            let vu = &mut self.s.mvu[k];
+            if p[0].max(p[1]) > 1.0 {
+                vu.clip_t = now;
+            }
+            for i in 0..2 {
+                vu.v[i] = p[i].max(vu.v[i] * 0.85);
+                if p[i] >= vu.hold[i] {
+                    vu.hold[i] = p[i];
+                    vu.hold_t[i] = now;
+                } else if now - vu.hold_t[i] > 1.0 {
+                    vu.hold[i] *= 0.9;
+                }
+            }
+        }
+        let vu = self.s.mvu[k];
+        let clip = now - vu.clip_t < 1.0;
+        self.help_area("mvu", x, y, w, h);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        let bw = ((w - 3.0) * 0.5).floor();
+        let (by, bh) = (y + 1.0, h - 2.0);
+        for i in 0..2 {
+            let bx = x + 1.0 + i as f32 * (bw + 1.0);
+            self.setc(clip);
+            let fh = if clip { bh } else { (bh * self.lvf(vu.v[i])).floor() };
+            if fh > 0.0 {
+                self.cv.fill(bx, by + bh - fh, bw, fh);
+            }
+            if vu.hold[i] > 0.0001 {
+                self.setc(true);
+                let t = self.lvf(vu.hold[i]);
+                self.cv.fill(bx, by + bh - 1.0 - ((bh - 1.0) * t).floor(), bw, 1.0);
+            }
+        }
+        self.setc(false);
+    }
+
+    // ------------------------------------------------------------------ cells
+    /// Two choices in one cell (top / bottom halves): drag or wheel steps each, right-click = its list.
+    #[allow(clippy::too_many_arguments)]
+    fn choice2(&mut self, n1: usize, n2: usize, x: f32, y: f32, l1: &str, l2: &str, names1: &[&str], names2: &[&str]) {
+        let hh = (CH * 0.5).floor();
+        self.rclick_list(n1, x, y, CW, hh, Some(names1));
+        self.wheel_int(n1, x, y, CW, hh);
+        self.rclick_list(n2, x, y + hh, CW, CH - hh, Some(names2));
+        self.wheel_int(n2, x, y + hh, CW, CH - hh);
+        self.cell2(n1, n2, x, y, CW, CH, l1, l2);
+    }
+
+    /// A value over a choice (PITCH / SCALE): the bottom half steps by wheel and lists on right-click.
+    #[allow(clippy::too_many_arguments)]
+    fn val_choice(&mut self, n1: usize, n2: usize, x: f32, y: f32, l1: &str, l2: &str, names2: &[&str]) {
+        let hh = (CH * 0.5).floor();
+        self.rclick_list(n2, x, y + hh, CW, CH - hh, Some(names2));
+        self.wheel_int(n2, x, y + hh, CW, CH - hh);
+        self.cell2(n1, n2, x, y, CW, CH, l1, l2);
+    }
+
+    // ------------------------------------------------------------------ module columns
+    /// One module in the column at `x`. `theme`: the theme editor's cell grid takes this column's rows.
+    fn module_col(&mut self, m: u8, x: f32, bd: f32, theme: bool, order: [u8; 4]) {
+        let k = m as usize;
+        let d = self.env.dsp;
+        let (on, vap) = match m {
+            DLY => (d.delay.on, false),
+            RVB => (d.reverb.on, false),
+            _ => (d.texture.on, d.texture.algo == VAPORIZE),
+        };
+        self.module_head(m, x, bd, order);
+        self.dim_if(!on, bd);
+        let bdm = self.dk;
+        // the extended view (not for VAPORIZE: its row is MOD, not a sat strip)
+        let ext = self.ext[k] && !theme && !vap;
+        if ext {
+            self.sat_ext(k, x);
+        } else {
+            match m {
+                DLY => self.delay_body(x, theme),
+                RVB => self.reverb_body(x, theme),
+                _ => self.texture_body(x, theme),
+            }
+            self.module_vu(k, x + MOD_W - VU_W, DISP_Y, VU_W, DISP_H);
+            if theme {
+                self.theme_cells(CellGrid { x0: x, y0: R1, cw: 52.0, ch: CH, px: 57.0, py: 50.0 });
+            }
+        }
+        self.set_dk(bdm);
+        match m {
+            DLY => self.strip(0, x, STRIP_Y, MOD_W, &STAGES[..2], bdm),
+            RVB => self.strip(1, x, STRIP_Y, MOD_W, &STAGES, bdm),
+            _ if vap => self.vap_mod_row(x, STRIP_Y, MOD_W, bdm),
+            _ if d.texture.algo == RESONATOR => self.strip(2, x, STRIP_Y, MOD_W, &STAGES[..2], bdm),
+            _ => self.strip(2, x, STRIP_Y, MOD_W, &STAGES, bdm),
+        }
+        self.set_dk(bd);
+    }
+
+    /// DELAY: DUCK / scope / FREE | SYNC; RATE, FEEDBACK, OFFSET (SPRING: TENSION; DUAL: RATE L, RATE R, FDBK / XTALK); the
+    /// band, WIDTH, TAPE (SPRING: CHIRP); FREQ / BW, MOD / RATE, MIX / OUT.
+    fn delay_body(&mut self, x: f32, theme: bool) {
+        let d = self.env.dsp.delay;
+        self.delay_viz(x, DISP_Y, DISP_W, DISP_H);
+        if theme {
+            return;
+        }
+        let c = |i: usize| x + CS * i as f32;
+        let spring = d.mode == SPRING;
+        let sync = d.sync && !spring;
+        if d.mode == DUAL {
+            self.rate_cell(D_TIME, D_DIV, c(0), R1, "RATE L", sync);
+            self.rate_cell(D_TIME_R, D_DIV_R, c(1), R1, "RATE R", sync);
+            self.cell2(D_FB, D_XT, c(2), R1, CW, CH, "FDBK", "XTALK");
+        } else {
+            self.rate_cell(D_TIME, D_DIV, c(0), R1, if spring { "LENGTH" } else { "RATE" }, sync);
+            self.cell(D_FB, c(1), R1, CW, CH, "FEEDBACK");
+            if spring {
+                self.cell(D_TENSION, c(2), R1, CW, CH, "TENSION");
+            } else {
+                self.cell(D_OFFSET, c(2), R1, CW, CH, "OFFSET");
+            }
+        }
+        self.band_graph(D_FREQ, D_BW, c(0), R2, CW, CH, 1120);
+        self.cell(D_WIDTH, c(1), R2, CW, CH, "WIDTH");
+        if spring {
+            self.cell(D_CHIRP, c(2), R2, CW, CH, "CHIRP");
+        } else {
+            self.cell(D_TAPE, c(2), R2, CW, CH, "TAPE");
+        }
+        self.cell2(D_FREQ, D_BW, c(0), R3, CW, CH, "FREQ", "BW");
+        self.cell2(D_MOD, D_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
+        self.cell2(D_MIX, D_OUT, c(2), R3, CW, CH, "MIX", "OUT");
+    }
+
+    /// REVERB: the IR over SIZE / FEEDBACK; PRE-DLY, DIFFUSION, WIDTH; the band, MOD SHAPE / TARGET, the algo's character
+    /// cell (ROOM EARLY, PLATE BANDWIDTH, CLOUD SPREAD / BLOOM); FREQ / BW, MOD / RATE, MIX / OUT.
+    fn reverb_body(&mut self, x: f32, theme: bool) {
+        let algo = self.env.dsp.reverb.algo as usize;
+        let fy = DISP_Y + DISP_H - 16.0;
+        self.draw_ir(x, DISP_Y, DISP_W, DISP_H - 15.0);
+        self.help_area("ir", x, DISP_Y, DISP_W, DISP_H - 15.0);
+        let hw = (DISP_W * 0.5).floor();
+        self.cell1(R_SIZE, x, fy, hw + 1.0, 16.0, "SIZE");
+        self.cell1(R_FB, x + hw, fy, DISP_W - hw, 16.0, "FEEDBACK");
+        if theme {
+            return;
+        }
+        let c = |i: usize| x + CS * i as f32;
+        self.cell(R_PRE, c(0), R1, CW, CH, "PRE-DLY");
+        self.cell(R_DIFF, c(1), R1, CW, CH, "DIFFUSION");
+        self.cell(R_WIDTH, c(2), R1, CW, CH, "WIDTH");
+        self.band_graph(R_FREQ, R_BW, c(0), R2, CW, CH, 1121);
+        self.choice2(R_MOD_SHAPE, R_MOD_TGT, c(1), R2, "SHAPE", "TGT", &MOD_SHAPES, &MOD_TARGETS);
+        match RVB_ALGOS.get(algo).copied() {
+            Some("ROOM") => self.cell(R_EARLY, c(2), R2, CW, CH, "EARLY"),
+            Some("PLATE") => self.cell(R_BANDW, c(2), R2, CW, CH, "BANDWIDTH"),
+            Some("CLOUD") => self.cell2(R_SPREAD, R_BLOOM, c(2), R2, CW, CH, "SPREAD", "BLOOM"),
+            _ => self.empty_cell(c(2), R2),
+        }
+        self.cell2(R_FREQ, R_BW, c(0), R3, CW, CH, "FREQ", "BW");
+        self.cell2(R_MOD, R_RATE, c(1), R3, CW, CH, "MOD", "RATE");
+        self.cell2(R_MIX, R_OUT, c(2), R3, CW, CH, "MIX", "OUT");
+    }
+
+    /// TEXTURE: VAPORIZE, SHIMMER or RESONATOR.
+    fn texture_body(&mut self, x: f32, theme: bool) {
+        let algo = self.env.dsp.texture.algo;
+        let c = |i: usize| x + CS * i as f32;
+        let fy = DISP_Y + DISP_H - 16.0;
+        match algo {
+            VAPORIZE => {
+                let shape = (self.sget(V_SHAPE) + 0.5).floor() as i32;
+                self.window_icon(x, DISP_Y, 18.0, 16.0, shape);
+                self.help_slot(V_SHAPE, x, DISP_Y, 18.0, 16.0);
+                self.drop(V_SHAPE, x + 17.0, DISP_Y, DISP_W - 17.0, 16.0, "SHAPE", &GRAIN_SHAPES, false);
+                self.grain_viz(x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                self.help_area("grains", x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                let hw = (DISP_W * 0.5).floor();
+                self.cell1(V_DENS, x, fy, hw + 1.0, 16.0, "DENSITY");
+                self.cell1(V_DET, x + hw, fy, DISP_W - hw, 16.0, "DETUNE");
+                if theme {
+                    return;
+                }
+                self.cell2(V_LEN, V_LEN_R, c(0), R1, CW, CH, "LEN", "RAND");
+                self.cell2(V_POS, V_POS_R, c(1), R1, CW, CH, "POS", "RAND");
+                self.cell(V_REV, c(2), R1, CW, CH, "REV");
+                self.cell2(V_PAN, V_PAN_R, c(0), R2, CW, CH, "PAN", "RAND");
+                self.cell2(V_GAIN, V_GAIN_R, c(1), R2, CW, CH, "GAIN", "RAND");
+                self.cell(V_RATE, c(2), R2, CW, CH, "RAND RATE");
+                self.val_choice(V_SEM, V_SCALE, c(0), R3, "PITCH", "SCALE", &SCALES);
+                self.cell(V_SEM_R, c(1), R3, CW, CH, "PITCH RAND");
+            }
+            SHIMMER => {
+                self.shimmer_viz(x, DISP_Y, DISP_W, DISP_H - 15.0);
+                self.help_area("shimmer", x, DISP_Y, DISP_W, DISP_H - 15.0);
+                self.drop(H_MODE, x, fy, DISP_W, 16.0, "MODE", &SHIMMER_MODES, false);
+                if theme {
+                    return;
+                }
+                self.val_choice(H_SHIFT, H_SCALE, c(0), R1, "PITCH", "SCALE", &SCALES);
+                self.cell(H_FB, c(1), R1, CW, CH, "FEEDBACK");
+                self.cell(H_SMOOTH, c(2), R1, CW, CH, "SMOOTH");
+                self.band_graph(H_FREQ, H_BW, c(0), R2, CW, CH, 1122);
+                self.cell(H_DIFF, c(1), R2, CW, CH, "DIFFUSION");
+                self.cell(H_SIZE, c(2), R2, CW, CH, "SIZE");
+                self.cell2(H_FREQ, H_BW, c(0), R3, CW, CH, "FREQ", "BW");
+                self.cell2(H_MOD, H_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
+            }
+            _ => {
+                self.reso_viz(x, DISP_Y, DISP_W, DISP_H);
+                self.help_area("reso", x, DISP_Y, DISP_W, DISP_H);
+                if theme {
+                    return;
+                }
+                self.cell(O_TUNE, c(0), R1, CW, CH, "TUNE");
+                self.cell(O_INH, c(1), R1, CW, CH, "INHARM");
+                self.cell(O_DEC, c(2), R1, CW, CH, "DECAY");
+                self.cell(O_DET, c(0), R2, CW, CH, "DETUNE");
+                self.cell(O_BRI, c(1), R2, CW, CH, "BRIGHT");
+                self.cell(O_TAME, c(2), R2, CW, CH, "TAME");
+                self.empty_cell(c(0), R3);
+                self.cell2(O_MOD, O_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
+            }
+        }
+        self.cell2(T_MIX, T_OUT, c(2), R3, CW, CH, "MIX", "OUT");
+    }
+
+    // ------------------------------------------------------------------ the sat strip's extended view
+    /// The extended view over the display and the first two rows: the curve as heard (DRIVE, MAKEUP) with the pencil that
+    /// opens the drawn-curve editor (and picks CUSTOM); BIAS / TILE and ASYM in the third row.
+    fn sat_ext(&mut self, k: usize, x: f32) {
+        let base = SAT_BASE[k];
+        let (px, py, pw, ph) = (x, DISP_Y, MOD_W, R2 + CH - DISP_Y);
+        let custom = (self.sget(base + 1) + 0.5).floor() as i32 == CUSTOM_MENU;
+        if self.cedit == k as i32 {
+            if custom {
+                self.edit_seen = true;
+            } else if self.edit_seen {
+                self.cedit = -1; // another shape was picked
+            }
+        }
+        let (bx, by) = (px + pw - 19.0, py + 3.0);
+        if self.hit(bx, by, 16.0, 16.0) && self.press && self.act == 0 && self.menu.is_none() {
+            if self.cedit == k as i32 {
+                self.cedit = -1;
+            } else {
+                self.cedit = k as i32;
+                self.edit_seen = false;
+                self.click_set(base + 1, CUSTOM_MENU as f32);
+                // the mirror tool is the default, unless the stored curve is lopsided: opening must not alter it
+                self.sym_mode = self.curves()[k].is_odd();
+                self.even = false;
+            }
+            self.press = false;
+        }
+        if self.cedit == k as i32 {
+            self.setc(false);
+            self.cv.boxr(px, py, pw, ph);
+            self.draw_curve_edit(k, px, py, pw, ph);
+            self.tool_btn(bx, by, 3, false);
+            self.help_area("curve", px, py, pw, ph);
+        } else {
+            self.sat_curve(k, px, py, pw, ph, true);
+            self.help_area("plot", px, py, pw, ph);
+            self.tool_btn(bx, by, 0, false);
+            self.help_area("pencil", bx, by, 16.0, 16.0);
+            let sp = self.strip_view(k);
+            self.cv.set_font(1);
+            self.setc(false);
+            self.cv.text_n(px + 4.0, py + 5.0, &format!("DRIVE +{:.1}dB", 36.0 * sp.drive.clamp(0.0, 1.0)));
+            let mk = self.strip_makeup_db(k);
+            self.cv.textr_n(px, py + ph - 13.0, pw - 4.0, &format!("MAKEUP {:+.1}dB", if mk.abs() < 0.05 { 0.0 } else { mk }));
+            self.cv.text(px + 4.0, py + ph - 13.0, STRIP_UP[(self.sget(base + 1) + 0.5).floor().clamp(0.0, 16.0) as usize]);
+        }
+        let bs = SAT_X + 3 * k;
+        self.bias_tile(bs, bs + 2, base + 1, x, R3, CW + CS, CH);
+        self.cell(bs + 1, x + 2.0 * CS, R3, CW, CH, "ASYM");
+    }
+
+    /// BIAS slider (top half) with the three tile buttons under it: FLAT (diagonal), MIRROR (triangle), REPEAT (saw); the
+    /// tile buttons are dimmed and inert on the shapes that tile themselves. (SatDiff's bias_tile.)
+    #[allow(clippy::too_many_arguments)]
+    fn bias_tile(&mut self, bs: usize, ts: usize, shape_slot: usize, x: f32, y: f32, w: f32, h: f32) {
+        let hh = (h * 0.5).floor();
+        self.help_slot(bs, x, y, w, hh);
+        self.help_slot(ts, x, y + hh, w, h - hh);
+        let ha = self.hit(x, y, w, hh);
+        if ha && self.press && self.act == 0 && self.menu.is_none() {
+            self.begin_drag(bs);
+        }
+        if ha && self.wheel != 0 {
+            self.wheel_adj(bs);
+        }
+        let act = self.act;
+        self.setc(act == bs as i32);
+        self.cv.boxr(x, y, w, h);
+        self.setc(false);
+        self.cv.fill(x, y + hh, w, 1.0);
+        self.cv.set_font(1);
+        self.setc(act == bs as i32);
+        let vb = self.sget(bs);
+        let sb = self.fmt(bs, vb);
+        let tb = self.n2t(bs, vb);
+        self.cv.text(x + 3.0, y + 3.0, "BIAS");
+        self.cv.textr_n(x, y + 3.0, w - 3.0, &sb);
+        // a centred bar: BIAS runs both ways from 0
+        let (mid, half) = (x + (w * 0.5).floor(), (w * 0.5).floor() - 2.0);
+        let len = ((tb - 0.5) * 2.0 * half).round();
+        if len >= 0.0 {
+            self.cv.fill(mid, y + hh - 3.0, len.max(1.0), 1.0);
+        } else {
+            self.cv.fill(mid + len, y + hh - 3.0, -len, 1.0);
+        }
+        self.setc(false);
+        let applies = tile_applies(strip_shape((self.sget(shape_slot) + 0.5).floor() as i32));
+        let keep_dk = self.dk;
+        if !applies {
+            self.set_dk(keep_dk * 0.35);
+        }
+        let sel = if applies { (self.sget(ts) + 0.5).floor() as i32 } else { -1 };
+        let (sy, sh) = (y + hh + 1.0, h - hh - 1.0);
+        for i in 0..3i32 {
+            let sx = x + (w * i as f32 / 3.0).floor();
+            let sx2 = x + (w * (i + 1) as f32 / 3.0).floor();
+            let sw = sx2 - sx;
+            let hv = self.hit(sx, sy, sw, sh) && applies;
+            if hv && self.press && self.act == 0 && self.menu.is_none() {
+                self.click_set(ts, i as f32);
+                self.press = false;
+            }
+            let lit = sel == i || hv;
+            self.setc(false);
+            if lit {
+                self.cv.fill(sx + if i > 0 { 1.0 } else { 0.0 }, sy, sw - if i > 0 { 1.0 } else { 0.0 } - if i < 2 { 0.0 } else { 1.0 }, sh - 1.0);
+                self.cv.setbg();
+            }
+            if i > 0 && !lit {
+                self.cv.fill(sx, sy, 1.0, sh - 1.0);
+            }
+            let (cx, t, b) = (sx + sw * 0.5, sy + 4.0, sy + sh - 6.0);
+            match i {
+                0 => self.cv.line(cx - 7.0, b, cx + 7.0, t),
+                1 => {
+                    self.cv.line(cx - 9.0, b, cx, t);
+                    self.cv.line(cx, t, cx + 9.0, b);
+                }
+                _ => {
+                    self.cv.line(cx - 9.0, b, cx - 2.0, t);
+                    self.cv.line(cx - 2.0, t, cx - 2.0, b);
+                    self.cv.line(cx - 2.0, b, cx + 5.0, t);
+                    self.cv.line(cx + 5.0, t, cx + 5.0, b);
+                }
+            }
+        }
+        self.set_dk(keep_dk);
+        self.setc(false);
+    }
+
+    /// 16 x 16 tool button, lit while its tool is active: 0 pencil, 1 odd (point mirror), 2 even (Y mirror), 3 close.
+    fn tool_btn(&mut self, x: f32, y: f32, kind: u8, lit: bool) {
+        let hv = self.hit(x, y, 16.0, 16.0);
+        self.setc(false);
+        if lit || hv {
+            self.cv.fill(x, y, 16.0, 16.0);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, 16.0, 16.0);
+        }
+        let (ox, oy) = (x + 2.0, y + 2.0);
+        let l = |s: &Self, a: f32, b: f32, c: f32, d: f32| s.cv.line(ox + a, oy + b, ox + c, oy + d);
+        match kind {
+            0 => {
+                l(self, 9.0, 1.0, 11.0, 3.0);
+                l(self, 9.0, 1.0, 1.0, 9.0);
+                l(self, 11.0, 3.0, 3.0, 11.0);
+                l(self, 1.0, 9.0, 0.0, 12.0);
+                l(self, 3.0, 11.0, 0.0, 12.0);
+            }
+            1 => {
+                for w in [(0.0, 11.0), (3.0, 11.0), (5.0, 9.0), (6.0, 6.0), (7.0, 3.0), (9.0, 1.0), (12.0, 1.0)].windows(2) {
+                    l(self, w[0].0, w[0].1, w[1].0, w[1].1);
+                }
+                self.cv.fill(ox + 5.0, oy + 5.0, 2.0, 2.0);
+            }
+            2 => {
+                for w in [(0.0, 2.0), (2.0, 7.0), (4.0, 10.0), (6.0, 11.0), (8.0, 10.0), (10.0, 7.0), (12.0, 2.0)].windows(2) {
+                    l(self, w[0].0, w[0].1, w[1].0, w[1].1);
+                }
+                for k in [0.0, 4.0, 8.0] {
+                    self.cv.fill(ox + 6.0, oy + k, 1.0, 2.0);
+                }
+            }
+            _ => {
+                l(self, 1.0, 1.0, 11.0, 11.0);
+                l(self, 11.0, 1.0, 1.0, 11.0);
+            }
+        }
+        self.setc(false);
+    }
+
+    /// The drawn-curve editor for strip `k` (SatDiff's draw view; unity input, independent of drive / bias). LINEAR | CURVE
+    /// on the left; tools left of the close cross: free (pencil), odd and even mirrors (the right half drawn, the left
+    /// derived). Click empty space = add a point (and drag it), drag = move, double-click = remove; the hollow handles bend a
+    /// segment (double-click straightens it). The end points move in y only. The curve is stored with the plug-in's state
+    /// and with presets, not as a parameter.
+    fn draw_curve_edit(&mut self, k: usize, x: f32, y: f32, w: f32, h: f32) {
+        let mut all = self.curves();
+        let mut c = all[k];
+        let before = c;
+        let mut lin = c.linear;
+        if let Some(i) = self.seg(x + 3.0, y + 3.0, 104.0, 16.0, &["LINEAR", "CURVE"], if lin { 0 } else { 1 }) {
+            lin = i == 0;
+            c.linear = lin;
+            self.press = false;
+        }
+        let (pen_x, sym_x, ev_x) = (x + w - 73.0, x + w - 55.0, x + w - 37.0);
+        let (hp, hs, he) = (self.hit(pen_x, y + 3.0, 16.0, 16.0), self.hit(sym_x, y + 3.0, 16.0, 16.0), self.hit(ev_x, y + 3.0, 16.0, 16.0));
+        if self.press && self.act == 0 {
+            let (half, half_b) = {
+                let (h, b) = c.right_half();
+                if h.is_empty() { (vec![(1.0, 1.0)], vec![0.0]) } else { (h, b) }
+            };
+            if hp && self.sym_mode {
+                self.sym_mode = false;
+                self.press = false;
+            } else if hs && (!self.sym_mode || self.even) {
+                c = if self.sym_mode { Curve::from_half(&half, &half_b, false, lin) } else { Curve::from_half(&c.odd_half_n(DRAW_PTS), &[], false, lin) };
+                self.sym_mode = true;
+                self.even = false;
+                self.press = false;
+            } else if he && (!self.sym_mode || !self.even) {
+                c = if self.sym_mode { Curve::from_half(&half, &half_b, true, lin) } else { Curve::from_half(&c.even_half_n(DRAW_PTS), &[], true, lin) };
+                self.sym_mode = true;
+                self.even = true;
+                self.press = false;
+            }
+        }
+        let sym = self.sym_mode;
+        let m: f32 = if self.even { 1.0 } else { -1.0 };
+        let (ex, ey, ew, eh) = (x + 22.0, y + 22.0, w - 44.0, h - 44.0);
+        let (px, py) = (|vx: f32| ex + (vx + 1.0) * 0.5 * (ew - 1.0), |vy: f32| ey + (1.0 - (vy + 1.0) * 0.5) * (eh - 1.0));
+        let to_v = |mx: f32, my: f32| (((mx - ex) / (ew - 1.0)) * 2.0 - 1.0, 1.0 - ((my - ey) / (eh - 1.0)) * 2.0);
+        self.grid10(ex, ey, ew - 1.0, eh - 1.0);
+        let (mut hv, mut hb): (Vec<(f32, f32)>, Vec<f32>) = if sym {
+            let (h, b) = c.right_half();
+            if h.is_empty() { (vec![(1.0, 1.0)], vec![0.0]) } else { (h, b) }
+        } else {
+            (c.pts().to_vec(), c.bend[..c.n - 1].to_vec())
+        };
+        let cap = if sym { DRAW_PTS / 2 } else { DRAW_PTS };
+        let interior = |i: usize, n: usize| if sym { i + 1 < n } else { i > 0 && i + 1 < n };
+        let xlo = |hv: &Vec<(f32, f32)>, i: usize| if i == 0 { if sym { 0.0 } else { -1.0 } } else { hv[i - 1].0 };
+        type Hand = (usize, (f32, f32), f32, Option<((f32, f32), f32)>);
+        let mut hands: Vec<Hand> = Vec::new();
+        if sym {
+            let nh = hv.len();
+            let first = c.n.saturating_sub(nh);
+            for j in 0..nh {
+                if j == 0 && !self.even {
+                    continue;
+                }
+                let kf = if j == 0 { first.wrapping_sub(1) } else { first + j - 1 };
+                if kf >= c.n - 1 {
+                    continue;
+                }
+                let (xm, by) = c.handle_base(kf);
+                let ghost = if j >= 1 && first >= j + 1 {
+                    let kl = first - 1 - j;
+                    let (gx, gb) = c.handle_base(kl);
+                    Some(((gx, gb + c.bend[kl]), gb))
+                } else {
+                    None
+                };
+                hands.push((j, (xm, by + c.bend[kf]), by, ghost));
+            }
+        } else {
+            for kk in 0..c.n - 1 {
+                let (xm, by) = c.handle_base(kk);
+                hands.push((kk, (xm, by + c.bend[kk]), by, None));
+            }
+        }
+        let pick = |s: &Self, hv: &Vec<(f32, f32)>| -> Option<usize> {
+            let mut best: Option<(usize, f32)> = None;
+            for (i, &(vx, vy)) in hv.iter().enumerate() {
+                let mut d = ((s.kit.mx - px(vx)).powi(2) + (s.kit.my - py(vy)).powi(2)).sqrt();
+                if sym {
+                    d = d.min(((s.kit.mx - px(-vx)).powi(2) + (s.kit.my - py(m * vy)).powi(2)).sqrt());
+                }
+                if d <= 6.0 && best.map_or(true, |b| d < b.1) {
+                    best = Some((i, d));
+                }
+            }
+            best.map(|b| b.0)
+        };
+        let pick_hand = |s: &Self, hands: &Vec<Hand>| -> Option<(usize, bool)> {
+            let mut best: Option<((usize, bool), f32)> = None;
+            for (i, hd) in hands.iter().enumerate() {
+                let d = ((s.kit.mx - px((hd.1).0)).powi(2) + (s.kit.my - py((hd.1).1)).powi(2)).sqrt();
+                if d <= 5.0 && best.map_or(true, |b| d < b.1) {
+                    best = Some(((i, false), d));
+                }
+                if let Some(((gx, gy), _)) = hd.3 {
+                    let d = ((s.kit.mx - px(gx)).powi(2) + (s.kit.my - py(gy)).powi(2)).sqrt();
+                    if d <= 5.0 && best.map_or(true, |b| d < b.1) {
+                        best = Some(((i, true), d));
+                    }
+                }
+            }
+            best.map(|b| b.0)
+        };
+        let in_box = self.hit(x, y, w, h) && !self.hit(pen_x - 2.0, y, w - (pen_x - x) + 2.0, 22.0) && !self.hit(x, y, 110.0, 22.0) && self.menu.is_none();
+        if in_box && self.press && self.act == 0 {
+            let n = hv.len();
+            if let Some(i) = pick(self, &hv) {
+                if self.dbl(200 + i as i32) && interior(i, n) {
+                    hv.remove(i);
+                    if sym {
+                        hb[i + 1] = 0.0;
+                        hb.remove(i);
+                    } else {
+                        hb[i - 1] = 0.0;
+                        hb.remove(i);
+                    }
+                    self.last_clk_n = 0;
+                } else {
+                    self.act = 1160;
+                    self.cpt = i;
+                }
+            } else if let Some((hi, ghost)) = pick_hand(self, &hands) {
+                let idx = hands[hi].0;
+                if self.dbl(300 + idx as i32) {
+                    hb[idx] = 0.0;
+                    self.last_clk_n = 0;
+                } else {
+                    self.act = 1161;
+                    self.chd = hi;
+                    self.chg = ghost;
+                }
+            } else if n < cap {
+                let (mut vx, mut vy) = to_v(self.mx, self.my);
+                if sym && vx < 0.0 {
+                    vx = -vx;
+                    vy *= m;
+                }
+                let at = if sym { hv.iter().position(|p| p.0 > vx) } else { (1..n).find(|&kk| hv[kk].0 > vx) }.unwrap_or(n - 1);
+                let room = vx - xlo(&hv, at) >= MIN_GAP && hv[at].0 - vx >= MIN_GAP;
+                if room {
+                    hv.insert(at, (vx, vy.clamp(-1.0, 1.0)));
+                    if sym {
+                        hb[at] = 0.0;
+                        hb.insert(at + 1, 0.0);
+                    } else {
+                        hb[at - 1] = 0.0;
+                        hb.insert(at, 0.0);
+                    }
+                    self.act = 1160;
+                    self.cpt = at;
+                    self.last_clk_n = 0;
+                }
+            }
+            self.vt1 = 0;
+            self.vt2 = 0;
+            self.press = false;
+        }
+        if self.act == 1160 && self.down && self.cpt < hv.len() {
+            let (mut vx, mut vy) = to_v(self.mx, self.my);
+            let i = self.cpt;
+            if sym && vx < 0.0 {
+                vx = -vx;
+                vy *= m;
+            }
+            let n = hv.len();
+            if interior(i, n) {
+                hv[i].0 = vx.clamp(xlo(&hv, i) + MIN_GAP, hv[i + 1].0 - MIN_GAP);
+            }
+            hv[i].1 = vy.clamp(-1.0, 1.0);
+        }
+        if self.act == 1161 && self.down && self.chd < hands.len() {
+            let (_, vy) = to_v(self.mx, self.my);
+            let hd = &hands[self.chd];
+            let b = match (self.chg, hd.3) {
+                (true, Some((_, gbase))) => m * (vy.clamp(-1.0, 1.0) - gbase),
+                _ => vy.clamp(-1.0, 1.0) - hd.2,
+            };
+            hb[hd.0] = b.clamp(-MAX_BEND, MAX_BEND);
+        }
+        c = if sym { Curve::from_half(&hv, &hb, self.even, lin) } else { Curve::from_points_bends(&hv, &hb, lin) };
+        c.tile = before.tile;
+        if c != before {
+            all[k] = c;
+            self.set_curves(&all);
+        }
+        // identity and the +-1 frame (dotted), the curve, then the points
+        let prev = self.dk;
+        self.set_dk(prev * 0.5);
+        self.setc(false);
+        for i in 0..(ew / 3.0).floor() as i32 {
+            let vx = -1.0 + 2.0 * i as f32 / (ew / 3.0).floor();
+            self.cv.fill(px(vx), py(vx), 1.0, 1.0);
+            self.cv.fill(px(vx), py(1.0), 1.0, 1.0);
+            self.cv.fill(px(vx), py(-1.0), 1.0, 1.0);
+            self.cv.fill(px(1.0), py(vx), 1.0, 1.0);
+            self.cv.fill(px(-1.0), py(vx), 1.0, 1.0);
+        }
+        self.set_dk(prev);
+        let n = 96;
+        let (mut lx, mut ly) = (px(-1.0), py(c.eval(-1.0) as f32));
+        for i in 1..=n {
+            let vx = -1.0 + 2.0 * i as f32 / n as f32;
+            let (qx, qy) = (px(vx), py(c.eval(vx as f64) as f32));
+            if sym && vx <= 0.0 {
+                self.setc(true);
+                if i % 2 == 0 {
+                    self.cv.line(lx, ly, qx, qy);
+                }
+            } else {
+                self.setc(false);
+                self.cv.line(lx, ly, qx, qy);
+            }
+            lx = qx;
+            ly = qy;
+        }
+        // the stretch of the curve the module's signal covers at the current drive and bias (its output peak as the gauge)
+        {
+            let sp = self.strip_view(k);
+            let vu = self.s.mvu[k];
+            let (g, b, pk) = (10f64.powf(36.0 * sp.drive.clamp(0.0, 1.0) / 20.0), sp.bias, vu.v[0].max(vu.v[1]).min(1.0) as f64);
+            if sp.on && pk > 0.0005 {
+                let (lo, hi) = ((b - pk * g).max(-1.0) as f32, (b + pk * g).min(1.0) as f32);
+                if hi > lo {
+                    let keep = self.dk;
+                    self.set_dk(keep * 0.6);
+                    self.setc(true);
+                    let steps = ((hi - lo) * 48.0).ceil().max(2.0) as i32;
+                    let (mut ax, mut ay) = (px(lo), py(c.eval(lo as f64) as f32));
+                    for j in 1..=steps {
+                        let vx = lo + (hi - lo) * j as f32 / steps as f32;
+                        let (qx, qy) = (px(vx), py(c.eval(vx as f64) as f32));
+                        self.cv.line(ax, ay, qx, qy);
+                        ax = qx;
+                        ay = qy;
+                    }
+                    self.set_dk(keep);
+                }
+            }
+        }
+        self.setc(false);
+        let hot = if self.act == 1160 { Some(self.cpt) } else { pick(self, &hv) };
+        let nh = hv.len();
+        for (i, &(vx, vy)) in hv.iter().enumerate() {
+            let (qx, qy) = (px(vx).round(), py(vy).round());
+            self.setc(hot == Some(i));
+            let end = if sym { i + 1 == nh } else { i == 0 || i + 1 == nh };
+            if end {
+                self.cv.boxr(qx - 2.0, qy - 2.0, 5.0, 5.0);
+            } else {
+                self.cv.fill(qx - 2.0, qy - 2.0, 5.0, 5.0);
+            }
+            if sym {
+                let (gx, gy) = (px(-vx).round(), py(m * vy).round());
+                let pd = self.dk;
+                self.set_dk(pd * 0.6);
+                self.cv.boxr(gx - 2.0, gy - 2.0, 5.0, 5.0);
+                self.set_dk(pd);
+            }
+        }
+        let hot_h = if self.act == 1161 { Some(self.chd) } else if hot.is_none() { pick_hand(self, &hands).map(|p| p.0) } else { None };
+        // handles from the curve as edited this frame, so they never lag the line
+        let mut now: Vec<(usize, (f32, f32))> = Vec::new();
+        if sym {
+            let nh = hv.len();
+            let first = c.n.saturating_sub(nh);
+            for j in 0..nh {
+                if (j == 0 && !self.even) || (if j == 0 { first.wrapping_sub(1) } else { first + j - 1 }) >= c.n - 1 {
+                    continue;
+                }
+                let kf = if j == 0 { first - 1 } else { first + j - 1 };
+                let (xm, by) = c.handle_base(kf);
+                now.push((j, (xm, by + c.bend[kf])));
+            }
+        } else {
+            for kk in 0..c.n - 1 {
+                let (xm, by) = c.handle_base(kk);
+                now.push((kk, (xm, by + c.bend[kk])));
+            }
+        }
+        for (idx, (hx, hy)) in now.iter() {
+            let on = hot_h.map_or(false, |hh| hands.get(hh).map_or(false, |hd| hd.0 == *idx));
+            let (qx, qy) = (px(*hx).round(), py(*hy).round());
+            self.setc(on);
+            self.cv.disc(qx, qy, 3.0);
+            self.cv.setbg();
+            self.cv.disc(qx, qy, 1.6);
+            if sym && hands.iter().any(|hd| hd.0 == *idx && hd.3.is_some()) {
+                let (gx, gy) = (px(-*hx).round(), py(c.eval(-(*hx) as f64) as f32).round());
+                let pd = self.dk;
+                self.set_dk(pd * 0.6);
+                self.setc(false);
+                self.cv.disc(gx, gy, 3.0);
+                self.cv.setbg();
+                self.cv.disc(gx, gy, 1.6);
+                self.set_dk(pd);
+            }
+        }
+        self.setc(false);
+        self.tool_btn(pen_x, y + 3.0, 0, !sym);
+        self.tool_btn(sym_x, y + 3.0, 1, sym && !self.even);
+        self.tool_btn(ev_x, y + 3.0, 2, sym && self.even);
+        self.cv.set_font(1);
+        let tool = if !sym { "FREE" } else if self.even { "EVEN" } else { "ODD" };
+        self.cv.text(x + 3.0, y + h - 11.0, &format!("DRAW {tool}"));
+        self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, DRAW_PTS));
+    }
+
     // ------------------------------------------------------------------ output column
     /// CLEAR: momentary (the parameter is up while the button is held, so the chain wipes once on the press).
     fn clear_btn(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -2271,22 +3286,28 @@ impl<'a> Gui<'a> {
         }
     }
 
-    /// The ROUTING label row, with I>O (the output level against the input level, 0.3 s) on its right.
+    /// The ROUTING label (header), left of the chips.
     fn routing_label(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        self.cv.textc(x, y + ((h - 8.0) * 0.5).floor(), w, "ROUTING");
+        self.help_area("routing", x, y, w, h);
+    }
+
+    /// I>O (the output level against the input level, 0.3 s) as one line of text at the foot of the goniometer.
+    fn io_readout(&mut self, x: f32, y: f32, w: f32) {
         let io = self.env.shared.io_db.load(Ordering::Relaxed);
         if io.is_finite() {
             self.io_disp += (io - self.io_disp) * 0.25;
         }
         let io = self.io_disp;
         self.setc(false);
-        self.cv.boxr(x, y, w, h);
         self.cv.set_font(1);
-        let ty = y + ((h - 8.0) * 0.5).floor();
-        self.cv.text(x + 3.0, ty, "ROUTING");
-        let s = if io <= -79.95 { "-INF".to_string() } else { format!("{:+.1}", if io.abs() < 0.05 { 0.0 } else { io }) };
-        self.cv.textr_n(x, ty, w - 3.0, &s);
-        self.help_area("in_out", x + w * 0.5, y, w * 0.5, h);
-        self.help_area("routing", x, y, w * 0.5, h);
+        let s = if io <= -79.95 { "-INF".to_string() } else { format!("{:+.1}dB", if io.abs() < 0.05 { 0.0 } else { io }) };
+        self.cv.text(x + 3.0, y, "I>O");
+        self.cv.textr_n(x, y, w - 3.0, &s);
+        self.help_area("in_out", x, y - 2.0, w, 12.0);
     }
 
     /// The header's GATE button: the label opens / closes the GATE page, the square switches the gate (lit = on).
@@ -2308,127 +3329,11 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ pages
-    fn modules(&mut self, bd: f32, editing: bool) {
-        let d = self.env.dsp;
-        let hb = (DISP_Y + DISP_H - 16.0, 16.0);
-
-        // ---------- DELAY
-        self.module_head(DLY, COL_D, MOD2_W, bd);
-        self.dim_if(!d.delay.on, bd);
-        let bdm = self.dk;
-        self.delay_viz(COL_D, DISP_Y, MOD2_W, DISP_H, bdm);
-        let c = |i: usize| COL_D + CS * i as f32;
-        let sync = d.delay.sync && d.delay.mode != SPRING;
-        if d.delay.mode == DUAL {
-            self.rate_cell(D_TIME, D_DIV, c(0), R1, "RATE L", sync);
-            self.rate_cell(D_TIME_R, D_DIV_R, c(1), R1, "RATE R", sync);
-            self.band_graph(D_FREQ, D_BW, c(0), R2, CW, CH, 1120);
-            self.cell2(D_FB, D_XT, c(1), R2, CW, CH, "FDBK", "XTALK");
-            self.cell2(D_FREQ, D_BW, c(0), R3, CW, CH, "FREQ", "BW");
-            self.cell2(D_WIDTH, D_MIX, c(1), R3, CW, CH, "WIDTH", "MIX");
-        } else {
-            let lbl = if d.delay.mode == SPRING { "LENGTH" } else { "RATE" };
-            self.rate_cell(D_TIME, D_DIV, c(0), R1, lbl, sync);
-            self.cell(D_FB, c(1), R1, CW, CH, "FEEDBACK");
-            self.band_graph(D_FREQ, D_BW, c(0), R2, CW, CH, 1120);
-            self.cell(D_WIDTH, c(1), R2, CW, CH, "WIDTH");
-            self.cell2(D_FREQ, D_BW, c(0), R3, CW, CH, "FREQ", "BW");
-            self.cell(D_MIX, c(1), R3, CW, CH, "MIX");
-        }
-        self.strip(D_SAT, COL_D, STRIP_Y, MOD2_W, &STAGES[..2], bdm);
-        self.set_dk(bd);
-
-        // ---------- REVERB
-        self.module_head(RVB, COL_R, MOD3_W, bd);
-        self.dim_if(!d.reverb.on, bd);
-        let bdm = self.dk;
-        self.draw_ir(COL_R, DISP_Y, MOD3_W, DISP_H);
-        self.help_area("ir", COL_R, DISP_Y, MOD3_W, DISP_H);
-        let r = |i: usize| COL_R + CS * i as f32;
-        if editing {
-            self.theme_cells(CellGrid { x0: COL_R, y0: R1, cw: 52.0, ch: CH, px: 57.0, py: 50.0 });
-        } else {
-            self.cell(R_PRE, r(0), R1, CW, CH, "PRE-DLY");
-            self.cell(R_SIZE, r(1), R1, CW, CH, "SIZE");
-            self.cell(R_FB, r(2), R1, CW, CH, "FEEDBACK");
-            self.band_graph(R_FREQ, R_BW, r(0), R2, CW, CH, 1121);
-            self.cell(R_DIFF, r(1), R2, CW, CH, "DIFFUSION");
-            self.cell(R_WIDTH, r(2), R2, CW, CH, "WIDTH");
-            self.cell2(R_FREQ, R_BW, r(0), R3, CW, CH, "FREQ", "BW");
-            self.cell2(R_MOD, R_RATE, r(1), R3, CW, CH, "MOD", "RATE");
-            self.cell(R_MIX, r(2), R3, CW, CH, "MIX");
-        }
-        self.strip(R_SAT, COL_R, STRIP_Y, MOD3_W, &STAGES, bdm);
-        self.set_dk(bd);
-
-        // ---------- TEXTURE
-        self.module_head(TXT, COL_T, MOD3_W, bd);
-        self.dim_if(!d.texture.on, bd);
-        let bdm = self.dk;
-        let t = |i: usize| COL_T + CS * i as f32;
-        match d.texture.algo {
-            VAPORIZE => {
-                self.grain_viz(COL_T, DISP_Y, MOD3_W, DISP_H - 15.0);
-                self.help_area("grains", COL_T, DISP_Y, MOD3_W, DISP_H - 15.0);
-                let shape = (self.sget(V_SHAPE) + 0.5).floor() as i32;
-                self.window_icon(COL_T, hb.0, 18.0, hb.1, shape);
-                self.help_slot(V_SHAPE, COL_T, hb.0, 18.0, hb.1);
-                let sw = 84.0;
-                self.drop(V_SHAPE, COL_T + 17.0, hb.0, sw, hb.1, "SHAPE", &GRAIN_SHAPES, false);
-                let rest = MOD3_W - 17.0 - sw + 1.0;
-                let pw = (rest * 0.5).floor();
-                self.cell1(V_POS, COL_T + 16.0 + sw, hb.0, pw + 1.0, hb.1, "POS");
-                self.cell1(V_POS_R, COL_T + 16.0 + sw + pw, hb.0, rest - pw, hb.1, "RAND");
-                self.cell(V_DENS, t(0), R1, CW, CH, "DENSITY");
-                self.cell(V_DET, t(1), R1, CW, CH, "DETUNE");
-                self.cell(V_REV, t(2), R1, CW, CH, "REV");
-                self.cell2(V_LEN, V_LEN_R, t(0), R2, CW, CH, "LEN", "RAND");
-                self.cell2(V_SEM, V_SEM_R, t(1), R2, CW, CH, "SEM", "RAND");
-                self.cell(V_RATE, t(2), R2, CW, CH, "RAND RATE");
-                self.cell2(V_PAN, V_PAN_R, t(0), R3, CW, CH, "PAN", "RAND");
-                self.cell2(V_GAIN, V_GAIN_R, t(1), R3, CW, CH, "GAIN", "RAND");
-                self.cell(T_MIX, t(2), R3, CW, CH, "MIX");
-                self.vap_mod_row(COL_T, STRIP_Y, MOD3_W, bdm);
-            }
-            SHIMMER => {
-                self.shimmer_viz(COL_T, DISP_Y, MOD3_W, DISP_H - 15.0);
-                self.help_area("shimmer", COL_T, DISP_Y, MOD3_W, DISP_H - 15.0);
-                self.drop(H_MODE, COL_T, hb.0, MOD3_W, hb.1, "MODE", &SHIMMER_MODES, false);
-                self.cell(H_SHIFT, t(0), R1, CW, CH, "SHIFT");
-                self.cell(H_FB, t(1), R1, CW, CH, "FEEDBACK");
-                self.cell(H_SMOOTH, t(2), R1, CW, CH, "SMOOTH");
-                self.band_graph(H_FREQ, H_BW, t(0), R2, CW, CH, 1122);
-                self.cell(H_DIFF, t(1), R2, CW, CH, "DIFFUSION");
-                self.cell(H_SIZE, t(2), R2, CW, CH, "SIZE");
-                self.cell2(H_FREQ, H_BW, t(0), R3, CW, CH, "FREQ", "BW");
-                self.empty_cell(t(1), R3);
-                self.cell(T_MIX, t(2), R3, CW, CH, "MIX");
-                self.strip(T_SAT, COL_T, STRIP_Y, MOD3_W, &STAGES, bdm);
-            }
-            _ => {
-                let _ = RESONATOR;
-                self.reso_viz(COL_T, DISP_Y, MOD3_W, DISP_H);
-                self.help_area("reso", COL_T, DISP_Y, MOD3_W, DISP_H);
-                self.cell(O_TUNE, t(0), R1, CW, CH, "TUNE");
-                self.cell(O_INH, t(1), R1, CW, CH, "INHARM");
-                self.cell(O_DEC, t(2), R1, CW, CH, "DECAY");
-                self.cell(O_DET, t(0), R2, CW, CH, "DETUNE");
-                self.cell(O_BRI, t(1), R2, CW, CH, "BRIGHT");
-                self.empty_cell(t(2), R2);
-                self.empty_cell(t(0), R3);
-                self.empty_cell(t(1), R3);
-                self.cell(T_MIX, t(2), R3, CW, CH, "MIX");
-                self.strip(T_SAT, COL_T, STRIP_Y, MOD3_W, &STAGES[..2], bdm);
-            }
-        }
-        self.set_dk(bd);
-    }
-
     /// The GATE page (a mini SatGate on the wet): the switches and source over the scope, the six timing / level cells under it.
     fn gate_page(&mut self, bd: f32) {
         let d = self.env.dsp;
         let (on, midi) = (d.gate_on, d.gate_src == SRC_MIDI);
-        let (x, w) = (COL_D, COL_T + MOD3_W - COL_D);
+        let (x, w) = (COL_X[0], COL_X[2] + MOD_W - COL_X[0]);
         self.set_dk(bd);
         if self.hbtn(x, TAG_Y, 72.0, 20.0, "GATE ON", on as u8) {
             self.click_set(S_GATE_ON, if on { 0.0 } else { 1.0 });
@@ -2469,35 +3374,52 @@ impl<'a> Gui<'a> {
         self.set_dk(bd);
     }
 
+    /// The modules in ROUTING order (GATE skipped) and the whole order.
+    fn columns(&self) -> ([u8; 3], [u8; 4]) {
+        let order = order_of((self.sget(S_ORDER) + 0.5).floor() as i32);
+        let mut cols = [DLY, RVB, TXT];
+        let mut i = 0;
+        for &m in order.iter().filter(|&&m| m != GTE) {
+            cols[i] = m;
+            i += 1;
+        }
+        (cols, order)
+    }
+
     fn main_page(&mut self, byp: bool, editing: bool) {
         let bd = if byp { 0.5 } else { 1.0 };
         let d = self.env.dsp;
-        let page = self.env.params.hub_tab.load(Ordering::Relaxed).clamp(0, PAGE_GATE);
-        if page == PAGE_GATE && !editing {
-            self.gate_page(bd);
+        let page = self.env.params.hub_tab.load(Ordering::Relaxed).clamp(0, PAGE_GATE) == PAGE_GATE;
+        let (cols, order) = self.columns();
+        let modules_shown = !page || editing;
+        if modules_shown {
+            for (i, &m) in cols.iter().enumerate() {
+                self.module_col(m, COL_X[i], bd, editing && i == 1, order);
+            }
         } else {
-            self.modules(bd, editing);
+            self.gate_page(bd);
         }
-        // ---------- meters: I | O full height, the correlation and the goniometer under them
+        // ---------- meters: I | O full height, MIX under them
         self.set_dk(bd);
         let mh = R3 + CH - TAG_Y;
         self.in_meter(COL_MTR, TAG_Y, 20.0, mh);
         self.out_meter(COL_MTR + 22.0, TAG_Y, 20.0, mh);
-        self.corr_gonio(COL_MTR, STRIP_Y, 42.0, STRIP_H);
+        self.cell(S_MIX, COL_MTR, STRIP_Y, 42.0, STRIP_H, "MIX");
 
-        // ---------- OUTPUT: CLEAR, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, ROUTING, MIX, OUT GAIN
-        self.clear_btn(COL_OUT, TAG_Y, OUT_W, 20.0);
-        self.freeze_cell(COL_OUT, DISP_Y, OUT_W, CH);
+        // ---------- OUTPUT: [#][GATE], correlation + goniometer, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, OUT GAIN
+        self.route_num(GTE, COL_OUT, TAG_Y, order);
+        self.gate_button(COL_OUT + 23.0, TAG_Y, OUT_W - 23.0, 20.0, page && !editing);
+        self.corr_gonio(COL_OUT, DISP_Y, OUT_W, DISP_H);
+        self.io_readout(COL_OUT, DISP_Y + DISP_H - 11.0, OUT_W);
+        self.freeze_cell(COL_OUT, R1, OUT_W, CH);
         self.dim_if(d.frz_mode == FRZ_TAIL, bd);
-        self.sync_cell(S_FRZ_SYNC, S_FRZ_MS, S_FRZ_DIV, COL_OUT, DISP_Y + 50.0, OUT_W, CH, "RATE");
+        self.sync_cell(S_FRZ_SYNC, S_FRZ_MS, S_FRZ_DIV, COL_OUT, R2, OUT_W, CH, "RATE");
         self.set_dk(bd);
-        self.cell2(S_FRZ_FILTER, S_FRZ_DECAY, COL_OUT, R1, OUT_W, CH, "FILTER", "DECAY");
+        self.cell2(S_FRZ_FILTER, S_FRZ_DECAY, COL_OUT, R3, OUT_W, CH, "FILTER", "DECAY");
         self.setc(false);
-        self.cv.fill(COL_OUT, R2 - 5.0, OUT_W, 1.0);
-        self.routing_label(COL_OUT, R2, OUT_W, 20.0);
-        self.router(COL_OUT, R2 + 19.0, OUT_W, CH - 19.0);
-        self.cell(S_MIX, COL_OUT, R3, OUT_W, CH, "MIX");
+        self.cv.fill(COL_MTR, STRIP_Y - 7.0, COL_OUT + OUT_W - COL_MTR, 1.0);
         self.cell_o(S_OUT_GAIN, COL_OUT, STRIP_Y, OUT_W, STRIP_H, "OUT GAIN");
+        self.route_drop(cols, order, modules_shown);
     }
 
     /// About page signal flow: IN > the three modules in their order > GATE > OUT. A stage lights while it is on.
@@ -2610,25 +3532,29 @@ impl<'a> Gui<'a> {
         self.cv.header_title(34.0, 16.0, 20.0, "SATVERB", &ver, 140.0, over);
         self.help_area("logo", 10.0, 6.0, 20.0, 20.0);
         self.help_area("title", 31.0, 6.0, tw + 6.0, 20.0);
-        self.preset_bar(HEAD_Y - 1.0, 18.0);
-        let page = self.env.params.hub_tab.load(Ordering::Relaxed) == PAGE_GATE;
-        self.gate_button(506.0, HEAD_Y - 1.0, 60.0, 18.0, page);
+        // oversampling at the end of the first column, the preset bar over the second, ROUTING over the third
+        let os_x = COL_X[0] + MOD_W - 42.0;
+        self.os_dropdown(os_x, HEAD_Y - 1.0, 42.0, 18.0);
+        self.help_area("os", os_x, HEAD_Y - 1.0, 42.0, 18.0);
+        self.preset_bar(COL_X[1], MOD_W, HEAD_Y - 1.0, 18.0);
+        self.routing_label(COL_X[2], HEAD_Y - 1.0, 64.0, 18.0);
+        self.router(COL_X[2] + 66.0, HEAD_Y - 1.0, MOD_W - 66.0, 18.0);
         let label = format!("{:.0}%", self.cur_scale() * 100.0);
-        if self.hbtn(COL_T + MOD3_W - 56.0, HEAD_Y - 1.0, 56.0, 18.0, &label, 0) {
+        if self.hbtn(COL_MTR, HEAD_Y - 1.0, 42.0, 18.0, &label, 0) {
             let cur = SIZES.iter().position(|v| (v - self.cur_scale()).abs() < 0.13).unwrap_or(0);
             let items = SIZES.iter().map(|v| format!("{:.0}%", v * 100.0)).collect();
-            self.open_menu(MenuKind::Size, COL_T + MOD3_W - 56.0, HEAD_Y + 17.0, items, cur);
+            self.open_menu(MenuKind::Size, COL_MTR, HEAD_Y + 17.0, items, cur);
         }
-        self.help_area("ui_scale", COL_T + MOD3_W - 56.0, HEAD_Y - 1.0, 56.0, 18.0);
-        self.os_dropdown(COL_MTR, HEAD_Y - 1.0, 42.0, 18.0);
-        self.help_area("os", COL_MTR, HEAD_Y - 1.0, 42.0, 18.0);
+        self.help_area("ui_scale", COL_MTR, HEAD_Y - 1.0, 42.0, 18.0);
         self.setc(false);
-        if self.hbtn(COL_OUT, 6.0, OUT_W, 20.0, "BYPASS", byp as u8) {
+        let half = (OUT_W * 0.5).floor();
+        self.clear_btn(COL_OUT, HEAD_Y - 1.0, half + 1.0, 18.0);
+        if self.hbtn(COL_OUT + half, HEAD_Y - 1.0, OUT_W - half, 18.0, "BYPASS", byp as u8) {
             self.click_set(S_BYPASS, if byp { 0.0 } else { 1.0 });
         }
 
         if self.app.about > 0 {
-            self.draw_about(Rect::new(COL_D, TAG_Y, COL_T + MOD3_W - COL_D, STRIP_Y + STRIP_H - TAG_Y), byp);
+            self.draw_about(Rect::new(COL_X[0], TAG_Y, COL_X[2] + MOD_W - COL_X[0], STRIP_Y + STRIP_H - TAG_Y), byp);
         } else {
             self.main_page(byp, editing);
         }
@@ -2646,10 +3572,10 @@ impl<'a> Gui<'a> {
             if osk {
                 self.mask_in();
             }
-            self.theme_picker(Rect::new(COL_R, DISP_Y, MOD3_W, DISP_H));
+            self.theme_picker(Rect::new(COL_X[1], DISP_Y, MOD_W, DISP_H));
             if osk {
                 self.unmask_in();
-                self.theme_osk(Rect::new(COL_R, DISP_Y, MOD3_W, DISP_H));
+                self.theme_osk(Rect::new(COL_X[1], DISP_Y, MOD_W, DISP_H));
             }
         }
     }
