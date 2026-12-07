@@ -15,7 +15,7 @@ use crate::blocks::coef;
 use crate::cores::Knobs;
 use crate::filter::{Band, FLOOR_HZ};
 use crate::grains::{snap_scale, GrainSet, Grains, RATE_PER_GRAIN};
-use crate::module::{mix_gains, out_gain, Ctx, OutPeaks, Swap};
+use crate::module::{mix_gains, out_gain, Ctx, OutPeaks};
 use crate::resonator::{ResoParams, Resonator};
 use crate::strip::{LoopSat, SatStrip, StripParams, POST, PRE};
 use crate::vast::Vast;
@@ -234,13 +234,19 @@ impl Shimmer {
     }
 }
 
+/// The engine a member runs.
+enum Engine {
+    Vapor(Box<Grains>),
+    Shimmer(Box<Shimmer>),
+    Reso(Box<Resonator>),
+}
+
+/// A TEXTURE member (spec 21.1): VAPORIZE, SHIMMER or RESONATOR, fixed at construction, with its own MIX, OUT and strip.
 pub struct TextureModule {
     p: TextureParams,
-    swap: Swap,
-    vapor: Grains,
+    algo: u8,
+    eng: Engine,
     vset: GrainSet,
-    shimmer: Shimmer,
-    reso: Resonator,
     sat: SatStrip,
     dry_g: f64,
     wet_g: f64,
@@ -249,23 +255,25 @@ pub struct TextureModule {
     pub opk: OutPeaks,
 }
 
+impl TextureParams {
+    /// A member's defaults (its algo set; VAPORIZE, the default chain's texture, starts off as before, SHIMMER / RESONATOR on
+    /// so a member picked into a slot is heard: spec 21.2).
+    pub fn member(algo: u8) -> Self {
+        let algo = algo.min(RESONATOR);
+        Self { algo, on: algo != VAPORIZE, ..Self::default() }
+    }
+}
+
 impl TextureModule {
-    pub fn new(sr: f64) -> Self {
-        let p = TextureParams::default();
-        let mut m = Self {
-            p,
-            swap: Swap::new(p.algo, sr),
-            vapor: Grains::new(sr, 23),
-            vset: GrainSet::default(),
-            shimmer: Shimmer::new(sr),
-            reso: Resonator::new(sr),
-            sat: SatStrip::new(sr),
-            dry_g: 1.0,
-            wet_g: 0.0,
-            out_g: 1.0,
-            pk: 0.0,
-            opk: OutPeaks::default(),
+    pub fn new(sr: f64, algo: u8) -> Self {
+        let algo = algo.min(RESONATOR);
+        let p = TextureParams::member(algo);
+        let eng = match algo {
+            VAPORIZE => Engine::Vapor(Box::new(Grains::new(sr, 23))),
+            SHIMMER => Engine::Shimmer(Box::new(Shimmer::new(sr))),
+            _ => Engine::Reso(Box::new(Resonator::new(sr))),
         };
+        let mut m = Self { p, algo, eng, vset: GrainSet::default(), sat: SatStrip::new(sr), dry_g: 1.0, wet_g: 0.0, out_g: 1.0, pk: 0.0, opk: OutPeaks::default() };
         m.set(&p, &Ctx::new(sr), true);
         m
     }
@@ -275,39 +283,40 @@ impl TextureModule {
     }
 
     pub fn algo(&self) -> u8 {
-        self.swap.cur
+        self.algo
     }
 
-    /// VAPORIZE's live grains (position back 0..1, age 0..1) for the viz.
-    /// VAPORIZE's live grains (see `Grains::snapshot`); 0 while another algo runs.
+    /// VAPORIZE's live grains (see `Grains::snapshot`); 0 for the other members.
     pub fn grains(&self, out: &mut [[f32; 3]]) -> usize {
-        if self.p.algo == VAPORIZE && self.p.on {
-            self.vapor.snapshot(out)
-        } else {
-            0
+        match &self.eng {
+            Engine::Vapor(g) if self.p.on => g.snapshot(out),
+            _ => 0,
         }
     }
 
     pub fn clear(&mut self) {
-        self.vapor.clear();
-        self.shimmer.clear();
-        self.reso.clear();
+        match &mut self.eng {
+            Engine::Vapor(g) => g.clear(),
+            Engine::Shimmer(s) => s.clear(),
+            Engine::Reso(r) => r.clear(),
+        }
         self.sat.clear();
     }
 
     pub fn set(&mut self, p: &TextureParams, ctx: &Ctx, snap: bool) {
-        self.p = *p;
-        if self.swap.request(p.algo.min(RESONATOR)) {
-            self.clear();
-        }
-        self.vset = p.vapor.grain_set();
+        self.p = TextureParams { algo: self.algo, ..*p };
+        let p = self.p;
         let mut sp = p.sat;
-        if p.algo == RESONATOR && sp.stage > POST {
+        if self.algo == RESONATOR && sp.stage > POST {
             sp.stage = PRE;
         }
         self.sat.set(&sp, ctx.os, ctx.sr, snap);
-        self.shimmer.set(&p.shimmer, self.sat.loop_sat(), ctx);
-        self.reso.set(&p.reso);
+        let ls = self.sat.loop_sat();
+        match &mut self.eng {
+            Engine::Vapor(_) => self.vset = p.vapor.grain_set(),
+            Engine::Shimmer(s) => s.set(&p.shimmer, ls, ctx),
+            Engine::Reso(r) => r.set(&p.reso),
+        }
         (self.dry_g, self.wet_g) = mix_gains(p.mix);
         self.out_g = out_gain(p.out_db);
     }
@@ -318,23 +327,18 @@ impl TextureModule {
 
     #[inline]
     pub fn tick(&mut self, x: [f64; 2], frz: f64) -> [f64; 2] {
-        let (sw, swapped) = self.swap.step();
-        if swapped {
-            self.clear();
-        }
-        let algo = self.swap.cur;
-        let stage = if algo == VAPORIZE { None } else { self.sat.stage() };
+        let stage = if self.algo == VAPORIZE { None } else { self.sat.stage() };
         let v = if stage == Some(PRE) { self.sat.tick(x) } else { x };
-        let mut y = match algo {
+        let mut y = match &mut self.eng {
             // frozen, the grains keep scrubbing what the buffer holds
-            VAPORIZE => self.vapor.tick(v, frz < 0.999, &self.vset),
-            SHIMMER => self.shimmer.tick(v, frz),
-            _ => self.reso.tick([v[0] * (1.0 - frz), v[1] * (1.0 - frz)]),
+            Engine::Vapor(g) => g.tick(v, frz < 0.999, &self.vset),
+            Engine::Shimmer(s) => s.tick(v, frz),
+            Engine::Reso(r) => r.tick([v[0] * (1.0 - frz), v[1] * (1.0 - frz)]),
         };
         if stage == Some(POST) {
             y = self.sat.tick(y);
         }
-        let wg = self.wet_g * sw;
+        let wg = self.wet_g;
         self.pk = self.pk.max(y[0].abs().max(y[1].abs()) * wg);
         let o = [(x[0] * self.dry_g + y[0] * wg) * self.out_g, (x[1] * self.dry_g + y[1] * wg) * self.out_g];
         self.opk.feed(o);
@@ -366,7 +370,7 @@ mod tests {
         assert_eq!(g.sem, 12.0, "OCT: +7 lands on the octave");
         // dense long grains through the 64 voices stay bounded and finite
         let sr = 48000.0;
-        let mut m = TextureModule::new(sr);
+        let mut m = TextureModule::new(sr, VAPORIZE);
         m.set(&TextureParams { on: true, mix: 1.0, vapor: VaporParams { density: 1.0, length: 0.8, ..VaporParams::default() }, ..TextureParams::default() }, &Ctx::new(sr), true);
         let mut r = crate::blocks::Rng::new(5);
         let mut pk = 0.0f64;

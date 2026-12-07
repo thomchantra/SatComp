@@ -1,16 +1,17 @@
-//! The D4 engine (spec 19): three modules in any order, then the output column.
+//! The chain (spec 19, members + slots spec 21): three slots, each holding one member, and the gate, then the output column.
 //!
 //! ```text
-//! in -> [looper: LOOP / L>VRB] -> slot 1 -> slot 2 -> slot 3 -> slot 4 -> MIX with the dry -> OUT GAIN
+//! in -> [looper: LOOP / L>VRB] -> slot 1 -> slot 2 -> slot 3 (GATE before any of them or after) -> MIX with the dry -> OUT GAIN
 //! ```
 //!
-//! ROUTING is a permutation of DLY / RVB / TXT / GTE (spec 20.7), serial only (each module has its own MIX). GATE / DUCK at
-//! the end acts on the whole chain (the classic gated tail); before a module it gates what feeds it, and that module rings
-//! out on its own. A module off is skipped after a
-//! 10 ms fade (and cleared, so it starts clean when it comes back). Global MIX is a linear crossfade between the dry and the
-//! chain's output (the chain output already carries each module's own dry share, so with every module off MIX changes
-//! nothing). FREEZE: TAIL holds every module's loop and fades the dry out (18.1); LOOP / L>VRB as in pass 1. CLEAR (a
-//! momentary button, `clear`): fade the wet out, wipe every line, buffer and capture, fade back in.
+//! Members (21.1): DELAY, the six reverbs (ROOM .. VAST), VAPORIZE, SHIMMER, RESONATOR, each with its own parameters and
+//! engine, each in at most one slot (a duplicate slot passes its input through). A member in no slot does not run. Changing
+//! a slot's member crossfades (30 ms): the outgoing member fades out while the incoming one, cleared, fades in; a member that
+//! only moves to another slot (a reorder) keeps its state. GATE / DUCK at the end acts on the whole chain (the classic gated
+//! tail); before a slot it gates what feeds it, and that member rings out. A member off is skipped after a 10 ms fade (and
+//! cleared, so it starts clean when it comes back). Global MIX is a linear crossfade between the dry and the chain's output.
+//! FREEZE: TAIL holds every member's loop and fades the dry out (18.1); LOOP / L>VRB as in pass 1. CLEAR (a momentary
+//! button, `clear`): fade the wet out, wipe every line, buffer and capture, fade back in.
 
 use crate::delay::{DelayModule, DelayParams};
 use crate::freeze::Looper;
@@ -21,11 +22,44 @@ use crate::texture::{TextureModule, TextureParams};
 use satgate_dsp::gate::{Detector, Gate};
 use satgate_dsp::params::DIV_BEATS;
 
-pub const DLY: u8 = 0;
-pub const RVB: u8 = 1;
-pub const TXT: u8 = 2;
-pub const GTE: u8 = 3;
-pub const MODULE_NAMES: [&str; 4] = ["DLY", "RVB", "TXT", "GTE"];
+/// Members (spec 21.1): DELAY, the reverbs (1 + reverb algo), the textures (7 + texture algo).
+pub const M_DLY: u8 = 0;
+pub const M_ROOM: u8 = 1;
+pub const M_PLATE: u8 = 2;
+pub const M_HALL: u8 = 3;
+pub const M_CLOUD: u8 = 4;
+pub const M_TANK: u8 = 5;
+pub const M_VAST: u8 = 6;
+pub const M_VAP: u8 = 7;
+pub const M_SHM: u8 = 8;
+pub const M_RSO: u8 = 9;
+pub const MEMBERS: usize = 10;
+/// An empty slot (a duplicate, or a value out of range).
+pub const NONE: u8 = 255;
+pub const MEMBER_NAMES: [&str; MEMBERS] = ["DELAY", "ROOM", "PLATE", "HALL", "CLOUD", "TANK", "VAST", "VAPORIZE", "SHIMMER", "RESONATOR"];
+/// The chips' short names.
+pub const MEMBER_SHORT: [&str; MEMBERS] = ["DLY", "ROOM", "PLT", "HALL", "CLD", "TNK", "VST", "VAP", "SHM", "RSO"];
+/// Families: DELAY, REVERB, TEXTURE.
+pub const FAM_DLY: u8 = 0;
+pub const FAM_RVB: u8 = 1;
+pub const FAM_TXT: u8 = 2;
+pub const FAMILY_NAMES: [&str; 3] = ["DELAY", "REVERB", "TEXTURE"];
+
+pub fn family(m: u8) -> u8 {
+    match m {
+        M_DLY => FAM_DLY,
+        M_ROOM..=M_VAST => FAM_RVB,
+        _ => FAM_TXT,
+    }
+}
+
+/// A reverb member's algo (`reverb::ROOM` ..) / a texture member's algo (`texture::VAPORIZE` ..).
+pub fn reverb_algo(m: u8) -> u8 {
+    m.saturating_sub(M_ROOM).min(5)
+}
+pub fn texture_algo(m: u8) -> u8 {
+    m.saturating_sub(M_VAP).min(2)
+}
 
 pub const FRZ_TAIL: u8 = 0;
 pub const FRZ_LOOP: u8 = 1;
@@ -38,11 +72,15 @@ pub const SRC_MIDI: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChainParams {
-    /// slot ids in signal order (a permutation of DLY, RVB, TXT, GTE)
-    pub order: [u8; 4],
+    /// the members in slots 1..3 (M_*)
+    pub slots: [u8; 3],
+    /// where GATE / DUCK sits: 0 before slot 1 .. 3 after slot 3
+    pub gate_pos: u8,
     pub delay: DelayParams,
-    pub reverb: ReverbParams,
-    pub texture: TextureParams,
+    /// the reverb members, by reverb algo (ROOM .. VAST)
+    pub reverbs: [ReverbParams; 6],
+    /// the texture members, by texture algo (VAPORIZE, SHIMMER, RESONATOR)
+    pub textures: [TextureParams; 3],
     /// OS for every sat stage: 0 off, 1 x2, 2 x4
     pub os: i32,
     pub freeze: bool,
@@ -71,10 +109,11 @@ pub struct ChainParams {
 impl Default for ChainParams {
     fn default() -> Self {
         Self {
-            order: [DLY, RVB, TXT, GTE],
+            slots: [M_DLY, M_CLOUD, M_VAP],
+            gate_pos: 3,
             delay: DelayParams::default(),
-            reverb: ReverbParams::default(),
-            texture: TextureParams::default(),
+            reverbs: std::array::from_fn(|a| ReverbParams::member(a as u8)),
+            textures: std::array::from_fn(|a| TextureParams::member(a as u8)),
             os: 0,
             freeze: false,
             frz_mode: FRZ_TAIL,
@@ -100,14 +139,49 @@ impl Default for ChainParams {
     }
 }
 
-/// A valid routing (anything else falls back to DLY > RVB > TXT > GTE).
-pub fn valid_order(o: [u8; 4]) -> [u8; 4] {
-    let mut seen = [false; 4];
-    for &m in &o {
-        if m > 3 || seen[m as usize] {
-            return [DLY, RVB, TXT, GTE];
+impl ChainParams {
+    /// A member's ON.
+    pub fn member_on(&self, m: u8) -> bool {
+        match family(m) {
+            FAM_DLY => self.delay.on,
+            FAM_RVB => self.reverbs[reverb_algo(m) as usize].on,
+            _ => self.textures[texture_algo(m) as usize].on,
         }
-        seen[m as usize] = true;
+    }
+
+    /// A member's sat strip (VAPORIZE has none in the editor; its field is unused).
+    pub fn strip_mut(&mut self, m: u8) -> &mut crate::strip::StripParams {
+        match family(m) {
+            FAM_DLY => &mut self.delay.sat,
+            FAM_RVB => &mut self.reverbs[reverb_algo(m) as usize].sat,
+            _ => &mut self.textures[texture_algo(m) as usize].sat,
+        }
+    }
+
+    pub fn strip(&self, m: u8) -> crate::strip::StripParams {
+        match family(m) {
+            FAM_DLY => self.delay.sat,
+            FAM_RVB => self.reverbs[reverb_algo(m) as usize].sat,
+            _ => self.textures[texture_algo(m) as usize].sat,
+        }
+    }
+
+    /// The drawn curves (one per member, `M_*` order) onto the strips.
+    pub fn set_curves(&mut self, c: &[satcomp_dsp::shapers::Curve; MEMBERS]) {
+        for (m, c) in c.iter().enumerate() {
+            self.strip_mut(m as u8).curve = *c;
+        }
+    }
+}
+
+/// The slots as the chain runs them: out-of-range members and repeats (a member already in an earlier slot) become NONE.
+pub fn valid_slots(s: [u8; 3]) -> [u8; 3] {
+    let mut o = [NONE; 3];
+    for i in 0..3 {
+        let m = s[i];
+        if (m as usize) < MEMBERS && !o[..i].contains(&m) {
+            o[i] = m;
+        }
     }
     o
 }
@@ -117,11 +191,18 @@ pub struct Chain {
     p_in: ChainParams,
     p: ChainParams,
     pub delay: DelayModule,
-    pub reverb: ReverbModule,
-    pub texture: TextureModule,
-    /// module on / off fades and their step
-    fade: [f64; 3],
+    pub reverbs: [ReverbModule; 6],
+    pub textures: [TextureModule; 3],
+    /// member on / off fades and their step
+    fade: [f64; MEMBERS],
     fade_step: f64,
+    /// per slot: the member in it, the one fading out of it (NONE = none) and that one's gain (1 -> 0), the crossfade step
+    slot_cur: [u8; 3],
+    slot_out: [u8; 3],
+    slot_xg: [f64; 3],
+    xf_step: f64,
+    /// members that ran last block (a newly active one is set with snap, no smoothing from stale values)
+    active: [bool; MEMBERS],
     frz: f64,
     frz_c: f64,
     looper: Looper,
@@ -149,10 +230,15 @@ impl Chain {
             p_in: p,
             p,
             delay: DelayModule::new(sr),
-            reverb: ReverbModule::new(sr),
-            texture: TextureModule::new(sr),
-            fade: [0.0; 3],
+            reverbs: std::array::from_fn(|a| ReverbModule::new(sr, a as u8)),
+            textures: std::array::from_fn(|a| TextureModule::new(sr, a as u8)),
+            fade: [0.0; MEMBERS],
             fade_step: 1.0 / (0.01 * sr),
+            slot_cur: [NONE; 3],
+            slot_out: [NONE; 3],
+            slot_xg: [0.0; 3],
+            xf_step: 1.0 / (0.03 * sr),
+            active: [false; MEMBERS],
             frz: 0.0,
             frz_c: 1.0 - (-1.0 / (0.02 * sr)).exp(),
             looper: Looper::new(sr),
@@ -169,7 +255,7 @@ impl Chain {
             snap: true,
         };
         c.set(&p);
-        c.fade = [p.delay.on, p.reverb.on, p.texture.on].map(|o| if o { 1.0 } else { 0.0 });
+        c.fade = std::array::from_fn(|m| if p.member_on(m as u8) { 1.0 } else { 0.0 });
         c
     }
 
@@ -189,7 +275,9 @@ impl Chain {
     pub fn set(&mut self, p: &ChainParams) {
         self.p_in = *p;
         let mut q = *p;
-        q.order = valid_order(p.order);
+        q.slots = valid_slots(p.slots);
+        q.gate_pos = p.gate_pos.min(3);
+        self.assign(q.slots);
         if q.frz_sync {
             q.frz_window_ms = DIV_BEATS[q.frz_div.min(DIV_BEATS.len() - 1)] * 60000.0 / self.ctx.bpm;
         }
@@ -201,9 +289,27 @@ impl Chain {
         self.ctx.frz_hp = if f > 0.0 { coef(200.0 + 3000.0 * f, sr) * f } else { 0.0 };
         let snap = self.snap;
         let ctx = self.ctx;
-        self.delay.set(&q.delay, &ctx, snap);
-        self.reverb.set(&q.reverb, &ctx, snap);
-        self.texture.set(&q.texture, &ctx, snap);
+        // only the members that run are set (one newly running is set with snap)
+        for m in 0..MEMBERS as u8 {
+            let run = self.slot_cur.contains(&m) || self.slot_out.contains(&m);
+            if !run {
+                self.active[m as usize] = false;
+                continue;
+            }
+            let sn = snap || !self.active[m as usize];
+            self.active[m as usize] = true;
+            match family(m) {
+                FAM_DLY => self.delay.set(&q.delay, &ctx, sn),
+                FAM_RVB => {
+                    let a = reverb_algo(m) as usize;
+                    self.reverbs[a].set(&q.reverbs[a], &ctx, sn)
+                }
+                _ => {
+                    let a = texture_algo(m) as usize;
+                    self.textures[a].set(&q.textures[a], &ctx, sn)
+                }
+            }
+        }
         self.det.set(5.0, sr);
         self.gate.set(q.gate_thresh_db, q.gate_hyst_db, q.gate_attack_ms, q.gate_hold_ms, q.gate_release_ms, sr);
         self.range = if q.gate_range_db <= -89.0 { 0.0 } else { 10f64.powf(q.gate_range_db.min(0.0) / 20.0) };
@@ -212,15 +318,68 @@ impl Chain {
         self.snap = false;
     }
 
+    /// The slots changed: a member new to the chain is cleared and crossfaded in over the one it replaces (spec 21.10); a
+    /// member that only moved keeps its state; a member that left fades out in the slot it left.
+    fn assign(&mut self, new: [u8; 3]) {
+        if new == self.slot_cur {
+            return;
+        }
+        let old = self.slot_cur;
+        let first = self.snap;
+        for i in 0..3 {
+            let (o, n) = (old[i], new[i]);
+            if o == n {
+                continue;
+            }
+            // whatever was still fading out here is cut (a second change inside the fade)
+            self.slot_out[i] = NONE;
+            if !first && o != NONE && !new.contains(&o) {
+                self.slot_out[i] = o;
+                self.slot_xg[i] = 1.0;
+            }
+            if n != NONE && !old.contains(&n) {
+                // new to the chain: no stale tail, and no on-fade on top of the crossfade
+                if !first {
+                    self.clear_member(n);
+                }
+                self.fade[n as usize] = if self.p_in.member_on(n) { 1.0 } else { 0.0 };
+                if !first && self.slot_out[i] == NONE {
+                    // nothing leaves this slot (it was empty, or its member moved): fade in from the slot's input
+                    self.slot_xg[i] = 1.0;
+                }
+            }
+        }
+        // a member now in a slot never also fades out of another
+        for i in 0..3 {
+            if new.contains(&self.slot_out[i]) {
+                self.slot_out[i] = NONE;
+            }
+        }
+        self.slot_cur = new;
+    }
+
+    fn clear_member(&mut self, m: u8) {
+        match family(m) {
+            FAM_DLY => self.delay.clear(),
+            FAM_RVB => self.reverbs[reverb_algo(m) as usize].clear(),
+            _ => self.textures[texture_algo(m) as usize].clear(),
+        }
+    }
+
+    /// The slots as running (NONE = empty).
+    pub fn slots(&self) -> [u8; 3] {
+        self.slot_cur
+    }
+
     /// CLEAR (the panic button): fade the wet out, wipe everything, fade back in.
     pub fn clear(&mut self) {
         self.clr = 1;
     }
 
     fn wipe(&mut self) {
-        self.delay.clear();
-        self.reverb.clear();
-        self.texture.clear();
+        for m in 0..MEMBERS as u8 {
+            self.clear_member(m);
+        }
         self.looper.clear();
     }
 
@@ -251,9 +410,26 @@ impl Chain {
         std::mem::take(&mut self.pk)
     }
 
-    /// Each module's output peaks per side since the last call, in DLY, RVB, TXT order (their meters).
+    /// Each slot's member's output peaks per side since the last call (the module meters; an empty slot reads 0).
     pub fn take_module_peaks(&mut self) -> [[f64; 2]; 3] {
-        [self.delay.opk.take(), self.reverb.opk.take(), self.texture.opk.take()]
+        let mut all = [[0.0; 2]; MEMBERS];
+        all[0] = self.delay.opk.take();
+        for a in 0..6 {
+            all[1 + a] = self.reverbs[a].opk.take();
+        }
+        for a in 0..3 {
+            all[7 + a] = self.textures[a].opk.take();
+        }
+        self.slot_cur.map(|m| if m == NONE { [0.0; 2] } else { all[m as usize] })
+    }
+
+    /// VAPORIZE's live grains while it sits in a slot (see `Grains::snapshot`), else 0.
+    pub fn grains(&self, out: &mut [[f32; 3]]) -> usize {
+        if self.slot_cur.contains(&M_VAP) {
+            self.textures[0].grains(out)
+        } else {
+            0
+        }
     }
 
     /// The output's L / R correlation, -1..1 (the correlation meter).
@@ -288,52 +464,72 @@ impl Chain {
         self.looper.playing()
     }
 
-    /// Each module's on / off fade 0..1, in DLY, RVB, TXT order (the router chips).
+    /// Each slot's member's on / off fade 0..1 (the router chips; an empty slot reads 0).
     pub fn activity(&self) -> [f64; 3] {
-        self.fade
+        self.slot_cur.map(|m| if m == NONE { 0.0 } else { self.fade[m as usize] })
     }
 
     pub fn begin_block(&mut self, _n: usize) {
-        self.delay.begin_block();
-        self.reverb.begin_block();
-        self.texture.begin_block();
+        for m in 0..MEMBERS {
+            if !self.active[m] {
+                continue;
+            }
+            match family(m as u8) {
+                FAM_DLY => self.delay.begin_block(),
+                FAM_RVB => self.reverbs[reverb_algo(m as u8) as usize].begin_block(),
+                _ => self.textures[texture_algo(m as u8) as usize].begin_block(),
+            }
+        }
     }
 
+    /// One member, with its on / off fade (a member switched off is cleared once silent).
     #[inline]
-    fn module(&mut self, id: u8, x: [f64; 2], frz: f64) -> [f64; 2] {
-        let on = match id {
-            DLY => self.p.delay.on,
-            RVB => self.p.reverb.on,
-            _ => self.p.texture.on,
-        };
-        let i = id as usize;
-        let f = &mut self.fade[i];
+    fn member(&mut self, m: u8, x: [f64; 2], frz: f64) -> [f64; 2] {
+        let on = self.p.member_on(m);
+        let f = &mut self.fade[m as usize];
         if on {
             *f = (*f + self.fade_step).min(1.0);
         } else if *f > 0.0 {
             *f = (*f - self.fade_step).max(0.0);
             if *f == 0.0 {
-                match id {
-                    DLY => self.delay.clear(),
-                    RVB => self.reverb.clear(),
-                    _ => self.texture.clear(),
-                }
+                self.clear_member(m);
                 return x;
             }
         } else {
             return x;
         }
-        let g = self.fade[i];
-        let y = match id {
-            DLY => self.delay.tick(x, frz),
-            RVB => self.reverb.tick(x, frz),
-            _ => self.texture.tick(x, frz),
+        let g = self.fade[m as usize];
+        let y = match family(m) {
+            FAM_DLY => self.delay.tick(x, frz),
+            FAM_RVB => self.reverbs[reverb_algo(m) as usize].tick(x, frz),
+            _ => self.textures[texture_algo(m) as usize].tick(x, frz),
         };
         if g >= 1.0 {
             y
         } else {
             [x[0] + (y[0] - x[0]) * g, x[1] + (y[1] - x[1]) * g]
         }
+    }
+
+    /// One slot: its member, crossfaded with the one leaving it.
+    #[inline]
+    fn slot(&mut self, i: usize, x: [f64; 2], frz: f64) -> [f64; 2] {
+        let cur = self.slot_cur[i];
+        let y = if cur == NONE { x } else { self.member(cur, x, frz) };
+        let g = self.slot_xg[i];
+        if g <= 0.0 {
+            return y;
+        }
+        let g = (g - self.xf_step).max(0.0);
+        self.slot_xg[i] = g;
+        let out = self.slot_out[i];
+        let yo = if out == NONE { x } else { self.member(out, x, frz) };
+        if g == 0.0 && out != NONE {
+            self.clear_member(out);
+            self.slot_out[i] = NONE;
+            self.active[out as usize] = false;
+        }
+        [y[0] + (yo[0] - y[0]) * g, y[1] + (yo[1] - y[1]) * g]
     }
 
     #[inline]
@@ -407,11 +603,17 @@ impl Chain {
             }
         };
         let frz = self.frz;
-        let order = self.p.order;
+        let gp = self.p.gate_pos as usize;
         self.pk[0] = self.pk[0].max(x[0].abs().max(x[1].abs()));
         let mut v = vin;
-        for id in order {
-            v = if id == GTE { self.gate_slot(v, x, key) } else { self.module(id, v, frz) };
+        for i in 0..3 {
+            if gp == i {
+                v = self.gate_slot(v, x, key);
+            }
+            v = self.slot(i, v, frz);
+        }
+        if gp >= 3 {
+            v = self.gate_slot(v, x, key);
         }
         // the chain's own dry share counts as wet here (MIX crossfades dry against the whole chain)
         let wet = [v[0] * self.clr_g, v[1] * self.clr_g];

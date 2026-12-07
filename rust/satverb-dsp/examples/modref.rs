@@ -24,7 +24,7 @@ fn main() {
         runs.push((format!("vast_d{:02}_f{:02}", (d * 100.0) as u32, (f * 100.0) as u32), ReverbParams { algo: VAST, diffusion: d, feedback: f, ..long }));
     }
     for (name, p) in runs {
-        let mut m = ReverbModule::new(sr);
+        let mut m = ReverbModule::new(sr, p.algo);
         m.set(&p, &ctx, true);
         let mut l = Vec::with_capacity(a1 - a0);
         let mut r = Vec::with_capacity(a1 - a0);
@@ -49,7 +49,7 @@ fn main() {
         truns.push((format!("txt_SHIMMER_f{:02}_s{:02}_m{mode}", (fb * 100.0) as u32, (sm * 100.0) as u32), TextureParams { algo: SHIMMER, shimmer: sh, ..tex }));
     }
     for (name, p) in truns {
-        let mut m = TextureModule::new(sr);
+        let mut m = TextureModule::new(sr, p.algo);
         m.set(&p, &ctx, true);
         let mut l = Vec::with_capacity(a1 - a0);
         let mut r = Vec::with_capacity(a1 - a0);

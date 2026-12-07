@@ -1,6 +1,6 @@
-//! SatVerb presets (the plug-in's and the CLI's shared format): JSON files of parameter values keyed by parameter id (version 2
-//! = the pass-2 chain's ids, pass 3 added to them; a missing id loads its default) and the strips' drawn curves when any is not
-//! the plain line. Factory bank = every `presets/*.json` embedded at build time (+ built-in INIT).
+//! SatVerb presets (the plug-in's and the CLI's shared format): JSON files of parameter values keyed by parameter id (version 3
+//! = pass 4's members and slots; version 2 = the pass-2/3 chain's ids, still read: whatever id still exists loads, the rest is
+//! ignored and a missing id loads its default) and the strips' drawn curves when any is not the plain line. Factory bank = every `presets/*.json` embedded at build time (+ built-in INIT).
 //! User presets = `*.satverb` files in `user_dir()`.
 
 use crate::spec::TABLE;
@@ -15,8 +15,10 @@ static FACTORY_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/presets");
 pub const EXT: &str = "satverb";
 /// Never stored in a preset: Bypass, Freeze and Clear are performance switches.
 pub const EXCLUDED: [&str; 3] = ["bypass", "freeze", "clear"];
-/// The format version this build writes (1 = pass 1's engine ids, no longer read).
-pub const VERSION: u32 = 2;
+/// The format version this build writes (1 = pass 1's engine ids, no longer read; 2 = pass 2/3's, read leniently).
+pub const VERSION: u32 = 3;
+/// One drawn curve per member (`chain::M_*`; VAPORIZE has no strip, its entry stays plain).
+pub const CURVES: usize = crate::chain::MEMBERS;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Preset {
@@ -24,7 +26,7 @@ pub struct Preset {
     pub version: u32,
     pub name: String,
     pub params: BTreeMap<String, f32>,
-    /// The strips' drawn curves (DLY, RVB, TXT) as (points, `Curve::ext`); absent = all plain.
+    /// The strips' drawn curves, one per member (version 2: DLY, RVB, TXT), as (points, `Curve::ext`); absent = all plain.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<(Vec<(f32, f32)>, Vec<f32>)>,
 }
@@ -37,7 +39,7 @@ impl Preset {
     }
 
     /// The same, with the strips' drawn curves (kept only when one is not the plain line).
-    pub fn capture_with(name: &str, get: impl Fn(usize) -> f32, curves: &[Curve; 3]) -> Self {
+    pub fn capture_with(name: &str, get: impl Fn(usize) -> f32, curves: &[Curve; CURVES]) -> Self {
         let mut p = Self::capture(name, get);
         if curves.iter().any(|c| *c != Curve::linear()) {
             p.curves = curves.iter().map(|c| (c.pts().to_vec(), c.ext())).collect();
@@ -46,8 +48,15 @@ impl Preset {
     }
 
     /// The drawn curves a load stores (absent = plain: a load never keeps the previous preset's curves).
-    pub fn strip_curves(&self) -> [Curve; 3] {
-        std::array::from_fn(|i| self.curves.get(i).map(|(p, e)| Curve::from_parts(p, e)).unwrap_or_else(Curve::linear))
+    /// A version-2 file keeps only DELAY's (its RVB / TXT curves belonged to whichever algo was picked).
+    pub fn strip_curves(&self) -> [Curve; CURVES] {
+        let n = if self.version < 3 { 1 } else { CURVES };
+        std::array::from_fn(|i| {
+            if i >= n {
+                return Curve::linear();
+            }
+            self.curves.get(i).map(|(p, e)| Curve::from_parts(p, e)).unwrap_or_else(Curve::linear)
+        })
     }
 
     /// What loading this preset writes, as (slot, plain value) per parameter (clamped to the range; missing = default).
@@ -77,7 +86,7 @@ impl Preset {
 
     pub fn from_json(s: &str) -> Option<Self> {
         let p: Preset = serde_json::from_str(s).ok()?;
-        if p.format != "satverb-preset" || p.version != VERSION {
+        if p.format != "satverb-preset" || !(2..=VERSION).contains(&p.version) {
             return None;
         }
         Some(p)
@@ -154,7 +163,7 @@ mod tests {
         for k in EXCLUDED {
             assert!(!p.params.contains_key(k), "{k}");
         }
-        assert_eq!(p.params["rvb_algo"], 3.0);
+        assert_eq!(p.params["slot_2"], crate::chain::M_CLOUD as f32);
         let q = Preset::from_json(&p.to_json()).unwrap();
         assert_eq!(q.params, p.params);
         assert!(Preset::from_json("{\"format\":\"satgate-preset\",\"version\":2,\"name\":\"x\",\"params\":{}}").is_none());
@@ -163,30 +172,42 @@ mod tests {
 
     #[test]
     fn drawn_curves_roundtrip_and_plain_ones_are_not_written() {
-        let plain = [Curve::linear(); 3];
+        let plain = [Curve::linear(); CURVES];
         let p = Preset::capture_with("x", |_| 0.0, &plain);
         assert!(p.curves.is_empty() && !p.to_json().contains("curves"));
         let mut c = plain;
-        c[1] = Curve::from_points(&[(-1.0, -0.4), (0.0, 0.1), (1.0, 0.7)]);
+        c[4] = Curve::from_points(&[(-1.0, -0.4), (0.0, 0.1), (1.0, 0.7)]);
         let q = Preset::from_json(&Preset::capture_with("x", |_| 0.0, &c).to_json()).unwrap();
         assert_eq!(q.strip_curves(), c);
         assert_eq!(Preset::init().strip_curves(), plain);
     }
 
     #[test]
-    fn the_factory_bank_starts_with_init_and_every_value_is_known_and_in_range() {
+    /// The factory bank is frozen on pass 3's ids while pass 4 settles: every file still loads, and every id it shares with
+    /// this build is in range.
+    fn the_factory_bank_starts_with_init_and_every_known_value_is_in_range() {
         let f = factory();
         assert_eq!(f[0].name, "INIT");
         assert!(f.len() > 20);
         for p in &f {
             for (k, v) in &p.params {
-                let e = TABLE.iter().find(|e| e.1 == k).unwrap_or_else(|| panic!("{}: unknown id {k}", p.name));
-                assert!(*v >= e.2 - 1e-3 && *v <= e.3 + 1e-3, "{}: {k} = {v} outside {}..{}", p.name, e.2, e.3);
+                if let Some(e) = TABLE.iter().find(|e| e.1 == k) {
+                    assert!(*v >= e.2 - 1e-3 && *v <= e.3 + 1e-3, "{}: {k} = {v} outside {}..{}", p.name, e.2, e.3);
+                }
             }
         }
     }
 
-    /// Every factory preset renders: finite, bounded, and not silent on noise (the chain at its settings, 2 s).
+    #[test]
+    fn a_version_2_file_keeps_only_the_delay_curve() {
+        let s = r#"{"format":"satverb-preset","version":2,"name":"x","params":{},"curves":[[[[-1.0,-0.5],[1.0,0.5]],[]],[[[-1.0,-0.5],[1.0,0.5]],[]]]}"#;
+        let c = Preset::from_json(s).unwrap().strip_curves();
+        assert_ne!(c[0], Curve::linear());
+        assert!(c[1..].iter().all(|c| *c == Curve::linear()));
+    }
+
+    /// Every factory preset renders: finite, bounded, and not silent on noise (the chain at its settings, 2 s). Frozen presets
+    /// load on the new ids by whatever still maps, so this checks only that what they set plays.
     #[test]
     fn every_factory_preset_plays() {
         use crate::chain::Chain;

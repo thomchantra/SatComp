@@ -1,11 +1,10 @@
-//! D4: the three-module chain (spec 19).
+//! D4: the chain (spec 19), on pass 4's members and slots (spec 21).
 
 use satverb_dsp::blocks::Rng;
-use satverb_dsp::chain::{GTE, Chain, ChainParams, DLY, RVB, TXT};
-use satverb_dsp::delay::DelayParams;
-use satverb_dsp::reverb::{ReverbParams, VAST};
+use satverb_dsp::chain::{valid_slots, Chain, ChainParams, MEMBERS, M_CLOUD, M_DLY, M_PLATE, M_SHM, M_TANK, M_VAP, M_VAST, NONE};
 use satverb_dsp::strip::{StripParams, LOOP, POST, PRE, SHAPES, WEAR};
-use satverb_dsp::texture::{TextureParams, RESONATOR, SHIMMER, VAPORIZE};
+use satverb_dsp::reverb::{CLOUD, PLATE, TANK, VAST};
+use satverb_dsp::texture::{SHIMMER, VAPORIZE};
 
 const SR: f64 = 48000.0;
 
@@ -32,27 +31,28 @@ fn noise(seed: u64, amp: f64) -> impl FnMut(usize) -> [f64; 2] {
     }
 }
 
+/// Every member on, all wet, the default slots (DELAY | CLOUD | VAPORIZE).
 fn all_on() -> ChainParams {
-    ChainParams {
-        delay: DelayParams { on: true, ..DelayParams::default() },
-        reverb: ReverbParams { on: true, ..ReverbParams::default() },
-        texture: TextureParams { on: true, ..TextureParams::default() },
-        mix: 1.0,
-        ..ChainParams::default()
-    }
+    let mut p = ChainParams { mix: 1.0, ..ChainParams::default() };
+    p.delay.on = true;
+    p.reverbs.iter_mut().for_each(|r| r.on = true);
+    p.textures.iter_mut().for_each(|t| t.on = true);
+    p
+}
+
+/// Every member off, all wet.
+fn all_off() -> ChainParams {
+    let mut p = ChainParams { mix: 1.0, ..ChainParams::default() };
+    p.delay.on = false;
+    p.reverbs.iter_mut().for_each(|r| r.on = false);
+    p.textures.iter_mut().for_each(|t| t.on = false);
+    p
 }
 
 #[test]
 fn every_module_off_passes_the_input_untouched() {
     let mut c = Chain::new(SR);
-    let p = ChainParams {
-        delay: DelayParams { on: false, ..DelayParams::default() },
-        reverb: ReverbParams { on: false, ..ReverbParams::default() },
-        texture: TextureParams { on: false, ..TextureParams::default() },
-        mix: 1.0,
-        ..ChainParams::default()
-    };
-    c.set(&p);
+    c.set(&all_off());
     let mut src = noise(1, 0.5);
     let x: Vec<[f64; 2]> = (0..4800).map(&mut src).collect();
     let y = run(&mut c, &mut |i| x[i], 4800);
@@ -68,50 +68,143 @@ fn silence_stays_silent_and_everything_stays_finite() {
     c.set(&all_on());
     let y = run(&mut c, &mut |_| [0.0; 2], 48000);
     assert!(y.iter().all(|v| v[0] == 0.0 && v[1] == 0.0));
-    for algo in [VAPORIZE, SHIMMER, RESONATOR] {
-        let mut p = all_on();
-        p.texture.algo = algo;
-        p.reverb.algo = VAST;
+    for t in [M_VAP, M_SHM, M_SHM + 1] {
+        let p = ChainParams { slots: [M_DLY, M_VAST, t], ..all_on() };
         c.set(&p);
         let y = run(&mut c, &mut noise(2, 0.5), 96000);
-        assert!(y.iter().all(|v| v[0].is_finite() && v[1].is_finite() && v[0].abs() < 8.0), "algo {algo}");
+        assert!(y.iter().all(|v| v[0].is_finite() && v[1].is_finite() && v[0].abs() < 8.0), "member {t}");
     }
 }
 
 #[test]
 fn the_order_matters() {
-    let render = |order: [u8; 4]| {
+    let render = |slots: [u8; 3]| {
         let mut c = Chain::new(SR);
-        c.set(&ChainParams { order, ..all_on() });
+        c.set(&ChainParams { slots, ..all_on() });
         let mut src = noise(3, 0.3);
         run(&mut c, &mut |i| if i < 4800 { src(i) } else { [0.0; 2] }, 48000)
     };
-    let a = render([DLY, RVB, TXT, GTE]);
-    let b = render([TXT, RVB, DLY, GTE]);
+    let a = render([M_DLY, M_CLOUD, M_VAP]);
+    let b = render([M_VAP, M_CLOUD, M_DLY]);
     let d: f64 = a.iter().zip(&b).map(|(x, y)| (x[0] - y[0]).abs()).sum();
-    assert!(d > 1.0, "DLY>RVB>TXT and TXT>RVB>DLY differ: {d}");
-    // a broken routing falls back to the default instead of skipping a module
-    assert_eq!(satverb_dsp::chain::valid_order([RVB, RVB, TXT, GTE]), [DLY, RVB, TXT, GTE]);
+    assert!(d > 1.0, "DLY>CLD>VAP and VAP>CLD>DLY differ: {d}");
+}
+
+/// A member repeated in a later slot (automation can write one) passes that slot through; out-of-range = empty.
+#[test]
+fn a_repeated_member_leaves_its_later_slot_empty() {
+    assert_eq!(valid_slots([M_CLOUD, M_CLOUD, M_VAP]), [M_CLOUD, NONE, M_VAP]);
+    assert_eq!(valid_slots([M_DLY, 200, M_DLY]), [M_DLY, NONE, NONE]);
+    // the doubled chain sounds like the chain without the repeat
+    let render = |slots: [u8; 3]| {
+        let mut c = Chain::new(SR);
+        c.set(&ChainParams { slots, ..all_on() });
+        run(&mut c, &mut noise(11, 0.3), 24000)
+    };
+    let a = render([M_CLOUD, M_CLOUD, M_VAP]);
+    let b = render([M_CLOUD, 255, M_VAP]);
+    assert_eq!(a, b);
+}
+
+/// Every member plays in every slot: finite, bounded, and it changes the sound.
+#[test]
+fn every_member_plays_in_every_slot() {
+    for m in 0..MEMBERS as u8 {
+        for slot in 0..3 {
+            let mut slots = [NONE; 3];
+            slots[slot] = m;
+            let mut c = Chain::new(SR);
+            let mut p = ChainParams { slots, ..all_on() };
+            p.textures[VAPORIZE as usize].mix = 1.0;
+            c.set(&p);
+            let mut src = noise(12, 0.3);
+            let mut x = Vec::new();
+            let y = run(&mut c, &mut |i| {
+                let v = if i < 24000 { src(i) } else { [0.0; 2] };
+                x.push(v);
+                v
+            }, 48000);
+            assert!(y.iter().all(|v| v[0].is_finite() && v[1].is_finite() && v[0].abs() < 8.0), "member {m} in slot {slot}");
+            let d: f64 = y.iter().zip(&x).map(|(a, b)| (a[0] - b[0]).abs()).sum();
+            assert!(d > 1.0, "member {m} in slot {slot} does something: {d}");
+        }
+    }
+}
+
+/// Three reverbs at once (each its own engine), and VAPORIZE into SHIMMER: both run and differ from either alone.
+#[test]
+fn members_of_one_family_stack() {
+    let tail = |slots: [u8; 3], f: &dyn Fn(&mut ChainParams)| {
+        let mut c = Chain::new(SR);
+        let mut p = ChainParams { slots, ..all_off() };
+        f(&mut p);
+        c.set(&p);
+        let mut src = noise(13, 0.3);
+        let y = run(&mut c, &mut |i| if i < 9600 { src(i) } else { [0.0; 2] }, 72000);
+        y
+    };
+    let three = |p: &mut ChainParams| {
+        for a in [TANK, PLATE, CLOUD] {
+            p.reverbs[a as usize].on = true;
+            p.reverbs[a as usize].mix = 0.6;
+        }
+    };
+    let stack = tail([M_TANK, M_PLATE, M_CLOUD], &three);
+    let one = tail([M_TANK, NONE, NONE], &three);
+    assert!(stack.iter().all(|v| v[0].is_finite() && v[0].abs() < 8.0));
+    let d: f64 = stack.iter().zip(&one).map(|(a, b)| (a[0] - b[0]).abs()).sum();
+    assert!(d > 1.0, "TANK > PLATE > CLOUD is not TANK alone: {d}");
+    assert!(rms(&stack[48000..]) > 1e-4, "the stack rings: {}", rms(&stack[48000..]));
+    let vs = |p: &mut ChainParams| {
+        p.textures[VAPORIZE as usize].on = true;
+        p.textures[VAPORIZE as usize].mix = 1.0;
+        p.textures[SHIMMER as usize].on = true;
+    };
+    let both = tail([M_VAP, M_SHM, NONE], &vs);
+    let vap = tail([M_VAP, NONE, NONE], &vs);
+    let d: f64 = both.iter().zip(&vap).map(|(a, b)| (a[0] - b[0]).abs()).sum();
+    assert!(d > 1.0, "VAPORIZE > SHIMMER is not VAPORIZE alone: {d}");
+}
+
+/// Changing a slot's member mid-signal is click-free: the step between samples never jumps past what the signal itself does.
+#[test]
+fn a_slot_change_crossfades() {
+    let mut c = Chain::new(SR);
+    let mut p = ChainParams { slots: [M_DLY, M_VAST, NONE], ..all_off() };
+    p.reverbs[VAST as usize].on = true;
+    p.reverbs[PLATE as usize].on = true;
+    c.set(&p);
+    // a low sine: its own sample-to-sample step is small, a cut would be a large one
+    let sine = |i: usize| {
+        let v = 0.5 * (std::f64::consts::TAU * 110.0 * i as f64 / SR).sin();
+        [v, v]
+    };
+    let y0 = run(&mut c, &mut |i| sine(i), 48000);
+    let max_step = |y: &[[f64; 2]]| y.windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0, f64::max);
+    let before = max_step(&y0[24000..]);
+    p.slots = [M_DLY, M_PLATE, NONE];
+    c.set(&p);
+    let y1 = run(&mut c, &mut |i| sine(i + 48000), 9600);
+    let at = max_step(&y1);
+    assert!(at < 2.0 * before + 0.01, "slot change step {at} vs steady {before}");
+    assert_eq!(c.slots(), [M_DLY, M_PLATE, NONE]);
 }
 
 /// GATE before the reverb gates what feeds it (the tail rings on after the gate shuts); at the end it cuts the tail.
 #[test]
 fn the_gate_slot_gates_the_feed_or_the_tail() {
-    let render = |order: [u8; 4]| {
+    let render = |gate_pos: u8| {
         let mut c = Chain::new(SR);
-        let mut p = ChainParams { order, mix: 1.0, gate_on: true, gate_thresh_db: -40.0, gate_hold_ms: 0.0, gate_release_ms: 5.0, ..ChainParams::default() };
-        p.reverb.on = true;
-        p.reverb.mix = 1.0;
-        p.reverb.feedback = 0.9;
-        p.delay.on = false;
-        p.texture.on = false;
+        let mut p = ChainParams { slots: [M_CLOUD, M_DLY, M_VAP], gate_pos, gate_on: true, gate_thresh_db: -40.0, gate_hold_ms: 0.0, gate_release_ms: 5.0, ..all_off() };
+        let r = &mut p.reverbs[CLOUD as usize];
+        (r.on, r.mix, r.feedback) = (true, 1.0, 0.9);
         c.set(&p);
         let mut src = noise(4, 0.3);
         run(&mut c, &mut |i| if i < 9600 { src(i) } else { [0.0; 2] }, 48000)
     };
     let tail = |y: &[[f64; 2]]| y[14400..24000].iter().map(|v| v[0] * v[0]).sum::<f64>();
-    let feed = render([GTE, RVB, DLY, TXT]);
-    let end = render([DLY, RVB, TXT, GTE]);
+    let feed = render(0);
+    let end = render(3);
     assert!(tail(&feed) > 1.0, "the reverb rings on after a gate in front: {}", tail(&feed));
     assert!(tail(&end) < 1e-3 * tail(&feed), "a gate at the end cuts the tail: {}", tail(&end));
 }
@@ -119,7 +212,7 @@ fn the_gate_slot_gates_the_feed_or_the_tail() {
 #[test]
 fn tail_freeze_holds_the_tail_and_mutes_the_dry() {
     let mut c = Chain::new(SR);
-    let mut p = ChainParams { reverb: ReverbParams { on: true, algo: VAST, ..ReverbParams::default() }, mix: 0.5, ..ChainParams::default() };
+    let mut p = ChainParams { slots: [M_DLY, M_VAST, M_VAP], mix: 0.5, ..ChainParams::default() };
     c.set(&p);
     run(&mut c, &mut noise(4, 0.3), 96000);
     p.freeze = true;
@@ -143,7 +236,8 @@ fn tail_freeze_holds_the_tail_and_mutes_the_dry() {
 #[test]
 fn clear_wipes_every_tail() {
     let mut c = Chain::new(SR);
-    let p = ChainParams { reverb: ReverbParams { on: true, algo: VAST, feedback: 0.9, ..ReverbParams::default() }, ..all_on() };
+    let mut p = ChainParams { slots: [M_DLY, M_VAST, M_VAP], ..all_on() };
+    p.reverbs[VAST as usize].feedback = 0.9;
     c.set(&p);
     run(&mut c, &mut noise(7, 0.3), 96000);
     let before = rms(&run(&mut c, &mut |_| [0.0; 2], 4800));
@@ -158,7 +252,9 @@ fn the_sat_strip_stays_near_level_at_every_stage() {
     // the reverb alone, all wet: the strip at full drive moves the wet by at most a few dB against the strip off
     let level = |sat: StripParams| {
         let mut c = Chain::new(SR);
-        c.set(&ChainParams { reverb: ReverbParams { on: true, sat, ..ReverbParams::default() }, mix: 1.0, ..ChainParams::default() });
+        let mut p = ChainParams { mix: 1.0, ..ChainParams::default() };
+        p.reverbs[CLOUD as usize].sat = sat;
+        c.set(&p);
         rms(&run(&mut c, &mut noise(8, 0.25), 96000)[48000..])
     };
     let off = level(StripParams::default());
@@ -179,14 +275,35 @@ fn modules_can_saturate_and_stay_bounded() {
     let hot = StripParams { on: true, shape: 5, drive: 1.0, stage: PRE, ..StripParams::default() };
     p.delay.sat = hot;
     p.delay.feedback = 1.1;
-    p.reverb.sat = StripParams { stage: LOOP, ..hot };
-    p.reverb.feedback = 1.2;
-    p.texture.algo = SHIMMER;
-    p.texture.shimmer.feedback = 1.1;
-    p.texture.sat = StripParams { stage: LOOP, ..hot };
+    p.slots = [M_DLY, M_CLOUD, M_SHM];
+    p.reverbs[CLOUD as usize].sat = StripParams { stage: LOOP, ..hot };
+    p.reverbs[CLOUD as usize].feedback = 1.2;
+    p.textures[SHIMMER as usize].shimmer.feedback = 1.1;
+    p.textures[SHIMMER as usize].sat = StripParams { stage: LOOP, ..hot };
     p.os = 1;
     let mut c = Chain::new(SR);
     c.set(&p);
     let y = run(&mut c, &mut noise(9, 0.8), 5 * 48000);
     assert!(y.iter().all(|v| v[0].is_finite() && v[0].abs() < 16.0), "max {}", y.iter().map(|v| v[0].abs()).fold(0.0, f64::max));
+}
+
+/// The parameter layer's defaults are the engine's: routing, every member's ON, and each reverb's own tuned cells.
+#[test]
+fn the_parameter_defaults_are_the_engine_defaults() {
+    let v = satverb_dsp::spec::to_dsp(&satverb_dsp::spec::Values::default());
+    let d = ChainParams::default();
+    assert_eq!((v.slots, v.gate_pos), (d.slots, d.gate_pos));
+    for m in 0..MEMBERS as u8 {
+        assert_eq!(v.member_on(m), d.member_on(m), "member {m} ON");
+    }
+    for (a, (x, y)) in v.reverbs.iter().zip(&d.reverbs).enumerate() {
+        let close = |p: f64, q: f64| (p - q).abs() < 1e-5;
+        assert_eq!(x.algo, y.algo);
+        assert!(close(x.pre_ms, y.pre_ms) && close(x.size, y.size) && close(x.feedback, y.feedback), "reverb {a}");
+        assert!(close(x.diffusion, y.diffusion) && close(x.mod_depth, y.mod_depth) && close(x.mix, y.mix), "reverb {a}");
+    }
+    for (a, (x, y)) in v.textures.iter().zip(&d.textures).enumerate() {
+        assert_eq!(x.algo, y.algo);
+        assert!((x.mix - y.mix).abs() < 1e-5, "texture {a} mix");
+    }
 }

@@ -3,20 +3,20 @@
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use satcomp_dsp::shapers::Curve;
-use satverb_dsp::chain::ChainParams;
+use satverb_dsp::chain::{ChainParams, MEMBERS};
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::Arc;
 
-/// The strips' drawn curves as persisted: (points, `Curve::ext`) per strip, DLY / RVB / TXT.
+/// The strips' drawn curves as persisted: (points, `Curve::ext`) per member (`chain::M_*`; VAPORIZE's stays plain).
 pub type StripCurves = Vec<(Vec<(f32, f32)>, Vec<f32>)>;
 
-/// Three plain (straight) curves.
+/// One plain (straight) curve per member.
 pub fn plain_curves() -> StripCurves {
-    vec![(vec![(-1.0, -1.0), (1.0, 1.0)], Vec::new()); 3]
+    vec![(vec![(-1.0, -1.0), (1.0, 1.0)], Vec::new()); MEMBERS]
 }
 
 /// The persisted curves as the engine takes them (missing = plain).
-pub fn curves_of(c: &StripCurves) -> [Curve; 3] {
+pub fn curves_of(c: &StripCurves) -> [Curve; MEMBERS] {
     std::array::from_fn(|i| c.get(i).map(|(p, e)| Curve::from_parts(p, e)).unwrap_or_else(Curve::linear))
 }
 
@@ -51,12 +51,18 @@ pub struct SatVerbParams {
     /// Name of the last loaded/saved preset (display only).
     #[persist = "preset-name"]
     pub preset_name: Arc<parking_lot::Mutex<String>>,
-    /// The strips' drawn curves (their Custom shape) in DLY, RVB, TXT order, as (points, `Curve::ext`); saved with the project and
+    /// The strips' drawn curves (their Custom shape), one per member (`chain::M_*`), as (points, `Curve::ext`); saved with the project and
     /// presets, not parameters.
     #[persist = "strip-curves"]
     pub strip_curves: Arc<parking_lot::Mutex<crate::params::StripCurves>>,
-    #[id = "order"]
-    pub order: IntParam,
+    #[id = "slot_1"]
+    pub slot_1: IntParam,
+    #[id = "slot_2"]
+    pub slot_2: IntParam,
+    #[id = "slot_3"]
+    pub slot_3: IntParam,
+    #[id = "gate_pos"]
+    pub gate_pos: IntParam,
     #[id = "clear"]
     pub clear: BoolParam,
     #[id = "os"]
@@ -159,80 +165,266 @@ pub struct SatVerbParams {
     pub dly_chirp: FloatParam,
     #[id = "dly_out"]
     pub dly_out: FloatParam,
-    #[id = "rvb_on"]
-    pub rvb_on: BoolParam,
-    #[id = "rvb_algo"]
-    pub rvb_algo: IntParam,
-    #[id = "rvb_pre"]
-    pub rvb_pre: FloatParam,
-    #[id = "rvb_size"]
-    pub rvb_size: FloatParam,
-    #[id = "rvb_fb"]
-    pub rvb_fb: FloatParam,
-    #[id = "rvb_diff"]
-    pub rvb_diff: FloatParam,
-    #[id = "rvb_width"]
-    pub rvb_width: FloatParam,
-    #[id = "rvb_mod"]
-    pub rvb_mod: FloatParam,
-    #[id = "rvb_mod_rate"]
-    pub rvb_mod_rate: FloatParam,
-    #[id = "rvb_freq"]
-    pub rvb_freq: FloatParam,
-    #[id = "rvb_bw"]
-    pub rvb_bw: FloatParam,
-    #[id = "rvb_mix"]
-    pub rvb_mix: FloatParam,
-    #[id = "rvb_sat_on"]
-    pub rvb_sat_on: BoolParam,
-    #[id = "rvb_sat_shape"]
-    pub rvb_sat_shape: IntParam,
-    #[id = "rvb_sat_drive"]
-    pub rvb_sat_drive: FloatParam,
-    #[id = "rvb_sat_stage"]
-    pub rvb_sat_stage: IntParam,
-    #[id = "rvb_sat_bias"]
-    pub rvb_sat_bias: FloatParam,
-    #[id = "rvb_sat_asym"]
-    pub rvb_sat_asym: FloatParam,
-    #[id = "rvb_sat_tile"]
-    pub rvb_sat_tile: IntParam,
-    #[id = "rvb_mod_shape"]
-    pub rvb_mod_shape: IntParam,
-    #[id = "rvb_mod_target"]
-    pub rvb_mod_target: IntParam,
-    #[id = "rvb_early"]
-    pub rvb_early: FloatParam,
-    #[id = "rvb_bandwidth"]
-    pub rvb_bandwidth: FloatParam,
-    #[id = "rvb_spread"]
-    pub rvb_spread: FloatParam,
-    #[id = "rvb_bloom"]
-    pub rvb_bloom: FloatParam,
-    #[id = "rvb_out"]
-    pub rvb_out: FloatParam,
-    #[id = "txt_on"]
-    pub txt_on: BoolParam,
-    #[id = "txt_algo"]
-    pub txt_algo: IntParam,
-    #[id = "txt_mix"]
-    pub txt_mix: FloatParam,
-    #[id = "txt_sat_on"]
-    pub txt_sat_on: BoolParam,
-    #[id = "txt_sat_shape"]
-    pub txt_sat_shape: IntParam,
-    #[id = "txt_sat_drive"]
-    pub txt_sat_drive: FloatParam,
-    #[id = "txt_sat_stage"]
-    pub txt_sat_stage: IntParam,
-    #[id = "txt_sat_bias"]
-    pub txt_sat_bias: FloatParam,
-    #[id = "txt_sat_asym"]
-    pub txt_sat_asym: FloatParam,
-    #[id = "txt_sat_tile"]
-    pub txt_sat_tile: IntParam,
-    #[id = "txt_out"]
-    pub txt_out: FloatParam,
+    #[id = "room_on"]
+    pub room_on: BoolParam,
+    #[id = "room_pre"]
+    pub room_pre: FloatParam,
+    #[id = "room_size"]
+    pub room_size: FloatParam,
+    #[id = "room_fb"]
+    pub room_fb: FloatParam,
+    #[id = "room_diff"]
+    pub room_diff: FloatParam,
+    #[id = "room_width"]
+    pub room_width: FloatParam,
+    #[id = "room_mod"]
+    pub room_mod: FloatParam,
+    #[id = "room_mod_rate"]
+    pub room_mod_rate: FloatParam,
+    #[id = "room_freq"]
+    pub room_freq: FloatParam,
+    #[id = "room_bw"]
+    pub room_bw: FloatParam,
+    #[id = "room_mix"]
+    pub room_mix: FloatParam,
+    #[id = "room_sat_on"]
+    pub room_sat_on: BoolParam,
+    #[id = "room_sat_shape"]
+    pub room_sat_shape: IntParam,
+    #[id = "room_sat_drive"]
+    pub room_sat_drive: FloatParam,
+    #[id = "room_sat_stage"]
+    pub room_sat_stage: IntParam,
+    #[id = "room_sat_bias"]
+    pub room_sat_bias: FloatParam,
+    #[id = "room_sat_asym"]
+    pub room_sat_asym: FloatParam,
+    #[id = "room_sat_tile"]
+    pub room_sat_tile: IntParam,
+    #[id = "room_mod_shape"]
+    pub room_mod_shape: IntParam,
+    #[id = "room_mod_target"]
+    pub room_mod_target: IntParam,
+    #[id = "room_out"]
+    pub room_out: FloatParam,
+    #[id = "room_early"]
+    pub room_early: FloatParam,
+    #[id = "plate_on"]
+    pub plate_on: BoolParam,
+    #[id = "plate_pre"]
+    pub plate_pre: FloatParam,
+    #[id = "plate_size"]
+    pub plate_size: FloatParam,
+    #[id = "plate_fb"]
+    pub plate_fb: FloatParam,
+    #[id = "plate_diff"]
+    pub plate_diff: FloatParam,
+    #[id = "plate_width"]
+    pub plate_width: FloatParam,
+    #[id = "plate_mod"]
+    pub plate_mod: FloatParam,
+    #[id = "plate_mod_rate"]
+    pub plate_mod_rate: FloatParam,
+    #[id = "plate_freq"]
+    pub plate_freq: FloatParam,
+    #[id = "plate_bw"]
+    pub plate_bw: FloatParam,
+    #[id = "plate_mix"]
+    pub plate_mix: FloatParam,
+    #[id = "plate_sat_on"]
+    pub plate_sat_on: BoolParam,
+    #[id = "plate_sat_shape"]
+    pub plate_sat_shape: IntParam,
+    #[id = "plate_sat_drive"]
+    pub plate_sat_drive: FloatParam,
+    #[id = "plate_sat_stage"]
+    pub plate_sat_stage: IntParam,
+    #[id = "plate_sat_bias"]
+    pub plate_sat_bias: FloatParam,
+    #[id = "plate_sat_asym"]
+    pub plate_sat_asym: FloatParam,
+    #[id = "plate_sat_tile"]
+    pub plate_sat_tile: IntParam,
+    #[id = "plate_mod_shape"]
+    pub plate_mod_shape: IntParam,
+    #[id = "plate_mod_target"]
+    pub plate_mod_target: IntParam,
+    #[id = "plate_out"]
+    pub plate_out: FloatParam,
+    #[id = "plate_bandwidth"]
+    pub plate_bandwidth: FloatParam,
+    #[id = "hall_on"]
+    pub hall_on: BoolParam,
+    #[id = "hall_pre"]
+    pub hall_pre: FloatParam,
+    #[id = "hall_size"]
+    pub hall_size: FloatParam,
+    #[id = "hall_fb"]
+    pub hall_fb: FloatParam,
+    #[id = "hall_diff"]
+    pub hall_diff: FloatParam,
+    #[id = "hall_width"]
+    pub hall_width: FloatParam,
+    #[id = "hall_mod"]
+    pub hall_mod: FloatParam,
+    #[id = "hall_mod_rate"]
+    pub hall_mod_rate: FloatParam,
+    #[id = "hall_freq"]
+    pub hall_freq: FloatParam,
+    #[id = "hall_bw"]
+    pub hall_bw: FloatParam,
+    #[id = "hall_mix"]
+    pub hall_mix: FloatParam,
+    #[id = "hall_sat_on"]
+    pub hall_sat_on: BoolParam,
+    #[id = "hall_sat_shape"]
+    pub hall_sat_shape: IntParam,
+    #[id = "hall_sat_drive"]
+    pub hall_sat_drive: FloatParam,
+    #[id = "hall_sat_stage"]
+    pub hall_sat_stage: IntParam,
+    #[id = "hall_sat_bias"]
+    pub hall_sat_bias: FloatParam,
+    #[id = "hall_sat_asym"]
+    pub hall_sat_asym: FloatParam,
+    #[id = "hall_sat_tile"]
+    pub hall_sat_tile: IntParam,
+    #[id = "hall_mod_shape"]
+    pub hall_mod_shape: IntParam,
+    #[id = "hall_mod_target"]
+    pub hall_mod_target: IntParam,
+    #[id = "hall_out"]
+    pub hall_out: FloatParam,
+    #[id = "cloud_on"]
+    pub cloud_on: BoolParam,
+    #[id = "cloud_pre"]
+    pub cloud_pre: FloatParam,
+    #[id = "cloud_size"]
+    pub cloud_size: FloatParam,
+    #[id = "cloud_fb"]
+    pub cloud_fb: FloatParam,
+    #[id = "cloud_diff"]
+    pub cloud_diff: FloatParam,
+    #[id = "cloud_width"]
+    pub cloud_width: FloatParam,
+    #[id = "cloud_mod"]
+    pub cloud_mod: FloatParam,
+    #[id = "cloud_mod_rate"]
+    pub cloud_mod_rate: FloatParam,
+    #[id = "cloud_freq"]
+    pub cloud_freq: FloatParam,
+    #[id = "cloud_bw"]
+    pub cloud_bw: FloatParam,
+    #[id = "cloud_mix"]
+    pub cloud_mix: FloatParam,
+    #[id = "cloud_sat_on"]
+    pub cloud_sat_on: BoolParam,
+    #[id = "cloud_sat_shape"]
+    pub cloud_sat_shape: IntParam,
+    #[id = "cloud_sat_drive"]
+    pub cloud_sat_drive: FloatParam,
+    #[id = "cloud_sat_stage"]
+    pub cloud_sat_stage: IntParam,
+    #[id = "cloud_sat_bias"]
+    pub cloud_sat_bias: FloatParam,
+    #[id = "cloud_sat_asym"]
+    pub cloud_sat_asym: FloatParam,
+    #[id = "cloud_sat_tile"]
+    pub cloud_sat_tile: IntParam,
+    #[id = "cloud_mod_shape"]
+    pub cloud_mod_shape: IntParam,
+    #[id = "cloud_mod_target"]
+    pub cloud_mod_target: IntParam,
+    #[id = "cloud_out"]
+    pub cloud_out: FloatParam,
+    #[id = "cloud_spread"]
+    pub cloud_spread: FloatParam,
+    #[id = "cloud_bloom"]
+    pub cloud_bloom: FloatParam,
+    #[id = "tank_on"]
+    pub tank_on: BoolParam,
+    #[id = "tank_pre"]
+    pub tank_pre: FloatParam,
+    #[id = "tank_size"]
+    pub tank_size: FloatParam,
+    #[id = "tank_fb"]
+    pub tank_fb: FloatParam,
+    #[id = "tank_diff"]
+    pub tank_diff: FloatParam,
+    #[id = "tank_width"]
+    pub tank_width: FloatParam,
+    #[id = "tank_mod"]
+    pub tank_mod: FloatParam,
+    #[id = "tank_mod_rate"]
+    pub tank_mod_rate: FloatParam,
+    #[id = "tank_freq"]
+    pub tank_freq: FloatParam,
+    #[id = "tank_bw"]
+    pub tank_bw: FloatParam,
+    #[id = "tank_mix"]
+    pub tank_mix: FloatParam,
+    #[id = "tank_sat_on"]
+    pub tank_sat_on: BoolParam,
+    #[id = "tank_sat_shape"]
+    pub tank_sat_shape: IntParam,
+    #[id = "tank_sat_drive"]
+    pub tank_sat_drive: FloatParam,
+    #[id = "tank_sat_stage"]
+    pub tank_sat_stage: IntParam,
+    #[id = "tank_sat_bias"]
+    pub tank_sat_bias: FloatParam,
+    #[id = "tank_sat_asym"]
+    pub tank_sat_asym: FloatParam,
+    #[id = "tank_sat_tile"]
+    pub tank_sat_tile: IntParam,
+    #[id = "tank_mod_shape"]
+    pub tank_mod_shape: IntParam,
+    #[id = "tank_mod_target"]
+    pub tank_mod_target: IntParam,
+    #[id = "tank_out"]
+    pub tank_out: FloatParam,
+    #[id = "vast_on"]
+    pub vast_on: BoolParam,
+    #[id = "vast_pre"]
+    pub vast_pre: FloatParam,
+    #[id = "vast_size"]
+    pub vast_size: FloatParam,
+    #[id = "vast_fb"]
+    pub vast_fb: FloatParam,
+    #[id = "vast_diff"]
+    pub vast_diff: FloatParam,
+    #[id = "vast_width"]
+    pub vast_width: FloatParam,
+    #[id = "vast_mod"]
+    pub vast_mod: FloatParam,
+    #[id = "vast_mod_rate"]
+    pub vast_mod_rate: FloatParam,
+    #[id = "vast_freq"]
+    pub vast_freq: FloatParam,
+    #[id = "vast_bw"]
+    pub vast_bw: FloatParam,
+    #[id = "vast_mix"]
+    pub vast_mix: FloatParam,
+    #[id = "vast_sat_on"]
+    pub vast_sat_on: BoolParam,
+    #[id = "vast_sat_shape"]
+    pub vast_sat_shape: IntParam,
+    #[id = "vast_sat_drive"]
+    pub vast_sat_drive: FloatParam,
+    #[id = "vast_sat_stage"]
+    pub vast_sat_stage: IntParam,
+    #[id = "vast_sat_bias"]
+    pub vast_sat_bias: FloatParam,
+    #[id = "vast_sat_asym"]
+    pub vast_sat_asym: FloatParam,
+    #[id = "vast_sat_tile"]
+    pub vast_sat_tile: IntParam,
+    #[id = "vast_mod_shape"]
+    pub vast_mod_shape: IntParam,
+    #[id = "vast_mod_target"]
+    pub vast_mod_target: IntParam,
+    #[id = "vast_out"]
+    pub vast_out: FloatParam,
     #[id = "vap_shape"]
     pub vap_shape: IntParam,
     #[id = "vap_density"]
@@ -273,6 +465,12 @@ pub struct SatVerbParams {
     pub vap_fx_drive: FloatParam,
     #[id = "vap_fx_rand"]
     pub vap_fx_rand: FloatParam,
+    #[id = "vap_on"]
+    pub vap_on: BoolParam,
+    #[id = "vap_mix"]
+    pub vap_mix: FloatParam,
+    #[id = "vap_out"]
+    pub vap_out: FloatParam,
     #[id = "shm_shift"]
     pub shm_shift: FloatParam,
     #[id = "shm_mode"]
@@ -295,6 +493,26 @@ pub struct SatVerbParams {
     pub shm_mod: FloatParam,
     #[id = "shm_mod_rate"]
     pub shm_mod_rate: FloatParam,
+    #[id = "shm_on"]
+    pub shm_on: BoolParam,
+    #[id = "shm_mix"]
+    pub shm_mix: FloatParam,
+    #[id = "shm_out"]
+    pub shm_out: FloatParam,
+    #[id = "shm_sat_on"]
+    pub shm_sat_on: BoolParam,
+    #[id = "shm_sat_shape"]
+    pub shm_sat_shape: IntParam,
+    #[id = "shm_sat_drive"]
+    pub shm_sat_drive: FloatParam,
+    #[id = "shm_sat_stage"]
+    pub shm_sat_stage: IntParam,
+    #[id = "shm_sat_bias"]
+    pub shm_sat_bias: FloatParam,
+    #[id = "shm_sat_asym"]
+    pub shm_sat_asym: FloatParam,
+    #[id = "shm_sat_tile"]
+    pub shm_sat_tile: IntParam,
     #[id = "rso_tune"]
     pub rso_tune: FloatParam,
     #[id = "rso_inharm"]
@@ -311,6 +529,26 @@ pub struct SatVerbParams {
     pub rso_mod_rate: FloatParam,
     #[id = "rso_tame"]
     pub rso_tame: FloatParam,
+    #[id = "rso_on"]
+    pub rso_on: BoolParam,
+    #[id = "rso_mix"]
+    pub rso_mix: FloatParam,
+    #[id = "rso_out"]
+    pub rso_out: FloatParam,
+    #[id = "rso_sat_on"]
+    pub rso_sat_on: BoolParam,
+    #[id = "rso_sat_shape"]
+    pub rso_sat_shape: IntParam,
+    #[id = "rso_sat_drive"]
+    pub rso_sat_drive: FloatParam,
+    #[id = "rso_sat_stage"]
+    pub rso_sat_stage: IntParam,
+    #[id = "rso_sat_bias"]
+    pub rso_sat_bias: FloatParam,
+    #[id = "rso_sat_asym"]
+    pub rso_sat_asym: FloatParam,
+    #[id = "rso_sat_tile"]
+    pub rso_sat_tile: IntParam,
 }
 
 impl Default for SatVerbParams {
@@ -336,7 +574,10 @@ impl SatVerbParams {
             custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
             strip_curves: Arc::new(parking_lot::Mutex::new(crate::params::plain_curves())),
-            order: IntParam::new("Routing", 0, IntRange::Linear { min: 0, max: 23 }),
+            slot_1: IntParam::new("Slot 1", 0, IntRange::Linear { min: 0, max: 9 }),
+            slot_2: IntParam::new("Slot 2", 4, IntRange::Linear { min: 0, max: 9 }),
+            slot_3: IntParam::new("Slot 3", 7, IntRange::Linear { min: 0, max: 9 }),
+            gate_pos: IntParam::new("Gate Position", 3, IntRange::Linear { min: 0, max: 3 }),
             clear: BoolParam::new("Clear", false),
             os: IntParam::new("Oversampling", 0, IntRange::Linear { min: 0, max: 2 }),
             mix: FloatParam::new("Mix", 35.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -388,43 +629,136 @@ impl SatVerbParams {
             dly_tension: FloatParam::new("Delay Tension", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             dly_chirp: FloatParam::new("Delay Chirp", 60.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             dly_out: FloatParam::new("Delay Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            rvb_on: BoolParam::new("Reverb", true),
-            rvb_algo: IntParam::new("Reverb Algo", 3, IntRange::Linear { min: 0, max: 5 }),
-            rvb_pre: FloatParam::new("Reverb Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
-            rvb_size: FloatParam::new("Reverb Size", 60.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_fb: FloatParam::new("Reverb Feedback", 70.0, FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_diff: FloatParam::new("Reverb Diffusion", 80.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_width: FloatParam::new("Reverb Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_mod: FloatParam::new("Reverb Mod", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_mod_rate: FloatParam::new("Reverb Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
-            rvb_freq: FloatParam::new("Reverb Freq", 800.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            rvb_bw: FloatParam::new("Reverb BW", 89.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_mix: FloatParam::new("Reverb Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_sat_on: BoolParam::new("Reverb Sat", false),
-            rvb_sat_shape: IntParam::new("Reverb Sat Shape", 0, IntRange::Linear { min: 0, max: 16 }),
-            rvb_sat_drive: FloatParam::new("Reverb Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_sat_stage: IntParam::new("Reverb Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
-            rvb_sat_bias: FloatParam::new("Reverb Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_sat_asym: FloatParam::new("Reverb Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_sat_tile: IntParam::new("Reverb Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
-            rvb_mod_shape: IntParam::new("Reverb Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
-            rvb_mod_target: IntParam::new("Reverb Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
-            rvb_early: FloatParam::new("Reverb Early", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_bandwidth: FloatParam::new("Reverb Bandwidth", 70.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_spread: FloatParam::new("Reverb Spread", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_bloom: FloatParam::new("Reverb Bloom", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_out: FloatParam::new("Reverb Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            txt_on: BoolParam::new("Texture", false),
-            txt_algo: IntParam::new("Texture Algo", 0, IntRange::Linear { min: 0, max: 2 }),
-            txt_mix: FloatParam::new("Texture Mix", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            txt_sat_on: BoolParam::new("Texture Sat", false),
-            txt_sat_shape: IntParam::new("Texture Sat Shape", 0, IntRange::Linear { min: 0, max: 16 }),
-            txt_sat_drive: FloatParam::new("Texture Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            txt_sat_stage: IntParam::new("Texture Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
-            txt_sat_bias: FloatParam::new("Texture Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            txt_sat_asym: FloatParam::new("Texture Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            txt_sat_tile: IntParam::new("Texture Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
-            txt_out: FloatParam::new("Texture Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            room_on: BoolParam::new("Room", true),
+            room_pre: FloatParam::new("Room Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            room_size: FloatParam::new("Room Size", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_fb: FloatParam::new("Room Feedback", 30.0, FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            room_diff: FloatParam::new("Room Diffusion", 80.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_width: FloatParam::new("Room Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_mod: FloatParam::new("Room Mod", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_mod_rate: FloatParam::new("Room Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            room_freq: FloatParam::new("Room Freq", 800.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            room_bw: FloatParam::new("Room BW", 89.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_mix: FloatParam::new("Room Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_sat_on: BoolParam::new("Room Sat", false),
+            room_sat_shape: IntParam::new("Room Sat Shape", 0, IntRange::Linear { min: 0, max: 16 }),
+            room_sat_drive: FloatParam::new("Room Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_sat_stage: IntParam::new("Room Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
+            room_sat_bias: FloatParam::new("Room Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_sat_asym: FloatParam::new("Room Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_sat_tile: IntParam::new("Room Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
+            room_mod_shape: IntParam::new("Room Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
+            room_mod_target: IntParam::new("Room Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
+            room_out: FloatParam::new("Room Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            room_early: FloatParam::new("Room Early", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_on: BoolParam::new("Plate", true),
+            plate_pre: FloatParam::new("Plate Pre-Delay", 30.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            plate_size: FloatParam::new("Plate Size", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_fb: FloatParam::new("Plate Feedback", 55.0, FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            plate_diff: FloatParam::new("Plate Diffusion", 80.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_width: FloatParam::new("Plate Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_mod: FloatParam::new("Plate Mod", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_mod_rate: FloatParam::new("Plate Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            plate_freq: FloatParam::new("Plate Freq", 800.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            plate_bw: FloatParam::new("Plate BW", 89.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_mix: FloatParam::new("Plate Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_sat_on: BoolParam::new("Plate Sat", false),
+            plate_sat_shape: IntParam::new("Plate Sat Shape", 0, IntRange::Linear { min: 0, max: 16 }),
+            plate_sat_drive: FloatParam::new("Plate Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_sat_stage: IntParam::new("Plate Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
+            plate_sat_bias: FloatParam::new("Plate Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_sat_asym: FloatParam::new("Plate Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_sat_tile: IntParam::new("Plate Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
+            plate_mod_shape: IntParam::new("Plate Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
+            plate_mod_target: IntParam::new("Plate Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
+            plate_out: FloatParam::new("Plate Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            plate_bandwidth: FloatParam::new("Plate Bandwidth", 70.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_on: BoolParam::new("Hall", true),
+            hall_pre: FloatParam::new("Hall Pre-Delay", 20.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            hall_size: FloatParam::new("Hall Size", 85.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_fb: FloatParam::new("Hall Feedback", 85.0, FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            hall_diff: FloatParam::new("Hall Diffusion", 80.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_width: FloatParam::new("Hall Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_mod: FloatParam::new("Hall Mod", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_mod_rate: FloatParam::new("Hall Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            hall_freq: FloatParam::new("Hall Freq", 800.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            hall_bw: FloatParam::new("Hall BW", 89.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_mix: FloatParam::new("Hall Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_sat_on: BoolParam::new("Hall Sat", false),
+            hall_sat_shape: IntParam::new("Hall Sat Shape", 0, IntRange::Linear { min: 0, max: 16 }),
+            hall_sat_drive: FloatParam::new("Hall Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_sat_stage: IntParam::new("Hall Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
+            hall_sat_bias: FloatParam::new("Hall Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_sat_asym: FloatParam::new("Hall Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_sat_tile: IntParam::new("Hall Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
+            hall_mod_shape: IntParam::new("Hall Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
+            hall_mod_target: IntParam::new("Hall Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
+            hall_out: FloatParam::new("Hall Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            cloud_on: BoolParam::new("Cloud", true),
+            cloud_pre: FloatParam::new("Cloud Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            cloud_size: FloatParam::new("Cloud Size", 60.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_fb: FloatParam::new("Cloud Feedback", 70.0, FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_diff: FloatParam::new("Cloud Diffusion", 80.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_width: FloatParam::new("Cloud Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_mod: FloatParam::new("Cloud Mod", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_mod_rate: FloatParam::new("Cloud Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            cloud_freq: FloatParam::new("Cloud Freq", 800.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            cloud_bw: FloatParam::new("Cloud BW", 89.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_mix: FloatParam::new("Cloud Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_sat_on: BoolParam::new("Cloud Sat", false),
+            cloud_sat_shape: IntParam::new("Cloud Sat Shape", 0, IntRange::Linear { min: 0, max: 16 }),
+            cloud_sat_drive: FloatParam::new("Cloud Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_sat_stage: IntParam::new("Cloud Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
+            cloud_sat_bias: FloatParam::new("Cloud Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_sat_asym: FloatParam::new("Cloud Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_sat_tile: IntParam::new("Cloud Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
+            cloud_mod_shape: IntParam::new("Cloud Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
+            cloud_mod_target: IntParam::new("Cloud Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
+            cloud_out: FloatParam::new("Cloud Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            cloud_spread: FloatParam::new("Cloud Spread", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_bloom: FloatParam::new("Cloud Bloom", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_on: BoolParam::new("Tank", true),
+            tank_pre: FloatParam::new("Tank Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            tank_size: FloatParam::new("Tank Size", 60.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_fb: FloatParam::new("Tank Feedback", 85.0, FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            tank_diff: FloatParam::new("Tank Diffusion", 80.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_width: FloatParam::new("Tank Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_mod: FloatParam::new("Tank Mod", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_mod_rate: FloatParam::new("Tank Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            tank_freq: FloatParam::new("Tank Freq", 800.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            tank_bw: FloatParam::new("Tank BW", 89.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_mix: FloatParam::new("Tank Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_sat_on: BoolParam::new("Tank Sat", false),
+            tank_sat_shape: IntParam::new("Tank Sat Shape", 0, IntRange::Linear { min: 0, max: 16 }),
+            tank_sat_drive: FloatParam::new("Tank Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_sat_stage: IntParam::new("Tank Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
+            tank_sat_bias: FloatParam::new("Tank Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_sat_asym: FloatParam::new("Tank Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_sat_tile: IntParam::new("Tank Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
+            tank_mod_shape: IntParam::new("Tank Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
+            tank_mod_target: IntParam::new("Tank Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
+            tank_out: FloatParam::new("Tank Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            vast_on: BoolParam::new("Vast", true),
+            vast_pre: FloatParam::new("Vast Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            vast_size: FloatParam::new("Vast Size", 80.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_fb: FloatParam::new("Vast Feedback", 70.0, FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            vast_diff: FloatParam::new("Vast Diffusion", 95.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_width: FloatParam::new("Vast Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_mod: FloatParam::new("Vast Mod", 45.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_mod_rate: FloatParam::new("Vast Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            vast_freq: FloatParam::new("Vast Freq", 800.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            vast_bw: FloatParam::new("Vast BW", 89.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_mix: FloatParam::new("Vast Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_sat_on: BoolParam::new("Vast Sat", false),
+            vast_sat_shape: IntParam::new("Vast Sat Shape", 0, IntRange::Linear { min: 0, max: 16 }),
+            vast_sat_drive: FloatParam::new("Vast Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_sat_stage: IntParam::new("Vast Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
+            vast_sat_bias: FloatParam::new("Vast Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_sat_asym: FloatParam::new("Vast Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_sat_tile: IntParam::new("Vast Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
+            vast_mod_shape: IntParam::new("Vast Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
+            vast_mod_target: IntParam::new("Vast Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
+            vast_out: FloatParam::new("Vast Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             vap_shape: IntParam::new("Grain Shape", 0, IntRange::Linear { min: 0, max: 7 }),
             vap_density: FloatParam::new("Grain Density", 61.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_detune: FloatParam::new("Grain Detune", 8.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -445,6 +779,9 @@ impl SatVerbParams {
             vap_fx_shape: IntParam::new("Grain FX Shape", 0, IntRange::Linear { min: 0, max: 15 }),
             vap_fx_drive: FloatParam::new("Grain FX Drive", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_fx_rand: FloatParam::new("Grain FX Rand", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_on: BoolParam::new("Vaporize", false),
+            vap_mix: FloatParam::new("Vaporize Mix", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_out: FloatParam::new("Vaporize Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             shm_shift: FloatParam::new("Shimmer Shift", 12.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" st").with_step_size(0.1),
             shm_mode: IntParam::new("Shimmer Mode", 0, IntRange::Linear { min: 0, max: 3 }),
             shm_fb: FloatParam::new("Shimmer Feedback", 60.0, FloatRange::Linear { min: 0.0, max: 110.0 }).with_unit(" %").with_step_size(0.1),
@@ -456,6 +793,16 @@ impl SatVerbParams {
             shm_scale: IntParam::new("Shimmer Scale", 0, IntRange::Linear { min: 0, max: 5 }),
             shm_mod: FloatParam::new("Shimmer Mod", 15.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             shm_mod_rate: FloatParam::new("Shimmer Mod Rate", 0.4, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            shm_on: BoolParam::new("Shimmer", true),
+            shm_mix: FloatParam::new("Shimmer Mix", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_out: FloatParam::new("Shimmer Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            shm_sat_on: BoolParam::new("Shimmer Sat", false),
+            shm_sat_shape: IntParam::new("Shimmer Sat Shape", 0, IntRange::Linear { min: 0, max: 16 }),
+            shm_sat_drive: FloatParam::new("Shimmer Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_sat_stage: IntParam::new("Shimmer Sat Stage", 0, IntRange::Linear { min: 0, max: 3 }),
+            shm_sat_bias: FloatParam::new("Shimmer Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_sat_asym: FloatParam::new("Shimmer Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_sat_tile: IntParam::new("Shimmer Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
             rso_tune: FloatParam::new("Resonator Tune", 48.0, FloatRange::Linear { min: 24.0, max: 96.0 }).with_unit(" st").with_step_size(0.1),
             rso_inharm: FloatParam::new("Resonator Inharm", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_decay: FloatParam::new("Resonator Decay", 70.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -464,6 +811,16 @@ impl SatVerbParams {
             rso_mod: FloatParam::new("Resonator Mod", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_mod_rate: FloatParam::new("Resonator Mod Rate", 5.0, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
             rso_tame: FloatParam::new("Resonator Tame", 25.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_on: BoolParam::new("Resonator", true),
+            rso_mix: FloatParam::new("Resonator Mix", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_out: FloatParam::new("Resonator Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            rso_sat_on: BoolParam::new("Resonator Sat", false),
+            rso_sat_shape: IntParam::new("Resonator Sat Shape", 0, IntRange::Linear { min: 0, max: 16 }),
+            rso_sat_drive: FloatParam::new("Resonator Sat Drive", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_sat_stage: IntParam::new("Resonator Sat Stage", 0, IntRange::Linear { min: 0, max: 1 }),
+            rso_sat_bias: FloatParam::new("Resonator Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_sat_asym: FloatParam::new("Resonator Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_sat_tile: IntParam::new("Resonator Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
         }
     }
 }
@@ -478,10 +835,7 @@ impl SatVerbParams {
 
     /// The drawn curves onto a snapshot.
     pub fn with_curves(&self, d: &mut ChainParams) {
-        let c = curves_of(&self.strip_curves.lock());
-        d.delay.sat.curve = c[0];
-        d.reverb.sat.curve = c[1];
-        d.texture.sat.curve = c[2];
+        d.set_curves(&curves_of(&self.strip_curves.lock()));
     }
 
     // --- shadow (generated by tools/gen_shadow.py, do not edit) ---
@@ -502,7 +856,10 @@ impl SatVerbParams {
             custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
             strip_curves: Arc::new(parking_lot::Mutex::new(crate::params::plain_curves())),
-            order: IntParam::new("Routing", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.order.value()), IntRange::Linear { min: 0, max: 23 }),
+            slot_1: IntParam::new("Slot 1", over(3).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.slot_1.value()), IntRange::Linear { min: 0, max: 9 }),
+            slot_2: IntParam::new("Slot 2", over(4).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.slot_2.value()), IntRange::Linear { min: 0, max: 9 }),
+            slot_3: IntParam::new("Slot 3", over(5).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.slot_3.value()), IntRange::Linear { min: 0, max: 9 }),
+            gate_pos: IntParam::new("Gate Position", over(6).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_pos.value()), IntRange::Linear { min: 0, max: 3 }),
             clear: BoolParam::new("Clear", over(2).map(|v| v > 0.5).unwrap_or(self.clear.value())),
             os: IntParam::new("Oversampling", over(7).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.os.value()), IntRange::Linear { min: 0, max: 2 }),
             mix: FloatParam::new("Mix", over(47).unwrap_or(self.mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -554,43 +911,136 @@ impl SatVerbParams {
             dly_tension: FloatParam::new("Delay Tension", over(134).unwrap_or(self.dly_tension.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             dly_chirp: FloatParam::new("Delay Chirp", over(135).unwrap_or(self.dly_chirp.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             dly_out: FloatParam::new("Delay Out", over(136).unwrap_or(self.dly_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            rvb_on: BoolParam::new("Reverb", over(60).map(|v| v > 0.5).unwrap_or(self.rvb_on.value())),
-            rvb_algo: IntParam::new("Reverb Algo", over(61).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rvb_algo.value()), IntRange::Linear { min: 0, max: 5 }),
-            rvb_pre: FloatParam::new("Reverb Pre-Delay", over(62).unwrap_or(self.rvb_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
-            rvb_size: FloatParam::new("Reverb Size", over(63).unwrap_or(self.rvb_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_fb: FloatParam::new("Reverb Feedback", over(64).unwrap_or(self.rvb_fb.value()), FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_diff: FloatParam::new("Reverb Diffusion", over(65).unwrap_or(self.rvb_diff.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_width: FloatParam::new("Reverb Width", over(66).unwrap_or(self.rvb_width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_mod: FloatParam::new("Reverb Mod", over(67).unwrap_or(self.rvb_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_mod_rate: FloatParam::new("Reverb Mod Rate", over(68).unwrap_or(self.rvb_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
-            rvb_freq: FloatParam::new("Reverb Freq", over(69).unwrap_or(self.rvb_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
-            rvb_bw: FloatParam::new("Reverb BW", over(70).unwrap_or(self.rvb_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_mix: FloatParam::new("Reverb Mix", over(71).unwrap_or(self.rvb_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_sat_on: BoolParam::new("Reverb Sat", over(72).map(|v| v > 0.5).unwrap_or(self.rvb_sat_on.value())),
-            rvb_sat_shape: IntParam::new("Reverb Sat Shape", over(73).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rvb_sat_shape.value()), IntRange::Linear { min: 0, max: 16 }),
-            rvb_sat_drive: FloatParam::new("Reverb Sat Drive", over(74).unwrap_or(self.rvb_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_sat_stage: IntParam::new("Reverb Sat Stage", over(75).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rvb_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
-            rvb_sat_bias: FloatParam::new("Reverb Sat Bias", over(163).unwrap_or(self.rvb_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_sat_asym: FloatParam::new("Reverb Sat Asym", over(164).unwrap_or(self.rvb_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_sat_tile: IntParam::new("Reverb Sat Tile", over(165).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rvb_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
-            rvb_mod_shape: IntParam::new("Reverb Mod Shape", over(140).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rvb_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
-            rvb_mod_target: IntParam::new("Reverb Mod Target", over(141).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rvb_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
-            rvb_early: FloatParam::new("Reverb Early", over(142).unwrap_or(self.rvb_early.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_bandwidth: FloatParam::new("Reverb Bandwidth", over(143).unwrap_or(self.rvb_bandwidth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_spread: FloatParam::new("Reverb Spread", over(144).unwrap_or(self.rvb_spread.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_bloom: FloatParam::new("Reverb Bloom", over(145).unwrap_or(self.rvb_bloom.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            rvb_out: FloatParam::new("Reverb Out", over(146).unwrap_or(self.rvb_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            txt_on: BoolParam::new("Texture", over(80).map(|v| v > 0.5).unwrap_or(self.txt_on.value())),
-            txt_algo: IntParam::new("Texture Algo", over(81).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.txt_algo.value()), IntRange::Linear { min: 0, max: 2 }),
-            txt_mix: FloatParam::new("Texture Mix", over(82).unwrap_or(self.txt_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            txt_sat_on: BoolParam::new("Texture Sat", over(83).map(|v| v > 0.5).unwrap_or(self.txt_sat_on.value())),
-            txt_sat_shape: IntParam::new("Texture Sat Shape", over(84).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.txt_sat_shape.value()), IntRange::Linear { min: 0, max: 16 }),
-            txt_sat_drive: FloatParam::new("Texture Sat Drive", over(85).unwrap_or(self.txt_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            txt_sat_stage: IntParam::new("Texture Sat Stage", over(86).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.txt_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
-            txt_sat_bias: FloatParam::new("Texture Sat Bias", over(166).unwrap_or(self.txt_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            txt_sat_asym: FloatParam::new("Texture Sat Asym", over(167).unwrap_or(self.txt_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            txt_sat_tile: IntParam::new("Texture Sat Tile", over(168).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.txt_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
-            txt_out: FloatParam::new("Texture Out", over(150).unwrap_or(self.txt_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            room_on: BoolParam::new("Room", over(200).map(|v| v > 0.5).unwrap_or(self.room_on.value())),
+            room_pre: FloatParam::new("Room Pre-Delay", over(201).unwrap_or(self.room_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            room_size: FloatParam::new("Room Size", over(202).unwrap_or(self.room_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_fb: FloatParam::new("Room Feedback", over(203).unwrap_or(self.room_fb.value()), FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            room_diff: FloatParam::new("Room Diffusion", over(204).unwrap_or(self.room_diff.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_width: FloatParam::new("Room Width", over(205).unwrap_or(self.room_width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_mod: FloatParam::new("Room Mod", over(206).unwrap_or(self.room_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_mod_rate: FloatParam::new("Room Mod Rate", over(207).unwrap_or(self.room_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            room_freq: FloatParam::new("Room Freq", over(208).unwrap_or(self.room_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            room_bw: FloatParam::new("Room BW", over(209).unwrap_or(self.room_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_mix: FloatParam::new("Room Mix", over(210).unwrap_or(self.room_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_sat_on: BoolParam::new("Room Sat", over(211).map(|v| v > 0.5).unwrap_or(self.room_sat_on.value())),
+            room_sat_shape: IntParam::new("Room Sat Shape", over(212).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.room_sat_shape.value()), IntRange::Linear { min: 0, max: 16 }),
+            room_sat_drive: FloatParam::new("Room Sat Drive", over(213).unwrap_or(self.room_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_sat_stage: IntParam::new("Room Sat Stage", over(214).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.room_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
+            room_sat_bias: FloatParam::new("Room Sat Bias", over(218).unwrap_or(self.room_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_sat_asym: FloatParam::new("Room Sat Asym", over(219).unwrap_or(self.room_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            room_sat_tile: IntParam::new("Room Sat Tile", over(220).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.room_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
+            room_mod_shape: IntParam::new("Room Mod Shape", over(215).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.room_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
+            room_mod_target: IntParam::new("Room Mod Target", over(216).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.room_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
+            room_out: FloatParam::new("Room Out", over(217).unwrap_or(self.room_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            room_early: FloatParam::new("Room Early", over(221).unwrap_or(self.room_early.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_on: BoolParam::new("Plate", over(230).map(|v| v > 0.5).unwrap_or(self.plate_on.value())),
+            plate_pre: FloatParam::new("Plate Pre-Delay", over(231).unwrap_or(self.plate_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            plate_size: FloatParam::new("Plate Size", over(232).unwrap_or(self.plate_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_fb: FloatParam::new("Plate Feedback", over(233).unwrap_or(self.plate_fb.value()), FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            plate_diff: FloatParam::new("Plate Diffusion", over(234).unwrap_or(self.plate_diff.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_width: FloatParam::new("Plate Width", over(235).unwrap_or(self.plate_width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_mod: FloatParam::new("Plate Mod", over(236).unwrap_or(self.plate_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_mod_rate: FloatParam::new("Plate Mod Rate", over(237).unwrap_or(self.plate_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            plate_freq: FloatParam::new("Plate Freq", over(238).unwrap_or(self.plate_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            plate_bw: FloatParam::new("Plate BW", over(239).unwrap_or(self.plate_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_mix: FloatParam::new("Plate Mix", over(240).unwrap_or(self.plate_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_sat_on: BoolParam::new("Plate Sat", over(241).map(|v| v > 0.5).unwrap_or(self.plate_sat_on.value())),
+            plate_sat_shape: IntParam::new("Plate Sat Shape", over(242).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.plate_sat_shape.value()), IntRange::Linear { min: 0, max: 16 }),
+            plate_sat_drive: FloatParam::new("Plate Sat Drive", over(243).unwrap_or(self.plate_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_sat_stage: IntParam::new("Plate Sat Stage", over(244).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.plate_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
+            plate_sat_bias: FloatParam::new("Plate Sat Bias", over(248).unwrap_or(self.plate_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_sat_asym: FloatParam::new("Plate Sat Asym", over(249).unwrap_or(self.plate_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            plate_sat_tile: IntParam::new("Plate Sat Tile", over(250).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.plate_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
+            plate_mod_shape: IntParam::new("Plate Mod Shape", over(245).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.plate_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
+            plate_mod_target: IntParam::new("Plate Mod Target", over(246).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.plate_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
+            plate_out: FloatParam::new("Plate Out", over(247).unwrap_or(self.plate_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            plate_bandwidth: FloatParam::new("Plate Bandwidth", over(251).unwrap_or(self.plate_bandwidth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_on: BoolParam::new("Hall", over(260).map(|v| v > 0.5).unwrap_or(self.hall_on.value())),
+            hall_pre: FloatParam::new("Hall Pre-Delay", over(261).unwrap_or(self.hall_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            hall_size: FloatParam::new("Hall Size", over(262).unwrap_or(self.hall_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_fb: FloatParam::new("Hall Feedback", over(263).unwrap_or(self.hall_fb.value()), FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            hall_diff: FloatParam::new("Hall Diffusion", over(264).unwrap_or(self.hall_diff.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_width: FloatParam::new("Hall Width", over(265).unwrap_or(self.hall_width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_mod: FloatParam::new("Hall Mod", over(266).unwrap_or(self.hall_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_mod_rate: FloatParam::new("Hall Mod Rate", over(267).unwrap_or(self.hall_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            hall_freq: FloatParam::new("Hall Freq", over(268).unwrap_or(self.hall_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            hall_bw: FloatParam::new("Hall BW", over(269).unwrap_or(self.hall_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_mix: FloatParam::new("Hall Mix", over(270).unwrap_or(self.hall_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_sat_on: BoolParam::new("Hall Sat", over(271).map(|v| v > 0.5).unwrap_or(self.hall_sat_on.value())),
+            hall_sat_shape: IntParam::new("Hall Sat Shape", over(272).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hall_sat_shape.value()), IntRange::Linear { min: 0, max: 16 }),
+            hall_sat_drive: FloatParam::new("Hall Sat Drive", over(273).unwrap_or(self.hall_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_sat_stage: IntParam::new("Hall Sat Stage", over(274).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hall_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
+            hall_sat_bias: FloatParam::new("Hall Sat Bias", over(278).unwrap_or(self.hall_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_sat_asym: FloatParam::new("Hall Sat Asym", over(279).unwrap_or(self.hall_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            hall_sat_tile: IntParam::new("Hall Sat Tile", over(280).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hall_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
+            hall_mod_shape: IntParam::new("Hall Mod Shape", over(275).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hall_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
+            hall_mod_target: IntParam::new("Hall Mod Target", over(276).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hall_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
+            hall_out: FloatParam::new("Hall Out", over(277).unwrap_or(self.hall_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            cloud_on: BoolParam::new("Cloud", over(290).map(|v| v > 0.5).unwrap_or(self.cloud_on.value())),
+            cloud_pre: FloatParam::new("Cloud Pre-Delay", over(291).unwrap_or(self.cloud_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            cloud_size: FloatParam::new("Cloud Size", over(292).unwrap_or(self.cloud_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_fb: FloatParam::new("Cloud Feedback", over(293).unwrap_or(self.cloud_fb.value()), FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_diff: FloatParam::new("Cloud Diffusion", over(294).unwrap_or(self.cloud_diff.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_width: FloatParam::new("Cloud Width", over(295).unwrap_or(self.cloud_width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_mod: FloatParam::new("Cloud Mod", over(296).unwrap_or(self.cloud_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_mod_rate: FloatParam::new("Cloud Mod Rate", over(297).unwrap_or(self.cloud_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            cloud_freq: FloatParam::new("Cloud Freq", over(298).unwrap_or(self.cloud_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            cloud_bw: FloatParam::new("Cloud BW", over(299).unwrap_or(self.cloud_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_mix: FloatParam::new("Cloud Mix", over(300).unwrap_or(self.cloud_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_sat_on: BoolParam::new("Cloud Sat", over(301).map(|v| v > 0.5).unwrap_or(self.cloud_sat_on.value())),
+            cloud_sat_shape: IntParam::new("Cloud Sat Shape", over(302).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.cloud_sat_shape.value()), IntRange::Linear { min: 0, max: 16 }),
+            cloud_sat_drive: FloatParam::new("Cloud Sat Drive", over(303).unwrap_or(self.cloud_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_sat_stage: IntParam::new("Cloud Sat Stage", over(304).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.cloud_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
+            cloud_sat_bias: FloatParam::new("Cloud Sat Bias", over(308).unwrap_or(self.cloud_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_sat_asym: FloatParam::new("Cloud Sat Asym", over(309).unwrap_or(self.cloud_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_sat_tile: IntParam::new("Cloud Sat Tile", over(310).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.cloud_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
+            cloud_mod_shape: IntParam::new("Cloud Mod Shape", over(305).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.cloud_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
+            cloud_mod_target: IntParam::new("Cloud Mod Target", over(306).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.cloud_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
+            cloud_out: FloatParam::new("Cloud Out", over(307).unwrap_or(self.cloud_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            cloud_spread: FloatParam::new("Cloud Spread", over(311).unwrap_or(self.cloud_spread.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            cloud_bloom: FloatParam::new("Cloud Bloom", over(312).unwrap_or(self.cloud_bloom.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_on: BoolParam::new("Tank", over(320).map(|v| v > 0.5).unwrap_or(self.tank_on.value())),
+            tank_pre: FloatParam::new("Tank Pre-Delay", over(321).unwrap_or(self.tank_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            tank_size: FloatParam::new("Tank Size", over(322).unwrap_or(self.tank_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_fb: FloatParam::new("Tank Feedback", over(323).unwrap_or(self.tank_fb.value()), FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            tank_diff: FloatParam::new("Tank Diffusion", over(324).unwrap_or(self.tank_diff.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_width: FloatParam::new("Tank Width", over(325).unwrap_or(self.tank_width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_mod: FloatParam::new("Tank Mod", over(326).unwrap_or(self.tank_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_mod_rate: FloatParam::new("Tank Mod Rate", over(327).unwrap_or(self.tank_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            tank_freq: FloatParam::new("Tank Freq", over(328).unwrap_or(self.tank_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            tank_bw: FloatParam::new("Tank BW", over(329).unwrap_or(self.tank_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_mix: FloatParam::new("Tank Mix", over(330).unwrap_or(self.tank_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_sat_on: BoolParam::new("Tank Sat", over(331).map(|v| v > 0.5).unwrap_or(self.tank_sat_on.value())),
+            tank_sat_shape: IntParam::new("Tank Sat Shape", over(332).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tank_sat_shape.value()), IntRange::Linear { min: 0, max: 16 }),
+            tank_sat_drive: FloatParam::new("Tank Sat Drive", over(333).unwrap_or(self.tank_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_sat_stage: IntParam::new("Tank Sat Stage", over(334).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tank_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
+            tank_sat_bias: FloatParam::new("Tank Sat Bias", over(338).unwrap_or(self.tank_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_sat_asym: FloatParam::new("Tank Sat Asym", over(339).unwrap_or(self.tank_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            tank_sat_tile: IntParam::new("Tank Sat Tile", over(340).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tank_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
+            tank_mod_shape: IntParam::new("Tank Mod Shape", over(335).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tank_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
+            tank_mod_target: IntParam::new("Tank Mod Target", over(336).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tank_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
+            tank_out: FloatParam::new("Tank Out", over(337).unwrap_or(self.tank_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            vast_on: BoolParam::new("Vast", over(350).map(|v| v > 0.5).unwrap_or(self.vast_on.value())),
+            vast_pre: FloatParam::new("Vast Pre-Delay", over(351).unwrap_or(self.vast_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
+            vast_size: FloatParam::new("Vast Size", over(352).unwrap_or(self.vast_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_fb: FloatParam::new("Vast Feedback", over(353).unwrap_or(self.vast_fb.value()), FloatRange::Linear { min: 0.0, max: 120.0 }).with_unit(" %").with_step_size(0.1),
+            vast_diff: FloatParam::new("Vast Diffusion", over(354).unwrap_or(self.vast_diff.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_width: FloatParam::new("Vast Width", over(355).unwrap_or(self.vast_width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_mod: FloatParam::new("Vast Mod", over(356).unwrap_or(self.vast_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_mod_rate: FloatParam::new("Vast Mod Rate", over(357).unwrap_or(self.vast_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            vast_freq: FloatParam::new("Vast Freq", over(358).unwrap_or(self.vast_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            vast_bw: FloatParam::new("Vast BW", over(359).unwrap_or(self.vast_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_mix: FloatParam::new("Vast Mix", over(360).unwrap_or(self.vast_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_sat_on: BoolParam::new("Vast Sat", over(361).map(|v| v > 0.5).unwrap_or(self.vast_sat_on.value())),
+            vast_sat_shape: IntParam::new("Vast Sat Shape", over(362).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vast_sat_shape.value()), IntRange::Linear { min: 0, max: 16 }),
+            vast_sat_drive: FloatParam::new("Vast Sat Drive", over(363).unwrap_or(self.vast_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_sat_stage: IntParam::new("Vast Sat Stage", over(364).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vast_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
+            vast_sat_bias: FloatParam::new("Vast Sat Bias", over(368).unwrap_or(self.vast_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_sat_asym: FloatParam::new("Vast Sat Asym", over(369).unwrap_or(self.vast_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vast_sat_tile: IntParam::new("Vast Sat Tile", over(370).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vast_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
+            vast_mod_shape: IntParam::new("Vast Mod Shape", over(365).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vast_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
+            vast_mod_target: IntParam::new("Vast Mod Target", over(366).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vast_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
+            vast_out: FloatParam::new("Vast Out", over(367).unwrap_or(self.vast_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             vap_shape: IntParam::new("Grain Shape", over(90).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vap_shape.value()), IntRange::Linear { min: 0, max: 7 }),
             vap_density: FloatParam::new("Grain Density", over(91).unwrap_or(self.vap_density.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_detune: FloatParam::new("Grain Detune", over(92).unwrap_or(self.vap_detune.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -611,6 +1061,9 @@ impl SatVerbParams {
             vap_fx_shape: IntParam::new("Grain FX Shape", over(106).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vap_fx_shape.value()), IntRange::Linear { min: 0, max: 15 }),
             vap_fx_drive: FloatParam::new("Grain FX Drive", over(107).unwrap_or(self.vap_fx_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_fx_rand: FloatParam::new("Grain FX Rand", over(108).unwrap_or(self.vap_fx_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_on: BoolParam::new("Vaporize", over(400).map(|v| v > 0.5).unwrap_or(self.vap_on.value())),
+            vap_mix: FloatParam::new("Vaporize Mix", over(401).unwrap_or(self.vap_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_out: FloatParam::new("Vaporize Out", over(402).unwrap_or(self.vap_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             shm_shift: FloatParam::new("Shimmer Shift", over(110).unwrap_or(self.shm_shift.value()), FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" st").with_step_size(0.1),
             shm_mode: IntParam::new("Shimmer Mode", over(111).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shm_mode.value()), IntRange::Linear { min: 0, max: 3 }),
             shm_fb: FloatParam::new("Shimmer Feedback", over(112).unwrap_or(self.shm_fb.value()), FloatRange::Linear { min: 0.0, max: 110.0 }).with_unit(" %").with_step_size(0.1),
@@ -622,6 +1075,16 @@ impl SatVerbParams {
             shm_scale: IntParam::new("Shimmer Scale", over(152).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shm_scale.value()), IntRange::Linear { min: 0, max: 5 }),
             shm_mod: FloatParam::new("Shimmer Mod", over(153).unwrap_or(self.shm_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             shm_mod_rate: FloatParam::new("Shimmer Mod Rate", over(154).unwrap_or(self.shm_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            shm_on: BoolParam::new("Shimmer", over(410).map(|v| v > 0.5).unwrap_or(self.shm_on.value())),
+            shm_mix: FloatParam::new("Shimmer Mix", over(411).unwrap_or(self.shm_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_out: FloatParam::new("Shimmer Out", over(412).unwrap_or(self.shm_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            shm_sat_on: BoolParam::new("Shimmer Sat", over(413).map(|v| v > 0.5).unwrap_or(self.shm_sat_on.value())),
+            shm_sat_shape: IntParam::new("Shimmer Sat Shape", over(414).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shm_sat_shape.value()), IntRange::Linear { min: 0, max: 16 }),
+            shm_sat_drive: FloatParam::new("Shimmer Sat Drive", over(415).unwrap_or(self.shm_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_sat_stage: IntParam::new("Shimmer Sat Stage", over(416).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shm_sat_stage.value()), IntRange::Linear { min: 0, max: 3 }),
+            shm_sat_bias: FloatParam::new("Shimmer Sat Bias", over(417).unwrap_or(self.shm_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_sat_asym: FloatParam::new("Shimmer Sat Asym", over(418).unwrap_or(self.shm_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            shm_sat_tile: IntParam::new("Shimmer Sat Tile", over(419).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shm_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
             rso_tune: FloatParam::new("Resonator Tune", over(120).unwrap_or(self.rso_tune.value()), FloatRange::Linear { min: 24.0, max: 96.0 }).with_unit(" st").with_step_size(0.1),
             rso_inharm: FloatParam::new("Resonator Inharm", over(121).unwrap_or(self.rso_inharm.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_decay: FloatParam::new("Resonator Decay", over(122).unwrap_or(self.rso_decay.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -630,6 +1093,16 @@ impl SatVerbParams {
             rso_mod: FloatParam::new("Resonator Mod", over(155).unwrap_or(self.rso_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_mod_rate: FloatParam::new("Resonator Mod Rate", over(156).unwrap_or(self.rso_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
             rso_tame: FloatParam::new("Resonator Tame", over(157).unwrap_or(self.rso_tame.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_on: BoolParam::new("Resonator", over(420).map(|v| v > 0.5).unwrap_or(self.rso_on.value())),
+            rso_mix: FloatParam::new("Resonator Mix", over(421).unwrap_or(self.rso_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_out: FloatParam::new("Resonator Out", over(422).unwrap_or(self.rso_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            rso_sat_on: BoolParam::new("Resonator Sat", over(423).map(|v| v > 0.5).unwrap_or(self.rso_sat_on.value())),
+            rso_sat_shape: IntParam::new("Resonator Sat Shape", over(424).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rso_sat_shape.value()), IntRange::Linear { min: 0, max: 16 }),
+            rso_sat_drive: FloatParam::new("Resonator Sat Drive", over(425).unwrap_or(self.rso_sat_drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_sat_stage: IntParam::new("Resonator Sat Stage", over(426).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rso_sat_stage.value()), IntRange::Linear { min: 0, max: 1 }),
+            rso_sat_bias: FloatParam::new("Resonator Sat Bias", over(427).unwrap_or(self.rso_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_sat_asym: FloatParam::new("Resonator Sat Asym", over(428).unwrap_or(self.rso_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_sat_tile: IntParam::new("Resonator Sat Tile", over(429).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rso_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
         }
     }
 
@@ -644,21 +1117,22 @@ impl SatVerbParams {
     // --- end shadow ---
 
     /// Audio-thread snapshot: the curves only if their lock is free this block (else `last`, the ones seen before).
-    pub fn to_dsp_rt(&self, last: &mut [Curve; 3]) -> ChainParams {
+    pub fn to_dsp_rt(&self, last: &mut [Curve; MEMBERS]) -> ChainParams {
         let mut d = self.to_dsp_with();
         if let Some(g) = self.strip_curves.try_lock() {
             *last = curves_of(&g);
         }
-        d.delay.sat.curve = last[0];
-        d.reverb.sat.curve = last[1];
-        d.texture.sat.curve = last[2];
+        d.set_curves(last);
         d
     }
 
     /// The parameters' current values in the shared parameter layer's plain form.
     pub fn values(&self) -> satverb_dsp::spec::Values {
         satverb_dsp::spec::Values {
-            order: self.order.value(),
+            slot_1: self.slot_1.value(),
+            slot_2: self.slot_2.value(),
+            slot_3: self.slot_3.value(),
+            gate_pos: self.gate_pos.value(),
             clear: self.clear.value(),
             os: self.os.value(),
             mix: self.mix.value(),
@@ -710,43 +1184,136 @@ impl SatVerbParams {
             dly_tension: self.dly_tension.value(),
             dly_chirp: self.dly_chirp.value(),
             dly_out: self.dly_out.value(),
-            rvb_on: self.rvb_on.value(),
-            rvb_algo: self.rvb_algo.value(),
-            rvb_pre: self.rvb_pre.value(),
-            rvb_size: self.rvb_size.value(),
-            rvb_fb: self.rvb_fb.value(),
-            rvb_diff: self.rvb_diff.value(),
-            rvb_width: self.rvb_width.value(),
-            rvb_mod: self.rvb_mod.value(),
-            rvb_mod_rate: self.rvb_mod_rate.value(),
-            rvb_freq: self.rvb_freq.value(),
-            rvb_bw: self.rvb_bw.value(),
-            rvb_mix: self.rvb_mix.value(),
-            rvb_sat_on: self.rvb_sat_on.value(),
-            rvb_sat_shape: self.rvb_sat_shape.value(),
-            rvb_sat_drive: self.rvb_sat_drive.value(),
-            rvb_sat_stage: self.rvb_sat_stage.value(),
-            rvb_sat_bias: self.rvb_sat_bias.value(),
-            rvb_sat_asym: self.rvb_sat_asym.value(),
-            rvb_sat_tile: self.rvb_sat_tile.value(),
-            rvb_mod_shape: self.rvb_mod_shape.value(),
-            rvb_mod_target: self.rvb_mod_target.value(),
-            rvb_early: self.rvb_early.value(),
-            rvb_bandwidth: self.rvb_bandwidth.value(),
-            rvb_spread: self.rvb_spread.value(),
-            rvb_bloom: self.rvb_bloom.value(),
-            rvb_out: self.rvb_out.value(),
-            txt_on: self.txt_on.value(),
-            txt_algo: self.txt_algo.value(),
-            txt_mix: self.txt_mix.value(),
-            txt_sat_on: self.txt_sat_on.value(),
-            txt_sat_shape: self.txt_sat_shape.value(),
-            txt_sat_drive: self.txt_sat_drive.value(),
-            txt_sat_stage: self.txt_sat_stage.value(),
-            txt_sat_bias: self.txt_sat_bias.value(),
-            txt_sat_asym: self.txt_sat_asym.value(),
-            txt_sat_tile: self.txt_sat_tile.value(),
-            txt_out: self.txt_out.value(),
+            room_on: self.room_on.value(),
+            room_pre: self.room_pre.value(),
+            room_size: self.room_size.value(),
+            room_fb: self.room_fb.value(),
+            room_diff: self.room_diff.value(),
+            room_width: self.room_width.value(),
+            room_mod: self.room_mod.value(),
+            room_mod_rate: self.room_mod_rate.value(),
+            room_freq: self.room_freq.value(),
+            room_bw: self.room_bw.value(),
+            room_mix: self.room_mix.value(),
+            room_sat_on: self.room_sat_on.value(),
+            room_sat_shape: self.room_sat_shape.value(),
+            room_sat_drive: self.room_sat_drive.value(),
+            room_sat_stage: self.room_sat_stage.value(),
+            room_sat_bias: self.room_sat_bias.value(),
+            room_sat_asym: self.room_sat_asym.value(),
+            room_sat_tile: self.room_sat_tile.value(),
+            room_mod_shape: self.room_mod_shape.value(),
+            room_mod_target: self.room_mod_target.value(),
+            room_out: self.room_out.value(),
+            room_early: self.room_early.value(),
+            plate_on: self.plate_on.value(),
+            plate_pre: self.plate_pre.value(),
+            plate_size: self.plate_size.value(),
+            plate_fb: self.plate_fb.value(),
+            plate_diff: self.plate_diff.value(),
+            plate_width: self.plate_width.value(),
+            plate_mod: self.plate_mod.value(),
+            plate_mod_rate: self.plate_mod_rate.value(),
+            plate_freq: self.plate_freq.value(),
+            plate_bw: self.plate_bw.value(),
+            plate_mix: self.plate_mix.value(),
+            plate_sat_on: self.plate_sat_on.value(),
+            plate_sat_shape: self.plate_sat_shape.value(),
+            plate_sat_drive: self.plate_sat_drive.value(),
+            plate_sat_stage: self.plate_sat_stage.value(),
+            plate_sat_bias: self.plate_sat_bias.value(),
+            plate_sat_asym: self.plate_sat_asym.value(),
+            plate_sat_tile: self.plate_sat_tile.value(),
+            plate_mod_shape: self.plate_mod_shape.value(),
+            plate_mod_target: self.plate_mod_target.value(),
+            plate_out: self.plate_out.value(),
+            plate_bandwidth: self.plate_bandwidth.value(),
+            hall_on: self.hall_on.value(),
+            hall_pre: self.hall_pre.value(),
+            hall_size: self.hall_size.value(),
+            hall_fb: self.hall_fb.value(),
+            hall_diff: self.hall_diff.value(),
+            hall_width: self.hall_width.value(),
+            hall_mod: self.hall_mod.value(),
+            hall_mod_rate: self.hall_mod_rate.value(),
+            hall_freq: self.hall_freq.value(),
+            hall_bw: self.hall_bw.value(),
+            hall_mix: self.hall_mix.value(),
+            hall_sat_on: self.hall_sat_on.value(),
+            hall_sat_shape: self.hall_sat_shape.value(),
+            hall_sat_drive: self.hall_sat_drive.value(),
+            hall_sat_stage: self.hall_sat_stage.value(),
+            hall_sat_bias: self.hall_sat_bias.value(),
+            hall_sat_asym: self.hall_sat_asym.value(),
+            hall_sat_tile: self.hall_sat_tile.value(),
+            hall_mod_shape: self.hall_mod_shape.value(),
+            hall_mod_target: self.hall_mod_target.value(),
+            hall_out: self.hall_out.value(),
+            cloud_on: self.cloud_on.value(),
+            cloud_pre: self.cloud_pre.value(),
+            cloud_size: self.cloud_size.value(),
+            cloud_fb: self.cloud_fb.value(),
+            cloud_diff: self.cloud_diff.value(),
+            cloud_width: self.cloud_width.value(),
+            cloud_mod: self.cloud_mod.value(),
+            cloud_mod_rate: self.cloud_mod_rate.value(),
+            cloud_freq: self.cloud_freq.value(),
+            cloud_bw: self.cloud_bw.value(),
+            cloud_mix: self.cloud_mix.value(),
+            cloud_sat_on: self.cloud_sat_on.value(),
+            cloud_sat_shape: self.cloud_sat_shape.value(),
+            cloud_sat_drive: self.cloud_sat_drive.value(),
+            cloud_sat_stage: self.cloud_sat_stage.value(),
+            cloud_sat_bias: self.cloud_sat_bias.value(),
+            cloud_sat_asym: self.cloud_sat_asym.value(),
+            cloud_sat_tile: self.cloud_sat_tile.value(),
+            cloud_mod_shape: self.cloud_mod_shape.value(),
+            cloud_mod_target: self.cloud_mod_target.value(),
+            cloud_out: self.cloud_out.value(),
+            cloud_spread: self.cloud_spread.value(),
+            cloud_bloom: self.cloud_bloom.value(),
+            tank_on: self.tank_on.value(),
+            tank_pre: self.tank_pre.value(),
+            tank_size: self.tank_size.value(),
+            tank_fb: self.tank_fb.value(),
+            tank_diff: self.tank_diff.value(),
+            tank_width: self.tank_width.value(),
+            tank_mod: self.tank_mod.value(),
+            tank_mod_rate: self.tank_mod_rate.value(),
+            tank_freq: self.tank_freq.value(),
+            tank_bw: self.tank_bw.value(),
+            tank_mix: self.tank_mix.value(),
+            tank_sat_on: self.tank_sat_on.value(),
+            tank_sat_shape: self.tank_sat_shape.value(),
+            tank_sat_drive: self.tank_sat_drive.value(),
+            tank_sat_stage: self.tank_sat_stage.value(),
+            tank_sat_bias: self.tank_sat_bias.value(),
+            tank_sat_asym: self.tank_sat_asym.value(),
+            tank_sat_tile: self.tank_sat_tile.value(),
+            tank_mod_shape: self.tank_mod_shape.value(),
+            tank_mod_target: self.tank_mod_target.value(),
+            tank_out: self.tank_out.value(),
+            vast_on: self.vast_on.value(),
+            vast_pre: self.vast_pre.value(),
+            vast_size: self.vast_size.value(),
+            vast_fb: self.vast_fb.value(),
+            vast_diff: self.vast_diff.value(),
+            vast_width: self.vast_width.value(),
+            vast_mod: self.vast_mod.value(),
+            vast_mod_rate: self.vast_mod_rate.value(),
+            vast_freq: self.vast_freq.value(),
+            vast_bw: self.vast_bw.value(),
+            vast_mix: self.vast_mix.value(),
+            vast_sat_on: self.vast_sat_on.value(),
+            vast_sat_shape: self.vast_sat_shape.value(),
+            vast_sat_drive: self.vast_sat_drive.value(),
+            vast_sat_stage: self.vast_sat_stage.value(),
+            vast_sat_bias: self.vast_sat_bias.value(),
+            vast_sat_asym: self.vast_sat_asym.value(),
+            vast_sat_tile: self.vast_sat_tile.value(),
+            vast_mod_shape: self.vast_mod_shape.value(),
+            vast_mod_target: self.vast_mod_target.value(),
+            vast_out: self.vast_out.value(),
             vap_shape: self.vap_shape.value(),
             vap_density: self.vap_density.value(),
             vap_detune: self.vap_detune.value(),
@@ -767,6 +1334,9 @@ impl SatVerbParams {
             vap_fx_shape: self.vap_fx_shape.value(),
             vap_fx_drive: self.vap_fx_drive.value(),
             vap_fx_rand: self.vap_fx_rand.value(),
+            vap_on: self.vap_on.value(),
+            vap_mix: self.vap_mix.value(),
+            vap_out: self.vap_out.value(),
             shm_shift: self.shm_shift.value(),
             shm_mode: self.shm_mode.value(),
             shm_fb: self.shm_fb.value(),
@@ -778,6 +1348,16 @@ impl SatVerbParams {
             shm_scale: self.shm_scale.value(),
             shm_mod: self.shm_mod.value(),
             shm_mod_rate: self.shm_mod_rate.value(),
+            shm_on: self.shm_on.value(),
+            shm_mix: self.shm_mix.value(),
+            shm_out: self.shm_out.value(),
+            shm_sat_on: self.shm_sat_on.value(),
+            shm_sat_shape: self.shm_sat_shape.value(),
+            shm_sat_drive: self.shm_sat_drive.value(),
+            shm_sat_stage: self.shm_sat_stage.value(),
+            shm_sat_bias: self.shm_sat_bias.value(),
+            shm_sat_asym: self.shm_sat_asym.value(),
+            shm_sat_tile: self.shm_sat_tile.value(),
             rso_tune: self.rso_tune.value(),
             rso_inharm: self.rso_inharm.value(),
             rso_decay: self.rso_decay.value(),
@@ -786,6 +1366,16 @@ impl SatVerbParams {
             rso_mod: self.rso_mod.value(),
             rso_mod_rate: self.rso_mod_rate.value(),
             rso_tame: self.rso_tame.value(),
+            rso_on: self.rso_on.value(),
+            rso_mix: self.rso_mix.value(),
+            rso_out: self.rso_out.value(),
+            rso_sat_on: self.rso_sat_on.value(),
+            rso_sat_shape: self.rso_sat_shape.value(),
+            rso_sat_drive: self.rso_sat_drive.value(),
+            rso_sat_stage: self.rso_sat_stage.value(),
+            rso_sat_bias: self.rso_sat_bias.value(),
+            rso_sat_asym: self.rso_sat_asym.value(),
+            rso_sat_tile: self.rso_sat_tile.value(),
         }
     }
 
@@ -796,7 +1386,10 @@ impl SatVerbParams {
     /// Parameter by slot number (UI addressing).
     pub fn ptr(&self, n: usize) -> Option<ParamPtr> {
         Some(match n {
-            1 => self.order.as_ptr(),
+            3 => self.slot_1.as_ptr(),
+            4 => self.slot_2.as_ptr(),
+            5 => self.slot_3.as_ptr(),
+            6 => self.gate_pos.as_ptr(),
             2 => self.clear.as_ptr(),
             7 => self.os.as_ptr(),
             47 => self.mix.as_ptr(),
@@ -848,43 +1441,136 @@ impl SatVerbParams {
             134 => self.dly_tension.as_ptr(),
             135 => self.dly_chirp.as_ptr(),
             136 => self.dly_out.as_ptr(),
-            60 => self.rvb_on.as_ptr(),
-            61 => self.rvb_algo.as_ptr(),
-            62 => self.rvb_pre.as_ptr(),
-            63 => self.rvb_size.as_ptr(),
-            64 => self.rvb_fb.as_ptr(),
-            65 => self.rvb_diff.as_ptr(),
-            66 => self.rvb_width.as_ptr(),
-            67 => self.rvb_mod.as_ptr(),
-            68 => self.rvb_mod_rate.as_ptr(),
-            69 => self.rvb_freq.as_ptr(),
-            70 => self.rvb_bw.as_ptr(),
-            71 => self.rvb_mix.as_ptr(),
-            72 => self.rvb_sat_on.as_ptr(),
-            73 => self.rvb_sat_shape.as_ptr(),
-            74 => self.rvb_sat_drive.as_ptr(),
-            75 => self.rvb_sat_stage.as_ptr(),
-            163 => self.rvb_sat_bias.as_ptr(),
-            164 => self.rvb_sat_asym.as_ptr(),
-            165 => self.rvb_sat_tile.as_ptr(),
-            140 => self.rvb_mod_shape.as_ptr(),
-            141 => self.rvb_mod_target.as_ptr(),
-            142 => self.rvb_early.as_ptr(),
-            143 => self.rvb_bandwidth.as_ptr(),
-            144 => self.rvb_spread.as_ptr(),
-            145 => self.rvb_bloom.as_ptr(),
-            146 => self.rvb_out.as_ptr(),
-            80 => self.txt_on.as_ptr(),
-            81 => self.txt_algo.as_ptr(),
-            82 => self.txt_mix.as_ptr(),
-            83 => self.txt_sat_on.as_ptr(),
-            84 => self.txt_sat_shape.as_ptr(),
-            85 => self.txt_sat_drive.as_ptr(),
-            86 => self.txt_sat_stage.as_ptr(),
-            166 => self.txt_sat_bias.as_ptr(),
-            167 => self.txt_sat_asym.as_ptr(),
-            168 => self.txt_sat_tile.as_ptr(),
-            150 => self.txt_out.as_ptr(),
+            200 => self.room_on.as_ptr(),
+            201 => self.room_pre.as_ptr(),
+            202 => self.room_size.as_ptr(),
+            203 => self.room_fb.as_ptr(),
+            204 => self.room_diff.as_ptr(),
+            205 => self.room_width.as_ptr(),
+            206 => self.room_mod.as_ptr(),
+            207 => self.room_mod_rate.as_ptr(),
+            208 => self.room_freq.as_ptr(),
+            209 => self.room_bw.as_ptr(),
+            210 => self.room_mix.as_ptr(),
+            211 => self.room_sat_on.as_ptr(),
+            212 => self.room_sat_shape.as_ptr(),
+            213 => self.room_sat_drive.as_ptr(),
+            214 => self.room_sat_stage.as_ptr(),
+            218 => self.room_sat_bias.as_ptr(),
+            219 => self.room_sat_asym.as_ptr(),
+            220 => self.room_sat_tile.as_ptr(),
+            215 => self.room_mod_shape.as_ptr(),
+            216 => self.room_mod_target.as_ptr(),
+            217 => self.room_out.as_ptr(),
+            221 => self.room_early.as_ptr(),
+            230 => self.plate_on.as_ptr(),
+            231 => self.plate_pre.as_ptr(),
+            232 => self.plate_size.as_ptr(),
+            233 => self.plate_fb.as_ptr(),
+            234 => self.plate_diff.as_ptr(),
+            235 => self.plate_width.as_ptr(),
+            236 => self.plate_mod.as_ptr(),
+            237 => self.plate_mod_rate.as_ptr(),
+            238 => self.plate_freq.as_ptr(),
+            239 => self.plate_bw.as_ptr(),
+            240 => self.plate_mix.as_ptr(),
+            241 => self.plate_sat_on.as_ptr(),
+            242 => self.plate_sat_shape.as_ptr(),
+            243 => self.plate_sat_drive.as_ptr(),
+            244 => self.plate_sat_stage.as_ptr(),
+            248 => self.plate_sat_bias.as_ptr(),
+            249 => self.plate_sat_asym.as_ptr(),
+            250 => self.plate_sat_tile.as_ptr(),
+            245 => self.plate_mod_shape.as_ptr(),
+            246 => self.plate_mod_target.as_ptr(),
+            247 => self.plate_out.as_ptr(),
+            251 => self.plate_bandwidth.as_ptr(),
+            260 => self.hall_on.as_ptr(),
+            261 => self.hall_pre.as_ptr(),
+            262 => self.hall_size.as_ptr(),
+            263 => self.hall_fb.as_ptr(),
+            264 => self.hall_diff.as_ptr(),
+            265 => self.hall_width.as_ptr(),
+            266 => self.hall_mod.as_ptr(),
+            267 => self.hall_mod_rate.as_ptr(),
+            268 => self.hall_freq.as_ptr(),
+            269 => self.hall_bw.as_ptr(),
+            270 => self.hall_mix.as_ptr(),
+            271 => self.hall_sat_on.as_ptr(),
+            272 => self.hall_sat_shape.as_ptr(),
+            273 => self.hall_sat_drive.as_ptr(),
+            274 => self.hall_sat_stage.as_ptr(),
+            278 => self.hall_sat_bias.as_ptr(),
+            279 => self.hall_sat_asym.as_ptr(),
+            280 => self.hall_sat_tile.as_ptr(),
+            275 => self.hall_mod_shape.as_ptr(),
+            276 => self.hall_mod_target.as_ptr(),
+            277 => self.hall_out.as_ptr(),
+            290 => self.cloud_on.as_ptr(),
+            291 => self.cloud_pre.as_ptr(),
+            292 => self.cloud_size.as_ptr(),
+            293 => self.cloud_fb.as_ptr(),
+            294 => self.cloud_diff.as_ptr(),
+            295 => self.cloud_width.as_ptr(),
+            296 => self.cloud_mod.as_ptr(),
+            297 => self.cloud_mod_rate.as_ptr(),
+            298 => self.cloud_freq.as_ptr(),
+            299 => self.cloud_bw.as_ptr(),
+            300 => self.cloud_mix.as_ptr(),
+            301 => self.cloud_sat_on.as_ptr(),
+            302 => self.cloud_sat_shape.as_ptr(),
+            303 => self.cloud_sat_drive.as_ptr(),
+            304 => self.cloud_sat_stage.as_ptr(),
+            308 => self.cloud_sat_bias.as_ptr(),
+            309 => self.cloud_sat_asym.as_ptr(),
+            310 => self.cloud_sat_tile.as_ptr(),
+            305 => self.cloud_mod_shape.as_ptr(),
+            306 => self.cloud_mod_target.as_ptr(),
+            307 => self.cloud_out.as_ptr(),
+            311 => self.cloud_spread.as_ptr(),
+            312 => self.cloud_bloom.as_ptr(),
+            320 => self.tank_on.as_ptr(),
+            321 => self.tank_pre.as_ptr(),
+            322 => self.tank_size.as_ptr(),
+            323 => self.tank_fb.as_ptr(),
+            324 => self.tank_diff.as_ptr(),
+            325 => self.tank_width.as_ptr(),
+            326 => self.tank_mod.as_ptr(),
+            327 => self.tank_mod_rate.as_ptr(),
+            328 => self.tank_freq.as_ptr(),
+            329 => self.tank_bw.as_ptr(),
+            330 => self.tank_mix.as_ptr(),
+            331 => self.tank_sat_on.as_ptr(),
+            332 => self.tank_sat_shape.as_ptr(),
+            333 => self.tank_sat_drive.as_ptr(),
+            334 => self.tank_sat_stage.as_ptr(),
+            338 => self.tank_sat_bias.as_ptr(),
+            339 => self.tank_sat_asym.as_ptr(),
+            340 => self.tank_sat_tile.as_ptr(),
+            335 => self.tank_mod_shape.as_ptr(),
+            336 => self.tank_mod_target.as_ptr(),
+            337 => self.tank_out.as_ptr(),
+            350 => self.vast_on.as_ptr(),
+            351 => self.vast_pre.as_ptr(),
+            352 => self.vast_size.as_ptr(),
+            353 => self.vast_fb.as_ptr(),
+            354 => self.vast_diff.as_ptr(),
+            355 => self.vast_width.as_ptr(),
+            356 => self.vast_mod.as_ptr(),
+            357 => self.vast_mod_rate.as_ptr(),
+            358 => self.vast_freq.as_ptr(),
+            359 => self.vast_bw.as_ptr(),
+            360 => self.vast_mix.as_ptr(),
+            361 => self.vast_sat_on.as_ptr(),
+            362 => self.vast_sat_shape.as_ptr(),
+            363 => self.vast_sat_drive.as_ptr(),
+            364 => self.vast_sat_stage.as_ptr(),
+            368 => self.vast_sat_bias.as_ptr(),
+            369 => self.vast_sat_asym.as_ptr(),
+            370 => self.vast_sat_tile.as_ptr(),
+            365 => self.vast_mod_shape.as_ptr(),
+            366 => self.vast_mod_target.as_ptr(),
+            367 => self.vast_out.as_ptr(),
             90 => self.vap_shape.as_ptr(),
             91 => self.vap_density.as_ptr(),
             92 => self.vap_detune.as_ptr(),
@@ -905,6 +1591,9 @@ impl SatVerbParams {
             106 => self.vap_fx_shape.as_ptr(),
             107 => self.vap_fx_drive.as_ptr(),
             108 => self.vap_fx_rand.as_ptr(),
+            400 => self.vap_on.as_ptr(),
+            401 => self.vap_mix.as_ptr(),
+            402 => self.vap_out.as_ptr(),
             110 => self.shm_shift.as_ptr(),
             111 => self.shm_mode.as_ptr(),
             112 => self.shm_fb.as_ptr(),
@@ -916,6 +1605,16 @@ impl SatVerbParams {
             152 => self.shm_scale.as_ptr(),
             153 => self.shm_mod.as_ptr(),
             154 => self.shm_mod_rate.as_ptr(),
+            410 => self.shm_on.as_ptr(),
+            411 => self.shm_mix.as_ptr(),
+            412 => self.shm_out.as_ptr(),
+            413 => self.shm_sat_on.as_ptr(),
+            414 => self.shm_sat_shape.as_ptr(),
+            415 => self.shm_sat_drive.as_ptr(),
+            416 => self.shm_sat_stage.as_ptr(),
+            417 => self.shm_sat_bias.as_ptr(),
+            418 => self.shm_sat_asym.as_ptr(),
+            419 => self.shm_sat_tile.as_ptr(),
             120 => self.rso_tune.as_ptr(),
             121 => self.rso_inharm.as_ptr(),
             122 => self.rso_decay.as_ptr(),
@@ -924,6 +1623,16 @@ impl SatVerbParams {
             155 => self.rso_mod.as_ptr(),
             156 => self.rso_mod_rate.as_ptr(),
             157 => self.rso_tame.as_ptr(),
+            420 => self.rso_on.as_ptr(),
+            421 => self.rso_mix.as_ptr(),
+            422 => self.rso_out.as_ptr(),
+            423 => self.rso_sat_on.as_ptr(),
+            424 => self.rso_sat_shape.as_ptr(),
+            425 => self.rso_sat_drive.as_ptr(),
+            426 => self.rso_sat_stage.as_ptr(),
+            427 => self.rso_sat_bias.as_ptr(),
+            428 => self.rso_sat_asym.as_ptr(),
+            429 => self.rso_sat_tile.as_ptr(),
             _ => return None,
         })
     }

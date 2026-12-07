@@ -1,4 +1,5 @@
-//! The REVERB module (spec 19.4): ROOM, PLATE, HALL, CLOUD, TANK (the pass-1 cores) and VAST.
+//! The REVERB members (spec 19.4, 21.1): ROOM, PLATE, HALL, CLOUD, TANK (the pass-1 cores) and VAST. Each member is its own
+//! `ReverbModule`, fixed to its algo, holding only that algo's core (so two FDN reverbs can run in one chain).
 //!
 //! ```text
 //! in -> [sat PRE] -> PRE-DLY -> core (band as damping, sat LOOP / WEAR inside) -> width -> [sat POST] -> MIX with in
@@ -12,7 +13,7 @@
 use crate::blocks::{coef, Line};
 use crate::cores::{self, Fdn, Knobs, Plate};
 use crate::filter::{Band, FLOOR_HZ};
-use crate::module::{mix_gains, out_gain, width, Ctx, OutPeaks, Swap};
+use crate::module::{mix_gains, out_gain, width, Ctx, OutPeaks};
 use crate::strip::{SatStrip, StripParams, POST, PRE};
 use crate::vast::Vast;
 
@@ -101,13 +102,12 @@ impl Default for ReverbParams {
 
 pub struct ReverbModule {
     p: ReverbParams,
-    swap: Swap,
+    /// the member's algo (fixed)
+    algo: u8,
     kn: Knobs,
     pre: [Line; 2],
     pre_d: f64,
-    fdn: Fdn,
-    plate: Plate,
-    vast: Vast,
+    core: Core,
     sat: SatStrip,
     dry_g: f64,
     wet_g: f64,
@@ -116,18 +116,48 @@ pub struct ReverbModule {
     pub opk: OutPeaks,
 }
 
+/// The one core a member runs.
+enum Core {
+    Fdn(Box<Fdn>),
+    Plate(Box<Plate>),
+    Vast(Box<Vast>),
+}
+
+impl ReverbParams {
+    /// A member's defaults (its algo set; CLOUD, the default chain's reverb, starts on, the others too so a member picked into
+    /// a slot is heard: spec 21.2).
+    /// A member's defaults (tools/gen_vparams.py's RDEF mirrors them): the old per-algo factory presets' settings.
+    pub fn member(algo: u8) -> Self {
+        let algo = algo.min(VAST);
+        let d = Self { algo, ..Self::default() };
+        match algo {
+            ROOM => Self { size: 0.3, feedback: 0.3, ..d },
+            PLATE => Self { pre_ms: 30.0, size: 0.5, feedback: 0.55, ..d },
+            HALL => Self { pre_ms: 20.0, size: 0.85, feedback: 0.85, ..d },
+            TANK => Self { feedback: 0.85, ..d },
+            VAST => Self { size: 0.8, diffusion: 0.95, mod_depth: 0.45, ..d },
+            _ => d,
+        }
+    }
+}
+
 impl ReverbModule {
-    pub fn new(sr: f64) -> Self {
-        let p = ReverbParams::default();
+    /// The member for `algo` (ROOM .. VAST).
+    pub fn new(sr: f64, algo: u8) -> Self {
+        let algo = algo.min(VAST);
+        let p = ReverbParams::member(algo);
+        let core = match algo {
+            PLATE => Core::Plate(Box::new(Plate::new(sr))),
+            VAST => Core::Vast(Box::new(Vast::new(sr))),
+            _ => Core::Fdn(Box::new(Fdn::new(sr))),
+        };
         let mut m = Self {
             p,
-            swap: Swap::new(p.algo, sr),
+            algo,
             kn: Knobs::base(sr),
             pre: [Line::new((0.52 * sr) as usize), Line::new((0.52 * sr) as usize)],
             pre_d: 2.0,
-            fdn: Fdn::new(sr),
-            plate: Plate::new(sr),
-            vast: Vast::new(sr),
+            core,
             sat: SatStrip::new(sr),
             dry_g: 0.0,
             wet_g: 1.0,
@@ -144,35 +174,42 @@ impl ReverbModule {
         &self.p
     }
 
-    /// The algo playing now (a switch fades out, swaps, fades in).
+    /// The member's algo.
     pub fn algo(&self) -> u8 {
-        self.swap.cur
+        self.algo
     }
 
     fn configure(&mut self) {
-        self.fdn.kind = match self.swap.cur {
-            ROOM => cores::ROOM,
-            CLOUD => cores::CLOUD,
-            TANK => cores::TANK,
-            _ => cores::HALL,
-        };
-        self.fdn.hadamard = matches!(self.swap.cur, ROOM | TANK);
-        self.kn.c = self.p.cells(self.swap.cur);
+        let algo = self.algo;
+        if let Core::Fdn(f) = &mut self.core {
+            f.kind = match algo {
+                ROOM => cores::ROOM,
+                CLOUD => cores::CLOUD,
+                TANK => cores::TANK,
+                _ => cores::HALL,
+            };
+            f.hadamard = matches!(algo, ROOM | TANK);
+        }
+        self.kn.c = self.p.cells(algo);
         self.clear_cores();
         self.lengths();
     }
 
     fn lengths(&mut self) {
         let k = self.kn;
-        self.fdn.set(&k);
-        self.plate.set(&k);
-        self.vast.set(&k);
+        match &mut self.core {
+            Core::Fdn(c) => c.set(&k),
+            Core::Plate(c) => c.set(&k),
+            Core::Vast(c) => c.set(&k),
+        }
     }
 
     fn clear_cores(&mut self) {
-        self.fdn.clear();
-        self.plate.clear();
-        self.vast.clear();
+        match &mut self.core {
+            Core::Fdn(c) => c.clear(),
+            Core::Plate(c) => c.clear(),
+            Core::Vast(c) => c.clear(),
+        }
     }
 
     pub fn clear(&mut self) {
@@ -182,11 +219,9 @@ impl ReverbModule {
     }
 
     pub fn set(&mut self, p: &ReverbParams, ctx: &Ctx, snap: bool) {
-        self.p = *p;
+        // the member's own algo, whatever the snapshot says
+        self.p = ReverbParams { algo: self.algo, ..*p };
         let sr = ctx.sr;
-        if self.swap.request(p.algo.min(VAST)) {
-            self.configure();
-        }
         let d = p.mod_depth.clamp(0.0, 1.0);
         let (lo, hi) = p.band.edges();
         self.sat.set(&p.sat, ctx.os, sr, snap);
@@ -198,7 +233,7 @@ impl ReverbModule {
             diff: p.diffusion.clamp(0.0, 1.0),
             damp_a: if hi > 0.0 { coef(hi, sr) } else { 1.0 },
             hp_a: coef(if lo > 0.0 { lo } else { FLOOR_HZ }, sr),
-            c: p.cells(self.swap.cur),
+            c: p.cells(self.algo),
             wob: d * d * 0.003 * sr,
             wob_inc: p.mod_rate.clamp(0.01, 20.0) / sr,
             wob_sine: p.mod_sine,
@@ -222,10 +257,6 @@ impl ReverbModule {
 
     #[inline]
     pub fn tick(&mut self, x: [f64; 2], frz: f64) -> [f64; 2] {
-        let (sw, swapped) = self.swap.step();
-        if swapped {
-            self.configure();
-        }
         let stage = self.sat.stage();
         let v = if stage == Some(PRE) { self.sat.tick(x) } else { x };
         let mut u = [0.0; 2];
@@ -234,16 +265,16 @@ impl ReverbModule {
             self.pre[c].push(v[c]);
         }
         let k = &self.kn;
-        let w = match self.swap.cur {
-            PLATE => self.plate.tick(u, k, frz),
-            VAST => self.vast.tick(u, k, frz),
-            _ => self.fdn.tick(u, k, frz),
+        let w = match &mut self.core {
+            Core::Plate(c) => c.tick(u, k, frz),
+            Core::Vast(c) => c.tick(u, k, frz),
+            Core::Fdn(c) => c.tick(u, k, frz),
         };
         let mut y = width(w, self.p.width);
         if stage == Some(POST) {
             y = self.sat.tick(y);
         }
-        let wg = self.wet_g * sw * GAIN[self.swap.cur as usize];
+        let wg = self.wet_g * GAIN[self.algo as usize];
         self.pk = self.pk.max(y[0].abs().max(y[1].abs()) * wg);
         let o = [(x[0] * self.dry_g + y[0] * wg) * self.out_g, (x[1] * self.dry_g + y[1] * wg) * self.out_g];
         self.opk.feed(o);
@@ -257,7 +288,7 @@ mod tests {
 
     fn run(p: ReverbParams, n: usize) -> Vec<[f64; 2]> {
         let sr = 48000.0;
-        let mut m = ReverbModule::new(sr);
+        let mut m = ReverbModule::new(sr, p.algo);
         m.set(&p, &Ctx::new(sr), true);
         (0..n).map(|i| m.tick(if i < 64 { [0.5, 0.5] } else { [0.0; 2] }, 0.0)).collect()
     }

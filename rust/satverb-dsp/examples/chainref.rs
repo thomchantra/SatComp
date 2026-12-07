@@ -3,72 +3,77 @@
 //! Without IN.wav it only times the chains (10 s of noise each, 512-sample blocks, % of one core at 48 kHz).
 
 use satverb_dsp::blocks::Rng;
-use satverb_dsp::chain::{GTE, Chain, ChainParams, DLY, RVB, TXT};
+use satverb_dsp::chain::{Chain, ChainParams, M_CLOUD, M_DLY, M_PLATE, M_RSO, M_SHM, M_TANK, M_VAP, M_VAST};
 use satverb_dsp::delay::{DelayParams, DUAL};
-use satverb_dsp::reverb::{ReverbParams, CLOUD, VAST};
+use satverb_dsp::reverb::{CLOUD, PLATE, TANK, VAST};
 use satverb_dsp::strip::{StripParams, LOOP, PRE};
-use satverb_dsp::texture::{ShimmerParams, TextureParams, VaporParams, RESONATOR, SHIMMER, VAPORIZE};
+use satverb_dsp::texture::{RESONATOR, SHIMMER, VAPORIZE};
 use satverb_dsp::wav::{read_wav, write_wav};
 use std::time::Instant;
 
+/// Every member off, all wet, the slots given; then `f` turns on and sets what the chain plays.
+fn cfg(slots: [u8; 3], f: impl FnOnce(&mut ChainParams)) -> ChainParams {
+    let mut p = ChainParams { slots, mix: 1.0, ..ChainParams::default() };
+    p.delay.on = false;
+    p.reverbs.iter_mut().for_each(|r| r.on = false);
+    p.textures.iter_mut().for_each(|t| t.on = false);
+    f(&mut p);
+    p
+}
+
 fn chains() -> Vec<(&'static str, ChainParams)> {
-    let off = ChainParams {
-        delay: DelayParams { on: false, ..DelayParams::default() },
-        reverb: ReverbParams { on: false, ..ReverbParams::default() },
-        texture: TextureParams { on: false, ..TextureParams::default() },
-        mix: 1.0,
-        ..ChainParams::default()
-    };
-    let vast = ReverbParams { on: true, algo: VAST, diffusion: 0.95, feedback: 0.7, size: 0.8, ..ReverbParams::default() };
     let hot = StripParams { on: true, shape: 0, drive: 0.5, stage: PRE, ..StripParams::default() };
+    let std3 = [M_DLY, M_CLOUD, M_VAP];
+    let vast = |p: &mut ChainParams| {
+        let r = &mut p.reverbs[VAST as usize];
+        (r.on, r.diffusion, r.feedback, r.size) = (true, 0.95, 0.7, 0.8);
+    };
     vec![
         ("init", ChainParams::default()),
-        ("dly_echo", ChainParams { delay: DelayParams { on: true, mix: 1.0, ..DelayParams::default() }, ..off }),
-        ("dly_dual_sat", ChainParams { delay: DelayParams { on: true, mode: DUAL, mix: 1.0, sat: hot, ..DelayParams::default() }, ..off }),
-        ("rvb_cloud", ChainParams { reverb: ReverbParams { on: true, algo: CLOUD, ..ReverbParams::default() }, ..off }),
-        ("rvb_vast", ChainParams { reverb: vast, ..off }),
-        ("rvb_vast_loopsat_os2", ChainParams { reverb: ReverbParams { sat: StripParams { stage: LOOP, ..hot }, ..vast }, os: 1, ..off }),
-        ("txt_vaporize", ChainParams { texture: TextureParams { on: true, algo: VAPORIZE, mix: 1.0, ..TextureParams::default() }, ..off }),
-        ("txt_shimmer", ChainParams { texture: TextureParams { on: true, algo: SHIMMER, mix: 1.0, ..TextureParams::default() }, ..off }),
-        ("txt_resonator", ChainParams { texture: TextureParams { on: true, algo: RESONATOR, mix: 1.0, ..TextureParams::default() }, ..off }),
-        (
-            "vaporize_into_vast",
-            ChainParams {
-                order: [TXT, RVB, DLY, GTE],
-                texture: TextureParams { on: true, algo: VAPORIZE, mix: 0.7, vapor: VaporParams { sem_rand: 0.5, rev: 0.3, ..VaporParams::default() }, ..TextureParams::default() },
-                reverb: vast,
-                ..off
-            },
-        ),
-        (
-            "shimmer_into_vast",
-            ChainParams {
-                order: [TXT, RVB, DLY, GTE],
-                texture: TextureParams { on: true, algo: SHIMMER, mix: 0.6, shimmer: ShimmerParams { feedback: 0.8, ..ShimmerParams::default() }, ..TextureParams::default() },
-                reverb: vast,
-                ..off
-            },
-        ),
-        (
-            "dual_into_vast_into_shimmer",
-            ChainParams {
-                order: [DLY, RVB, TXT, GTE],
-                delay: DelayParams { on: true, mode: DUAL, mix: 0.5, ..DelayParams::default() },
-                reverb: vast,
-                texture: TextureParams { on: true, algo: SHIMMER, mix: 0.4, ..TextureParams::default() },
-                ..off
-            },
-        ),
-        (
-            "all_three_heavy",
-            ChainParams {
-                delay: DelayParams { on: true, sat: hot, ..DelayParams::default() },
-                reverb: ReverbParams { sat: StripParams { stage: LOOP, ..hot }, ..vast },
-                texture: TextureParams { on: true, algo: VAPORIZE, vapor: VaporParams { density: 1.0, length: 0.8, fx: 1, ..VaporParams::default() }, ..TextureParams::default() },
-                os: 2,
-                ..off
-            },
-        ),
+        ("dly_echo", cfg(std3, |p| (p.delay.on, p.delay.mix) = (true, 1.0))),
+        ("dly_dual_sat", cfg(std3, |p| p.delay = DelayParams { on: true, mode: DUAL, mix: 1.0, sat: hot, ..DelayParams::default() })),
+        ("rvb_cloud", cfg(std3, |p| p.reverbs[CLOUD as usize].on = true)),
+        ("rvb_vast", cfg([M_DLY, M_VAST, M_VAP], vast)),
+        ("rvb_vast_loopsat_os2", cfg([M_DLY, M_VAST, M_VAP], |p| {
+            vast(p);
+            p.reverbs[VAST as usize].sat = StripParams { stage: LOOP, ..hot };
+            p.os = 1;
+        })),
+        ("txt_vaporize", cfg(std3, |p| (p.textures[VAPORIZE as usize].on, p.textures[VAPORIZE as usize].mix) = (true, 1.0))),
+        ("txt_shimmer", cfg([M_DLY, M_CLOUD, M_SHM], |p| (p.textures[SHIMMER as usize].on, p.textures[SHIMMER as usize].mix) = (true, 1.0))),
+        ("txt_resonator", cfg([M_DLY, M_CLOUD, M_RSO], |p| (p.textures[RESONATOR as usize].on, p.textures[RESONATOR as usize].mix) = (true, 1.0))),
+        ("vaporize_into_vast", cfg([M_VAP, M_VAST, M_DLY], |p| {
+            vast(p);
+            let t = &mut p.textures[VAPORIZE as usize];
+            (t.on, t.mix, t.vapor.sem_rand, t.vapor.rev) = (true, 0.7, 0.5, 0.3);
+        })),
+        ("shimmer_into_vast", cfg([M_SHM, M_VAST, M_DLY], |p| {
+            vast(p);
+            let t = &mut p.textures[SHIMMER as usize];
+            (t.on, t.mix, t.shimmer.feedback) = (true, 0.6, 0.8);
+        })),
+        ("dual_into_vast_into_shimmer", cfg([M_DLY, M_VAST, M_SHM], |p| {
+            vast(p);
+            p.delay = DelayParams { on: true, mode: DUAL, mix: 0.5, ..DelayParams::default() };
+            (p.textures[SHIMMER as usize].on, p.textures[SHIMMER as usize].mix) = (true, 0.4);
+        })),
+        ("all_three_heavy", cfg([M_DLY, M_VAST, M_VAP], |p| {
+            vast(p);
+            p.delay = DelayParams { on: true, sat: hot, ..DelayParams::default() };
+            p.reverbs[VAST as usize].sat = StripParams { stage: LOOP, ..hot };
+            let t = &mut p.textures[VAPORIZE as usize];
+            (t.on, t.vapor.density, t.vapor.length, t.vapor.fx) = (true, 1.0, 0.8, 1);
+            p.os = 2;
+        })),
+        ("tank_plate_cloud", cfg([M_TANK, M_PLATE, M_CLOUD], |p| {
+            for a in [TANK, PLATE, CLOUD] {
+                (p.reverbs[a as usize].on, p.reverbs[a as usize].mix) = (true, 0.5);
+            }
+        })),
+        ("vap_shm_vast", cfg([M_VAP, M_SHM, M_VAST], |p| {
+            vast(p);
+            (p.textures[VAPORIZE as usize].on, p.textures[SHIMMER as usize].on) = (true, true);
+        })),
     ]
 }
 
