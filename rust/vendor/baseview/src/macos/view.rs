@@ -284,28 +284,36 @@ extern "C" fn dealloc(this: &mut Object, _sel: Sel) {
 
 extern "C" fn view_did_change_backing_properties(this: &Object, _: Sel, _: id) {
     unsafe {
-        let ns_window: *mut Object = msg_send![this, window];
-
-        let scale_factor: f64 =
-            if ns_window.is_null() { 1.0 } else { NSWindow::backingScaleFactor(ns_window) };
-
         let state = WindowState::from_view(this);
+        sync_window_info(this, &state);
+    }
+}
 
-        let bounds: NSRect = msg_send![this, bounds];
+/// Reads the view's backing scale and bounds and sends `Resized` when the physical size differs from the last known
+/// window info. satcomp patch: also polled from the frame timer (`WindowState::setup_timer`), because after a wake or a
+/// display reconfiguration the backing-change notification can be missed or come before the new scale is in place,
+/// leaving egui drawing at a stale scale (a blown-up editor until the host resized the window).
+pub(super) unsafe fn sync_window_info(this: &Object, state: &WindowState) {
+    let ns_window: *mut Object = msg_send![this, window];
 
-        let new_window_info = WindowInfo::from_logical_size(
-            Size::new(bounds.size.width, bounds.size.height),
-            scale_factor,
-        );
+    let scale_factor: f64 =
+        if ns_window.is_null() { 1.0 } else { NSWindow::backingScaleFactor(ns_window) };
 
-        let window_info = state.window_info.get();
+    let bounds: NSRect = msg_send![this, bounds];
+    if !(bounds.size.width > 0.0 && bounds.size.height > 0.0 && scale_factor > 0.0) {
+        return;
+    }
 
-        // Only send the event when the window's size has actually changed to be in line with the
-        // other platform implementations
-        if new_window_info.physical_size() != window_info.physical_size() {
-            state.window_info.set(new_window_info);
-            state.trigger_event(Event::Window(WindowEvent::Resized(new_window_info)));
-        }
+    let new_window_info =
+        WindowInfo::from_logical_size(Size::new(bounds.size.width, bounds.size.height), scale_factor);
+
+    let window_info = state.window_info.get();
+
+    // Only send the event when the window's size has actually changed to be in line with the
+    // other platform implementations
+    if new_window_info.physical_size() != window_info.physical_size() {
+        state.window_info.set(new_window_info);
+        state.trigger_deferrable_event(Event::Window(WindowEvent::Resized(new_window_info)));
     }
 }
 

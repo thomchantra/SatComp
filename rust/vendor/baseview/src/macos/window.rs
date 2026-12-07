@@ -269,6 +269,7 @@ impl<'a> Window<'a> {
             frame_timer: Cell::new(None),
             window_info: Cell::new(window_info),
             deferred_events: RefCell::default(),
+            sync_tick: Cell::new(0),
         });
 
         let window_state_ptr = Rc::into_raw(Rc::clone(&window_state));
@@ -365,6 +366,9 @@ pub(super) struct WindowState {
 
     /// Events that will be triggered at the end of `window_handler`'s borrow.
     deferred_events: RefCell<VecDeque<Event>>,
+
+    /// frame timer ticks (satcomp patch: throttles the scale / size poll)
+    sync_tick: Cell<u32>,
 }
 
 impl WindowState {
@@ -425,6 +429,13 @@ impl WindowState {
         extern "C" fn timer_callback(_: *mut __CFRunLoopTimer, window_state_ptr: *mut c_void) {
             unsafe {
                 let window_state = &*(window_state_ptr as *const WindowState);
+
+                // satcomp patch: re-check the backing scale / size about every 0.25 s (see `view::sync_window_info`)
+                let tick = window_state.sync_tick.get().wrapping_add(1);
+                window_state.sync_tick.set(tick);
+                if tick % 16 == 0 {
+                    super::view::sync_window_info(&*window_state.window_inner.ns_view, window_state);
+                }
 
                 window_state.trigger_frame();
             }
