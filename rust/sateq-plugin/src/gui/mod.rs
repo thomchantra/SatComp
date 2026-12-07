@@ -35,6 +35,12 @@ pub(crate) fn run_frame(ctx: &egui::Context, setter: &nih_plug::prelude::ParamSe
         None => (-1000.0, -1000.0),
     };
     st.set_input(mx, my, down, rdown, scroll, shift, now);
+    // audio-time counter for the pending writes, 2 ms units (satcomp-ui kit.rs `audio`: stands still while the host bypasses us)
+    {
+        use std::sync::atomic::Ordering;
+        let sr = (shared.sample_rate.load(Ordering::Relaxed) as f64).max(1000.0);
+        st.kit.audio = Some((shared.audio_samples.load(Ordering::Relaxed) as f64 / (sr * 0.002)) as usize);
+    }
     st.ptr_pt = pos.map(|p| (p.x, p.y)).unwrap_or((0.0, 0.0));
     st.win_pt = (screen.width(), screen.height());
     let painter = ctx.layer_painter(LayerId::background());

@@ -40,6 +40,8 @@ pub struct Shared {
     pub io_db: AtomicF32,
     /// last time (ms since epoch + 1000) the spectrum view drew; the audio thread only feeds the tap while this is fresh
     pub spec_vis_ms: AtomicU64,
+    /// samples processed so far (the editor's audio-time counter for pending writes: stands still while the host bypasses us)
+    pub audio_samples: AtomicU64,
     /// the COLOR tab's view: the edited scene's colour output as mid / side, fed while `fx_vis_ms` is fresh, from scene `fx_sc`
     pub tap_fx_m: Arc<TapRing>,
     pub tap_fx_s: Arc<TapRing>,
@@ -73,6 +75,7 @@ impl Shared {
             gr: AtomicF32::new(0.0),
             io_db: AtomicF32::new(0.0),
             spec_vis_ms: AtomicU64::new(0),
+            audio_samples: AtomicU64::new(0),
             tap_fx_m: Arc::new(TapRing::new()),
             tap_fx_s: Arc::new(TapRing::new()),
             fx_vis_ms: AtomicU64::new(0),
@@ -184,6 +187,7 @@ impl Plugin for SatFilt {
 
     fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
+        sh.audio_samples.fetch_add(buffer.samples() as u64, Ordering::Relaxed);
         self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curve));
         let t = context.transport();
         self.engine.set_transport(satfilt_dsp::Transport { playing: t.playing, tempo: t.tempo, beats: t.pos_beats() });

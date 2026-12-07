@@ -40,8 +40,13 @@ pub struct Kit {
     /// per slot: the value the editor last asked for and when (kit time); NaN = none. While it is fresh the editor shows it instead
     /// of the parameter: a host applies a UI write only inside a later audio callback (nih-plug does not set the value locally
     /// while audio runs), a delay of one or more host blocks, up to ~100 ms with PulseAudio, and a slider that only moves when the
-    /// host's answer arrives lags behind the mouse.
-    pub pend: Vec<(f32, f64)>,
+    /// host's answer arrives lags behind the mouse. The third field is `audio` at the time of the write.
+    pub pend: Vec<(f32, f64, usize)>,
+    /// A counter that only moves while the host runs audio blocks (the plug-in's meter ring head, or a block count), set by
+    /// the plug-in once per frame; None = unknown (a pending value then expires on the clock alone). While the host does not
+    /// call the plug-in (REAPER's FX bypass, a stopped device), nih-plug holds a UI write until the next block: without this,
+    /// the cell would fall back to the stale parameter after `PENDING_S` and jump to the written value when bypass lifts.
+    pub audio: Option<usize>,
     /// the widget being dragged: 1..99 = slot number (vertical drag), >= 100 = viewport drags owned by the page
     pub act: i32,
     pub act_t: f32,
@@ -75,15 +80,26 @@ pub struct Kit {
 /// 100 ms plus a slow frame, and is short enough that an automation move right after is not hidden for long)
 const PENDING_S: f64 = 0.6;
 
+/// how far `audio` must move past a write before the pending value may expire (counts of the ring's 2 ms buckets: 40 ms of
+/// audio, several host blocks at any usual size, so the held write has been applied)
+const PENDING_AUDIO: usize = 20;
+
 impl Kit {
-    /// The value the editor wrote to slot `n` within the last `PENDING_S` seconds, if any.
+    /// The value the editor wrote to slot `n` within the last `PENDING_S` seconds, if any; held past that while the host
+    /// has not run audio since the write (see `audio`).
     pub fn pending(&self, n: usize) -> Option<f32> {
-        let (v, t) = *self.pend.get(n)?;
+        let (v, t, a) = *self.pend.get(n)?;
+        if !v.is_finite() {
+            return None;
+        }
         // (a clock that went backwards, the editor was reopened, counts as expired)
-        if v.is_finite() && self.now >= t && self.now - t < PENDING_S {
-            Some(v)
-        } else {
-            None
+        if self.now >= t && self.now - t < PENDING_S {
+            return Some(v);
+        }
+        match self.audio {
+            // audio stalled since the write (or the counter restarted below it: expire)
+            Some(now_a) if now_a >= a && now_a - a < PENDING_AUDIO && self.now >= t => Some(v),
+            _ => None,
         }
     }
 
@@ -96,7 +112,8 @@ impl Kit {
         Self {
             meta: vec![Meta::default(); slots],
             touched: vec![false; slots],
-            pend: vec![(f32::NAN, 0.0); slots],
+            pend: vec![(f32::NAN, 0.0, 0); slots],
+            audio: None,
             act: 0,
             act_t: 0.0,
             last_my: 0.0,
@@ -187,7 +204,8 @@ pub trait Widgets<'c> {
             let norm = ((v - m.min) / (m.max - m.min)).clamp(0.0, 1.0);
             let first = !self.kit().touched[n];
             let now = self.kit().now;
-            self.kit().pend[n] = (v.clamp(m.min, m.max), now);
+            let a = self.kit().audio.unwrap_or(0);
+            self.kit().pend[n] = (v.clamp(m.min, m.max), now, a);
             unsafe {
                 if first {
                     self.host().raw_begin_set_parameter(p);
@@ -635,7 +653,7 @@ mod pending_tests {
         let mut k = Kit::new(4);
         k.now = 10.0;
         assert_eq!(k.pending(1), None);
-        k.pend[1] = (3.5, 10.0);
+        k.pend[1] = (3.5, 10.0, 0);
         assert_eq!(k.pending(1), Some(3.5));
         k.now = 10.5;
         assert_eq!(k.pending(1), Some(3.5), "still fresh");
@@ -646,9 +664,37 @@ mod pending_tests {
         assert_eq!(k.pending(1), None);
         assert_eq!(k.pending(99), None, "unknown slot");
         // a fresh write after the first
-        k.pend[1] = (4.0, 2.0);
+        k.pend[1] = (4.0, 2.0, 0);
         k.now = 2.1;
         assert_eq!(k.pending(1), Some(4.0));
+    }
+
+    #[test]
+    fn a_written_value_is_held_while_the_host_runs_no_audio() {
+        let mut k = Kit::new(4);
+        k.audio = Some(500);
+        k.now = 10.0;
+        k.pend[1] = (3.5, 10.0, 500);
+        // DAW bypass: no blocks, the counter stands still; the clock alone would have expired it
+        k.now = 30.0;
+        assert_eq!(k.pending(1), Some(3.5), "held while audio is stalled");
+        // bypass lifted: a few blocks run, the held write lands, the parameter shows again
+        k.audio = Some(510);
+        assert_eq!(k.pending(1), Some(3.5), "a few buckets in: still held");
+        k.audio = Some(530);
+        assert_eq!(k.pending(1), None, "audio caught up");
+        // audio running normally: expires on the clock as before
+        k.pend[2] = (1.0, 30.0, 530);
+        k.audio = Some(900);
+        k.now = 30.7;
+        assert_eq!(k.pending(2), None);
+        // a reopened editor (clock restarted) or a restarted counter expire it
+        k.pend[3] = (2.0, 30.7, 900);
+        k.now = 1.0;
+        assert_eq!(k.pending(3), None);
+        k.now = 31.5;
+        k.audio = Some(3);
+        assert_eq!(k.pending(3), None);
     }
 }
 

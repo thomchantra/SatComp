@@ -2999,6 +2999,8 @@ impl<'a> Gui<'a> {
         let ring = self.env.shared.meter.clone();
         let dt = (self.now - self.meter_t).clamp(0.0, 0.25);
         self.meter_t = self.now;
+        // audio-time counter for the pending writes (kit.rs `audio`: stands still while the host bypasses us)
+        self.kit.audio = Some(ring.head());
         self.meter.update(ring.head(), dt, 1.0 / satcomp_dsp::ScopeRing::BUCKET_S, |i, c| ring.get(i)[c]);
     }
 

@@ -37,6 +37,8 @@ pub struct Shared {
     pub clip: AtomicBool,
     /// last time (ms since epoch + 1000) a spectrum view drew; the audio thread only feeds the tap while this is fresh
     pub spec_vis_ms: AtomicU64,
+    /// samples processed so far (the editor's audio-time counter for pending writes: stands still while the host bypasses us)
+    pub audio_samples: AtomicU64,
     /// the host connected a sidechain bus
     pub sc_bus: AtomicBool,
 }
@@ -57,6 +59,7 @@ impl Shared {
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             clip: AtomicBool::new(false),
             spec_vis_ms: AtomicU64::new(0),
+            audio_samples: AtomicU64::new(0),
             sc_bus: AtomicBool::new(false),
         }
     }
@@ -157,6 +160,7 @@ impl Plugin for SatEq {
 
     fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
+        sh.audio_samples.fetch_add(buffer.samples() as u64, Ordering::Relaxed);
         self.engine.set_params(&self.params.to_dsp_rt(&mut self.curves));
         let lat = self.engine.latency();
         if lat != self.last_latency {
