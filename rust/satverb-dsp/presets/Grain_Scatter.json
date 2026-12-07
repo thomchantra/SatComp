@@ -5,8 +5,8 @@
   "params": {
     "rvb_on": 0.0,
     "txt_on": 1.0,
-    "vap_density": 45.0,
-    "vap_length": 35.0,
+    "vap_density": 39.1,
+    "vap_length": 30.4,
     "vap_pos": 70.0,
     "vap_pos_rand": 80.0,
     "vap_rev": 50.0,

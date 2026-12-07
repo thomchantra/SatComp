@@ -11,6 +11,8 @@
     "dly_mix": 100.0,
     "dly_sat_on": 1.0,
     "dly_sat_drive": 50.0,
-    "mix": 30.0
+    "mix": 30.0,
+    "dly_tape": 45.0,
+    "dly_mod": 20.0
   }
 }
