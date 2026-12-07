@@ -84,6 +84,8 @@ pub struct Shared {
     pub io_db: AtomicF32,
     /// each module's on / off fade 0..1 (DLY, RVB, TXT: the router chips)
     pub activity: [AtomicF32; 3],
+    /// RESONATOR's lowest mode now, as a note (TRACK moves it), once a block
+    pub reso_root: AtomicF32,
     /// each module's output peaks per side (DLY, RVB, TXT: their meters), fetch_max / swap(0)
     pub mpk: [[AtomicF32; 2]; 3],
 }
@@ -106,6 +108,7 @@ impl Shared {
             tempo: AtomicF32::new(120.0),
             io_db: AtomicF32::new(0.0),
             activity: [AtomicF32::new(0.0), AtomicF32::new(0.0), AtomicF32::new(0.0)],
+            reso_root: AtomicF32::new(48.0),
             mpk: std::array::from_fn(|_| [AtomicF32::new(0.0), AtomicF32::new(0.0)]),
         }
     }
@@ -322,6 +325,7 @@ impl Plugin for SatVerb {
         tp.ipk = [0.0; 2];
         tp.opk = [0.0; 2];
         sh.tempo.store(e.tempo() as f32, Ordering::Relaxed);
+        sh.reso_root.store(e.reso_root() as f32, Ordering::Relaxed);
         for (a, v) in sh.activity.iter().zip(e.activity()) {
             a.store(v as f32, Ordering::Relaxed);
         }

@@ -106,6 +106,10 @@ const BANDWIDTH: Help = h("BANDWIDTH", "PLATE: how bright the plate is fed.");
 const SPREAD: Help = h("SPREAD / BLOOM", "CLOUD: [SPREAD] extra movement for a wider, chorused tail; [BLOOM] diffusion inside the loop, so the tail swells.");
 const SHM_MOD: Help = h("MOD / RATE", "Random movement of the loop's lines (SHIMMER). [RATE] how fast.");
 const RSO_MOD: Help = h("MOD / RATE", "A vibrato on the ring, up to 50 cents. [RATE] how fast.");
+const TRACK: Help = h(
+    "TRACK",
+    "Tunes the RESONATOR to what plays. [MIDI] the last note played (any channel; it holds after release), [AUDIO] the pitch of the input (one note at a time: best on samples and single lines, unsure on chords; it holds when unsure). While tracking, TUNE is a transpose. Until a first note the bank stays at TUNE.\nMost synth plug-ins do not pass MIDI on: in REAPER, send MIDI only from the keyboard's track to SatVerb's.\n[Drag / wheel] Steps\n[Right-click] The list",
+);
 const TAME: Help = h("TAME", "Holds down the lowest mode (the accent) and its neighbour while they ring loud, so a tone that lands on them cannot blast. A single strike rings as before.");
 const BIAS: Help = h("BIAS", "Shifts the signal along the curve: an uneven, tube-like colour (even harmonics).");
 const ASYM: Help = h("ASYM", "How much of the curve's lopsided part is kept: 100 % = the curve as drawn, 0 = only its even half (no thump from BIAS).");
@@ -217,6 +221,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             153 | 154 => SHM_MOD,
             155 | 156 => RSO_MOD,
             157 => TAME,
+            430 => TRACK,
             160 | 163 | 166 => BIAS,
             161 | 164 | 167 => ASYM,
             162 | 165 | 168 => TILE,

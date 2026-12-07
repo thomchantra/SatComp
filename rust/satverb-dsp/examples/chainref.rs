@@ -42,6 +42,10 @@ fn chains() -> Vec<(&'static str, ChainParams)> {
         ("txt_vaporize", cfg(std3, |p| (p.textures[VAPORIZE as usize].on, p.textures[VAPORIZE as usize].mix) = (true, 1.0))),
         ("txt_shimmer", cfg([M_DLY, M_CLOUD, M_SHM], |p| (p.textures[SHIMMER as usize].on, p.textures[SHIMMER as usize].mix) = (true, 1.0))),
         ("txt_resonator", cfg([M_DLY, M_CLOUD, M_RSO], |p| (p.textures[RESONATOR as usize].on, p.textures[RESONATOR as usize].mix) = (true, 1.0))),
+        ("rso_track_audio", cfg([M_DLY, M_CLOUD, M_RSO], |p| {
+            let t = &mut p.textures[RESONATOR as usize];
+            (t.on, t.mix, t.reso.track) = (true, 1.0, satverb_dsp::resonator::TRACK_AUDIO);
+        })),
         ("vaporize_into_vast", cfg([M_VAP, M_VAST, M_DLY], |p| {
             vast(p);
             let t = &mut p.textures[VAPORIZE as usize];

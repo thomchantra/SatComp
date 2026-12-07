@@ -549,6 +549,8 @@ pub struct SatVerbParams {
     pub rso_sat_asym: FloatParam,
     #[id = "rso_sat_tile"]
     pub rso_sat_tile: IntParam,
+    #[id = "rso_track"]
+    pub rso_track: IntParam,
 }
 
 impl Default for SatVerbParams {
@@ -821,6 +823,7 @@ impl SatVerbParams {
             rso_sat_bias: FloatParam::new("Resonator Sat Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_sat_asym: FloatParam::new("Resonator Sat Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_sat_tile: IntParam::new("Resonator Sat Tile", 0, IntRange::Linear { min: 0, max: 2 }),
+            rso_track: IntParam::new("Resonator Track", 0, IntRange::Linear { min: 0, max: 2 }),
         }
     }
 }
@@ -1103,6 +1106,7 @@ impl SatVerbParams {
             rso_sat_bias: FloatParam::new("Resonator Sat Bias", over(427).unwrap_or(self.rso_sat_bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_sat_asym: FloatParam::new("Resonator Sat Asym", over(428).unwrap_or(self.rso_sat_asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_sat_tile: IntParam::new("Resonator Sat Tile", over(429).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rso_sat_tile.value()), IntRange::Linear { min: 0, max: 2 }),
+            rso_track: IntParam::new("Resonator Track", over(430).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rso_track.value()), IntRange::Linear { min: 0, max: 2 }),
         }
     }
 
@@ -1376,6 +1380,7 @@ impl SatVerbParams {
             rso_sat_bias: self.rso_sat_bias.value(),
             rso_sat_asym: self.rso_sat_asym.value(),
             rso_sat_tile: self.rso_sat_tile.value(),
+            rso_track: self.rso_track.value(),
         }
     }
 
@@ -1633,6 +1638,7 @@ impl SatVerbParams {
             427 => self.rso_sat_bias.as_ptr(),
             428 => self.rso_sat_asym.as_ptr(),
             429 => self.rso_sat_tile.as_ptr(),
+            430 => self.rso_track.as_ptr(),
             _ => return None,
         })
     }

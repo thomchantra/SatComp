@@ -28,6 +28,7 @@ use satverb_dsp::params::{
     strip_shape, DIV_BEATS, DIV_NAMES, DLY_MODES, FRZ_MODES, GATE_MODES, GATE_POS_NAMES, GATE_SOURCES, GRAIN_SHAPES, MIDI_CHANNELS, MOD_SHAPES, MOD_TARGETS,
     RANGE_INF_DB, SETS, SHIMMER_MODES, STAGES, SYNC_MODES, TILE_NAMES, VAP_FX,
 };
+use satverb_dsp::resonator::{track_transpose, TRACK_NAMES, TRACK_OFF};
 use satverb_dsp::reverb::{CLOUD, PLATE, ROOM};
 use satverb_dsp::texture::{RESONATOR, SHIMMER, VAPORIZE};
 use std::ops::{Deref, DerefMut};
@@ -151,6 +152,7 @@ const H_MOD_RATE: usize = 154;
 const O_MOD: usize = 155;
 const O_MOD_RATE: usize = 156;
 const O_TAME: usize = 157;
+const O_TRACK: usize = 430;
 /// the strips' BIAS, ASYM, TILE: `SAT_X + 3 * module` (DLY, RVB, TXT)
 const SAT_X: usize = 160;
 /// the strips' first slot (SAT on; + 1 shape, + 2 drive, + 3 stage), per module
@@ -215,7 +217,7 @@ fn member_of(n: usize) -> Option<u8> {
         n if (RVB_BASE..RVB_BASE + 6 * RVB_STEP).contains(&n) => 1 + ((n - RVB_BASE) / RVB_STEP) as u8,
         90..=108 | 151 | 400..=402 => M_VAP,
         110..=117 | 152..=154 | 410..=419 => M_SHM,
-        120..=124 | 155..=157 | 420..=429 => M_RSO,
+        120..=124 | 155..=157 | 420..=430 => M_RSO,
         _ => return None,
     })
 }
@@ -715,6 +717,8 @@ impl<'a> Widgets<'a> for Gui<'a> {
             D_TIME if d.delay.mode == SPRING => ms(v.clamp(SPRING_MS.0 as f32, SPRING_MS.1 as f32)),
             // the MOD row's filters read DRIVE as their frequency
             V_FX_DRIVE if (1..=3).contains(&d.textures[VAPORIZE as usize].vapor.fx) => hz(20.0 * 1000f32.powf(v / 100.0)),
+            // while TRACK follows a note, TUNE is a transpose around TRACK_CENTER
+            O_TUNE if d.textures[RESONATOR as usize].reso.track != TRACK_OFF => format!("{:+.0}st", track_transpose(v as f64)),
             c => fmt_slot(c, v),
         }
     }
@@ -968,6 +972,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
             }
         }
         O_TUNE => note_name((v + 0.5).floor() as i32),
+        O_TRACK => choice(&TRACK_NAMES, v),
         O_DEC => secs(0.2 * 100f32.powf(p)),
         _ => format!("{:.0}%", v),
     }
@@ -2643,7 +2648,9 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         let r = self.env.dsp.textures[RESONATOR as usize].reso;
-        let f0 = 440.0 * 2f64.powf((r.tune - 69.0) / 12.0);
+        // tracking: where the bank sits now (the audio thread's reading)
+        let root = if r.track != TRACK_OFF { self.env.shared.reso_root.load(Ordering::Relaxed) as f64 } else { r.tune };
+        let f0 = 440.0 * 2f64.powf((root - 69.0) / 12.0);
         let fx = |f: f64| x + 3.0 + ((f / 20.0).ln() / 1000f64.ln()).clamp(0.0, 1.0) as f32 * (w - 6.0);
         let (base, span) = (y + h - 3.0, h - 18.0);
         let br = r.bright.clamp(0.0, 1.0) as f32;
@@ -2668,7 +2675,8 @@ impl<'a> Gui<'a> {
         } else {
             "CYMBAL"
         };
-        self.cv.text_n(x + 4.0, y + 4.0, &note_name(r.tune.round() as i32));
+        let lbl = if r.track != TRACK_OFF { format!("{} {}", TRACK_NAMES[(r.track as usize).min(2)], note_name(root.round() as i32)) } else { note_name(root.round() as i32) };
+        self.cv.text_n(x + 4.0, y + 4.0, &lbl);
         self.cv.textr(x, y + 4.0, w - 4.0, kind);
     }
 
@@ -2968,13 +2976,16 @@ impl<'a> Gui<'a> {
                 if theme {
                     return;
                 }
-                self.cell(O_TUNE, c(0), R1, CW, CH, "TUNE");
+                let tracking = self.env.dsp.textures[RESONATOR as usize].reso.track != TRACK_OFF;
+                self.cell(O_TUNE, c(0), R1, CW, CH, if tracking { "TRANSPOSE" } else { "TUNE" });
                 self.cell(O_INH, c(1), R1, CW, CH, "INHARM");
                 self.cell(O_DEC, c(2), R1, CW, CH, "DECAY");
                 self.cell(O_DET, c(0), R2, CW, CH, "DETUNE");
                 self.cell(O_BRI, c(1), R2, CW, CH, "BRIGHT");
                 self.cell(O_TAME, c(2), R2, CW, CH, "TAME");
-                self.empty_cell(c(0), R3);
+                self.rclick_list(O_TRACK, c(0), R3, CW, CH, Some(&TRACK_NAMES));
+                self.wheel_int(O_TRACK, c(0), R3, CW, CH);
+                self.cell(O_TRACK, c(0), R3, CW, CH, "TRACK");
                 self.cell2(O_MOD, O_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
             }
         }

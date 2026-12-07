@@ -307,3 +307,19 @@ fn the_parameter_defaults_are_the_engine_defaults() {
         assert!((x.mix - y.mix).abs() < 1e-5, "texture {a} mix");
     }
 }
+
+/// MIDI reaches RESONATOR's TRACK on any channel, whatever the gate's NOTE / CH filter.
+#[test]
+fn midi_notes_reach_the_resonator_track() {
+    use satverb_dsp::chain::M_RSO;
+    use satverb_dsp::resonator::TRACK_MIDI;
+    use satverb_dsp::texture::RESONATOR;
+    let mut c = Chain::new(SR);
+    let mut p = ChainParams { slots: [M_DLY, M_CLOUD, M_RSO], gate_note: 60, gate_channel: 1, ..all_on() };
+    p.textures[RESONATOR as usize].reso.track = TRACK_MIDI;
+    p.textures[RESONATOR as usize].reso.tune = 48.0;
+    c.set(&p);
+    assert_eq!(c.reso_root(), 48.0);
+    c.note(true, 52, 9);
+    assert_eq!(c.reso_root(), 52.0);
+}

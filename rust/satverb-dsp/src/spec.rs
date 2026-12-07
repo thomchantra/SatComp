@@ -12,7 +12,7 @@ use crate::reverb::ReverbParams;
 use crate::texture::{ShimmerParams, TextureParams, VaporParams};
 
 /// Highest UI slot number + 1.
-pub const SLOTS: usize = 430;
+pub const SLOTS: usize = 431;
 
 /// (slot number, id, min, max, default) for every parameter.
 pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
@@ -263,6 +263,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (427, "rso_sat_bias", -100.0, 100.0, 0.0),
     (428, "rso_sat_asym", 0.0, 100.0, 100.0),
     (429, "rso_sat_tile", 0.0, 2.0, 0.0),
+    (430, "rso_track", 0.0, 2.0, 0.0),
 ];
 
 /// Full metadata of every parameter, in the order of `TABLE`.
@@ -514,6 +515,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 427, id: "rso_sat_bias", name: "Resonator Sat Bias", kind: Kind::Float, min: -100.0, max: 100.0, default: 0.0, step: 0.1, unit: "%", choices: &[] },
     ParamSpec { slot: 428, id: "rso_sat_asym", name: "Resonator Sat Asym", kind: Kind::Float, min: 0.0, max: 100.0, default: 100.0, step: 0.1, unit: "%", choices: &[] },
     ParamSpec { slot: 429, id: "rso_sat_tile", name: "Resonator Sat Tile", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::params::TILE_NAMES },
+    ParamSpec { slot: 430, id: "rso_track", name: "Resonator Track", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &crate::params::TRACK_NAMES },
 ];
 
 /// Every parameter's plain value (the unit it is displayed in), named by its id.
@@ -766,6 +768,7 @@ pub struct Values {
     pub rso_sat_bias: f32,
     pub rso_sat_asym: f32,
     pub rso_sat_tile: i32,
+    pub rso_track: i32,
 }
 
 impl Default for Values {
@@ -1019,6 +1022,7 @@ impl Default for Values {
             rso_sat_bias: 0.0f32,
             rso_sat_asym: 100.0f32,
             rso_sat_tile: 0,
+            rso_track: 0,
         }
     }
 }
@@ -1274,6 +1278,7 @@ impl Values {
             427 => self.rso_sat_bias,
             428 => self.rso_sat_asym,
             429 => self.rso_sat_tile as f32,
+            430 => self.rso_track as f32,
             _ => return None,
         })
     }
@@ -1530,6 +1535,7 @@ impl Values {
             427 => self.rso_sat_bias = (((((v - -100.0) / (100.0 - -100.0)).clamp(0.0, 1.0) * (100.0 - -100.0) + -100.0) / 0.1).round() * 0.1).clamp(-100.0, 100.0),
             428 => self.rso_sat_asym = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 0.1).round() * 0.1).clamp(0.0, 100.0),
             429 => self.rso_sat_tile = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
+            430 => self.rso_track = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
             _ => return false,
         }
         true
@@ -1646,7 +1652,7 @@ pub fn to_dsp(v: &Values) -> ChainParams {
                 reso: ResoParams {
                     tune: v.rso_tune as f64, inharm: v.rso_inharm as f64 / 100.0, decay: v.rso_decay as f64 / 100.0,
                     detune: v.rso_detune as f64 / 100.0, bright: v.rso_bright as f64 / 100.0, mod_depth: v.rso_mod as f64 / 100.0, mod_rate: v.rso_mod_rate as f64,
-                    tame: v.rso_tame as f64 / 100.0,
+                    tame: v.rso_tame as f64 / 100.0, track: v.rso_track as u8,
                 },
                 ..TextureParams::member(2)
             },

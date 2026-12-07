@@ -8,6 +8,11 @@
 //! limiter on each of the two lowest modes at the source: the accent mode (TUNE, the loudest and longest) and its neighbour.
 //! A tone landing on a long mode gains roughly with sqrt(T60) (about +50 dB at 20 s); TAME holds those modes down while
 //! they ring loud, so a broadband strike rings as before and the other partials never pump.
+//!
+//! Pass 4 (spec 21.5): TRACK. MIDI: the last note played sets the lowest mode, TUNE becomes a transpose (TUNE 48 = none,
+//! +-24 st), a 30 ms glide between notes, the last note held after release. AUDIO: a monophonic pitch detector (YIN on a
+//! decimated copy of the input) does the same from what comes in, updating only when it is confident and holding otherwise.
+//! Until a first note arrives the bank stays at TUNE.
 
 use std::f64::consts::{PI, TAU};
 
@@ -32,11 +37,151 @@ pub struct ResoParams {
     pub mod_rate: f64,
     /// 0..1
     pub tame: f64,
+    /// TRACK_OFF, TRACK_MIDI, TRACK_AUDIO
+    pub track: u8,
 }
 
 impl Default for ResoParams {
     fn default() -> Self {
-        Self { tune: 48.0, inharm: 0.0, decay: 0.7, detune: 0.35, bright: 0.5, mod_depth: 0.0, mod_rate: 5.0, tame: 0.25 }
+        Self { tune: 48.0, inharm: 0.0, decay: 0.7, detune: 0.35, bright: 0.5, mod_depth: 0.0, mod_rate: 5.0, tame: 0.25, track: TRACK_OFF }
+    }
+}
+
+pub const TRACK_OFF: u8 = 0;
+pub const TRACK_MIDI: u8 = 1;
+pub const TRACK_AUDIO: u8 = 2;
+pub const TRACK_NAMES: [&str; 3] = ["OFF", "MIDI", "AUDIO"];
+/// While tracking, TUNE is a transpose around this note.
+pub const TRACK_CENTER: f64 = 48.0;
+/// The glide between tracked notes, s, and how often the bank is retuned during it (samples).
+const GLIDE_S: f64 = 0.03;
+const RETUNE_EVERY: u32 = 32;
+
+/// The transpose TUNE stands for while tracking, semitones.
+pub fn track_transpose(tune: f64) -> f64 {
+    (tune - TRACK_CENTER).clamp(-24.0, 24.0)
+}
+
+/// A monophonic pitch detector (YIN, de Cheveigne & Kawahara 2002) on a decimated copy of the input: a 25 ms window every
+/// 25 ms, 50 Hz .. 1.5 kHz. `freq` is the last confident reading (None until one).
+pub struct Yin {
+    dec: usize,
+    n_acc: usize,
+    acc: f64,
+    lp: f64,
+    lp_c: f64,
+    fs: f64,
+    w: usize,
+    tau_min: usize,
+    tau_max: usize,
+    ring: Vec<f32>,
+    pos: usize,
+    filled: usize,
+    since: usize,
+    x: Vec<f32>,
+    d: Vec<f32>,
+    pub freq: Option<f64>,
+}
+
+impl Yin {
+    pub fn new(sr: f64) -> Self {
+        let dec = (sr / 11025.0).round().max(1.0) as usize;
+        let fs = sr / dec as f64;
+        let w = (0.025 * fs).round() as usize;
+        let tau_max = (fs / 50.0).ceil() as usize;
+        let n = w + tau_max + 2;
+        Self {
+            dec,
+            n_acc: 0,
+            acc: 0.0,
+            lp: 0.0,
+            lp_c: 1.0 - (-TAU * 2500.0 / sr).exp(),
+            fs,
+            w,
+            tau_min: (fs / 1500.0).floor().max(2.0) as usize,
+            tau_max,
+            ring: vec![0.0; n],
+            pos: 0,
+            filled: 0,
+            since: 0,
+            x: vec![0.0; n],
+            d: vec![0.0; tau_max + 2],
+            freq: None,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.ring.iter_mut().for_each(|v| *v = 0.0);
+        (self.acc, self.n_acc, self.lp, self.filled, self.since) = (0.0, 0, 0.0, 0, 0);
+        self.freq = None;
+    }
+
+    /// One input sample; true when this sample finished an analysis.
+    #[inline]
+    pub fn push(&mut self, x: f64) -> bool {
+        self.lp += (x - self.lp) * self.lp_c;
+        self.acc += self.lp;
+        self.n_acc += 1;
+        if self.n_acc < self.dec {
+            return false;
+        }
+        let v = (self.acc / self.dec as f64) as f32;
+        (self.acc, self.n_acc) = (0.0, 0);
+        self.ring[self.pos] = v;
+        self.pos = (self.pos + 1) % self.ring.len();
+        self.filled = (self.filled + 1).min(self.ring.len());
+        self.since += 1;
+        if self.since >= self.w && self.filled == self.ring.len() {
+            self.since = 0;
+            self.analyse();
+            return true;
+        }
+        false
+    }
+
+    fn analyse(&mut self) {
+        let n = self.ring.len();
+        for i in 0..n {
+            self.x[i] = self.ring[(self.pos + i) % n];
+        }
+        let (w, x) = (self.w, &self.x);
+        // too quiet to trust (under about -50 dBFS RMS): hold
+        let e: f32 = x[..w].iter().map(|v| v * v).sum::<f32>() / w as f32;
+        if e < 1e-5 {
+            return;
+        }
+        // the difference function and its cumulative mean normalisation
+        let mut sum = 0.0f32;
+        self.d[0] = 1.0;
+        for tau in 1..=self.tau_max {
+            let mut acc = 0.0f32;
+            for j in 0..w {
+                let t = x[j] - x[j + tau];
+                acc += t * t;
+            }
+            sum += acc;
+            self.d[tau] = if sum > 0.0 { acc * tau as f32 / sum } else { 1.0 };
+        }
+        // the first dip under the threshold, then down to its floor
+        let thr = 0.15f32;
+        let mut tau = self.tau_min;
+        while tau < self.tau_max && self.d[tau] >= thr {
+            tau += 1;
+        }
+        if tau >= self.tau_max {
+            return; // no confident period: hold
+        }
+        while tau + 1 < self.tau_max && self.d[tau + 1] < self.d[tau] {
+            tau += 1;
+        }
+        // parabolic interpolation around the floor
+        let (a, b, c) = (self.d[tau - 1] as f64, self.d[tau] as f64, self.d[tau + 1] as f64);
+        let den = a - 2.0 * b + c;
+        let t = if den.abs() > 1e-12 { tau as f64 + 0.5 * (a - c) / den } else { tau as f64 };
+        let f = self.fs / t;
+        if (40.0..2000.0).contains(&f) {
+            self.freq = Some(f);
+        }
     }
 }
 
@@ -102,6 +247,15 @@ pub struct Resonator {
     ph: f64,
     vinc: f64,
     vamp: f64,
+    /// what the mode frequencies are built from (kept for retuning while tracking)
+    p: ResoParams,
+    t60: f64,
+    /// TRACK: the note wanted and the note the bank sits on (NaN = none yet), the glide coefficient per retune, a counter
+    note_tgt: f64,
+    note_cur: f64,
+    glide_c: f64,
+    retune_n: u32,
+    yin: Box<Yin>,
 }
 
 impl Resonator {
@@ -128,6 +282,13 @@ impl Resonator {
             ph: 0.0,
             vinc: 0.0,
             vamp: 0.0,
+            p: ResoParams::default(),
+            t60: 1.0,
+            note_tgt: f64::NAN,
+            note_cur: f64::NAN,
+            glide_c: 1.0 - (-(RETUNE_EVERY as f64) / (GLIDE_S * sr)).exp(),
+            retune_n: 0,
+            yin: Box::new(Yin::new(sr)),
         };
         s.set(&ResoParams::default());
         s
@@ -140,13 +301,58 @@ impl Resonator {
         self.env = [0.0; 2];
         self.tg = [1.0; 2];
         self.vib.iter_mut().for_each(|l| l.clear());
+        self.yin.clear();
+    }
+
+    /// A MIDI note (TRACK MIDI): a note-on sets the note the bank glides to (the first one jumps); releases are ignored, so
+    /// the last note holds.
+    pub fn note(&mut self, on: bool, note: u8) {
+        if !on || self.p.track != TRACK_MIDI {
+            return;
+        }
+        self.note_tgt = note as f64;
+        if self.note_cur.is_nan() {
+            self.note_cur = self.note_tgt;
+            self.retune();
+        }
+    }
+
+    /// The note the lowest mode sits on now (TUNE, or the tracked note + the transpose).
+    pub fn root(&self) -> f64 {
+        if self.p.track == TRACK_OFF || self.note_cur.is_nan() {
+            self.p.tune.clamp(24.0, 96.0)
+        } else {
+            (self.note_cur + track_transpose(self.p.tune)).clamp(12.0, 108.0)
+        }
+    }
+
+    /// The mode frequencies from the current root (TUNE or the tracked note).
+    fn retune(&mut self) {
+        let f0 = 440.0 * 2f64.powf((self.root() - 69.0) / 12.0);
+        let br = self.p.bright.clamp(0.0, 1.0);
+        let dt = 0.006 * self.p.detune.clamp(0.0, 1.0);
+        for i in 0..MODES {
+            let f = f0 * ratio(i, self.p.inharm);
+            self.on[i] = f < self.sr * 0.45;
+            // upper modes ring shorter and softer the darker it is
+            let k = i as f64 / (MODES - 1) as f64;
+            let t = self.t60 / (1.0 + 4.0 * k * (1.0 - br));
+            self.amp[i] = 1.0 / (1.0 + 6.0 * k * (1.0 - br) * (1.0 - br)) / (1.0 + i as f64 * 0.15);
+            let d = dt * (1.0 + 0.3 * k);
+            self.r[i][0].set(f * (1.0 + d), t, self.sr);
+            self.r[i][1].set(f * (1.0 - d), t, self.sr);
+        }
     }
 
     pub fn set(&mut self, p: &ResoParams) {
-        let f0 = 440.0 * 2f64.powf((p.tune.clamp(24.0, 96.0) - 69.0) / 12.0);
-        let t60 = 0.2 * 100f64.powf(p.decay.clamp(0.0, 1.0));
-        let br = p.bright.clamp(0.0, 1.0);
-        let dt = 0.006 * p.detune.clamp(0.0, 1.0);
+        if p.track != self.p.track {
+            // a new TRACK source starts from TUNE until its first note
+            self.note_tgt = f64::NAN;
+            self.note_cur = f64::NAN;
+            self.yin.freq = None;
+        }
+        self.p = *p;
+        self.t60 = 0.2 * 100f64.powf(p.decay.clamp(0.0, 1.0));
         // TAME 0 = off; up to 1 the limit falls from -6 to -24 dBFS per tamed mode
         self.tame = p.tame.clamp(0.0, 1.0);
         self.thr = 10f64.powf(-(6.0 + 18.0 * self.tame) / 20.0);
@@ -155,22 +361,39 @@ impl Resonator {
         let dev = (2f64.powf(0.5 * p.mod_depth.clamp(0.0, 1.0) / 12.0) - 1.0).max(0.0);
         self.vinc = rate / self.sr;
         self.vamp = (dev * self.sr / (TAU * rate)).min(VIB_MAX_S * self.sr);
-        for i in 0..MODES {
-            let f = f0 * ratio(i, p.inharm);
-            self.on[i] = f < self.sr * 0.45;
-            // upper modes ring shorter and softer the darker it is
-            let k = i as f64 / (MODES - 1) as f64;
-            let t = t60 / (1.0 + 4.0 * k * (1.0 - br));
-            self.amp[i] = 1.0 / (1.0 + 6.0 * k * (1.0 - br) * (1.0 - br)) / (1.0 + i as f64 * 0.15);
-            let d = dt * (1.0 + 0.3 * k);
-            self.r[i][0].set(f * (1.0 + d), t, self.sr);
-            self.r[i][1].set(f * (1.0 - d), t, self.sr);
+        self.retune();
+    }
+
+    /// TRACK per sample: AUDIO feeds the detector; a glide in progress retunes the bank every `RETUNE_EVERY` samples.
+    #[inline]
+    fn track(&mut self, s: f64) {
+        if self.p.track == TRACK_AUDIO && self.yin.push(s) {
+            if let Some(f) = self.yin.freq {
+                self.note_tgt = 69.0 + 12.0 * (f / 440.0).log2();
+                if self.note_cur.is_nan() {
+                    self.note_cur = self.note_tgt;
+                    self.retune();
+                }
+            }
+        }
+        if self.note_cur.is_nan() || self.note_tgt.is_nan() || self.note_cur == self.note_tgt {
+            return;
+        }
+        self.retune_n += 1;
+        if self.retune_n >= RETUNE_EVERY {
+            self.retune_n = 0;
+            let d = self.note_tgt - self.note_cur;
+            self.note_cur = if d.abs() < 0.005 { self.note_tgt } else { self.note_cur + d * self.glide_c };
+            self.retune();
         }
     }
 
     #[inline]
     pub fn tick(&mut self, x: [f64; 2]) -> [f64; 2] {
         let s = 0.5 * (x[0] + x[1]);
+        if self.p.track != TRACK_OFF {
+            self.track(s);
+        }
         let mut out = [0.0; 2];
         for i in 0..MODES {
             if !self.on[i] {
@@ -267,6 +490,72 @@ mod tests {
         };
         let d: f64 = strike(0.0).iter().zip(strike(0.5)).map(|(a, b)| (a - b).abs()).sum();
         assert!(d < 1e-6, "{d}");
+    }
+
+    /// The strongest of `freqs` in `y` (a DFT bin each).
+    fn loudest(y: &[f64], sr: f64, freqs: &[f64]) -> f64 {
+        let g = |f: f64| {
+            let w = TAU * f / sr;
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, v) in y.iter().enumerate() {
+                re += v * (w * i as f64).cos();
+                im += v * (w * i as f64).sin();
+            }
+            re * re + im * im
+        };
+        freqs.iter().copied().fold((0.0, 0.0), |b, f| if g(f) > b.1 { (f, g(f)) } else { b }).0
+    }
+
+    #[test]
+    fn midi_track_moves_the_bank_to_the_note_plus_the_transpose_and_holds_it() {
+        let sr = 48000.0;
+        let mut r = Resonator::new(sr);
+        r.set(&ResoParams { tune: 48.0 + 12.0, decay: 0.6, track: TRACK_MIDI, ..ResoParams::default() });
+        assert_eq!(r.root(), 60.0, "TUNE until a first note");
+        r.note(true, 45); // A2, +12 = A3
+        r.note(false, 45);
+        assert_eq!(r.root(), 57.0, "the first note jumps; the release holds it");
+        let y: Vec<f64> = (0..24000).map(|i| r.tick(if i == 0 { [1.0; 2] } else { [0.0; 2] })[0]).collect();
+        assert_eq!(loudest(&y[2400..], sr, &[220.0, 246.9, 261.6, 196.0]), 220.0);
+        // a second note glides there in about 30 ms
+        r.note(true, 47);
+        for _ in 0..(0.2 * sr) as usize {
+            r.tick([0.0; 2]);
+        }
+        assert!((r.root() - 59.0).abs() < 0.01, "{}", r.root());
+        // TRACK off: TUNE again, notes ignored
+        r.set(&ResoParams { tune: 50.0, track: TRACK_OFF, ..ResoParams::default() });
+        r.note(true, 70);
+        assert_eq!(r.root(), 50.0);
+    }
+
+    #[test]
+    fn the_detector_reads_a_sine_and_a_saw_and_holds_through_silence() {
+        let sr = 48000.0;
+        for (f, saw) in [(220.0, false), (110.0, true), (523.25, false)] {
+            let mut y = Yin::new(sr);
+            for i in 0..(0.2 * sr) as usize {
+                let ph = (f * i as f64 / sr).fract();
+                y.push(if saw { 0.5 * (2.0 * ph - 1.0) } else { 0.5 * (TAU * ph).sin() });
+            }
+            let got = y.freq.expect("a reading");
+            assert!((got / f - 1.0).abs() < 0.01, "{f}: {got}");
+            for _ in 0..(0.2 * sr) as usize {
+                y.push(0.0);
+            }
+            assert!((y.freq.unwrap() / f - 1.0).abs() < 0.01, "held through silence");
+        }
+    }
+
+    #[test]
+    fn audio_track_follows_the_input_pitch() {
+        let sr = 48000.0;
+        let mut r = Resonator::new(sr);
+        r.set(&ResoParams { tune: 48.0, decay: 0.4, track: TRACK_AUDIO, ..ResoParams::default() });
+        for i in 0..(0.3 * sr) as usize {
+            r.tick([0.3 * (TAU * 196.0 * i as f64 / sr).sin(); 2]);
+        }
+        assert!((r.root() - 55.0).abs() < 0.2, "G3 = 55: {}", r.root());
     }
 
     #[test]

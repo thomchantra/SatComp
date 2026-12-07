@@ -395,8 +395,9 @@ impl Chain {
         self.clr_g = 1.0;
     }
 
-    /// A MIDI note for SOURCE MIDI, filtered by the gate's NOTE / CH.
+    /// A MIDI note: RESONATOR's TRACK MIDI (any channel), and SOURCE MIDI filtered by the gate's NOTE / CH.
     pub fn note(&mut self, on: bool, note: u8, channel: u8) {
+        self.textures[texture_algo(M_RSO) as usize].note(on, note);
         let p = &self.p;
         if (p.gate_note >= 0 && p.gate_note != note as i32) || (p.gate_channel > 0 && p.gate_channel != channel) {
             return;
@@ -432,6 +433,11 @@ impl Chain {
         } else {
             0
         }
+    }
+
+    /// RESONATOR's lowest mode now (TUNE, or the tracked note + its transpose), as a note.
+    pub fn reso_root(&self) -> f64 {
+        self.textures[texture_algo(M_RSO) as usize].reso_root().unwrap_or(48.0)
     }
 
     /// The output's L / R correlation, -1..1 (the correlation meter).

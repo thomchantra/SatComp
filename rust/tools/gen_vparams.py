@@ -7,7 +7,7 @@ is a member with its own parameters: DELAY, the six reverbs, VAPORIZE, SHIMMER, 
 places the gate). The ids are permanent once released (0.1a: nothing released yet; pass 4 retired order, rvb_* and txt_*).
 Slot numbers are the UI's addressing, in blocks: global 1..9 (routing 3..6, os 7, out_gain 22, bypass 26, mix 47), freeze 10..16,
 gate 20..32, DELAY 40..58 + 130..136 + its strip's extended view 160..162, VAPORIZE 90..108 + 151 + 400..402, SHIMMER 110..117 +
-152..154 + 410..419, RESONATOR 120..124 + 155..157 + 420..429, the reverbs 200 + 30 * algo (ROOM 200 .. VAST 350, 23 each at
+152..154 + 410..419, RESONATOR 120..124 + 155..157 + 420..430, the reverbs 200 + 30 * algo (ROOM 200 .. VAST 350, 23 each at
 most). The drawn curves (a strip's Custom shape) are persisted beside the parameters, one per member, not parameters themselves.
 Run tools/gen_shadow.py after it.
 
@@ -166,6 +166,7 @@ add(420, "rso_on", "Resonator", "bool", 0, 1, 1)
 pct(421, "rso_mix", "Resonator Mix", 50)
 add(422, "rso_out", "Resonator Out", "f", -24, 12, 0, 0.1, " dB")
 strip(423, "rso", "Resonator", 2, 427)                           # PRE / POST
+add(430, "rso_track", "Resonator Track", "int", 0, 2, 0)         # OFF, MIDI, AUDIO (resonator::TRACK_NAMES)
 import specgen
 
 def p100(i):
@@ -236,7 +237,7 @@ MAP = [
     "                reso: ResoParams {",
     f"                    tune: self.rso_tune.value() as f64, inharm: {p100('rso_inharm')}, decay: {p100('rso_decay')},",
     f"                    detune: {p100('rso_detune')}, bright: {p100('rso_bright')}, mod_depth: {p100('rso_mod')}, mod_rate: self.rso_mod_rate.value() as f64,",
-    f"                    tame: {p100('rso_tame')},",
+    f"                    tame: {p100('rso_tame')}, track: self.rso_track.value() as u8,",
     "                },",
     "                ..TextureParams::member(2)",
     "            },",
@@ -344,7 +345,7 @@ CHOICES = {"slot_1": "&crate::params::MEMBERS", "slot_2": "&crate::params::MEMBE
            "dly_div": "&crate::params::DIV_NAMES", "dly_div_r": "&crate::params::DIV_NAMES", "vap_fx_shape": "&crate::params::GRAIN_FX_SHAPES",
            "vap_scale": "&crate::params::SETS", "shm_scale": "&crate::params::SETS", "dly_sat_stage": "&[\"PRE\", \"POST\"]",
            "rso_sat_stage": "&[\"PRE\", \"POST\"]", "shm_sat_stage": "&crate::params::STAGES",
-           "vap_shape": "&crate::params::GRAIN_SHAPES", "vap_fx": "&crate::params::VAP_FX", "shm_mode": "&crate::params::SHIMMER_MODES"}
+           "vap_shape": "&crate::params::GRAIN_SHAPES", "vap_fx": "&crate::params::VAP_FX", "shm_mode": "&crate::params::SHIMMER_MODES", "rso_track": "&crate::params::TRACK_NAMES"}
 for pre in ["dly", "shm", "rso"] + [r[0] for r in REVERBS]:
     CHOICES[f"{pre}_sat_shape"] = "&crate::params::STRIP_SHAPES"
     CHOICES[f"{pre}_sat_tile"] = "&crate::params::TILE_NAMES"

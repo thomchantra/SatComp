@@ -299,6 +299,21 @@ impl TextureModule {
         }
     }
 
+    /// A MIDI note: RESONATOR's TRACK MIDI.
+    pub fn note(&mut self, on: bool, note: u8) {
+        if let Engine::Reso(r) = &mut self.eng {
+            r.note(on, note);
+        }
+    }
+
+    /// RESONATOR's lowest mode now, as a note (None for the other engines).
+    pub fn reso_root(&self) -> Option<f64> {
+        match &self.eng {
+            Engine::Reso(r) => Some(r.root()),
+            _ => None,
+        }
+    }
+
     pub fn clear(&mut self) {
         match &mut self.eng {
             Engine::Vapor(g) => g.clear(),
