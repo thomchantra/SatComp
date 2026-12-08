@@ -29,8 +29,17 @@ const DL_MS: [f64; SEGS] = [113.3, 131.9, 97.1, 149.3, 121.7, 139.1, 107.9, 157.
 /// SIZE 0..1 scales the lengths across this range.
 pub const SIZE: (f64, f64) = (0.4, 3.0);
 pub const DIFF_MAX: f64 = 0.91;
+/// `half`'s output scale: its tail came out 2.4 dB over the full ring's at note-off (Mirage on the saw chord), matched here
+pub const HALF_OUT: f64 = 0.38;
 
 pub struct Vast {
+    /// segments in the ring: 8 (VAST), 4 (SHIMMER's own, `half`)
+    n: usize,
+    /// the segments' allpass and delay lengths at SIZE 1x, ms
+    ap_ms: [[f64; APS]; SEGS],
+    dl_ms: [f64; SEGS],
+    /// output scale (keeps the level with fewer segments summed)
+    osc: f64,
     ap: Vec<[Ap; APS]>,
     dl: Vec<Line>,
     damp: [OnePole; SEGS],
@@ -47,14 +56,34 @@ pub struct Vast {
 
 impl Vast {
     pub fn new(sr: f64) -> Self {
+        Self::build(sr, SEGS, AP_MS, DL_MS)
+    }
+
+    /// SHIMMER's ring (pass 7, spec 23.4 E): four segments, each keeping VAST's three allpasses and a delay the length of
+    /// two of VAST's, so the loop is as long (the same decay and shimmer climb per pass) with half the allpasses.
+    pub fn half(sr: f64) -> Self {
+        let mut ap = [[0.0; APS]; SEGS];
+        let mut dl = [0.0; SEGS];
+        for i in 0..SEGS / 2 {
+            ap[i] = AP_MS[2 * i];
+            dl[i] = DL_MS[2 * i] + DL_MS[2 * i + 1];
+        }
+        Self::build(sr, SEGS / 2, ap, dl)
+    }
+
+    fn build(sr: f64, n: usize, ap_ms: [[f64; APS]; SEGS], dl_ms: [f64; SEGS]) -> Self {
         let ms = sr * 0.001;
         let wmax = 0.004 * sr;
         Self {
-            ap: (0..SEGS).map(|i| AP_MS[i].map(|m| Ap::new((m * ms * SIZE.1 + wmax * 2.0) as usize + 16))).collect(),
-            dl: (0..SEGS).map(|i| Line::new((DL_MS[i] * ms * SIZE.1) as usize + 16)).collect(),
+            n,
+            ap_ms,
+            dl_ms,
+            osc: if n == SEGS { 0.5 } else { HALF_OUT },
+            ap: (0..n).map(|i| ap_ms[i].map(|m| Ap::new((m * ms * SIZE.1 + wmax * 2.0) as usize + 16))).collect(),
+            dl: (0..n).map(|i| Line::new((dl_ms[i] * ms * SIZE.1) as usize + 16)).collect(),
             damp: [OnePole::default(); SEGS],
             hp: [OnePole::default(); SEGS],
-            wob: (0..SEGS).map(|i| core::array::from_fn(|j| WobRamp::new(500 + (i * APS + j) as u64))).collect(),
+            wob: (0..n).map(|i| core::array::from_fn(|j| WobRamp::new(500 + (i * APS + j) as u64))).collect(),
             ap_len: [[0.0; APS]; SEGS],
             dl_len: [0.0; SEGS],
             wf: core::array::from_fn(|i| core::array::from_fn(|j| 0.7 + 0.09 * (i * APS + j) as f64 % 0.6)),
@@ -75,11 +104,11 @@ impl Vast {
     pub fn set(&mut self, k: &Knobs) {
         let ms = k.sr * 0.001;
         let s = SIZE.0 * (SIZE.1 / SIZE.0).powf(k.size.clamp(0.0, 1.0));
-        for i in 0..SEGS {
+        for i in 0..self.n {
             for j in 0..APS {
-                self.ap_len[i][j] = AP_MS[i][j] * ms * s;
+                self.ap_len[i][j] = self.ap_ms[i][j] * ms * s;
             }
-            self.dl_len[i] = (DL_MS[i] * ms * s).min(self.dl[i].cap() - 4.0);
+            self.dl_len[i] = (self.dl_ms[i] * ms * s).min(self.dl[i].cap() - 4.0);
         }
     }
 
@@ -98,8 +127,9 @@ impl Vast {
         let inx = [x[0] * (1.0 - frz), x[1] * (1.0 - frz)];
         let mut v = k.shape(self.last * g) + inx[0];
         let mut out = [0.0; 2];
+        let n = self.n;
         if self.wn == 0 {
-            for i in 0..SEGS {
+            for i in 0..n {
                 for j in 0..APS {
                     self.wob[i][j].aim(k.wob_inc * self.wf[i][j], false);
                 }
@@ -107,8 +137,8 @@ impl Vast {
             self.wn = WOB_STEP;
         }
         self.wn -= 1;
-        for i in 0..SEGS {
-            if i == SEGS / 2 {
+        for i in 0..n {
+            if i == n / 2 {
                 v += inx[1];
             }
             for j in 0..APS {
@@ -122,6 +152,6 @@ impl Vast {
             out[i % 2] += s * v;
         }
         self.last = fx(v);
-        [out[0] * 0.5, out[1] * 0.5]
+        [out[0] * self.osc, out[1] * self.osc]
     }
 }

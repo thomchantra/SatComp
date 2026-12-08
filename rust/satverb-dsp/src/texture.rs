@@ -203,7 +203,8 @@ impl Default for TextureParams {
     }
 }
 
-/// SHIMMER = VAST's ring (Valhalla's diffuse delay lines) with the grain shifter on its return path.
+/// SHIMMER = a four-segment version of VAST's ring (Valhalla's diffuse delay lines; `Vast::half`) with the grain shifter on its
+/// return path.
 struct Shimmer {
     ring: Vast,
     kn: Knobs,
@@ -213,7 +214,7 @@ struct Shimmer {
 
 impl Shimmer {
     fn new(sr: f64) -> Self {
-        Self { ring: Vast::new(sr), kn: Knobs::base(sr), grains: Grains::new(sr, 41), gs: GrainSet::default() }
+        Self { ring: Vast::half(sr), kn: Knobs::base(sr), grains: Grains::new(sr, 41), gs: GrainSet::default() }
     }
 
     fn clear(&mut self) {
