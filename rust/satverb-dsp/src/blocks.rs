@@ -206,8 +206,17 @@ impl LoopShaper {
     pub fn tick(&self, x: f64) -> f64 {
         let u = x * self.g;
         // Tanh (the default ceiling, in every reverb loop even with the strip off): a rational form below |u| 1.5
-        // (error < 4e-10), libm's exp past it
-        let y = if self.sel == 1 && u.abs() < 1.5 { tanh_small(u) } else { shaper(self.sel, u) } / self.g;
+        // (error < 4e-10), libm's exp past it. Below 1e-12 it flushes to 0 as the exp form did (exp(2u) rounds to 1),
+        // which keeps the loops' 1e-24 anti-denormal offsets from circulating: silence stays exactly silent.
+        let y = if self.sel == 1 && u.abs() < 1.5 {
+            if u.abs() < 1e-12 {
+                0.0
+            } else {
+                tanh_small(u)
+            }
+        } else {
+            shaper(self.sel, u)
+        } / self.g;
         let a = y.abs();
         if a < 2.0 {
             y
