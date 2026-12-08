@@ -8,7 +8,7 @@
 //! with FEEDBACK at 0; past 0.91 it only spreads the same energy thinner, so the range stops there. FEEDBACK then stretches it
 //! towards minutes (the loop is 1 .. 6 s long), past 100 % held by the loop shaper.
 
-use crate::blocks::{Ap, Line, OnePole, Wob};
+use crate::blocks::{Ap, Line, OnePole, WobRamp, WOB_STEP};
 use crate::cores::Knobs;
 use crate::module::frz_g;
 
@@ -35,11 +35,13 @@ pub struct Vast {
     dl: Vec<Line>,
     damp: [OnePole; SEGS],
     hp: [OnePole; SEGS],
-    wob: Vec<[Wob; APS]>,
+    wob: Vec<[WobRamp; APS]>,
     ap_len: [[f64; APS]; SEGS],
     dl_len: [f64; SEGS],
     /// each allpass's wobble rate factor (fixed)
     wf: [[f64; APS]; SEGS],
+    /// samples until the wobbles are re-aimed
+    wn: u32,
     last: f64,
 }
 
@@ -52,10 +54,11 @@ impl Vast {
             dl: (0..SEGS).map(|i| Line::new((DL_MS[i] * ms * SIZE.1) as usize + 16)).collect(),
             damp: [OnePole::default(); SEGS],
             hp: [OnePole::default(); SEGS],
-            wob: (0..SEGS).map(|i| core::array::from_fn(|j| Wob::new(500 + (i * APS + j) as u64))).collect(),
+            wob: (0..SEGS).map(|i| core::array::from_fn(|j| WobRamp::new(500 + (i * APS + j) as u64))).collect(),
             ap_len: [[0.0; APS]; SEGS],
             dl_len: [0.0; SEGS],
             wf: core::array::from_fn(|i| core::array::from_fn(|j| 0.7 + 0.09 * (i * APS + j) as f64 % 0.6)),
+            wn: 0,
             last: 0.0,
         }
     }
@@ -95,12 +98,21 @@ impl Vast {
         let inx = [x[0] * (1.0 - frz), x[1] * (1.0 - frz)];
         let mut v = k.shape(self.last * g) + inx[0];
         let mut out = [0.0; 2];
+        if self.wn == 0 {
+            for i in 0..SEGS {
+                for j in 0..APS {
+                    self.wob[i][j].aim(k.wob_inc * self.wf[i][j], false);
+                }
+            }
+            self.wn = WOB_STEP;
+        }
+        self.wn -= 1;
         for i in 0..SEGS {
             if i == SEGS / 2 {
                 v += inx[1];
             }
             for j in 0..APS {
-                let w = self.wob[i][j].tick(k.wob_inc * self.wf[i][j], false) * k.wob;
+                let w = self.wob[i][j].next() * k.wob;
                 v = self.ap[i][j].tick(v, self.ap_len[i][j] + w + k.wob + 2.0, gd);
             }
             let z = self.dl[i].read(self.dl_len[i]);

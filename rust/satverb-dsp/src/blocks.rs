@@ -4,6 +4,9 @@
 use satcomp_dsp::shapers::shaper;
 use std::f64::consts::{PI, TAU};
 
+/// Samples mirrored past the end of a `Line`'s buffer (a read's four taps never wrap).
+const MIRROR: usize = 4;
+
 /// A delay line with 4-point Hermite reads, stored as f32 (half the memory; the math stays f64). Read before you push: `read(d)` is the sample written `d` pushes ago, counted
 /// from the push that comes next (so `d` = the delay in samples), `d` >= 2.
 pub struct Line {
@@ -15,7 +18,8 @@ pub struct Line {
 impl Line {
     pub fn new(max: usize) -> Self {
         let n = (max + 8).next_power_of_two();
-        Self { buf: vec![0.0f32; n], mask: n - 1, w: 0 }
+        // MIRROR samples past the end copy the first ones, so a read's four taps are contiguous (no wrap)
+        Self { buf: vec![0.0f32; n + MIRROR], mask: n - 1, w: 0 }
     }
 
     pub fn clear(&mut self) {
@@ -30,7 +34,13 @@ impl Line {
     #[inline]
     pub fn push(&mut self, x: f64) {
         self.w = (self.w + 1) & self.mask;
-        self.buf[self.w] = x as f32;
+        // SAFETY: w <= mask < buf.len(); w + mask + 1 < mask + 1 + MIRROR = buf.len() when w < MIRROR
+        unsafe {
+            *self.buf.get_unchecked_mut(self.w) = x as f32;
+            if self.w < MIRROR {
+                *self.buf.get_unchecked_mut(self.w + self.mask + 1) = x as f32;
+            }
+        }
     }
 
     /// The sample `d` pushes old (d >= 1, integer).
@@ -44,7 +54,11 @@ impl Line {
         let d = d.clamp(2.0, self.cap());
         let i = d as usize;
         let f = d - i as f64;
-        let (xm1, x0, x1, x2) = (self.tap(i - 1), self.tap(i), self.tap(i + 1), self.tap(i + 2));
+        // the four taps (i - 1 .. i + 2 pushes old) sit at q + 3 .. q, q = w + 1 - (i + 2) (mod n): contiguous thanks to the mirror
+        let q = (self.w + 2 * (self.mask + 1) - ((i + 1) & self.mask)) & self.mask;
+        // SAFETY: q <= mask, so q + 3 < mask + 1 + MIRROR = buf.len()
+        let t = unsafe { self.buf.get_unchecked(q..q + 4) };
+        let (x2, x1, x0, xm1) = (t[0] as f64, t[1] as f64, t[2] as f64, t[3] as f64);
         let c1 = 0.5 * (x1 - xm1);
         let c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
         let c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
@@ -171,6 +185,45 @@ impl Wob {
             let t = 0.5 + 0.5 * sin_pi_half(self.ph - 0.5);
             self.a + (self.b - self.a) * t
         }
+    }
+}
+
+/// A `Wob` at control rate: the owner calls `aim` every WOB_STEP samples (one counter for all its wobbles) and `next` every
+/// sample, a linear ramp between the evaluated points. The wobble moves at ~0.1 .. 10 Hz, so over 16 samples the line is its
+/// curve (renders differ from the per-sample wobble by about -140 dB); it saves a sine per sample per wobble.
+pub struct WobRamp {
+    w: Wob,
+    v: f64,
+    d: f64,
+}
+
+pub const WOB_STEP: u32 = 16;
+
+impl WobRamp {
+    pub fn new(seed: u64) -> Self {
+        let mut w = Wob::new(seed);
+        let v = w.tick(0.0, false);
+        Self { w, v, d: 0.0 }
+    }
+
+    /// Aim at the value WOB_STEP samples on (`inc` = rate / sr per sample, as `Wob::tick`).
+    #[inline]
+    pub fn aim(&mut self, inc: f64, sine: bool) {
+        let t = self.w.tick(inc * WOB_STEP as f64, sine);
+        self.d = (t - self.v) * (1.0 / WOB_STEP as f64);
+    }
+
+    /// Advance one sample and return the value (what `Wob::tick` returns after its advance).
+    #[inline]
+    pub fn next(&mut self) -> f64 {
+        self.v += self.d;
+        self.v
+    }
+
+    /// The current value (no advance).
+    #[inline]
+    pub fn value(&self) -> f64 {
+        self.v
     }
 }
 

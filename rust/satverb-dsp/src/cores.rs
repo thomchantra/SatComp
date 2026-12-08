@@ -1,7 +1,7 @@
 //! The algo cores. Each takes the (pre-delayed) stereo input and the block's `Knobs` and returns the wet signal. Freeze
 //! (TAIL) comes in as `frz` 0..1 (ramped by the engine): the core's loop gain goes to 1 and its damping opens as it rises.
 
-use crate::blocks::{coef, Ap, Ap1, Line, LoopShaper, OnePole, Rng, Shifter, Wob};
+use crate::blocks::{coef, Ap, Ap1, Line, LoopShaper, OnePole, Rng, Shifter, Wob, WobRamp, WOB_STEP};
 use satcomp_dsp::eq::EqSection;
 use satcomp_dsp::EqStageParams;
 
@@ -323,7 +323,9 @@ pub struct Fdn {
     gain: [f64; 8],
     damp: [OnePole; 8],
     hp: [OnePole; 8],
-    wob: [Wob; 8],
+    wob: [WobRamp; 8],
+    /// samples until the line wobbles are re-aimed
+    wn: u32,
     inap: [[Ap; 4]; 2],
     bloom: Vec<Ap>,
     shift: [Shifter; 2],
@@ -347,7 +349,8 @@ impl Fdn {
             gain: [0.0; 8],
             damp: [OnePole::default(); 8],
             hp: [OnePole::default(); 8],
-            wob: core::array::from_fn(|i| Wob::new(100 + i as u64)),
+            wob: core::array::from_fn(|i| WobRamp::new(100 + i as u64)),
+            wn: 0,
             inap: [FDN_AP_MS.map(ap), [1.7, 3.3, 4.9, 6.7].map(ap)],
             bloom: [3.7, 5.3, 7.1, 8.9, 4.1, 5.9, 7.7, 9.7].iter().map(|&m| ap(m)).collect(),
             shift: [Shifter::new(sr), Shifter::new(sr)],
@@ -391,7 +394,7 @@ impl Fdn {
         let mut u = [x[0] * (1.0 - frz), x[1] * (1.0 - frz)];
         for c in 0..2 {
             for i in 0..4 {
-                let wd = if k.wob_diff { self.wob[i + 4 * c].tick(0.0, k.wob_sine) * k.wob * 0.25 } else { 0.0 };
+                let wd = if k.wob_diff { self.wob[i + 4 * c].value() * k.wob * 0.25 } else { 0.0 };
                 let base = if c == 0 { FDN_AP_MS[i] } else { [1.7, 3.3, 4.9, 6.7][i] };
                 u[c] = self.inap[c][i].tick(u[c], base * ms + wd + 4.0, gd);
             }
@@ -399,8 +402,17 @@ impl Fdn {
         // read the lines
         let depth = k.wob * if self.kind == CLOUD { 1.0 + 3.0 * k.c[0] } else { 1.0 };
         let mut r = [0.0; 8];
+        if k.wob_lines {
+            if self.wn == 0 {
+                for i in 0..n {
+                    self.wob[i].aim(k.wob_inc * (0.8 + 0.06 * i as f64), k.wob_sine);
+                }
+                self.wn = WOB_STEP;
+            }
+            self.wn -= 1;
+        }
         for i in 0..n {
-            let w = if k.wob_lines { self.wob[i].tick(k.wob_inc * (0.8 + 0.06 * i as f64), k.wob_sine) * depth } else { 0.0 };
+            let w = if k.wob_lines { self.wob[i].next() * depth } else { 0.0 };
             r[i] = self.lines[i].read(self.len[i] + w + depth + 2.0);
         }
         // outputs: even lines left, odd lines right, alternating signs
