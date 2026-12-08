@@ -12,7 +12,7 @@ const SOURCE: Help = h(
     "Selects what opens the gate: the input itself ([SIDECHAIN INT]), the sidechain bus ([SIDECHAIN EXT]; shown in the accent color while the host sends none) or held [MIDI] notes.\n[Click arrows] Steps through the sources\n[Click name] Shows the list",
 );
 const CUE: Help = h("CUE", "Listens to the key (after [HPF] / [LPF]) instead of the output, to tune the key filters. Not available with the MIDI source.");
-const THRESH: Help = h("THRESHOLD", "Sets the key level that opens the gate. It is marked on the [IN] and [K] meters and on the scope.");
+const THRESH: Help = h("THRESHOLD", "Sets the key level that opens the gate. It is marked on the [IN] and [K] meters and on the scope; drag the scope up / down to set it.");
 const RMS: Help = h("RMS SIZE", "Sets the detector's averaging window. [PEAK] reacts to every peak; a longer window ignores short spikes and follows the body of the sound.");
 const KEY_FILTERS: Help = h("HPF / LPF", "Filters the key, not the audio: raise [HPF] so a bass line does not open a hi-hat gate, lower [LPF] to ignore cymbals on a kick.");
 const NOTE: Help = h("NOTE / CH", "With the MIDI source: the note and channel that open the gate ([ANY] = every note or channel). The gate stays open while a note is held.\n[Drag] Steps\n[Right-click] The list (notes by octave)");
@@ -69,7 +69,7 @@ const SQR: Help = h(
 );
 const SCOPE: Help = h(
     "SCOPE",
-    "Shows the gated signal; what the gate removed is drawn on top in the accent color. [THR] marks the threshold, [CLOSE] the level the gate closes at.\n[Drag up/down] Zooms in or out ([CEIL])\n[Drag left/right] Sets the time window ([WIN])",
+    "Shows the gated signal; what the gate removed is drawn on top in the accent color. [THR] marks the threshold, [CLOSE] the level the gate closes at.\n[Drag up/down] THRESHOLD (not with MIDI)\n[Drag left/right] Sets the time window ([WIN])",
 );
 const PLOT: Help = h("SATURATOR", "The edited scene's curve, the other scene faint behind it. The dots show the level reaching the saturator; the accent line at the bottom shows the A / B blend while it moves.\n[Click pencil] Draws a custom curve");
 const TAB: Help = h("GTE / ENV / MAP", "Switches the hub between the gate ([GTE]), the drawn envelope ([ENV]; a dot while it is on) and the MIDI map ([MAP], not built yet). The bottom row stays on every tab.");
