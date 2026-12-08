@@ -629,6 +629,10 @@ impl State {
         sp(S_ATTACK, 1, 0, 0.1);
         sp(S_SC_HP, 1, 1, 1.0);
         sp(S_SC_LP, 1, 2, 1.0);
+        // OUT stage: log travel, snapping to OFF at the ends as the key filters
+        sp(S_OUT_HP, 1, 1, 1.0);
+        sp(S_OUT_LP, 1, 2, 1.0);
+        sp(S_MONO_SUB, 1, 1, 1.0);
         sp(S_ARP_HZ, 1, 0, 0.01);
         sp(S_RMS, 2, 1, 0.1);
         sp(S_HOLD, 2, 1, 1.0);
@@ -1052,10 +1056,10 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_RMS => {
             if v < 0.05 { "PEAK".into() } else { ms(v) }
         }
-        S_SC_HP => {
+        S_SC_HP | S_OUT_HP | S_MONO_SUB => {
             if v <= 20.5 { "OFF".into() } else { hz(v) }
         }
-        S_SC_LP => {
+        S_SC_LP | S_OUT_LP => {
             if v >= 19900.0 { "OFF".into() } else { hz(v) }
         }
         S_ARP_SYNC => choice(&SYNC_MODES, v),
