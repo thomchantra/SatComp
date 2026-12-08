@@ -308,7 +308,7 @@ fn the_parameter_defaults_are_the_engine_defaults() {
     }
 }
 
-/// MIDI reaches RESONATOR's TRACK on any channel, whatever the gate's NOTE / CH filter.
+/// MIDI reaches RESONATOR's TRACK on the gate's CH (shared, spec 23.2a), whatever the gate's NOTE filter.
 #[test]
 fn midi_notes_reach_the_resonator_track() {
     use satverb_dsp::chain::M_RSO;
@@ -321,5 +321,7 @@ fn midi_notes_reach_the_resonator_track() {
     c.set(&p);
     assert_eq!(c.reso_root(), 48.0);
     c.note(true, 52, 9);
-    assert_eq!(c.reso_root(), 52.0);
+    assert_eq!(c.reso_root(), 48.0, "another channel: ignored");
+    c.note(true, 52, 1);
+    assert_eq!(c.reso_root(), 52.0, "the gate's channel, a note the gate's NOTE filter drops");
 }

@@ -6,7 +6,7 @@ column; pass 3: GATE in the routing, the modules' new cells, OUT per module, the
 is a member with its own parameters: DELAY, the six reverbs, VAPORIZE, SHIMMER, RESONATOR; three slots hold members and GATE POS
 places the gate). The ids are permanent once released (0.1a: nothing released yet; pass 4 retired order, rvb_* and txt_*).
 Slot numbers are the UI's addressing, in blocks: global 1..9 (routing 3..6, os 7, out_gain 22, bypass 26, mix 47), freeze 10..16,
-gate 20..32, DELAY 40..58 + 130..136 + its strip's extended view 160..162, VAPORIZE 90..108 + 151 + 400..402, SHIMMER 110..117 +
+gate 20..32 + 35..39 + 59..61, DELAY 40..58 + 130..136 + its strip's extended view 160..162, VAPORIZE 90..108 + 151 + 400..402, SHIMMER 110..117 +
 152..154 + 410..419, RESONATOR 120..124 + 155..157 + 420..430, the reverbs 200 + 30 * algo (ROOM 200 .. VAST 350, 23 each at
 most). Pass 5 (spec 22): CHAMBER / TILE banks at 500 / 530 (rvb_base), RAIN / WATERDROP / BOUNCE / GRAIN DELAY take
 texture-style banks at 440 / 450 / 460 / 470 (txt_base) and their cells at 600 / 620 / 640 / 660; RESONATOR DAMP / GLIDE
@@ -55,7 +55,7 @@ pct(16, "frz_decay", "Freeze Decay", 100)
 # GATE page (gate / duck on the wet)
 add(20, "gate_on", "Gate", "bool", 0, 1, 0)
 add(21, "gate_mode", "Gate Mode", "int", 0, 1, 0)                # GATE, DUCK
-add(23, "gate_src", "Gate Source", "int", 0, 2, 0)               # DRY, EXT, MIDI
+add(23, "gate_src", "Gate Source", "int", 0, 3, 0)               # DRY, EXT, MIDI, ARP
 add(24, "gate_thresh", "Gate Threshold", "f", -80, 0, -30, 0.1, " dB")
 add(25, "gate_hyst", "Gate Hysteresis", "f", 0, 12, 3, 0.1, " dB")
 add(27, "gate_attack", "Gate Attack", "f", 0.1, 100, 1, 0.1, " ms")
@@ -63,7 +63,16 @@ add(28, "gate_hold", "Gate Hold", "f", 0, 1000, 120, 1, " ms")
 add(29, "gate_release", "Gate Release", "f", 1, 2000, 80, 1, " ms")
 add(30, "gate_range", "Gate Range", "f", -90, 0, -90, 0.1, " dB")  # -90 = -inf
 add(31, "gate_note", "Gate Note", "int", -1, 127, -1)            # MIDI: -1 = any note
-add(32, "gate_ch", "Gate Channel", "int", 0, 16, 0)              # MIDI: 0 = any channel
+add(32, "gate_ch", "Gate Channel", "int", 0, 16, 0)              # MIDI: 0 = any channel (also RESONATOR TRACK's, spec 23.2a)
+# GATE pass (spec 23.2): the key detector and filters (DRY / EXT), the internal square gate (SOURCE ARP)
+add(35, "gate_rms", "Gate RMS", "f", 0, 100, 5, 0.1, " ms")       # 0 = peak
+add(36, "gate_sc_hp", "Gate Key HP", "f", 20, 20000, 20, 1, " Hz")  # 20 = off
+add(37, "gate_sc_lp", "Gate Key LP", "f", 20, 20000, 20000, 1, " Hz")  # 20000 = off
+add(38, "gate_arp_sync", "Gate Arp Sync", "int", 0, 1, 1)         # FREE, SYNC
+add(39, "gate_arp_hz", "Gate Arp Rate", "f", 0.1, 30, 4, 0.01, " Hz")
+add(59, "gate_arp_div", "Gate Arp Division", "int", 0, 19, 3)     # 3 = 1/16
+pct(60, "gate_duty", "Gate Duty", 50, 95, 5)                      # the share of each period open (the square's PWM)
+pct(61, "gate_smooth", "Gate Smooth", 0)                         # tapers the edges; 0 = a hard square (0.5 ms anti-click)
 # DELAY
 add(40, "dly_on", "Delay", "bool", 0, 1, 0)
 add(41, "dly_mode", "Delay Mode", "int", 0, 3, 0)                # ECHO, PING, DUAL, SPRING
@@ -216,6 +225,8 @@ pct(628, "drp_cave", "Waterdrop Cave", 30)
 pct(629, "drp_cave_size", "Waterdrop Cave Size", 50)
 add(630, "drp_freq", "Waterdrop Freq", "f", 20, 20000, 2000, 1, " Hz")
 pct(631, "drp_bw", "Waterdrop BW", 100)
+pct(632, "drp_density", "Waterdrop Density", 55)                 # 0.5 .. 80 drops/s while the input sounds (0 = none)
+pct(633, "drp_strike", "Waterdrop Strike", 30)                   # the attack burst's level (0 = none)
 # BOUNCE
 add(640, "bnc_sync", "Bounce Sync", "int", 0, 1, 0)              # FREE, SYNC
 add(641, "bnc_drop", "Bounce Drop", "f", 5, 2000, 300, 1, " ms")
@@ -331,6 +342,7 @@ MAP = [
     f"                    sens_db: self.drp_sens.value() as f64, size: {p100('drp_size')}, size_rand: {p100('drp_size_rand')}, rise: {p100('drp_rise')},",
     f"                    decay: {p100('drp_decay')}, count: self.drp_count.value() as usize, spread: {p100('drp_spread')}, width: {p100('drp_width')},",
     f"                    cave: {p100('drp_cave')}, cave_size: {p100('drp_cave_size')}, band: crate::params::band(self.drp_freq.value(), self.drp_bw.value()),",
+    f"                    density: {p100('drp_density')}, strike: {p100('drp_strike')},",
     "                },",
     "                ..TextureParams::member(4)",
     "            },",
@@ -361,6 +373,9 @@ MAP = [
     "        gate_thresh_db: self.gate_thresh.value() as f64, gate_hyst_db: self.gate_hyst.value() as f64, gate_attack_ms: self.gate_attack.value() as f64,",
     "        gate_hold_ms: self.gate_hold.value() as f64, gate_release_ms: self.gate_release.value() as f64, gate_range_db: self.gate_range.value() as f64,",
     "        gate_note: self.gate_note.value(), gate_channel: self.gate_ch.value() as u8,",
+    "        gate_rms_ms: self.gate_rms.value() as f64, gate_sc_hp: self.gate_sc_hp.value() as f64, gate_sc_lp: self.gate_sc_lp.value() as f64,",
+    "        gate_arp_sync: self.gate_arp_sync.value() == 1, gate_arp_hz: self.gate_arp_hz.value() as f64, gate_arp_div: self.gate_arp_div.value() as usize,",
+    f"        gate_duty: {p100('gate_duty')}, gate_smooth: {p100('gate_smooth')},",
     f"        mix: {p100('mix')}, out_db: self.out_gain.value() as f64,",
     "        in_db: self.in_gain.value() as f64, mute: self.mute.value(), solo: 0,",
     "    }",
@@ -455,7 +470,7 @@ open("satverb-plugin/src/params.rs", "w").write("\n".join(o) + "\n")
 CHOICES = {"slot_1": "&crate::params::MEMBERS", "slot_2": "&crate::params::MEMBERS", "slot_3": "&crate::params::MEMBERS",
            "gate_pos": "&crate::params::GATE_POS_NAMES", "os": "&crate::params::OS_NAMES",
            "frz_mode": "&crate::params::FRZ_MODES", "frz_sync": "&crate::params::SYNC_MODES", "frz_div": "&crate::params::DIV_NAMES",
-           "gate_mode": "&crate::params::GATE_MODES", "gate_src": "&crate::params::GATE_SOURCES", "gate_ch": "&crate::params::MIDI_CHANNELS",
+           "gate_mode": "&crate::params::GATE_MODES", "gate_arp_sync": "&crate::params::SYNC_MODES", "gate_arp_div": "&crate::params::DIV_NAMES", "gate_src": "&crate::params::GATE_SOURCES", "gate_ch": "&crate::params::MIDI_CHANNELS",
            "dly_mode": "&crate::params::DLY_MODES", "dly_sync": "&crate::params::SYNC_MODES",
            "dly_div": "&crate::params::DIV_NAMES", "dly_div_r": "&crate::params::DIV_NAMES", "vap_fx_shape": "&crate::params::GRAIN_FX_SHAPES",
            "vap_scale": "&crate::params::SETS", "shm_scale": "&crate::params::SETS", "dly_sat_stage": "&[\"PRE\", \"POST\"]",

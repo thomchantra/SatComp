@@ -205,3 +205,56 @@ fn resonator_damp_shortens_the_highs_and_glide_zero_jumps() {
     }
     assert!((r.root() - (64.0 + 24.0)).abs() < 1e-6, "{}", r.root());
 }
+
+/// SOURCE ARP (spec 23.2a): a square at the rate, open for DUTY of each period, RANGE as the closed floor; SYNC follows
+/// the host's beat; SMOOTH tapers the edges.
+#[test]
+fn arp_gates_the_wet_with_a_square() {
+    use satverb_dsp::chain::{arp_shape, Chain, ChainParams, SRC_ARP};
+    let sr = 48000.0;
+    let mut c = Chain::new(sr);
+    // FREE 10 Hz, 20 % open, fully wet, a steady input through slot 1 = DELAY switched off (a pass-through)
+    let mut p = ChainParams { gate_on: true, gate_src: SRC_ARP, gate_arp_sync: false, gate_arp_hz: 10.0, gate_duty: 0.2, mix: 1.0, ..ChainParams::default() };
+    p.delay.on = false;
+    p.reverbs.iter_mut().for_each(|r| r.on = false);
+    p.textures.iter_mut().for_each(|t| t.on = false);
+    c.set(&p);
+    let y: Vec<f64> = (0..48000).map(|_| c.tick([0.5, 0.5])[0]).collect();
+    let open = y[24000..].iter().filter(|v| v.abs() > 0.25).count() as f64 / 24000.0;
+    assert!((open - 0.2).abs() < 0.02, "open share {open}");
+    // 80 % open
+    c.set(&ChainParams { gate_duty: 0.8, ..p });
+    let y: Vec<f64> = (0..48000).map(|_| c.tick([0.5, 0.5])[0]).collect();
+    let open = y[24000..].iter().filter(|v| v.abs() > 0.25).count() as f64 / 24000.0;
+    assert!((open - 0.8).abs() < 0.02, "open share {open}");
+    // SYNC at 120 BPM, 1/4: the phase follows the transport (beat 2.2 = 20 % into a quarter = open, 2.6 = 60 % = closed at 50 % duty)
+    c.set_tempo(120.0);
+    c.set(&ChainParams { gate_arp_sync: true, gate_arp_div: 9, gate_duty: 0.5, ..p });
+    c.set_transport(true, Some(2.2));
+    let a = c.tick([0.5, 0.5])[0];
+    c.set_transport(true, Some(2.6));
+    let b = c.tick([0.5, 0.5])[0];
+    assert!(a.abs() > 0.4 && b.abs() < 1e-3, "{a} {b}");
+    // the edges: hard square = 0.5 ms ramps; SMOOTH 1 = raised cosine across half the open window
+    assert_eq!(arp_shape(0.1, 0.5, 0.01), 1.0);
+    assert_eq!(arp_shape(0.6, 0.5, 0.01), 0.0);
+    assert!((arp_shape(0.0625, 0.5, 0.125) - 0.5).abs() < 1e-9);
+}
+
+/// The gate's key filters shape what the detector hears (DRY): a low tone under an HP at 2 kHz never opens it.
+#[test]
+fn the_gate_key_filter_applies_to_the_dry_key() {
+    use satverb_dsp::chain::{Chain, ChainParams};
+    let sr = 48000.0;
+    let mut p = ChainParams { gate_on: true, gate_thresh_db: -20.0, mix: 1.0, ..ChainParams::default() };
+    p.delay.on = false;
+    p.reverbs.iter_mut().for_each(|r| r.on = false);
+    p.textures.iter_mut().for_each(|t| t.on = false);
+    let run = |p: &ChainParams| {
+        let mut c = Chain::new(sr);
+        c.set(p);
+        (0..24000).map(|i| c.tick([(std::f64::consts::TAU * 80.0 * i as f64 / sr).sin() * 0.5; 2])[0].abs()).fold(0.0, f64::max)
+    };
+    assert!(run(&p) > 0.4, "open without the filter");
+    assert!(run(&ChainParams { gate_sc_hp: 2000.0, ..p }) < 1e-3, "closed: the HP takes the tone out of the key");
+}

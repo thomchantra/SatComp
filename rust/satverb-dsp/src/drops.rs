@@ -1,9 +1,10 @@
-//! WATERDROP (spec 22.4, the TEXTURE family): an effect, not a generator. The input's attacks (over SENS) strike drops:
-//! each attack schedules COUNT drops scattered over SPREAD ms, each a bubble ping (van den Doel's bubble model: a sine
-//! whose pitch rises while it dies away fast; the Minnaert pitch of a bubble falls with its size). SIZE sets the pitch
-//! (small = high, about 4 kHz .. 400 Hz) with RAND spread per drop, RISE the upward glide, DECAY the ring. A drop's level
-//! follows the attack that struck it. WIDTH pans the drops, CAVE sends them into a small, dark echo space (CAVE SIZE),
-//! the band shapes the result.
+//! WATERDROP (spec 22.4, reframed for texture in 23.1): drops keep falling while the input sounds over SENS, at DENSITY
+//! drops a second (random times), each a bubble ping (van den Doel's bubble model: a sine whose pitch rises while it dies
+//! away fast; the Minnaert pitch of a bubble falls with its size), its level following the input's envelope (silence in =
+//! silence out, like RAIN's FLOOR). Every drop draws its own pitch (SIZE with RAND), pan (WIDTH), level, ring and glide.
+//! Attacks add a burst on top: STRIKE sets its level (0 = none), COUNT its drops, SPREAD the time they scatter over. RISE
+//! is the upward glide, DECAY the ring; CAVE sends the drops into a small, dark echo space (CAVE SIZE), the band shapes
+//! the result.
 
 use crate::blocks::{coef, Line, OnePole, Rng};
 use crate::filter::{Band, BandFilter};
@@ -32,11 +33,15 @@ pub struct DropParams {
     pub cave: f64,
     pub cave_size: f64,
     pub band: Band,
+    /// 0..1 = 0.5 .. 80 drops/s while the input sounds (0 = none)
+    pub density: f64,
+    /// the attack burst's level, 0 = no bursts
+    pub strike: f64,
 }
 
 impl Default for DropParams {
     fn default() -> Self {
-        Self { sens_db: -30.0, size: 0.5, size_rand: 0.4, rise: 0.5, decay: 0.4, count: 4, spread: 0.35, width: 0.8, cave: 0.3, cave_size: 0.5, band: Band { freq: 2000.0, bw: 1.0 } }
+        Self { sens_db: -30.0, size: 0.5, size_rand: 0.4, rise: 0.5, decay: 0.4, count: 4, spread: 0.35, width: 0.8, cave: 0.3, cave_size: 0.5, band: Band { freq: 2000.0, bw: 1.0 }, density: 0.55, strike: 0.3 }
     }
 }
 
@@ -47,6 +52,11 @@ impl DropParams {
 
     pub fn spread_s(&self) -> f64 {
         0.8 * self.spread.clamp(0.0, 1.0)
+    }
+
+    /// The steady rate, drops/s (DENSITY 0 = none: attack bursts only, the pass-5 behaviour).
+    pub fn rate(&self) -> f64 {
+        if self.density <= 0.0 { 0.0 } else { 0.5 * 160f64.powf(self.density.min(1.0)) }
     }
 
     /// The centre pitch, Hz.
@@ -86,6 +96,10 @@ pub struct Drops {
     sr_: f64,
     hold: f64,
     thr: f64,
+    /// the input's envelope the steady drops follow (10 ms up, 250 ms down)
+    env: f64,
+    ea: f64,
+    er: f64,
     rng: Rng,
     cave: [Line; 4],
     cave_lp: [OnePole; 4],
@@ -110,6 +124,9 @@ impl Drops {
             sr_: 1.0 - (-1.0 / (0.3 * sr)).exp(),
             hold: 0.0,
             thr: 0.03,
+            env: 0.0,
+            ea: 1.0 - (-1.0 / (0.01 * sr)).exp(),
+            er: 1.0 - (-1.0 / (0.25 * sr)).exp(),
             rng: Rng::new(29),
             cave: core::array::from_fn(|_| Line::new(n)),
             cave_lp: [OnePole::default(); 4],
@@ -126,6 +143,7 @@ impl Drops {
         self.fast = 0.0;
         self.slow = 0.0;
         self.hold = 0.0;
+        self.env = 0.0;
         self.cave.iter_mut().for_each(|l| l.clear());
         self.cave_lp.iter_mut().for_each(|f| f.reset());
         self.band.clear();
@@ -138,6 +156,10 @@ impl Drops {
     }
 
     fn strike(&mut self, lvl: f64) {
+        let lvl = lvl * self.p.strike.clamp(0.0, 1.0);
+        if lvl <= 0.0 {
+            return;
+        }
         let n = self.p.count.clamp(1, 12);
         let sp = self.p.spread_s() * self.sr;
         for i in 0..n {
@@ -157,10 +179,10 @@ impl Drops {
         let p = self.p;
         let sr = self.sr;
         let f = (p.freq() * 2f64.powf(p.size_rand.clamp(0.0, 1.0) * 1.5 * self.rng.next())).clamp(150.0, sr * 0.4);
-        // smaller bubbles ring shorter
-        let tau = p.decay_s() * (1000.0 / f).sqrt().clamp(0.3, 2.0);
+        // smaller bubbles ring shorter; each drop rings and glides a little differently (+-30 %)
+        let tau = p.decay_s() * (1000.0 / f).sqrt().clamp(0.3, 2.0) * (1.0 + 0.3 * self.rng.next());
         // the glide: up to about an octave and a half over the ring time
-        let rise = p.rise.clamp(0.0, 1.0) * 1.5 / (tau * sr);
+        let rise = p.rise.clamp(0.0, 1.0) * 1.5 * (1.0 + 0.3 * self.rng.next()) / (tau * sr);
         let pan = self.rng.next() * p.width.clamp(0.0, 1.0);
         let a = (pan + 1.0) * 0.25 * std::f64::consts::PI;
         self.v[i] = Bubble { on: true, ph: 0.0, f, df: rise, a: lvl, d: (-1.0 / (tau * sr)).exp(), ramp: 0.0, pl: a.cos(), pr: a.sin() };
@@ -176,6 +198,17 @@ impl Drops {
         } else if self.fast > self.thr && self.fast > 1.8 * self.slow + 1e-4 {
             self.strike(self.fast.min(1.5));
             self.hold = 0.04 * self.sr;
+        }
+        // the steady fall: random times at DENSITY while the envelope is over SENS (eased in over the first 6 dB), the
+        // level following the envelope
+        self.env += (a - self.env) * if a > self.env { self.ea } else { self.er };
+        if self.env > self.thr {
+            let over = (self.env / self.thr - 1.0).min(1.0);
+            let pr = self.p.rate() / self.sr * over;
+            if 0.5 * (self.rng.next() + 1.0) < pr {
+                let g = self.env.min(1.5) * (0.35 + 0.65 * self.rng.next().abs());
+                self.spawn(g);
+            }
         }
         // the queue
         let mut i = 0;
@@ -231,21 +264,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn attacks_strike_drops_and_a_steady_tone_does_not() {
+    fn a_held_tone_keeps_drops_falling_and_silence_stops_them() {
         let sr = 48000.0;
         let mut d = Drops::new(sr);
-        d.set(&DropParams { cave: 0.0, ..DropParams::default() });
+        d.set(&DropParams { cave: 0.0, strike: 0.0, ..DropParams::default() });
+        let y: Vec<f64> = (0..96000).map(|i| d.tick(if i < 48000 { [(TAU * 220.0 * i as f64 / sr).sin() * 0.5; 2] } else { [0.0; 2] }, 0.0)[0]).collect();
+        // every quarter second of the held tone has drops in it
+        for q in 1..4 {
+            let e: f64 = y[q * 12000..(q + 1) * 12000].iter().map(|v| v * v).sum();
+            assert!(e > 1e-4, "quarter {q}: {e}");
+        }
+        // a second after the input stopped: silence
+        let tail: f64 = y[84000..].iter().map(|v| v * v).sum();
+        assert!(tail < 1e-9, "{tail}");
+        // and under SENS nothing falls
+        d.clear();
+        let quiet: f64 = (0..48000).map(|i| d.tick([(TAU * 220.0 * i as f64 / sr).sin() * 0.01; 2], 0.0)[0].powi(2)).sum();
+        assert!(quiet < 1e-12, "{quiet}");
+    }
+
+    #[test]
+    fn attacks_strike_bursts_on_top_of_the_steady_fall() {
+        let sr = 48000.0;
+        let mut d = Drops::new(sr);
+        // no steady fall (DENSITY 0), bursts only
+        d.set(&DropParams { cave: 0.0, density: 0.0, strike: 1.0, ..DropParams::default() });
         // a steady sine: after the onset nothing new
         let y: Vec<f64> = (0..48000).map(|i| d.tick([(TAU * 220.0 * i as f64 / sr).sin() * 0.5; 2], 0.0)[0]).collect();
         let late: f64 = y[36000..].iter().map(|v| v * v).sum();
         let early: f64 = y[..24000].iter().map(|v| v * v).sum();
         assert!(early > 1e-3, "the onset strikes: {early}");
-        assert!(late < early * 1e-3, "no drops on a held tone: {late} vs {early}");
+        assert!(late < early * 1e-3, "no drops on a held tone without DENSITY: {late} vs {early}");
         // clicks every 100 ms keep striking
         d.clear();
         let y: Vec<f64> = (0..48000).map(|i| d.tick(if i % 4800 < 48 { [0.8; 2] } else { [0.0; 2] }, 0.0)[0]).collect();
         let e: f64 = y[36000..].iter().map(|v| v * v).sum();
         assert!(e > 1e-3, "{e}");
         assert!(y.iter().all(|v| v.is_finite() && v.abs() < 8.0));
+        // STRIKE 0: the clicks strike nothing
+        d.clear();
+        d.set(&DropParams { cave: 0.0, density: 0.0, strike: 0.0, ..DropParams::default() });
+        let e: f64 = (0..48000).map(|i| d.tick(if i % 4800 < 48 { [0.8; 2] } else { [0.0; 2] }, 0.0)[0].powi(2)).sum();
+        assert!(e < 1e-3, "{e}");
     }
 }

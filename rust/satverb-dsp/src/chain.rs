@@ -17,6 +17,11 @@
 //! the very input (the I meter reads after it), MUTE (the input into everything fades out, dry and chain alike, while the
 //! tails ring on: not a bypass) and SOLO (per slot: the soloed slots run, the others pass their input through; the gate
 //! still acts).
+//!
+//! Pass 6 (spec 23.2): the gate's key (DRY / EXT) runs through HP / LP and a peak / RMS detector; SOURCE ARP is an internal
+//! square gate (FREE Hz or SYNC to the host's beat, DUTY = the open share of each period, SMOOTH tapers the edges) that
+//! THRESHOLD .. RELEASE do not touch; RANGE and GATE | DUCK apply to every source. RESONATOR TRACK MIDI listens on the
+//! gate's CH (one channel for both).
 
 use crate::delay::{DelayModule, DelayParams};
 use crate::freeze::Looper;
@@ -24,6 +29,7 @@ use crate::blocks::coef;
 use crate::module::Ctx;
 use crate::reverb::{ReverbModule, ReverbParams};
 use crate::texture::{TextureModule, TextureParams};
+use satcomp_dsp::keyinput::KeyInput;
 use satgate_dsp::gate::{Detector, Gate};
 use satgate_dsp::params::DIV_BEATS;
 
@@ -138,6 +144,23 @@ pub const GATE_DUCK: u8 = 1;
 pub const SRC_DRY: u8 = 0;
 pub const SRC_EXT: u8 = 1;
 pub const SRC_MIDI: u8 = 2;
+pub const SRC_ARP: u8 = 3;
+
+/// The ARP square's level at phase `ph` (0..1): open over [0, duty), the edges tapered over `w` (a share of the period)
+/// with a raised cosine.
+#[inline]
+pub fn arp_shape(ph: f64, duty: f64, w: f64) -> f64 {
+    let e = |t: f64| 0.5 - 0.5 * (std::f64::consts::PI * t.clamp(0.0, 1.0)).cos();
+    if ph >= duty {
+        0.0
+    } else if ph < w {
+        e(ph / w)
+    } else if ph > duty - w {
+        e((duty - ph) / w)
+    } else {
+        1.0
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChainParams {
@@ -171,6 +194,16 @@ pub struct ChainParams {
     /// MIDI source filter: note (-1 = any) and channel (0 = any, 1..16)
     pub gate_note: i32,
     pub gate_channel: u8,
+    /// the key detector's RMS window, ms (0 = peak); the key filters, Hz (HP <= 20.5 / LP >= 19900 = off)
+    pub gate_rms_ms: f64,
+    pub gate_sc_hp: f64,
+    pub gate_sc_lp: f64,
+    /// SOURCE ARP: FREE Hz or SYNC division, DUTY (open share, 0.05..0.95), SMOOTH (edge taper 0..1)
+    pub gate_arp_sync: bool,
+    pub gate_arp_hz: f64,
+    pub gate_arp_div: usize,
+    pub gate_duty: f64,
+    pub gate_smooth: f64,
     pub mix: f64,
     pub out_db: f64,
     /// IN GAIN, dB (pass 5)
@@ -212,6 +245,14 @@ impl Default for ChainParams {
             gate_range_db: -90.0,
             gate_note: -1,
             gate_channel: 0,
+            gate_rms_ms: 5.0,
+            gate_sc_hp: 20.0,
+            gate_sc_lp: 20000.0,
+            gate_arp_sync: true,
+            gate_arp_hz: 4.0,
+            gate_arp_div: 3,
+            gate_duty: 0.5,
+            gate_smooth: 0.0,
             mix: 0.35,
             out_db: 0.0,
             in_db: 0.0,
@@ -294,6 +335,14 @@ pub struct Chain {
     looper: Looper,
     det: Detector,
     gate: Gate,
+    key: KeyInput,
+    /// the gate envelope as applied (any source), ARP's phase and its step per sample, its edge width (share of a period)
+    genv: f64,
+    arp_ph: f64,
+    arp_inc: f64,
+    arp_w: f64,
+    /// the host transport (SYNC: ARP's phase follows the beat position while playing)
+    playing: bool,
     notes: u32,
     range: f64,
     out_g: f64,
@@ -335,6 +384,12 @@ impl Chain {
             looper: Looper::new(sr),
             det: Detector::default(),
             gate: Gate::default(),
+            key: KeyInput::new(),
+            genv: 0.0,
+            arp_ph: 0.0,
+            arp_inc: 0.0,
+            arp_w: 0.0,
+            playing: false,
             notes: 0,
             range: 0.0,
             out_g: 1.0,
@@ -404,7 +459,18 @@ impl Chain {
                 }
             }
         }
-        self.det.set(5.0, sr);
+        self.det.set(q.gate_rms_ms.clamp(0.0, 200.0), sr);
+        self.key.derive(0.0, q.gate_sc_hp, q.gate_sc_lp, sr);
+        // ARP: the period, and the edges (0.5 ms at least: no click on a hard square)
+        let period_s = if q.gate_arp_sync {
+            DIV_BEATS[q.gate_arp_div.min(DIV_BEATS.len() - 1)] * 60.0 / self.ctx.bpm
+        } else {
+            1.0 / q.gate_arp_hz.clamp(0.01, 100.0)
+        };
+        self.arp_inc = 1.0 / (period_s * sr).max(1.0);
+        let duty = q.gate_duty.clamp(0.05, 0.95);
+        q.gate_duty = duty;
+        self.arp_w = (q.gate_smooth.clamp(0.0, 1.0) * 0.5 * duty.min(1.0 - duty)).max(0.0005 / period_s).min(0.5 * duty.min(1.0 - duty));
         self.gate.set(q.gate_thresh_db, q.gate_hyst_db, q.gate_attack_ms, q.gate_hold_ms, q.gate_release_ms, sr);
         self.range = if q.gate_range_db <= -89.0 { 0.0 } else { 10f64.powf(q.gate_range_db.min(0.0) / 20.0) };
         self.out_g = 10f64.powf(q.out_db / 20.0);
@@ -489,11 +555,15 @@ impl Chain {
         self.clr_g = 1.0;
     }
 
-    /// A MIDI note: RESONATOR's TRACK MIDI (any channel), and SOURCE MIDI filtered by the gate's NOTE / CH.
+    /// A MIDI note: RESONATOR's TRACK MIDI and SOURCE MIDI, both on the gate's CH (spec 23.2a); the gate's NOTE filter is
+    /// the gate's alone.
     pub fn note(&mut self, on: bool, note: u8, channel: u8) {
-        self.textures[texture_algo(M_RSO) as usize].note(on, note);
         let p = &self.p;
-        if (p.gate_note >= 0 && p.gate_note != note as i32) || (p.gate_channel > 0 && p.gate_channel != channel) {
+        if p.gate_channel > 0 && p.gate_channel != channel {
+            return;
+        }
+        self.textures[texture_algo(M_RSO) as usize].note(on, note);
+        if p.gate_note >= 0 && p.gate_note != note as i32 {
             return;
         }
         self.notes = if on { self.notes + 1 } else { self.notes.saturating_sub(1) };
@@ -557,9 +627,19 @@ impl Chain {
         }
     }
 
-    /// The gate envelope 0..1 (1 = open), for the GATE page's scope.
+    /// The gate envelope 0..1 (1 = open; any source, ARP included), for the GATE page's scope.
     pub fn gate_env(&self) -> f64 {
-        self.gate.env
+        self.genv
+    }
+
+    /// The host transport at the block start: SYNC ARP locks its phase to the beat position while playing (free-running
+    /// otherwise). `beats` = the block's first sample in quarter notes.
+    pub fn set_transport(&mut self, playing: bool, beats: Option<f64>) {
+        self.playing = playing;
+        if let (true, Some(b), true) = (playing, beats, self.p.gate_arp_sync) {
+            let len = DIV_BEATS[self.p.gate_arp_div.min(DIV_BEATS.len() - 1)];
+            self.arp_ph = (b / len).rem_euclid(1.0);
+        }
     }
 
     /// The host tempo the SYNC times follow, BPM.
@@ -662,13 +742,16 @@ impl Chain {
         if self.p.gate_on {
             let env = match self.p.gate_src {
                 SRC_MIDI => self.gate.step_held(self.notes > 0),
+                SRC_ARP => arp_shape(self.arp_ph, self.p.gate_duty, self.arp_w),
                 src => {
-                    let kx = if src == SRC_EXT { key.unwrap_or([0.0; 2]) } else { x };
+                    let raw = if src == SRC_EXT { key.unwrap_or([0.0; 2]) } else { x };
+                    let kx = self.key.tick(Some(raw), 0);
                     let lvl = self.det.step(kx[0].abs().max(kx[1].abs()));
                     self.pk[3] = self.pk[3].max(lvl);
                     self.gate.step_level(lvl)
                 }
             };
+            self.genv = env;
             let gg = if self.p.gate_mode == GATE_DUCK { 1.0 - (1.0 - self.range) * env } else { self.range + (1.0 - self.range) * env };
             w = [v[0] * gg, v[1] * gg];
         }
@@ -727,6 +810,10 @@ impl Chain {
             }
         };
         let frz = self.frz;
+        self.arp_ph += self.arp_inc;
+        if self.arp_ph >= 1.0 {
+            self.arp_ph -= 1.0;
+        }
         let gp = self.p.gate_pos as usize;
         self.pk[0] = self.pk[0].max(x[0].abs().max(x[1].abs()));
         let mut v = vin;

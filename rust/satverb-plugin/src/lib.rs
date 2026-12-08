@@ -241,6 +241,8 @@ impl Plugin for SatVerb {
         // SOLO is saved with the project, not a parameter (spec 22.3)
         cp.solo = (self.params.solo.load(Ordering::Relaxed) & 7) as u8;
         self.chain.set(&cp);
+        // SYNC ARP locks to the beat position (spec 23.2a)
+        self.chain.set_transport(playing, t.pos_beats());
         let clear = self.params.clear.value();
         if clear && !self.was_clear {
             self.chain.clear();

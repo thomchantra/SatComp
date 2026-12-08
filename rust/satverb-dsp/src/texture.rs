@@ -39,8 +39,9 @@ pub const ALGOS: usize = 7;
 pub const ALGO_NAMES: [&str; ALGOS] = ["VAPORIZE", "SHIMMER", "RESONATOR", "RAIN", "WATERDROP", "BOUNCE", "GRAIN DELAY"];
 /// Wet trims per engine (spec 22.3 gain staging): a dense chord through each member at its defaults comes out near the
 /// level it went in (chainref's loudness probe, `examples/loudness.rs`).
-/// (SHIMMER -1 dB; RESONATOR -9 dB: a chord landing on its modes rang about +9 .. +12 dB hot.)
-const GAIN: [f64; ALGOS] = [1.0, 0.89, 0.355, 1.0, 1.0, 1.0, 1.0];
+/// (SHIMMER -1 dB; RESONATOR -9 dB: a chord landing on its modes rang about +9 .. +12 dB hot; WATERDROP +4 dB: its steady
+/// fall (pass 6) sat near -13 dB under a held chord, peaks near -3: matching the RMS fully would push the drops' peaks over.)
+const GAIN: [f64; ALGOS] = [1.0, 0.89, 0.355, 1.0, 1.585, 1.0, 1.0];
 pub const SHIMMER_MODES: [&str; 4] = ["SINGLE", "DUAL", "SINGLE REV", "DUAL REV"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
