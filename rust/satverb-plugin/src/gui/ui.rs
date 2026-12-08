@@ -51,6 +51,9 @@ const S_FRZ_MS: usize = 13;
 const S_FRZ_DIV: usize = 14;
 const S_FRZ_FILTER: usize = 15;
 const S_FRZ_DECAY: usize = 16;
+const S_OUT_HP: usize = 17;
+const S_OUT_LP: usize = 18;
+const S_MONO_SUB: usize = 19;
 const S_GATE_ON: usize = 20;
 const S_GATE_MODE: usize = 21;
 const S_OUT_GAIN: usize = 22;
@@ -508,6 +511,8 @@ pub struct State {
     hl_r_t: f64,
     clip_lat: bool,
     vu_ri: usize,
+    /// the output column shows the FREEZE page (its settings) instead of FREEZE + the OUT filters (SatEQ's DYNAMIC page flow)
+    frz_page: bool,
     /// I>O as displayed (eased)
     io_disp: f32,
     /// the correlation as displayed (eased)
@@ -674,6 +679,7 @@ impl State {
             hl_r_t: 0.0,
             clip_lat: false,
             vu_ri: 0,
+            frz_page: false,
             io_disp: 0.0,
             corr_disp: 1.0,
             menu_check2: -1,
@@ -1366,9 +1372,15 @@ impl<'a> Gui<'a> {
         let hh = 20.0;
         let frz = self.sget(S_FREEZE) > 0.5;
         let live = self.mval(5) > 0.01;
-        if self.hbtn(x, y, w, hh, "FREEZE", if frz { 2 } else { 0 }) {
+        if self.hbtn(x, y, w - hh + 1.0, hh, "FREEZE", if frz { 2 } else { 0 }) {
             self.click_set(S_FREEZE, if frz { 0.0 } else { 1.0 });
         }
+        // the cross = back to FREEZE + the OUT filters
+        let cx = x + w - hh;
+        if self.page_close(cx, y, hh, hh) {
+            self.frz_page = false;
+        }
+        self.help_area("frz_page", cx, y, hh, hh);
         // still ramping out after a release: a dim accent bar under the label
         if !frz && live {
             self.setc(true);
@@ -1376,6 +1388,66 @@ impl<'a> Gui<'a> {
             self.setc(false);
         }
         self.drop(S_FRZ_MODE, x, y + hh - 1.0, w, h - hh + 1.0, "MODE", &FRZ_MODES, false);
+    }
+
+    /// The output column's top cell while the FREEZE page is closed: FREEZE + the page button (its settings), and a readout of
+    /// what it will do (mode, and the loop's length).
+    fn freeze_main(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let hh = 20.0;
+        let frz = self.sget(S_FREEZE) > 0.5;
+        let live = self.mval(5) > 0.01;
+        if self.hbtn(x, y, w - hh + 1.0, hh, "FREEZE", if frz { 2 } else { 0 }) {
+            self.click_set(S_FREEZE, if frz { 0.0 } else { 1.0 });
+        }
+        if !frz && live {
+            self.setc(true);
+            self.cv.fill(x + 2.0, y + hh - 3.0, ((w - hh - 3.0) * self.mval(5).clamp(0.0, 1.0)).floor().max(1.0), 1.0);
+            self.setc(false);
+        }
+        let px = x + w - hh;
+        if self.page_btn(px, y, hh, hh) {
+            self.frz_page = true;
+        }
+        self.help_area("frz_page", px, y, hh, hh);
+        // the readout: MODE, then the loop length (LOOP modes)
+        let mode = (self.sget(S_FRZ_MODE) + 0.5).floor().clamp(0.0, 2.0) as usize;
+        let len = if mode == 0 {
+            String::new()
+        } else if self.sget(S_FRZ_SYNC) > 0.5 {
+            DIV_NAMES[(self.sget(S_FRZ_DIV) + 0.5).floor().clamp(0.0, 19.0) as usize].to_string()
+        } else {
+            format!("{:.0}ms", self.sget(S_FRZ_MS))
+        };
+        self.setc(false);
+        self.cv.boxr(x, y + hh - 1.0, w, h - hh + 1.0);
+        self.cv.set_font(1);
+        let ty = y + hh - 1.0 + ((h - hh + 1.0 - 8.0) * 0.5).floor();
+        self.cv.text(x + 4.0, ty, FRZ_MODES[mode]);
+        self.cv.textr_n(x, ty, w - 4.0, &len);
+        self.help_area("FREEZE", x, y + hh - 1.0, w, h - hh + 1.0);
+    }
+
+    /// Square page button with the menu glyph (SatEQ's): true on click.
+    fn page_btn(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
+        let clicked = self.btn(x, y, w, h, "", 0);
+        self.over_btn(x, y, w, h, false);
+        let (bx, by) = (x + ((w - 10.0) * 0.5).floor(), y + ((h - 7.0) * 0.5).floor());
+        for k in 0..3 {
+            self.cv.fill(bx, by + 3.0 * k as f32, 10.0, 1.0);
+        }
+        self.setc(false);
+        clicked
+    }
+
+    /// Square close button (a cross, SatEQ's page close): true on click.
+    fn page_close(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
+        let clicked = self.btn(x, y, w, h, "", 0);
+        self.over_btn(x, y, w, h, false);
+        let (cx, cy) = (x + ((w - 8.0) * 0.5).floor(), y + ((h - 8.0) * 0.5).floor());
+        self.cv.line(cx, cy, cx + 8.0, cy + 8.0);
+        self.cv.line(cx + 8.0, cy, cx, cy + 8.0);
+        self.setc(false);
+        clicked
     }
 
     // ------------------------------------------------------------------ meters
@@ -4394,11 +4466,18 @@ impl<'a> Gui<'a> {
         self.gate_button(COL_OUT + 23.0, TAG_Y, OUT_W - 23.0, 20.0, page && !editing);
         self.corr_gonio(COL_OUT, DISP_Y, OUT_W, DISP_H);
         self.io_readout(COL_OUT, DISP_Y + DISP_H - 11.0, OUT_W);
-        self.freeze_cell(COL_OUT, R1, OUT_W, CH);
-        self.dim_if(d.frz_mode == FRZ_TAIL, bd);
-        self.sync_cell(S_FRZ_SYNC, S_FRZ_MS, S_FRZ_DIV, COL_OUT, R2, OUT_W, CH, "RATE");
-        self.set_dk(bd);
-        self.cell2(S_FRZ_FILTER, S_FRZ_DECAY, COL_OUT, R3, OUT_W, CH, "FILTER", "DECAY");
+        if self.frz_page {
+            self.freeze_cell(COL_OUT, R1, OUT_W, CH);
+            self.dim_if(d.frz_mode == FRZ_TAIL, bd);
+            self.sync_cell(S_FRZ_SYNC, S_FRZ_MS, S_FRZ_DIV, COL_OUT, R2, OUT_W, CH, "RATE");
+            self.set_dk(bd);
+            self.cell2(S_FRZ_FILTER, S_FRZ_DECAY, COL_OUT, R3, OUT_W, CH, "FILTER", "DECAY");
+        } else {
+            self.freeze_main(COL_OUT, R1, OUT_W, CH);
+            self.set_dk(bd);
+            self.cell2(S_OUT_HP, S_OUT_LP, COL_OUT, R2, OUT_W, CH, "HPF", "LPF");
+            self.cell(S_MONO_SUB, COL_OUT, R3, OUT_W, CH, "MONO SUB");
+        }
         self.setc(false);
         self.cv.fill(COL_MTR, STRIP_Y - 7.0, COL_OUT + OUT_W - COL_MTR, 1.0);
         self.cell_o(S_OUT_GAIN, COL_OUT + OUT_W - sq, STRIP_Y, sq, STRIP_H, "OUT dB");

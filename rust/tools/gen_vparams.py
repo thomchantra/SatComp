@@ -52,6 +52,10 @@ add(13, "frz_ms", "Freeze Window", "f", 10, 4000, 500, 1, " ms")
 add(14, "frz_div", "Freeze Division", "int", 0, 19, 7)           # SatFilt's division table (7 = 1/8D, the default; 9 = 1/4)
 pct(15, "frz_filter", "Freeze Filter", 20)
 pct(16, "frz_decay", "Freeze Decay", 70)
+# OUT stage (pass 7): filters on the wet before MIX
+add(17, "out_hp", "Out HP", "f", 20, 2000, 20, 1, " Hz")         # 20 = off
+add(18, "out_lp", "Out LP", "f", 200, 20000, 20000, 1, " Hz")    # 20000 = off
+add(19, "mono_sub", "Mono Sub", "f", 20, 500, 20, 1, " Hz")      # side high-pass; 20 = off
 # GATE page (gate / duck on the wet)
 add(20, "gate_on", "Gate", "bool", 0, 1, 0)
 add(21, "gate_mode", "Gate Mode", "int", 0, 1, 0)                # GATE, DUCK
@@ -377,6 +381,7 @@ MAP = [
     "        gate_arp_sync: self.gate_arp_sync.value() == 1, gate_arp_hz: self.gate_arp_hz.value() as f64, gate_arp_div: self.gate_arp_div.value() as usize,",
     f"        gate_duty: {p100('gate_duty')}, gate_smooth: {p100('gate_smooth')},",
     f"        mix: {p100('mix')}, out_db: self.out_gain.value() as f64,",
+    "        out_hp: self.out_hp.value() as f64, out_lp: self.out_lp.value() as f64, mono_sub: self.mono_sub.value() as f64,",
     "        in_db: self.in_gain.value() as f64, mute: self.mute.value(), solo: 0,",
     "    }",
 ]

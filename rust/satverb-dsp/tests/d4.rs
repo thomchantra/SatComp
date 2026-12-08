@@ -325,3 +325,29 @@ fn midi_notes_reach_the_resonator_track() {
     c.note(true, 52, 1);
     assert_eq!(c.reso_root(), 52.0, "the gate's channel, a note the gate's NOTE filter drops");
 }
+
+#[test]
+fn the_out_stage_filters_the_wet_and_mono_sub_centres_the_lows() {
+    // nothing on in the slots: the wet is the chain's pass-through, so the OUT stage acts on the input itself
+    let tone = |side: bool| move |i: usize| {
+        let s = 0.5 * (std::f64::consts::TAU * 50.0 * i as f64 / SR).sin();
+        [s, if side { -s } else { s }]
+    };
+    let level = |p: ChainParams, side: bool| {
+        let mut c = Chain::new(SR);
+        c.set(&p);
+        let y = run(&mut c, &mut tone(side), 48000);
+        rms(&y[24000..])
+    };
+    let base = ChainParams { mix: 1.0, ..all_off() };
+    let open = level(base, true);
+    assert!(open > 0.3, "pass-through: {open}");
+    let sub = level(ChainParams { mono_sub: 300.0, ..base }, true);
+    assert!(sub < 0.05 * open, "MONO SUB cuts a low side tone: {open} -> {sub}");
+    let mid = level(ChainParams { mono_sub: 300.0, ..base }, false);
+    assert!((mid / open - 1.0).abs() < 0.05, "and leaves the mid alone: {open} -> {mid}");
+    let hp = level(ChainParams { out_hp: 400.0, ..base }, false);
+    assert!(hp < 0.1 * open, "HPF cuts it: {hp}");
+    let lp = level(ChainParams { out_lp: 1000.0, ..base }, false);
+    assert!((lp / open - 1.0).abs() < 0.05, "LPF at 1 kHz leaves 50 Hz: {lp}");
+}

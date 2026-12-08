@@ -94,6 +94,12 @@ pub struct SatVerbParams {
     pub frz_filter: FloatParam,
     #[id = "frz_decay"]
     pub frz_decay: FloatParam,
+    #[id = "out_hp"]
+    pub out_hp: FloatParam,
+    #[id = "out_lp"]
+    pub out_lp: FloatParam,
+    #[id = "mono_sub"]
+    pub mono_sub: FloatParam,
     #[id = "gate_on"]
     pub gate_on: BoolParam,
     #[id = "gate_mode"]
@@ -886,6 +892,9 @@ impl SatVerbParams {
             frz_div: IntParam::new("Freeze Division", 7, IntRange::Linear { min: 0, max: 19 }),
             frz_filter: FloatParam::new("Freeze Filter", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             frz_decay: FloatParam::new("Freeze Decay", 70.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            out_hp: FloatParam::new("Out HP", 20.0, FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
+            out_lp: FloatParam::new("Out LP", 20000.0, FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            mono_sub: FloatParam::new("Mono Sub", 20.0, FloatRange::Linear { min: 20.0, max: 500.0 }).with_unit(" Hz").with_step_size(1.0),
             gate_on: BoolParam::new("Gate", false),
             gate_mode: IntParam::new("Gate Mode", 0, IntRange::Linear { min: 0, max: 1 }),
             gate_src: IntParam::new("Gate Source", 0, IntRange::Linear { min: 0, max: 3 }),
@@ -1314,6 +1323,9 @@ impl SatVerbParams {
             frz_div: IntParam::new("Freeze Division", over(14).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.frz_div.value()), IntRange::Linear { min: 0, max: 19 }),
             frz_filter: FloatParam::new("Freeze Filter", over(15).unwrap_or(self.frz_filter.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             frz_decay: FloatParam::new("Freeze Decay", over(16).unwrap_or(self.frz_decay.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            out_hp: FloatParam::new("Out HP", over(17).unwrap_or(self.out_hp.value()), FloatRange::Linear { min: 20.0, max: 2000.0 }).with_unit(" Hz").with_step_size(1.0),
+            out_lp: FloatParam::new("Out LP", over(18).unwrap_or(self.out_lp.value()), FloatRange::Linear { min: 200.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
+            mono_sub: FloatParam::new("Mono Sub", over(19).unwrap_or(self.mono_sub.value()), FloatRange::Linear { min: 20.0, max: 500.0 }).with_unit(" Hz").with_step_size(1.0),
             gate_on: BoolParam::new("Gate", over(20).map(|v| v > 0.5).unwrap_or(self.gate_on.value())),
             gate_mode: IntParam::new("Gate Mode", over(21).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_mode.value()), IntRange::Linear { min: 0, max: 1 }),
             gate_src: IntParam::new("Gate Source", over(23).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_src.value()), IntRange::Linear { min: 0, max: 3 }),
@@ -1732,6 +1744,9 @@ impl SatVerbParams {
             frz_div: self.frz_div.value(),
             frz_filter: self.frz_filter.value(),
             frz_decay: self.frz_decay.value(),
+            out_hp: self.out_hp.value(),
+            out_lp: self.out_lp.value(),
+            mono_sub: self.mono_sub.value(),
             gate_on: self.gate_on.value(),
             gate_mode: self.gate_mode.value(),
             gate_src: self.gate_src.value(),
@@ -2134,6 +2149,9 @@ impl SatVerbParams {
             14 => self.frz_div.as_ptr(),
             15 => self.frz_filter.as_ptr(),
             16 => self.frz_decay.as_ptr(),
+            17 => self.out_hp.as_ptr(),
+            18 => self.out_lp.as_ptr(),
+            19 => self.mono_sub.as_ptr(),
             20 => self.gate_on.as_ptr(),
             21 => self.gate_mode.as_ptr(),
             23 => self.gate_src.as_ptr(),

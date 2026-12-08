@@ -79,6 +79,10 @@ const FREEZE: Help = h(
 const FRZ_MODE: Help = h("MODE", "TAIL, LOOP or L>VRB (see FREEZE).");
 const FRZ_RATE: Help = h("RATE", "The LOOP freeze's length, in ms ([FREE]) or a note division ([SYNC]). Dimmed for TAIL.");
 const FRZ_FILTER: Help = h("FILTER", "Thins the frozen sound pass after pass.");
+const OUT_HP: Help = h("HPF", "OUT stage: a high-pass on the effect before MIX, to keep the low end of the tails clean ([20 Hz] = off). The dry is untouched.");
+const OUT_LP: Help = h("LPF", "OUT stage: a low-pass on the effect before MIX, to darken or tame the tails ([20 kHz] = off). The dry is untouched.");
+const MONO_SUB: Help = h("MONO SUB", "OUT stage: makes the effect mono below this frequency (a high-pass on its side channel), so wide tails keep a centred low end ([20 Hz] = off).");
+const FRZ_PAGE: Help = h("FREEZE PAGE", "[Click] The menu button opens the FREEZE settings (MODE, RATE, FILTER, DECAY) in this column; the cross brings back FREEZE and the OUT filters.");
 const FRZ_DECAY: Help = h("DECAY", "How long the frozen sound lasts: 100 % = forever.");
 const ROUTING: Help = h("ROUTING", "The three slots and the gate, left to right as they run. GATE at the end cuts the whole tail; before an effect it gates what feeds it, and that effect rings out.");
 const CHIP: Help = h("ROUTING", "One slot's effect (or the gate) in the chain. The columns are the slots, left to right.\n[Click] On / off\n[Shift+click] Solo (accent while soloed)\n[Drag sideways] Moves it in the order");
@@ -196,6 +200,9 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             13 | 14 => FRZ_RATE,
             15 => FRZ_FILTER,
             16 => FRZ_DECAY,
+            17 => OUT_HP,
+            18 => OUT_LP,
+            19 => MONO_SUB,
             20 => GATE_ON,
             21 => GATE_MODE,
             22 => OUT_GAIN,
@@ -342,6 +349,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "chip" => CHIP,
             "CLEAR" => CLEAR,
             "FREEZE" => FREEZE,
+            "frz_page" => FRZ_PAGE,
             "GATE" | "gate_sq" | "  GATE" => GATE,
             "GATE ON" => GATE_ON,
             "DUCK" => GATE_MODE,
@@ -410,7 +418,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "DELAY", "REVERB", "TEXTURE", "SAT", "MOD", "FREE", "SYNC", "in_out", "routing",
-            "chip", "CLEAR", "FREEZE", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
+            "chip", "CLEAR", "FREEZE", "frz_page", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
             "corr", "gonio", "in_meter", "out_meter", "route", "member", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE", "MUTE", "solo", "S", "SOLO", "OFF", "MIDI", "AUDIO", "rain",
             "drops", "bounce", "gdly", "FLOOR", "GEN", "WHITE", "PINK", "BROWN",
         ] {

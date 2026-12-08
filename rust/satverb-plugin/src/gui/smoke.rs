@@ -261,7 +261,11 @@ fn script() -> (u64, Vec<String>) {
     r.drag(520.0, 186.0, 520.0, 176.0); // SHIMMER PITCH
     r.click(795.0, 16.0); // CLEAR
     r.click(818.0, 186.0); // FREEZE
-    r.drag(818.0, 308.0, 818.0, 315.0); // freeze DECAY (down from 100 %)
+    r.drag(818.0, 236.0, 818.0, 226.0); // HPF (the OUT filters, FREEZE page closed)
+    r.drag(818.0, 300.0, 818.0, 290.0); // MONO SUB
+    r.click(854.0, 186.0); // the FREEZE page
+    r.drag(818.0, 308.0, 818.0, 315.0); // freeze DECAY
+    r.click(854.0, 186.0); // and closed (the cross)
     r.drag(740.0, 350.0, 740.0, 360.0); // MIX (down from 100 %)
     r.drag(792.0, 360.0, 792.0, 350.0); // IN GAIN
     r.drag(842.0, 360.0, 842.0, 350.0); // OUT GAIN
@@ -301,7 +305,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     assert_eq!(h1, h2, "frames differ between two identical runs");
     for want in [
         "Delay ", "Delay Feedback", "Delay Mode", "Cloud Feedback", "Cloud Freq", "Cloud BW", "Cloud Sat ", "Cloud Sat Stage", "Cloud Sat Drive", "Cloud Sat Bias", "Cloud Sat Tile", "Cloud Sat Asym", "Cloud Sat Shape", "Vaporize ",
-        "Grain Density", "Grain FX", "Slot 3", "Shimmer Shift", "Clear", "Freeze ", "Freeze Decay", "Slot 1", "Mix", "In Gain", "Out Gain", "Mute", "Oversampling", "Bypass", "Gate ",
+        "Grain Density", "Grain FX", "Slot 3", "Shimmer Shift", "Clear", "Freeze ", "Out HP", "Mono Sub", "Freeze Decay", "Slot 1", "Mix", "In Gain", "Out Gain", "Mute", "Oversampling", "Bypass", "Gate ",
         "Gate Threshold",
     ] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
@@ -494,7 +498,8 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 520.0, 100.0, HelpKey::Id("grains".into()));
     hover(&mut r, 530.0, 156.0, HelpKey::Slot(91)); // DENSITY
     hover(&mut r, 270.0, 245.0, HelpKey::Id("band".into()));
-    hover(&mut r, 818.0, 310.0, HelpKey::Slot(16)); // freeze DECAY
+    hover(&mut r, 818.0, 310.0, HelpKey::Slot(19)); // MONO SUB
+    hover(&mut r, 854.0, 186.0, HelpKey::Id("frz_page".into())); // the FREEZE page button
     hover(&mut r, 840.0, 16.0, HelpKey::Id("BYPASS".into()));
     hover(&mut r, 570.0, 16.0, HelpKey::Id("chip".into()));
     hover(&mut r, 818.0, 110.0, HelpKey::Id("gonio".into()));

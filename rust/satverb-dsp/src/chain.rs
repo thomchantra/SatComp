@@ -206,6 +206,10 @@ pub struct ChainParams {
     pub gate_smooth: f64,
     pub mix: f64,
     pub out_db: f64,
+    /// OUT stage on the wet before MIX (Hz): HP (20 = off), LP (20000 = off), MONO SUB = a side-only high-pass (20 = off)
+    pub out_hp: f64,
+    pub out_lp: f64,
+    pub mono_sub: f64,
     /// IN GAIN, dB (pass 5)
     pub in_db: f64,
     /// MUTE: the input fades out of everything; the tails ring on
@@ -255,6 +259,9 @@ impl Default for ChainParams {
             gate_smooth: 0.0,
             mix: 1.0,
             out_db: 0.0,
+            out_hp: 20.0,
+            out_lp: 20000.0,
+            mono_sub: 20.0,
             in_db: 0.0,
             mute: false,
             solo: 0,
@@ -321,6 +328,9 @@ pub struct Chain {
     /// member on / off fades and their step
     fade: [f64; MEMBERS],
     fade_step: f64,
+    /// the OUT stage on the wet: HP / LP, then MONO SUB (SatDiff's blocks)
+    out_flt: satdiff_dsp::filters::FxFilter,
+    out_sub: satdiff_dsp::filters::OutHp,
     /// per slot: the member in it, the one fading out of it (NONE = none) and that one's gain (1 -> 0), the crossfade step
     slot_cur: [u8; 3],
     /// each slot's output this sample (the editor's band-graph spectra)
@@ -369,6 +379,8 @@ impl Chain {
             p_in: p,
             p,
             delay: DelayModule::new(sr),
+            out_flt: satdiff_dsp::filters::FxFilter::new(sr),
+            out_sub: satdiff_dsp::filters::OutHp::new(sr),
             reverbs: (0..RVB_N as u8).map(|a| ReverbModule::new(sr, a)).collect(),
             textures: (0..TXT_N as u8).map(|a| TextureModule::new(sr, a)).collect(),
             fade: [0.0; MEMBERS],
@@ -474,6 +486,8 @@ impl Chain {
         self.gate.set(q.gate_thresh_db, q.gate_hyst_db, q.gate_attack_ms, q.gate_hold_ms, q.gate_release_ms, sr);
         self.range = if q.gate_range_db <= -89.0 { 0.0 } else { 10f64.powf(q.gate_range_db.min(0.0) / 20.0) };
         self.out_g = 10f64.powf(q.out_db / 20.0);
+        self.out_flt.set(q.out_hp, q.out_lp);
+        self.out_sub.set(q.mono_sub, false, true, snap);
         self.in_g = 10f64.powf(q.in_db.clamp(-60.0, 24.0) / 20.0);
         self.solo = q.solo & 7;
         self.p = q;
@@ -542,6 +556,7 @@ impl Chain {
         for m in 0..MEMBERS as u8 {
             self.clear_member(m);
         }
+        self.out_flt.reset();
         self.looper.clear();
     }
 
@@ -828,7 +843,7 @@ impl Chain {
             v = self.gate_slot(v, x, key);
         }
         // the chain's own dry share counts as wet here (MIX crossfades dry against the whole chain)
-        let wet = [v[0] * self.clr_g, v[1] * self.clr_g];
+        let wet = self.out_sub.tick(self.out_flt.tick([v[0] * self.clr_g, v[1] * self.clr_g]));
         let m = self.p.mix.clamp(0.0, 1.0);
         let y = [(dry[0] * (1.0 - m) + wet[0] * m) * self.out_g, (dry[1] * (1.0 - m) + wet[1] * m) * self.out_g];
         let c = self.cs_c;
