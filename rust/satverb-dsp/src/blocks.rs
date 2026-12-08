@@ -174,6 +174,13 @@ impl Wob {
     }
 }
 
+/// tanh(u) for |u| < 1.5: Lambert's continued fraction to 7 terms as a rational (error < 4e-10 there).
+#[inline]
+pub fn tanh_small(u: f64) -> f64 {
+    let u2 = u * u;
+    u * (135135.0 + u2 * (17325.0 + u2 * (378.0 + u2))) / (135135.0 + u2 * (62370.0 + u2 * (3150.0 + 28.0 * u2)))
+}
+
 /// The shaper in a feedback loop (TANK's rule from satfilt-dsp fx.rs): level-neutral, small-signal gain 1 whatever the drive,
 /// so the loop gain stays the feedback gain and DRIVE only sets how hard loud tails get bitten. A soft ceiling at +-2..3 keeps
 /// feedback past 100 % bounded even with the shaper at its cleanest.
@@ -197,7 +204,10 @@ impl LoopShaper {
 
     #[inline]
     pub fn tick(&self, x: f64) -> f64 {
-        let y = shaper(self.sel, x * self.g) / self.g;
+        let u = x * self.g;
+        // Tanh (the default ceiling, in every reverb loop even with the strip off): a rational form below |u| 1.5
+        // (error < 4e-10), libm's exp past it
+        let y = if self.sel == 1 && u.abs() < 1.5 { tanh_small(u) } else { shaper(self.sel, u) } / self.g;
         let a = y.abs();
         if a < 2.0 {
             y
@@ -263,6 +273,14 @@ mod tests {
             assert!((sin_turn(ph) - (TAU * ph).sin()).abs() < 1e-8, "{ph}");
             let u = ph - 0.5;
             assert!((sin_pi_half(u) - (PI * u).sin()).abs() < 1e-8, "{u}");
+        }
+    }
+
+    #[test]
+    fn the_small_tanh_matches_the_shaper() {
+        for i in -15000..15000 {
+            let u = i as f64 / 10000.0;
+            assert!((tanh_small(u) - shaper(1, u)).abs() < 4e-10, "{u}");
         }
     }
 
