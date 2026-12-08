@@ -118,6 +118,26 @@ impl Rng {
     }
 }
 
+/// sin(pi u) for |u| <= 0.5: odd Taylor series to the 13th power (error < 1e-9), no libm call.
+#[inline]
+pub fn sin_pi_half(u: f64) -> f64 {
+    let x = PI * u;
+    let x2 = x * x;
+    x * (1.0
+        + x2 * (-1.0 / 6.0
+            + x2 * (1.0 / 120.0
+                + x2 * (-1.0 / 5040.0 + x2 * (1.0 / 362880.0 + x2 * (-1.0 / 39916800.0 + x2 * (1.0 / 6227020800.0)))))))
+}
+
+/// sin(2 pi ph) for ph in 0..1 (folded onto `sin_pi_half`).
+#[inline]
+pub fn sin_turn(ph: f64) -> f64 {
+    let v = 2.0 * ph;
+    let (w, s) = if v < 1.0 { (v, 1.0) } else { (v - 1.0, -1.0) };
+    // sin(pi w), w in 0..1 = sin(pi (0.5 - |w - 0.5|))
+    s * sin_pi_half(0.5 - (w - 0.5).abs())
+}
+
 /// WOBBLE's LFO: smooth random (cosine between random targets) or a sine, -1..1, each instance on its own phase.
 #[derive(Clone, Copy)]
 pub struct Wob {
@@ -145,9 +165,10 @@ impl Wob {
             self.b = self.rng.next();
         }
         if sine {
-            (TAU * self.ph).sin()
+            sin_turn(self.ph)
         } else {
-            let t = 0.5 - 0.5 * (PI * self.ph).cos();
+            // 0.5 - 0.5 cos(pi ph) = 0.5 + 0.5 sin(pi (ph - 0.5))
+            let t = 0.5 + 0.5 * sin_pi_half(self.ph - 0.5);
             self.a + (self.b - self.a) * t
         }
     }
@@ -234,6 +255,16 @@ impl Ap1 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fast_sines_match_libm() {
+        for i in 0..=10000 {
+            let ph = i as f64 / 10000.0 * 0.99999;
+            assert!((sin_turn(ph) - (TAU * ph).sin()).abs() < 1e-8, "{ph}");
+            let u = ph - 0.5;
+            assert!((sin_pi_half(u) - (PI * u).sin()).abs() < 1e-8, "{u}");
+        }
+    }
 
     #[test]
     fn a_line_delays_by_whole_and_fractional_samples() {
