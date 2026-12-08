@@ -26,6 +26,9 @@ pub const VAST: u8 = 5;
 /// Pass 5 (spec 22.4): FDN kinds of their own.
 pub const CHAMBER: u8 = 6;
 pub const TILE: u8 = 7;
+/// TANK's decay stretch: its four short lines pass the band filter ~25 times a second, which caps the tail far below the
+/// nominal RT (6 s at FEEDBACK 85 %, 7.8 s at 95 % before); the loop gain aims at a longer RT to compensate.
+pub const TANK_RT: f64 = 2.5;
 pub const ALGOS: usize = 8;
 pub const ALGO_NAMES: [&str; ALGOS] = ["ROOM", "PLATE", "HALL", "CLOUD", "TANK", "VAST", "CHAMBER", "TILE"];
 /// Wet trims so the algos sit near each other: verbbench's noise measure for the pass-1 cores, VAST by verbref, then (pass 5,
@@ -249,7 +252,7 @@ impl ReverbModule {
         self.kn = Knobs {
             size: p.size.clamp(0.0, 1.0),
             fb: p.feedback.clamp(0.0, 1.2),
-            rt: 0.2 * 150f64.powf(p.feedback.clamp(0.0, 1.0)),
+            rt: 0.2 * 150f64.powf(p.feedback.clamp(0.0, 1.0)) * if self.algo == TANK { TANK_RT } else { 1.0 },
             diff: p.diffusion.clamp(0.0, 1.0),
             damp_a: if hi > 0.0 { coef(hi, sr) } else { 1.0 },
             hp_a: coef(if lo > 0.0 { lo } else { FLOOR_HZ }, sr),
