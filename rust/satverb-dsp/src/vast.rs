@@ -38,6 +38,8 @@ pub struct Vast {
     wob: Vec<[Wob; APS]>,
     ap_len: [[f64; APS]; SEGS],
     dl_len: [f64; SEGS],
+    /// each allpass's wobble rate factor (fixed)
+    wf: [[f64; APS]; SEGS],
     last: f64,
 }
 
@@ -53,6 +55,7 @@ impl Vast {
             wob: (0..SEGS).map(|i| core::array::from_fn(|j| Wob::new(500 + (i * APS + j) as u64))).collect(),
             ap_len: [[0.0; APS]; SEGS],
             dl_len: [0.0; SEGS],
+            wf: core::array::from_fn(|i| core::array::from_fn(|j| 0.7 + 0.09 * (i * APS + j) as f64 % 0.6)),
             last: 0.0,
         }
     }
@@ -97,7 +100,7 @@ impl Vast {
                 v += inx[1];
             }
             for j in 0..APS {
-                let w = self.wob[i][j].tick(k.wob_inc * (0.7 + 0.09 * (i * APS + j) as f64 % 0.6), false) * k.wob;
+                let w = self.wob[i][j].tick(k.wob_inc * self.wf[i][j], false) * k.wob;
                 v = self.ap[i][j].tick(v, self.ap_len[i][j] + w + k.wob + 2.0, gd);
             }
             let z = self.dl[i].read(self.dl_len[i]);

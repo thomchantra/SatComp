@@ -319,6 +319,8 @@ pub struct Fdn {
     n: usize,
     lines: Vec<Line>,
     len: [f64; 8],
+    /// each line's loop gain for its length (FEEDBACK / decay), set with the lengths
+    gain: [f64; 8],
     damp: [OnePole; 8],
     hp: [OnePole; 8],
     wob: [Wob; 8],
@@ -342,6 +344,7 @@ impl Fdn {
             n: 8,
             lines: (0..8).map(|_| Line::new(max)).collect(),
             len: [0.0; 8],
+            gain: [0.0; 8],
             damp: [OnePole::default(); 8],
             hp: [OnePole::default(); 8],
             wob: core::array::from_fn(|i| Wob::new(100 + i as u64)),
@@ -375,6 +378,7 @@ impl Fdn {
         let s = lo * (hi / lo).powf(k.size);
         for i in 0..self.n {
             self.len[i] = (FDN_MS[ki][i] * 0.001 * k.sr * s).min(self.lines[i].cap() - k.wob * 2.0 - 4.0);
+            self.gain[i] = loop_gain(k, self.len[i]);
         }
     }
 
@@ -455,7 +459,7 @@ impl Fdn {
         let mut f = [0.0; 8];
         let mut sum = 0.0;
         for i in 0..n {
-            let g = frz_g(loop_gain(k, self.len[i]), frz, k.frz_tg);
+            let g = frz_g(self.gain[i], frz, k.frz_tg);
             f[i] = self.hp[i].hp(self.damp[i].lp(r[i], a), hp_a) * g;
         }
         for j in 0..n / 2 {
@@ -519,6 +523,9 @@ pub struct Plate {
     wob: [Wob; 2],
     last: [f64; 2],
     s: f64,
+    /// per knob change: the half-loop gain and the input band coefficient
+    g: f64,
+    bw_a: f64,
 }
 
 impl Plate {
@@ -536,6 +543,8 @@ impl Plate {
             wob: [Wob::new(201), Wob::new(202)],
             last: [0.0; 2],
             s: 1.0,
+            g: 0.0,
+            bw_a: 1.0,
         }
     }
 
@@ -553,6 +562,8 @@ impl Plate {
 
     pub fn set(&mut self, k: &Knobs) {
         self.s = k.sr / P_SR * (0.5 * 3f64.powf(k.size)).min(1.55);
+        self.g = if k.fb >= 1.0 { k.fb } else { 10f64.powf(-3.0 * (4453.0 + 3720.0) * self.s / (k.rt * k.sr)) };
+        self.bw_a = coef(1000.0 * 18f64.powf(1.0 - k.c[0]), k.sr);
     }
 
     #[inline]
@@ -563,12 +574,12 @@ impl Plate {
         const D2: [f64; 2] = [3720.0, 3163.0];
         let s = self.s;
         let r = k.sr / P_SR;
-        let mut v = self.bw.lp(0.5 * (x[0] + x[1]) * (1.0 - frz), coef(1000.0 * 18f64.powf(1.0 - k.c[0]), k.sr));
+        let mut v = self.bw.lp(0.5 * (x[0] + x[1]) * (1.0 - frz), self.bw_a);
         for (i, a) in self.inap.iter_mut().enumerate() {
             v = a.tick(v, P_IN[i].0 * r, P_IN[i].1 * k.diff);
         }
         // decay per half (each half is about two of the four delays long)
-        let g = frz_g(if k.fb >= 1.0 { k.fb } else { 10f64.powf(-3.0 * (4453.0 + 3720.0) * s / (k.rt * k.sr)) }, frz, k.frz_tg);
+        let g = frz_g(self.g, frz, k.frz_tg);
         let a = frz_a(k.damp_a, frz);
         let wn = (k.wob / (0.003 * k.sr)).min(1.0);
         let ex = 16.0 * s * (1.0 + 2.0 * wn);
@@ -780,6 +791,10 @@ pub struct Spring {
     damp: [OnePole; 2],
     hp: [OnePole; 2],
     wob: [Wob; 2],
+    /// per knob change: the spring's length, the dispersion's band coefficient, each side's loop gain
+    len_s: f64,
+    bl: f64,
+    g: [f64; 2],
 }
 
 impl Spring {
@@ -793,6 +808,19 @@ impl Spring {
             damp: [OnePole::default(); 2],
             hp: [OnePole::default(); 2],
             wob: [Wob::new(401), Wob::new(402)],
+            len_s: 0.085,
+            bl: 1.0,
+            g: [0.0; 2],
+        }
+    }
+
+    /// The per-knob terms (call when the knobs change).
+    pub fn set(&mut self, k: &Knobs) {
+        self.len_s = 0.085 * 0.3f64.powf(k.c[1]);
+        // c3 = TENSION: the dispersion's top, 2 kHz (slack) .. 12.5 kHz (taut); 0.5 = pass 1's fixed 5 kHz
+        self.bl = coef(2000.0 * 6.25f64.powf(k.c[2].clamp(0.0, 1.0)), k.sr);
+        for c in 0..2 {
+            self.g[c] = loop_gain(k, self.len_s * k.sr * if c == 1 { 1.13 } else { 1.0 });
         }
     }
 
@@ -808,18 +836,17 @@ impl Spring {
     #[inline]
     pub fn tick(&mut self, x: [f64; 2], k: &Knobs, frz: f64) -> [f64; 2] {
         let am = -(0.3 + 0.55 * k.c[0]);
-        let len_s = 0.085 * 0.3f64.powf(k.c[1]);
+        let len_s = self.len_s;
         let a = frz_a(k.damp_a, frz);
         let hp_a = k.hp(frz);
-        // c3 = TENSION: the dispersion's top, 2 kHz (slack) .. 12.5 kHz (taut); 0.5 = pass 1's fixed 5 kHz
-        let bl = coef(2000.0 * 6.25f64.powf(k.c[2].clamp(0.0, 1.0)), k.sr);
+        let bl = self.bl;
         let mut out = [0.0; 2];
         let mut fb = [0.0; 2];
         for c in 0..2 {
             let d = len_s * k.sr * if c == 1 { 1.13 } else { 1.0 };
             let w = if k.wob_lines { self.wob[c].tick(k.wob_inc, k.wob_sine) * k.wob } else { 0.0 };
             let z = self.d[c].read((d + w + k.wob + 2.0).min(self.d[c].cap()));
-            let g = frz_g(loop_gain(k, d), frz, k.frz_tg);
+            let g = frz_g(self.g[c], frz, k.frz_tg);
             fb[c] = self.hp[c].hp(self.damp[c].lp(z, a), hp_a) * g;
         }
         let fb = self.eq.pair(0, fb);

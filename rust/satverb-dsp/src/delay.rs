@@ -235,6 +235,7 @@ impl DelayModule {
             frz_hp: ctx.frz_hp,
             ..Knobs::base(sr)
         };
+        self.spring.set(&self.kn);
         self.sat.set(&p.sat, ctx.os, sr, snap);
         (self.dry_g, self.wet_g) = mix_gains(p.mix);
         self.out_g = out_gain(p.out_db);

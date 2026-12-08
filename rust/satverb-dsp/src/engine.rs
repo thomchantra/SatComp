@@ -466,6 +466,7 @@ impl Engine {
                 let k = self.k;
                 self.fdn.set(&k);
                 self.plate.set(&k);
+                self.spring.set(&k);
             }
         } else if self.sw < 1.0 {
             self.sw = (self.sw + self.sw_step).min(1.0);
