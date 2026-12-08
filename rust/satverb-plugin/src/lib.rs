@@ -12,7 +12,7 @@ use params::SatVerbParams;
 use satcomp_dsp::{MeterRing, ScopeRing, TapRing};
 use satverb_dsp::chain::Chain;
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -96,6 +96,14 @@ pub struct Shared {
     /// each slot's output as mid and side ((L+R)/2, (L-R)/2), for the band graphs' spectra
     pub slot_mid: [Arc<TapRing>; 3],
     pub slot_side: [Arc<TapRing>; 3],
+    /// the output and the input as mid and side, for the output column's spectrum view (fed only while it is drawn: see
+    /// `spec_vis_ms`)
+    pub out_mid: Arc<TapRing>,
+    pub out_side: Arc<TapRing>,
+    pub dry_mid: Arc<TapRing>,
+    pub dry_side: Arc<TapRing>,
+    /// `now_ms` when the editor last drew the spectrum view
+    pub spec_vis_ms: AtomicU64,
 }
 
 impl Shared {
@@ -122,7 +130,16 @@ impl Shared {
             spk: std::array::from_fn(|_| AtomicF32::new(0.0)),
             slot_mid: std::array::from_fn(|_| Arc::new(TapRing::new())),
             slot_side: std::array::from_fn(|_| Arc::new(TapRing::new())),
+            out_mid: Arc::new(TapRing::new()),
+            out_side: Arc::new(TapRing::new()),
+            dry_mid: Arc::new(TapRing::new()),
+            dry_side: Arc::new(TapRing::new()),
+            spec_vis_ms: AtomicU64::new(0),
         }
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64 + 1000
     }
 }
 
@@ -253,6 +270,7 @@ impl Plugin for SatVerb {
         }
         self.was_clear = clear;
         let bypass = self.params.bypass.value();
+        let spec_on = sh.now_ms().saturating_sub(sh.spec_vis_ms.load(Ordering::Relaxed)) < 300;
         let sc = aux.inputs.first_mut().map(|b| b.as_slice_immutable());
         let sc_pair: Option<(&[f32], &[f32])> = match sc {
             Some([a, b]) => Some((&a[..], &b[..])),
@@ -293,6 +311,12 @@ impl Plugin for SatVerb {
             let y = if bypass { x } else { y };
             l[i] = y[0] as f32;
             r[i] = y[1] as f32;
+            if spec_on {
+                sh.out_mid.push((0.5 * (y[0] + y[1])) as f32);
+                sh.out_side.push((0.5 * (y[0] - y[1])) as f32);
+                sh.dry_mid.push((0.5 * (x[0] + x[1])) as f32);
+                sh.dry_side.push((0.5 * (x[0] - x[1])) as f32);
+            }
             for (k, o) in e.slot_y.iter().enumerate() {
                 sh.slot_mid[k].push((0.5 * (o[0] + o[1])) as f32);
                 sh.slot_side[k].push((0.5 * (o[0] - o[1])) as f32);

@@ -513,6 +513,8 @@ pub struct State {
     vu_ri: usize,
     /// the output column shows the FREEZE page (its settings) instead of FREEZE + the OUT filters (SatEQ's DYNAMIC page flow)
     frz_page: bool,
+    /// the output column's viewport shows the spectrum instead of the goniometer (click it to switch)
+    spec_view: bool,
     /// I>O as displayed (eased)
     io_disp: f32,
     /// the correlation as displayed (eased)
@@ -537,6 +539,8 @@ pub struct State {
     /// per slot column: its output's mid and side spectra (the band graph's underlay)
     spec_mid: [Spectrum; 3],
     spec_side: [Spectrum; 3],
+    /// the output column's spectrum view: output mid, output side, input mid, input side
+    spec_io: [Spectrum; 4],
     /// the column whose drawn curve is being edited (-1 none); the shape was seen on CUSTOM since (another pick closes it)
     cedit: i32,
     edit_seen: bool,
@@ -684,6 +688,7 @@ impl State {
             clip_lat: false,
             vu_ri: 0,
             frz_page: false,
+            spec_view: false,
             io_disp: 0.0,
             corr_disp: 1.0,
             menu_check2: -1,
@@ -698,6 +703,7 @@ impl State {
             sat_disp: [0.0; 3],
             spec_mid: std::array::from_fn(|_| Spectrum::new()),
             spec_side: std::array::from_fn(|_| Spectrum::new()),
+            spec_io: std::array::from_fn(|_| Spectrum::new()),
             cedit: -1,
             edit_seen: false,
             sym_mode: true,
@@ -3265,6 +3271,16 @@ impl<'a> Gui<'a> {
         self.help_area("corr", x, y, w, 9.0);
         let (gy, gh) = (y + 11.0, h - 11.0);
         self.cv.boxr(x, gy, w, gh);
+        // click = goniometer <-> spectrum (the I>O readout strip at the bottom stays clickable for its own use)
+        if self.hit(x, gy, w, gh - 12.0) && self.press && self.act == 0 && self.menu.is_none() {
+            self.spec_view = !self.spec_view;
+            self.press = false;
+        }
+        if self.spec_view {
+            self.help_area("spectrum", x, gy, w, gh);
+            self.io_spectrum(x, gy, w, gh);
+            return;
+        }
         self.help_area("gonio", x, gy, w, gh);
         let (gcx, gcy) = (x + w * 0.5, gy + gh * 0.5);
         let r = (w.min(gh) * 0.5 - 2.0) * 0.7071;
@@ -3287,6 +3303,76 @@ impl<'a> Gui<'a> {
             self.cv.fill(px.floor(), py.floor(), 1.0, 1.0);
         }
         self.set_dk(keep);
+        self.setc(false);
+    }
+
+    /// The output column's spectrum view (SatEQ's analyser): the output's mid as a line over its side hatched underneath, the
+    /// gap to the input's mid shaded (inverted accent = the output is louder, accent = quieter), and on top a stripe whose
+    /// brightness is the side energy the plug-in adds over the input's, per frequency (where the effect spreads the image).
+    fn io_spectrum(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let sh = self.env.shared;
+        sh.spec_vis_ms.store(sh.now_ms(), Ordering::Relaxed);
+        let sr = sh.sample_rate.load(Ordering::Relaxed).max(8000.0);
+        let now = self.now;
+        let rings = [sh.out_mid.clone(), sh.out_side.clone(), sh.dry_mid.clone(), sh.dry_side.clone()];
+        let n = (w - 2.0) as usize;
+        let mut c: [Vec<f32>; 4] = Default::default();
+        for (i, r) in rings.iter().enumerate() {
+            let sp = &mut self.s.spec_io[i];
+            sp.speed = if i % 2 == 1 { satcomp_ui::spectrum::SPEED_SLOW } else { satcomp_ui::spectrum::SPEED_MED };
+            sp.update(now, r.w.load(Ordering::Acquire), |k| r.get(k));
+            c[i] = sp.columns(n, sr);
+        }
+        let keep = self.dk;
+        // the stripe: 0 .. +24 dB of added side energy = dark .. full UI colour (silent sides stay dark)
+        let (sy, shh) = (y + 2.0, 5.0);
+        self.setc(false);
+        for i in 0..n {
+            let (so, sd) = (c[1][i], c[3][i]);
+            let add = if so > -95.0 { ((so - sd.max(-110.0)) / 24.0).clamp(0.0, 1.0) } else { 0.0 };
+            if add > 0.02 {
+                self.set_dk(keep * add);
+                self.cv.fill(x + 1.0 + i as f32, sy, 1.0, shh);
+            }
+        }
+        self.set_dk(keep);
+        self.setc(false);
+        self.cv.fill(x + 1.0, sy + shh + 1.0, w - 2.0, 1.0);
+        // the spectrum under it, above the I>O readout
+        let (py, ph) = (sy + shh + 3.0, h - (shh + 5.0) - 12.0);
+        let hh = |v: f32| (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (ph - 1.0)).floor();
+        let base = py + ph;
+        self.set_dk(keep * 0.45);
+        for i in (0..n).step_by(2) {
+            let b = hh(c[1][i]);
+            if b > 0.0 {
+                self.cv.fill(x + 1.0 + i as f32, base - b, 1.0, b);
+            }
+        }
+        self.set_dk(keep);
+        let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
+        let mut prev: Option<f32> = None;
+        for i in 0..n {
+            let (ho, hd) = (hh(c[0][i]), hh(c[2][i]));
+            let (lo, hi) = (ho.min(hd), ho.max(hd));
+            if hi > lo {
+                if hd > ho {
+                    self.setc(true);
+                } else {
+                    self.cv.setrgb(inv);
+                }
+                self.set_dk(keep * 0.5);
+                self.cv.fill(x + 1.0 + i as f32, base - hi, 1.0, hi - lo);
+                self.set_dk(keep);
+            }
+            self.setc(false);
+            let (a, b) = match prev {
+                Some(p) => (p.min(ho), p.max(ho)),
+                None => (ho, ho),
+            };
+            self.cv.fill(x + 1.0 + i as f32, base - b, 1.0, (b - a).max(1.0));
+            prev = Some(ho);
+        }
         self.setc(false);
     }
 

@@ -82,6 +82,7 @@ const FRZ_FILTER: Help = h("FILTER", "Thins the frozen sound pass after pass.");
 const OUT_HP: Help = h("HPF", "OUT stage: a high-pass on the effect before MIX, to keep the low end of the tails clean ([20 Hz] = off). The dry is untouched.");
 const OUT_LP: Help = h("LPF", "OUT stage: a low-pass on the effect before MIX, to darken or tame the tails ([20 kHz] = off). The dry is untouched.");
 const MONO_SUB: Help = h("MONO SUB", "OUT stage: makes the effect mono below this frequency (a high-pass on its side channel), so wide tails keep a centred low end ([20 Hz] = off).");
+const SPECTRUM: Help = h("SPECTRUM", "The output's spectrum: its mid as the line, its side hatched under it, the gap to the input shaded (inverted accent = louder than the input, accent = quieter). The stripe on top lights where the effect adds stereo width: brighter = more side energy than the input had at that frequency.\n[Click] Back to the goniometer");
 const FRZ_PAGE: Help = h("FREEZE PAGE", "[Click] The menu button opens the FREEZE settings (MODE, RATE, FILTER, DECAY) in this column; the cross brings back FREEZE and the OUT filters.");
 const FRZ_DECAY: Help = h("DECAY", "How long the frozen sound lasts: 100 % = forever.");
 const ROUTING: Help = h("ROUTING", "The three slots and the gate, left to right as they run. GATE at the end cuts the whole tail; before an effect it gates what feeds it, and that effect rings out.");
@@ -134,7 +135,7 @@ const SCOPE: Help = h(
     "The wet after the gate; what the gate removed is drawn on top in the accent color. The faint line is the key (DRY / EXT) as the detector reads it, after KEY HP / LP and RMS. [THR] marks the threshold, [CLOSE] the level the gate closes at.\n[Drag up/down] THRESHOLD (DRY / EXT)\n[Drag left/right] Sets the time window ([WIN])",
 );
 const CORR: Help = h("CORRELATION", "How alike left and right are: right = mono-like, the middle = wide, left (accent) = out of phase.");
-const GONIO: Help = h("GONIOMETER", "The output's stereo picture: up = mid, across = side. A line = mono, a wide cloud = a wide tail.");
+const GONIO: Help = h("GONIOMETER", "The output's stereo picture: up = mid, across = side. A line = mono, a wide cloud = a wide tail.\n[Click] The spectrum view");
 const IN_METER: Help = h("I", "The input level, left and right, and IN GAIN (the notches). The lamp lights after an over. Dimmed while MUTE cuts the input.\n[Drag] IN GAIN\n[Double-click] IN GAIN back to 0 dB\n[Right-click] Cycles the meter range");
 const OUT_METER: Help = h("O", "The output level, left and right, and OUT GAIN (the notches). The lamp latches after an over.\n[Drag] OUT GAIN\n[Double-click] OUT GAIN back to 0 dB\n[Click lamp] Resets it\n[Right-click] Cycles the meter range");
 const IN_GAIN: Help = h("IN", "IN GAIN: the level into the chain, dB, before every module (the dry follows it too). Also on the I meter.");
@@ -350,6 +351,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "CLEAR" => CLEAR,
             "FREEZE" => FREEZE,
             "frz_page" => FRZ_PAGE,
+            "spectrum" => SPECTRUM,
             "GATE" | "gate_sq" | "  GATE" => GATE,
             "GATE ON" => GATE_ON,
             "DUCK" => GATE_MODE,
@@ -418,7 +420,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "DELAY", "REVERB", "TEXTURE", "SAT", "MOD", "FREE", "SYNC", "in_out", "routing",
-            "chip", "CLEAR", "FREEZE", "frz_page", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
+            "chip", "CLEAR", "FREEZE", "frz_page", "spectrum", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
             "corr", "gonio", "in_meter", "out_meter", "route", "member", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE", "MUTE", "solo", "S", "SOLO", "OFF", "MIDI", "AUDIO", "rain",
             "drops", "bounce", "gdly", "FLOOR", "GEN", "WHITE", "PINK", "BROWN",
         ] {
