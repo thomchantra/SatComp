@@ -55,6 +55,7 @@ const S_FRZ_DECAY: usize = 16;
 const S_OUT_HP: usize = 17;
 const S_OUT_LP: usize = 18;
 const S_MONO_SUB: usize = 19;
+const S_COMP: usize = 8;
 const S_GATE_ON: usize = 20;
 const S_GATE_MODE: usize = 21;
 const S_OUT_GAIN: usize = 22;
@@ -559,6 +560,8 @@ pub struct State {
     spec_view: bool,
     /// a MODE picker held: (slot, press y, index at the press, dragged) -- a drag steps the modes, a click opens the list
     mpick: Option<(usize, f32, i32, bool)>,
+    /// OUT COMP's gain reduction as displayed, dB (peak, falling)
+    comp_gr: f32,
     /// I>O as displayed (eased)
     io_disp: f32,
     /// the correlation as displayed (eased)
@@ -734,6 +737,7 @@ impl State {
             frz_page: false,
             spec_view: false,
             mpick: None,
+            comp_gr: 0.0,
             io_disp: 0.0,
             corr_disp: 1.0,
             menu_check2: -1,
@@ -1084,7 +1088,8 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_GATE_POS => choice(&GATE_POS_NAMES, v),
         S_OS => format!("{}x", 1 << ((v + 0.5).floor().clamp(0.0, 2.0) as i32)),
         // the 44-unit squares: the unit is in their labels
-        S_OUT_GAIN | S_IN_GAIN => format!("{:+.1}", v),
+        S_IN_GAIN => format!("{:+.1}", v),
+        S_OUT_GAIN => format!("{:+.1}dB", v),
         S_FRZ_MODE => choice(&FRZ_MODES, v),
         S_FRZ_SYNC | D_SYNC => choice(&SYNC_MODES, v),
         S_FRZ_DIV | D_DIV | D_DIV_R => choice(&DIV_NAMES, v),
@@ -4688,9 +4693,7 @@ impl<'a> Gui<'a> {
         self.in_meter(COL_MTR, my, 20.0, mh);
         self.out_meter(COL_MTR + 22.0, my, 20.0, mh);
         let sq = STRIP_H;
-        let gap = ((COL_OUT + OUT_W - COL_MTR - 3.0 * sq) * 0.5).floor();
         self.cell(S_MIX, COL_MTR, STRIP_Y, sq, STRIP_H, "MIX");
-        self.cell(S_IN_GAIN, COL_MTR + sq + gap, STRIP_Y, sq, STRIP_H, "IN dB");
 
         // ---------- OUTPUT: [#][GATE], correlation + goniometer, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, OUT GAIN
         self.route_num(GTE, COL_OUT, TAG_Y, order);
@@ -4709,10 +4712,31 @@ impl<'a> Gui<'a> {
             self.cell2(S_OUT_HP, S_OUT_LP, COL_OUT, R2, OUT_W, CH, "HPF", "LPF");
             self.cell(S_MONO_SUB, COL_OUT, R3, OUT_W, CH, "MONO SUB");
         }
+        self.set_dk(bd);
+        self.in_comp(COL_OUT, R4, OUT_W, CH);
         self.setc(false);
         self.cv.fill(COL_MTR, STRIP_Y - 7.0, COL_OUT + OUT_W - COL_MTR, 1.0);
-        self.cell_o(S_OUT_GAIN, COL_OUT + OUT_W - sq, STRIP_Y, sq, STRIP_H, "OUT dB");
+        let ox = COL_MTR + sq + 8.0;
+        self.cell(S_OUT_GAIN, ox, STRIP_Y, COL_OUT + OUT_W - ox, STRIP_H, "OUT GAIN");
         self.route_drop(order, modules_shown);
+    }
+
+    /// IN GAIN over COMP (row 4 of the output column). COMP's gain reduction runs as an accent bar from the right over its
+    /// value bar (12 dB = the full width): its speed reads as it moves.
+    fn in_comp(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.cell2(S_IN_GAIN, S_COMP, x, y, w, h, "IN dB", "COMP");
+        let g = self.env.shared.comp_gr.swap(0.0, Ordering::Relaxed);
+        let g = if g.is_finite() { g.max(0.0) } else { 0.0 };
+        self.comp_gr = g.max(self.comp_gr * 0.85);
+        if self.sget(S_COMP) <= 0.0 {
+            self.comp_gr = 0.0;
+        }
+        let gw = ((self.comp_gr / 12.0).min(1.0) * (w - 4.0)).floor();
+        if gw >= 1.0 {
+            self.setc(true);
+            self.cv.fill(x + w - 2.0 - gw, y + h - 7.0, gw, 2.0);
+            self.setc(false);
+        }
     }
 
     /// About page signal flow: IN > the three modules in their order > GATE > OUT. A stage lights while it is on.

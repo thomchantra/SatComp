@@ -43,7 +43,8 @@ pct(47, "mix", "Mix", 100)
 add(22, "out_gain", "Out Gain", "f", -24, 12, 0, 0.1, " dB")
 add(26, "bypass", "Bypass", "bool", 0, 1, 0)
 add(33, "in_gain", "In Gain", "f", -24, 24, 0, 0.1, " dB")
-add(34, "mute", "Mute", "bool", 0, 1, 0)                          # the input out of everything, the tails ring on
+add(34, "mute", "Mute", "bool", 0, 1, 0)
+pct(8, "comp", "Comp", 0)                                         # OUT COMP: one knob on the wet (low = leveling, high = punch)                          # the input out of everything, the tails ring on
 # FREEZE (output column)
 add(10, "freeze", "Freeze", "bool", 0, 1, 0)
 add(11, "frz_mode", "Freeze Mode", "int", 0, 2, 1)               # TAIL, LOOP, L>VRB (default LOOP)
@@ -406,6 +407,7 @@ MAP = [
     f"        gate_duty: {p100('gate_duty')}, gate_smooth: {p100('gate_smooth')},",
     f"        mix: {p100('mix')}, out_db: self.out_gain.value() as f64,",
     "        out_hp: self.out_hp.value() as f64, out_lp: self.out_lp.value() as f64, mono_sub: self.mono_sub.value() as f64,",
+    f"        comp: {p100('comp')},",
     "        in_db: self.in_gain.value() as f64, mute: self.mute.value(), solo: 0,",
     "    }",
 ]

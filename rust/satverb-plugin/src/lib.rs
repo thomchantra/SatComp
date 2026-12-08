@@ -104,6 +104,8 @@ pub struct Shared {
     pub dry_side: Arc<TapRing>,
     /// `now_ms` when the editor last drew the spectrum view
     pub spec_vis_ms: AtomicU64,
+    /// OUT COMP's most gain reduction (dB) since the editor last read it
+    pub comp_gr: AtomicF32,
 }
 
 impl Shared {
@@ -135,6 +137,7 @@ impl Shared {
             dry_mid: Arc::new(TapRing::new()),
             dry_side: Arc::new(TapRing::new()),
             spec_vis_ms: AtomicU64::new(0),
+            comp_gr: AtomicF32::new(0.0),
         }
     }
 
@@ -379,6 +382,7 @@ impl Plugin for SatVerb {
             dst[0].fetch_max(src[0] as f32, Ordering::Relaxed);
             dst[1].fetch_max(src[1] as f32, Ordering::Relaxed);
         }
+        sh.comp_gr.fetch_max(e.take_comp_gr() as f32, Ordering::Relaxed);
         for (dst, src) in sh.spk.iter().zip(e.take_sat_peaks()) {
             dst.fetch_max(src as f32, Ordering::Relaxed);
         }

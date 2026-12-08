@@ -210,6 +210,8 @@ pub struct ChainParams {
     pub out_hp: f64,
     pub out_lp: f64,
     pub mono_sub: f64,
+    /// OUT COMP: the one-knob compressor on the wet, 0..1 (0 = off; low levels the tail, high punches)
+    pub comp: f64,
     /// IN GAIN, dB (pass 5)
     pub in_db: f64,
     /// MUTE: the input fades out of everything; the tails ring on
@@ -262,6 +264,7 @@ impl Default for ChainParams {
             out_hp: 20.0,
             out_lp: 20000.0,
             mono_sub: 20.0,
+            comp: 0.0,
             in_db: 0.0,
             mute: false,
             solo: 0,
@@ -331,6 +334,7 @@ pub struct Chain {
     /// the OUT stage on the wet: HP / LP, then MONO SUB (SatDiff's blocks)
     out_flt: satdiff_dsp::filters::FxFilter,
     out_sub: satdiff_dsp::filters::OutHp,
+    out_comp: satcomp_dsp::onecomp::OneComp,
     /// per slot: the member in it, the one fading out of it (NONE = none) and that one's gain (1 -> 0), the crossfade step
     slot_cur: [u8; 3],
     /// each slot's output this sample (the editor's band-graph spectra)
@@ -381,6 +385,7 @@ impl Chain {
             delay: DelayModule::new(sr),
             out_flt: satdiff_dsp::filters::FxFilter::new(sr),
             out_sub: satdiff_dsp::filters::OutHp::new(sr),
+            out_comp: satcomp_dsp::onecomp::OneComp::new(sr),
             reverbs: (0..RVB_N as u8).map(|a| ReverbModule::new(sr, a)).collect(),
             textures: (0..TXT_N as u8).map(|a| TextureModule::new(sr, a)).collect(),
             fade: [0.0; MEMBERS],
@@ -488,6 +493,7 @@ impl Chain {
         self.out_g = 10f64.powf(q.out_db / 20.0);
         self.out_flt.set(q.out_hp, q.out_lp);
         self.out_sub.set(q.mono_sub, false, true, snap);
+        self.out_comp.set(q.comp);
         self.in_g = 10f64.powf(q.in_db.clamp(-60.0, 24.0) / 20.0);
         self.solo = q.solo & 7;
         self.p = q;
@@ -557,6 +563,7 @@ impl Chain {
             self.clear_member(m);
         }
         self.out_flt.reset();
+        self.out_comp.reset();
         self.looper.clear();
     }
 
@@ -586,6 +593,11 @@ impl Chain {
 
     pub fn notes_off(&mut self) {
         self.notes = 0;
+    }
+
+    /// OUT COMP's most gain reduction (dB) since the last call.
+    pub fn take_comp_gr(&mut self) -> f64 {
+        self.out_comp.take_gr()
     }
 
     pub fn take_peaks(&mut self) -> [f64; 4] {
@@ -843,7 +855,7 @@ impl Chain {
             v = self.gate_slot(v, x, key);
         }
         // the chain's own dry share counts as wet here (MIX crossfades dry against the whole chain)
-        let wet = self.out_sub.tick(self.out_flt.tick([v[0] * self.clr_g, v[1] * self.clr_g]));
+        let wet = self.out_comp.tick(self.out_sub.tick(self.out_flt.tick([v[0] * self.clr_g, v[1] * self.clr_g])));
         let m = self.p.mix.clamp(0.0, 1.0);
         let y = [(dry[0] * (1.0 - m) + wet[0] * m) * self.out_g, (dry[1] * (1.0 - m) + wet[1] * m) * self.out_g];
         let c = self.cs_c;

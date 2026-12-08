@@ -267,8 +267,9 @@ fn script() -> (u64, Vec<String>) {
     r.drag(818.0, 308.0, 818.0, 315.0); // freeze DECAY
     r.click(854.0, 186.0); // and closed (the cross)
     r.drag(740.0, 400.0, 740.0, 410.0); // MIX (down from 100 %)
-    r.drag(792.0, 410.0, 792.0, 400.0); // IN GAIN
-    r.drag(842.0, 410.0, 842.0, 400.0); // OUT GAIN
+    r.drag(818.0, 335.0, 818.0, 325.0); // IN GAIN (row 4, over COMP)
+    r.drag(818.0, 360.0, 818.0, 350.0); // COMP
+    r.drag(818.0, 410.0, 818.0, 400.0); // OUT GAIN (the wide cell)
     r.click(741.0, 48.0); // MUTE on
     r.click(741.0, 48.0); // and off
     r.drag(731.0, 200.0, 731.0, 190.0); // the I meter as a fader: IN GAIN
@@ -305,7 +306,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     assert_eq!(h1, h2, "frames differ between two identical runs");
     for want in [
         "Delay ", "Delay Feedback", "Delay Mode", "Cloud Feedback", "Cloud Freq", "Cloud BW", "Cloud Sat ", "Cloud Sat Stage", "Cloud Sat Drive", "Cloud Sat Bias", "Cloud Sat Tile", "Cloud Sat Asym", "Cloud Sat Shape", "Vaporize ",
-        "Grain Density", "Grain FX", "Slot 3", "Shimmer Shift", "Clear", "Freeze ", "Out HP", "Mono Sub", "Freeze Decay", "Slot 1", "Mix", "In Gain", "Out Gain", "Mute", "Oversampling", "Bypass", "Gate ",
+        "Grain Density", "Grain FX", "Slot 3", "Shimmer Shift", "Clear", "Freeze ", "Out HP", "Mono Sub", "Freeze Decay", "Slot 1", "Mix", "In Gain", "Comp", "Out Gain", "Mute", "Oversampling", "Bypass", "Gate ",
         "Gate Threshold",
     ] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");

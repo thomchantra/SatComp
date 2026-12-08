@@ -80,6 +80,8 @@ pub struct SatVerbParams {
     pub in_gain: FloatParam,
     #[id = "mute"]
     pub mute: BoolParam,
+    #[id = "comp"]
+    pub comp: FloatParam,
     #[id = "freeze"]
     pub freeze: BoolParam,
     #[id = "frz_mode"]
@@ -965,6 +967,7 @@ impl SatVerbParams {
             bypass: BoolParam::new("Bypass", false),
             in_gain: FloatParam::new("In Gain", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             mute: BoolParam::new("Mute", false),
+            comp: FloatParam::new("Comp", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             freeze: BoolParam::new("Freeze", false),
             frz_mode: IntParam::new("Freeze Mode", 1, IntRange::Linear { min: 0, max: 2 }),
             frz_sync: IntParam::new("Freeze Sync", 1, IntRange::Linear { min: 0, max: 1 }),
@@ -1436,6 +1439,7 @@ impl SatVerbParams {
             bypass: BoolParam::new("Bypass", over(26).map(|v| v > 0.5).unwrap_or(self.bypass.value())),
             in_gain: FloatParam::new("In Gain", over(33).unwrap_or(self.in_gain.value()), FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             mute: BoolParam::new("Mute", over(34).map(|v| v > 0.5).unwrap_or(self.mute.value())),
+            comp: FloatParam::new("Comp", over(8).unwrap_or(self.comp.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             freeze: BoolParam::new("Freeze", over(10).map(|v| v > 0.5).unwrap_or(self.freeze.value())),
             frz_mode: IntParam::new("Freeze Mode", over(11).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.frz_mode.value()), IntRange::Linear { min: 0, max: 2 }),
             frz_sync: IntParam::new("Freeze Sync", over(12).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.frz_sync.value()), IntRange::Linear { min: 0, max: 1 }),
@@ -1897,6 +1901,7 @@ impl SatVerbParams {
             bypass: self.bypass.value(),
             in_gain: self.in_gain.value(),
             mute: self.mute.value(),
+            comp: self.comp.value(),
             freeze: self.freeze.value(),
             frz_mode: self.frz_mode.value(),
             frz_sync: self.frz_sync.value(),
@@ -2342,6 +2347,7 @@ impl SatVerbParams {
             26 => self.bypass.as_ptr(),
             33 => self.in_gain.as_ptr(),
             34 => self.mute.as_ptr(),
+            8 => self.comp.as_ptr(),
             10 => self.freeze.as_ptr(),
             11 => self.frz_mode.as_ptr(),
             12 => self.frz_sync.as_ptr(),
