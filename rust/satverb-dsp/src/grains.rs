@@ -10,7 +10,7 @@
 
 use crate::blocks::{Line, Rng};
 use satcomp_dsp::shapers::shaper;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 pub const VOICES: usize = 64;
 pub const SHAPE_NAMES: [&str; 8] = ["HANN", "TRIANGLE", "SAW UP", "SAW DOWN", "SQUARE", "TRAPEZOID", "EXP RISE", "EXP FALL"];
@@ -103,7 +103,11 @@ pub fn window(shape: u8, t: f64) -> f64 {
         5 => (4.0 * t).min(4.0 * (1.0 - t)).min(1.0),
         6 => ((4.0 * t).exp() - 1.0) / (4f64.exp() - 1.0),
         7 => ((4.0 * (1.0 - t)).exp() - 1.0) / (4f64.exp() - 1.0),
-        _ => 0.5 - 0.5 * (TAU * t).cos(),
+        // Hann: 0.5 - 0.5 cos(2 pi t) = sin(pi t)^2 (the polynomial sine, no libm call)
+        _ => {
+            let s = crate::blocks::sin_pi_half(0.5 - (t - 0.5).abs());
+            s * s
+        }
     }
 }
 
@@ -191,6 +195,8 @@ struct Voice {
     off: f64,
     step: f64,
     len: f64,
+    /// 1 / len
+    inv_len: f64,
     age: f64,
     gl: f64,
     gr: f64,
@@ -226,7 +232,8 @@ pub struct Grains {
     held: [f64; STREAMS],
     clock: f64,
     flip: bool,
-    edge: f64,
+    /// 1 / the hard-edge fade length (samples)
+    inv_edge: f64,
 }
 
 impl Grains {
@@ -246,7 +253,7 @@ impl Grains {
             held,
             clock: 0.0,
             flip: false,
-            edge: EDGE_S * sr,
+            inv_edge: 1.0 / (EDGE_S * sr),
         }
     }
 
@@ -349,6 +356,7 @@ impl Grains {
             off,
             step,
             len,
+            inv_len: 1.0 / len,
             age: 0.0,
             gl: a.cos() * std::f64::consts::SQRT_2 * gain,
             gr: a.sin() * std::f64::consts::SQRT_2 * gain,
@@ -393,9 +401,9 @@ impl Grains {
         let fx = s.fx;
         let sel = s.fx_shape;
         for v in self.v.iter_mut().filter(|v| v.on) {
-            let t = v.age / v.len;
+            let t = v.age * v.inv_len;
             let mut w = window(s.shape, t);
-            let e = (v.age.min(v.len - v.age) / self.edge).min(1.0);
+            let e = (v.age.min(v.len - v.age) * self.inv_edge).min(1.0);
             w *= e;
             let mut y = [self.buf[0].read(v.d.clamp(2.0, cap)), self.buf[1].read((v.d + v.off).clamp(2.0, cap))];
             if fx != FX_OFF {
