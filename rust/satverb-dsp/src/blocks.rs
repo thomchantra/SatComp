@@ -4,10 +4,10 @@
 use satcomp_dsp::shapers::shaper;
 use std::f64::consts::{PI, TAU};
 
-/// A delay line with 4-point Hermite reads. Read before you push: `read(d)` is the sample written `d` pushes ago, counted
+/// A delay line with 4-point Hermite reads, stored as f32 (half the memory; the math stays f64). Read before you push: `read(d)` is the sample written `d` pushes ago, counted
 /// from the push that comes next (so `d` = the delay in samples), `d` >= 2.
 pub struct Line {
-    buf: Vec<f64>,
+    buf: Vec<f32>,
     mask: usize,
     w: usize,
 }
@@ -15,7 +15,7 @@ pub struct Line {
 impl Line {
     pub fn new(max: usize) -> Self {
         let n = (max + 8).next_power_of_two();
-        Self { buf: vec![0.0; n], mask: n - 1, w: 0 }
+        Self { buf: vec![0.0f32; n], mask: n - 1, w: 0 }
     }
 
     pub fn clear(&mut self) {
@@ -30,13 +30,13 @@ impl Line {
     #[inline]
     pub fn push(&mut self, x: f64) {
         self.w = (self.w + 1) & self.mask;
-        self.buf[self.w] = x;
+        self.buf[self.w] = x as f32;
     }
 
     /// The sample `d` pushes old (d >= 1, integer).
     #[inline]
     pub fn tap(&self, d: usize) -> f64 {
-        self.buf[(self.w + self.mask + 1 - ((d - 1) & self.mask)) & self.mask]
+        self.buf[(self.w + self.mask + 1 - ((d - 1) & self.mask)) & self.mask] as f64
     }
 
     #[inline]
