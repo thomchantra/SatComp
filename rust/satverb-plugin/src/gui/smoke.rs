@@ -261,7 +261,8 @@ fn script() -> (u64, Vec<String>) {
     r.drag(520.0, 186.0, 520.0, 176.0); // SHIMMER PITCH
     r.click(795.0, 16.0); // CLEAR
     r.click(818.0, 186.0); // FREEZE
-    r.drag(818.0, 236.0, 818.0, 226.0); // HPF (the OUT filters, FREEZE page closed)
+    r.click(818.0, 234.0); // FILTER: the next mode
+    r.drag(795.0, 262.0, 795.0, 252.0); // HP (the OUT filters, FREEZE page closed)
     r.drag(818.0, 300.0, 818.0, 290.0); // MONO SUB
     r.click(854.0, 186.0); // the FREEZE page
     r.drag(818.0, 308.0, 818.0, 315.0); // freeze DECAY
@@ -306,7 +307,7 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     assert_eq!(h1, h2, "frames differ between two identical runs");
     for want in [
         "Delay ", "Delay Feedback", "Delay Mode", "Cloud Feedback", "Cloud Freq", "Cloud BW", "Cloud Sat ", "Cloud Sat Stage", "Cloud Sat Drive", "Cloud Sat Bias", "Cloud Sat Tile", "Cloud Sat Asym", "Cloud Sat Shape", "Vaporize ",
-        "Grain Density", "Grain FX", "Slot 3", "Shimmer Shift", "Clear", "Freeze ", "Out HP", "Mono Sub", "Freeze Decay", "Slot 1", "Mix", "In Gain", "Comp", "Out Gain", "Mute", "Oversampling", "Bypass", "Gate ",
+        "Grain Density", "Grain FX", "Slot 3", "Shimmer Shift", "Clear", "Freeze ", "Out Filter Mode", "Out HP", "Mono Sub", "Freeze Decay", "Slot 1", "Mix", "In Gain", "Comp", "Out Gain", "Mute", "Oversampling", "Bypass", "Gate ",
         "Gate Threshold",
     ] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");

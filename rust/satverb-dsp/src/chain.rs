@@ -52,6 +52,11 @@ pub const M_GDLY: u8 = 13;
 pub const M_RAIN: u8 = 14;
 pub const M_DROP: u8 = 15;
 pub const MEMBERS: usize = 16;
+/// HPF / LPF modes (`ChainParams::flt_mode`)
+pub const FLT_MIX: u8 = 0;
+pub const FLT_WET: u8 = 1;
+pub const FLT_SIDE: u8 = 2;
+pub const FLT_NAMES: [&str; 3] = ["MIX", "WET", "SIDE"];
 /// An empty slot (a duplicate, or a value out of range).
 pub const NONE: u8 = 255;
 pub const MEMBER_NAMES: [&str; MEMBERS] = [
@@ -212,6 +217,9 @@ pub struct ChainParams {
     pub mono_sub: f64,
     /// OUT COMP: the one-knob compressor on the wet, 0..1 (0 = off; low levels the tail, high punches)
     pub comp: f64,
+    /// what HPF / LPF act on: FLT_MIX (the final blend, dry included), FLT_WET (only what the chain adds to the dry), FLT_SIDE
+    /// (the side of the chain's output: tames hi sides, lows too)
+    pub flt_mode: u8,
     /// IN GAIN, dB (pass 5)
     pub in_db: f64,
     /// MUTE: the input fades out of everything; the tails ring on
@@ -265,6 +273,7 @@ impl Default for ChainParams {
             out_lp: 20000.0,
             mono_sub: 20.0,
             comp: 0.0,
+            flt_mode: FLT_MIX,
             in_db: 0.0,
             mute: false,
             solo: 0,
@@ -333,6 +342,7 @@ pub struct Chain {
     fade_step: f64,
     /// the OUT stage on the wet: HP / LP, then MONO SUB (SatDiff's blocks)
     out_flt: satdiff_dsp::filters::FxFilter,
+    out_side: satdiff_dsp::filters::FxFilter,
     out_sub: satdiff_dsp::filters::OutHp,
     out_comp: satcomp_dsp::onecomp::OneComp,
     /// per slot: the member in it, the one fading out of it (NONE = none) and that one's gain (1 -> 0), the crossfade step
@@ -384,6 +394,7 @@ impl Chain {
             p,
             delay: DelayModule::new(sr),
             out_flt: satdiff_dsp::filters::FxFilter::new(sr),
+            out_side: satdiff_dsp::filters::FxFilter::new(sr),
             out_sub: satdiff_dsp::filters::OutHp::new(sr),
             out_comp: satcomp_dsp::onecomp::OneComp::new(sr),
             reverbs: (0..RVB_N as u8).map(|a| ReverbModule::new(sr, a)).collect(),
@@ -492,6 +503,7 @@ impl Chain {
         self.range = if q.gate_range_db <= -89.0 { 0.0 } else { 10f64.powf(q.gate_range_db.min(0.0) / 20.0) };
         self.out_g = 10f64.powf(q.out_db / 20.0);
         self.out_flt.set(q.out_hp, q.out_lp);
+        self.out_side.set(q.out_hp, q.out_lp);
         self.out_sub.set(q.mono_sub, false, true, snap);
         self.out_comp.set(q.comp);
         self.in_g = 10f64.powf(q.in_db.clamp(-60.0, 24.0) / 20.0);
@@ -563,6 +575,7 @@ impl Chain {
             self.clear_member(m);
         }
         self.out_flt.reset();
+        self.out_side.reset();
         self.out_comp.reset();
         self.looper.clear();
     }
@@ -855,9 +868,29 @@ impl Chain {
             v = self.gate_slot(v, x, key);
         }
         // the chain's own dry share counts as wet here (MIX crossfades dry against the whole chain)
-        let wet = self.out_comp.tick(self.out_sub.tick(self.out_flt.tick([v[0] * self.clr_g, v[1] * self.clr_g])));
+        let vc = [v[0] * self.clr_g, v[1] * self.clr_g];
+        let mode = self.p.flt_mode;
+        let vf = match mode {
+            // only what the chain adds to the dry is filtered
+            FLT_WET => {
+                let f = self.out_flt.tick([vc[0] - dry[0], vc[1] - dry[1]]);
+                [dry[0] + f[0], dry[1] + f[1]]
+            }
+            // the side alone
+            FLT_SIDE => {
+                let (mid, side) = (0.5 * (vc[0] + vc[1]), 0.5 * (vc[0] - vc[1]));
+                let s = self.out_side.tick([side, side])[0];
+                [mid + s, mid - s]
+            }
+            _ => vc,
+        };
+        let wet = self.out_comp.tick(self.out_sub.tick(vf));
         let m = self.p.mix.clamp(0.0, 1.0);
-        let y = [(dry[0] * (1.0 - m) + wet[0] * m) * self.out_g, (dry[1] * (1.0 - m) + wet[1] * m) * self.out_g];
+        let mut y = [dry[0] * (1.0 - m) + wet[0] * m, dry[1] * (1.0 - m) + wet[1] * m];
+        if mode == FLT_MIX {
+            y = self.out_flt.tick(y);
+        }
+        let y = [y[0] * self.out_g, y[1] * self.out_g];
         let c = self.cs_c;
         self.cs[0] += (y[0] * y[1] - self.cs[0]) * c;
         self.cs[1] += (y[0] * y[0] - self.cs[1]) * c;

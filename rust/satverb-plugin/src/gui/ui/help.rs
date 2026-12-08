@@ -107,6 +107,7 @@ const DLY_MOD: Help = h("MOD / RATE", "Smooth random movement of the delay lines
 const TENSION: Help = h("TENSION", "SPRING: slack and dark at 0, taut and bright at 100 %.");
 const CHIRP: Help = h("CHIRP", "SPRING: how strongly the spring's drip sweeps down.");
 const OUT_M: Help = h("OUT", "The module's output level, after its MIX (also: drag the module's meter).");
+const FLT_MODE: Help = h("FILTER", "What HP / LP act on. [MIX] the final blend, dry included; [WET] only what the modules add to the dry, before the blend; [SIDE] the side of the wet alone: LP tames hi sides, HP thins the lows' width.\n[Click] Cycles\n[Drag] Steps through");
 const COMP: Help = h("COMP", "One knob on the wet, before MIX. Low: evens the tail out (slow, no pumping); high: punch (the attack passes, then it clamps). The accent bar from the right is the gain reduction as it moves (12 dB = full).");
 const MOD_MODE: Help = h(
     "MODE",
@@ -213,6 +214,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             17 => OUT_HP,
             18 => OUT_LP,
             19 => MONO_SUB,
+            9 => FLT_MODE,
             8 => COMP,
             20 => GATE_ON,
             21 => GATE_MODE,

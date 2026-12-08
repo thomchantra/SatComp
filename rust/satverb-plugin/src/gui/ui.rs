@@ -56,6 +56,7 @@ const S_OUT_HP: usize = 17;
 const S_OUT_LP: usize = 18;
 const S_MONO_SUB: usize = 19;
 const S_COMP: usize = 8;
+const S_FLT_MODE: usize = 9;
 const S_GATE_ON: usize = 20;
 const S_GATE_MODE: usize = 21;
 const S_OUT_GAIN: usize = 22;
@@ -1092,6 +1093,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_IN_GAIN => format!("{:+.1}", v),
         S_OUT_GAIN => format!("{:+.1}dB", v),
         V_OCT => choice(&satverb_dsp::grains::OCT_NAMES, v),
+        S_FLT_MODE => choice(&satverb_dsp::chain::FLT_NAMES, v),
         S_FRZ_MODE => choice(&FRZ_MODES, v),
         S_FRZ_SYNC | D_SYNC => choice(&SYNC_MODES, v),
         S_FRZ_DIV | D_DIV | D_DIV_R => choice(&DIV_NAMES, v),
@@ -3629,7 +3631,8 @@ impl<'a> Gui<'a> {
         let keep = self.dk;
         self.set_dk(keep * 0.16);
         self.setc(false);
-        self.cv.fill(x, y, w, hh + 1.0);
+        let ta0 = self.n2t(na, self.sget(na));
+        self.cv.fill(x, y, (ta0 * w).round().max(1.0), hh + 1.0);
         self.set_dk(keep);
         self.setc(act == na as i32);
         self.cv.boxr(x, y, w, hh + 1.0);
@@ -4698,6 +4701,13 @@ impl<'a> Gui<'a> {
         self.in_meter(COL_MTR, my, 20.0, mh);
         self.out_meter(COL_MTR + 22.0, my, 20.0, mh);
         let sq = STRIP_H;
+        // the output MIX gets the faint fill too: its width is the share
+        let keep = self.dk;
+        self.set_dk(keep * 0.16);
+        self.setc(false);
+        let tm = self.n2t(S_MIX, self.sget(S_MIX));
+        self.cv.fill(COL_MTR, STRIP_Y, (tm * sq).round().max(1.0), STRIP_H);
+        self.set_dk(keep);
         self.cell(S_MIX, COL_MTR, STRIP_Y, sq, STRIP_H, "MIX");
 
         // ---------- OUTPUT: [#][GATE], correlation + goniometer, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, OUT GAIN
@@ -4714,7 +4724,7 @@ impl<'a> Gui<'a> {
         } else {
             self.freeze_main(COL_OUT, R1, OUT_W, CH);
             self.set_dk(bd);
-            self.cell2(S_OUT_HP, S_OUT_LP, COL_OUT, R2, OUT_W, CH, "HPF", "LPF");
+            self.filter_cell(COL_OUT, R2, OUT_W, CH);
             self.cell(S_MONO_SUB, COL_OUT, R3, OUT_W, CH, "MONO SUB");
         }
         self.set_dk(bd);
@@ -4724,6 +4734,56 @@ impl<'a> Gui<'a> {
         let ox = COL_MTR + sq + 8.0;
         self.cell(S_OUT_GAIN, ox, STRIP_Y, COL_OUT + OUT_W - ox, STRIP_H, "OUT GAIN");
         self.route_drop(order, modules_shown);
+    }
+
+    /// FILTER: the mode on top (click cycles MIX / WET / SIDE, hold-drag up / down steps), HP | LP side by side under it.
+    fn filter_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let hh = (h * 0.5).floor();
+        let names = satverb_dsp::chain::FLT_NAMES;
+        let n = S_FLT_MODE;
+        let last = names.len() as i32 - 1;
+        let cur = ((self.sget(n) + 0.5).floor() as i32).clamp(0, last);
+        self.help_slot(n, x, y, w, hh);
+        let hv = self.hit(x, y, w, hh) && self.menu.is_none();
+        if hv && self.press && self.act == 0 {
+            self.mpick = Some((n, self.my, cur, false));
+            self.press = false;
+        }
+        let mut held = false;
+        if let Some((s, y0, c0, moved)) = self.mpick {
+            if s == n {
+                if self.down {
+                    held = true;
+                    let steps = ((y0 - self.my) / 12.0).trunc() as i32;
+                    if moved || steps != 0 {
+                        let nx = (c0 + steps).clamp(0, last);
+                        if nx != cur {
+                            self.click_set(n, nx as f32);
+                        }
+                        self.mpick = Some((s, y0, c0, true));
+                    }
+                } else {
+                    self.mpick = None;
+                    if !moved {
+                        self.click_set(n, ((cur + 1) % (last + 1)) as f32);
+                    }
+                }
+            }
+        }
+        if hv && self.wheel != 0 {
+            self.click_set(n, (cur + if self.wheel > 0 { 1 } else { -1 }).clamp(0, last) as f32);
+            self.wheel = 0;
+        }
+        let cur = ((self.sget(n) + 0.5).floor() as i32).clamp(0, last);
+        self.setc(held);
+        self.cv.boxr(x, y, w, hh + 1.0);
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor() + 1.0, "FILTER");
+        self.cv.textr(x, y + ((hh - 8.0) * 0.5).floor() + 1.0, w - 3.0, names[cur as usize]);
+        self.setc(false);
+        let hw = (w * 0.5).floor();
+        self.cell1(S_OUT_HP, x, y + hh, hw + 1.0, h - hh, "HP");
+        self.cell1(S_OUT_LP, x + hw, y + hh, w - hw, h - hh, "LP");
     }
 
     /// IN GAIN over COMP (row 4 of the output column). COMP's gain reduction runs as an accent bar from the right over its
