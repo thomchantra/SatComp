@@ -3306,9 +3306,9 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// The output column's spectrum view (SatEQ's analyser): the output's mid as a line over its side hatched underneath, the
-    /// gap to the input's mid shaded (inverted accent = the output is louder, accent = quieter), and on top a stripe whose
-    /// brightness is the side energy the plug-in adds over the input's, per frequency (where the effect spreads the image).
+    /// The output column's spectrum view (SatEQ's analyser): the output's mid as a line, its side as a dotted line, the gap to
+    /// the input's mid shaded (inverted accent = the output is louder, accent = quieter), and on top a stripe whose opacity is
+    /// the side energy the plug-in adds over the input's, per frequency (0 dB = white, -60 dB = dark).
     fn io_spectrum(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let sh = self.env.shared;
         sh.spec_vis_ms.store(sh.now_ms(), Ordering::Relaxed);
@@ -3324,15 +3324,19 @@ impl<'a> Gui<'a> {
             c[i] = sp.columns(n, sr);
         }
         let keep = self.dk;
-        // the stripe: 0 .. +24 dB of added side energy = dark .. full UI colour (silent sides stay dark)
+        // the stripe: the side energy the plug-in adds over the input's (power difference), as opacity on a dB map: 0 dB =
+        // full UI colour, -60 dB and below = dark (grey in between keeps the range readable)
         let (sy, shh) = (y + 2.0, 5.0);
         self.setc(false);
         for i in 0..n {
-            let (so, sd) = (c[1][i], c[3][i]);
-            let add = if so > -95.0 { ((so - sd.max(-110.0)) / 24.0).clamp(0.0, 1.0) } else { 0.0 };
-            if add > 0.02 {
-                self.set_dk(keep * add);
-                self.cv.fill(x + 1.0 + i as f32, sy, 1.0, shh);
+            let (po, pd) = (10f32.powf(c[1][i] * 0.1), 10f32.powf(c[3][i] * 0.1));
+            let added = po - pd;
+            if added > 1e-6 {
+                let a = ((10.0 * added.log10() + 60.0) / 60.0).clamp(0.0, 1.0);
+                if a > 0.02 {
+                    self.set_dk(keep * a * a);
+                    self.cv.fill(x + 1.0 + i as f32, sy, 1.0, shh);
+                }
             }
         }
         self.set_dk(keep);
@@ -3342,14 +3346,6 @@ impl<'a> Gui<'a> {
         let (py, ph) = (sy + shh + 3.0, h - (shh + 5.0) - 12.0);
         let hh = |v: f32| (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (ph - 1.0)).floor();
         let base = py + ph;
-        self.set_dk(keep * 0.45);
-        for i in (0..n).step_by(2) {
-            let b = hh(c[1][i]);
-            if b > 0.0 {
-                self.cv.fill(x + 1.0 + i as f32, base - b, 1.0, b);
-            }
-        }
-        self.set_dk(keep);
         let inv = satcomp_ui::canvas::gain_colour(self.cv.bk, self.cv.fg, self.cv.ac);
         let mut prev: Option<f32> = None;
         for i in 0..n {
@@ -3373,6 +3369,16 @@ impl<'a> Gui<'a> {
             self.cv.fill(x + 1.0 + i as f32, base - b, 1.0, (b - a).max(1.0));
             prev = Some(ho);
         }
+        // the side: a dotted line (every other column) over the mid and the shading
+        self.setc(false);
+        self.set_dk(keep * 0.8);
+        for i in (0..n).step_by(2) {
+            let b = hh(c[1][i]);
+            if b > 0.0 {
+                self.cv.fill(x + 1.0 + i as f32, base - b, 1.0, 1.0);
+            }
+        }
+        self.set_dk(keep);
         self.setc(false);
     }
 
