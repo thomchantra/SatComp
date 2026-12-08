@@ -21,7 +21,7 @@ use satcomp_dsp::shapers::{shaper, tile_applies, Curve, ShaperLut, MAX_BEND, MIN
 use satverb_dsp::strip::{comp_gain_at, comp_gain_curve, StripParams, POST};
 use satverb_dsp::chain::{
     engine, family, reverb_algo, reverb_member, texture_algo, texture_member, valid_slots, ChainParams, ENG_DLY, ENG_RVB, FAMILY_MEMBERS, FAMILY_NAMES, FRZ_TAIL,
-    GATE_DUCK, MEMBERS, MEMBER_NAMES, MEMBER_SHORT, M_BOUNCE, M_DLY, M_DROP, M_GDLY, M_RAIN, M_RSO, M_SHM, M_VAP, NONE, SRC_MIDI,
+    GATE_DUCK, MEMBERS, MEMBER_NAMES, MEMBER_SHORT, M_BOUNCE, M_DLY, M_DROP, M_GDLY, M_RAIN, M_RSO, M_SHM, M_VAP, NONE, SRC_ARP, SRC_MIDI,
 };
 use satverb_dsp::delay::{DUAL, SPRING, SPRING_MS};
 use satverb_dsp::filter::Band;
@@ -64,6 +64,15 @@ const S_RELEASE: usize = 29;
 const S_RANGE: usize = 30;
 const S_NOTE: usize = 31;
 const S_CH: usize = 32;
+// the GATE pass (spec 23.2): key detector + filters, SOURCE ARP
+const S_RMS: usize = 35;
+const S_SC_HP: usize = 36;
+const S_SC_LP: usize = 37;
+const S_ARP_SYNC: usize = 38;
+const S_ARP_HZ: usize = 39;
+const S_ARP_DIV: usize = 59;
+const S_DUTY: usize = 60;
+const S_SMOOTH: usize = 61;
 const S_MIX: usize = 47;
 // DELAY
 const D_ON: usize = 40;
@@ -195,6 +204,8 @@ const DP_CAVE: usize = 628;
 const DP_CAVE_SIZE: usize = 629;
 const DP_FREQ: usize = 630;
 const DP_BW: usize = 631;
+const DP_DENS: usize = 632;
+const DP_STRIKE: usize = 633;
 const BN_SYNC: usize = 640;
 const BN_DROP: usize = 641;
 const BN_DIV: usize = 642;
@@ -301,7 +312,7 @@ fn member_of(n: usize) -> Option<u8> {
         110..=117 | 152..=154 => M_SHM,
         120..=124 | 155..=157 | 430..=432 => M_RSO,
         600..=610 => M_RAIN,
-        620..=631 => M_DROP,
+        620..=633 => M_DROP,
         640..=649 => M_BOUNCE,
         660..=672 => M_GDLY,
         _ => return None,
@@ -422,7 +433,7 @@ struct MItem {
 /// Meter ranges: (dB span, dB values labelled), cycled by clicking the bars.
 const VU_RANGES: [(f32, &[i32]); 4] = [(48.0, &[-6, -12, -24, -36]), (24.0, &[-3, -6, -12, -18]), (72.0, &[-12, -24, -48, -60]), (12.0, &[-2, -4, -6, -9])];
 
-const MENU_ROWS: usize = 18;
+const MENU_ROWS: usize = 24;
 const MENU_ROW_H: f32 = 14.0;
 
 /// Window scale steps (percent of the W x H base size).
@@ -609,6 +620,10 @@ impl State {
         }
         sp(V_RATE, 1, 2, 0.01);
         sp(S_ATTACK, 1, 0, 0.1);
+        sp(S_SC_HP, 1, 1, 1.0);
+        sp(S_SC_LP, 1, 2, 1.0);
+        sp(S_ARP_HZ, 1, 0, 0.01);
+        sp(S_RMS, 2, 1, 0.1);
         sp(S_HOLD, 2, 1, 1.0);
         sp(S_RANGE, 0, 1, 0.1);
         sp(H_SHIFT, 0, 0, 1.0);
@@ -751,6 +766,13 @@ impl State {
         if edit {
             self.cedit = k as i32;
         }
+    }
+
+    /// Tests: open the About page.
+    #[cfg(test)]
+    pub(crate) fn open_about(&mut self) {
+        let pal = self.pal;
+        self.app.toggle_about(pal);
     }
 
     /// The parameter snapshot the viewports are drawn from (with the editor's pending writes on top, so they follow the mouse).
@@ -907,13 +929,13 @@ impl<'a> DerefMut for Gui<'a> {
 /// About page copy. Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
     &["Any three of sixteen effects in series, each with its own saturator.", "Tails that get dirtier as they ring :>"],
-    &["The delays: [DELAY] (ECHO / PING / DUAL / SPRING), BOUNCE (a ball coming to rest) and GRAIN DELAY. The reverbs ROOM, CHAMBER, TILE, PLATE, HALL, CLOUD, TANK and VAST, the huge one. The textures VAPORIZE (granular), SHIMMER (a pitch loop), RESONATOR (bowls to cymbals), RAIN (a noise floor or a rain of its own) and WATERDROP (drops struck by the attacks). Each keeps its own settings."],
+    &["The delays: [DELAY] (ECHO / PING / DUAL / SPRING), BOUNCE (a ball coming to rest) and GRAIN DELAY. The reverbs ROOM, CHAMBER, TILE, PLATE, HALL, CLOUD, TANK and VAST, the huge one. The textures VAPORIZE (granular), SHIMMER (a pitch loop), RESONATOR (bowls to cymbals), RAIN (a noise floor or a rain of its own) and WATERDROP (drops falling while the input sounds, a burst on each attack). Each keeps its own settings."],
     &["The three columns are the slots. Right-click a column's head for the member menu (or step with its arrows); a member from another slot swaps with it. [INITIALIZE MODULE] resets that effect."],
     &["[ROUTING]: click a chip to switch an effect (or the gate) on or off, drag it to change the order, or drag a column's number onto another column to swap the two."],
     &["Each module's [SAT] strip: a shape, [STAGE] ([PRE], [POST], in the [LOOP], or [WEAR]: every pass a little more worn) and [DRIVE], level matched. [=] opens the big view: BIAS, TILE, ASYM and your own curve (the pencil)."],
     &["[FREEZE] holds the sound: [TAIL] the tails, [LOOP] the last [RATE] of the input as a loop in place of the dry, [L>VRB] that loop into the modules only. [CLEAR] wipes every tail."],
-    &["[GATE] (output column) opens the gate page: a gate or ducker, keyed by the dry, a sidechain or MIDI notes, wherever it sits in the chain."],
-    &["[S] solos a slot (the others pass through, the gate still applies). [MUTE] cuts the input and lets the tails ring out."],
+    &["[GATE] (output column) opens the gate page: a gate or ducker, keyed by the dry, a sidechain, MIDI notes or its own square ARP, wherever it sits in the chain."],
+    &["[Shift+click] a module's tag or chip solos it (the others pass through, the gate still applies). [MUTE] cuts the input and lets the tails ring out."],
     &["== Meters ==", "[I] hatched, [O] solid; a meter per module beside its display; the correlation over the goniometer"],
 ];
 const ABOUT_MISC: &[&str] = &[
@@ -925,6 +947,7 @@ const ABOUT_MISC: &[&str] = &[
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1a pass 6", &["GATE: SOURCE ARP (an internal square gate: FREE / SYNC RATE, DUTY, SMOOTH), the key's RMS window and HP / LP, drag the scope up / down for THRESHOLD; one MIDI CH for the gate and RESONATOR TRACK. WATERDROP falls steadily while the input sounds (DENSITY), attacks STRIKE a burst on top. SOLO is shift+click on a module's tag or chip. One member menu (the whole roster, the ones in use in the accent). RESONATOR TRACK / GLIDE under its view."]),
     ("v0.1a pass 5", &["Six new members: CHAMBER, TILE, BOUNCE, GRAIN DELAY, RAIN, WATERDROP. RESONATOR DAMP + GLIDE. SOLO per slot, MUTE, IN GAIN; the meters are faders (I / O = IN / OUT GAIN, a module's = its OUT); MIX | IN | OUT squares. Loudness matched across members. The sat curves move with the signal; the band graphs show the module's sound (sum, and the side in the accent). Fixes: DAW bypass flip-flop, the UI stalling while a host menu is open (macOS), a blown-up editor after a wake / display change (macOS)."]),
     ("v0.1a pass 4", &["Every effect is a member with its own settings: DELAY, six reverbs, three textures. Any three in the slots (TANK > PLATE > CLOUD, VAPORIZE > SHIMMER ...), a click-free crossfade on a change, the member menu with INITIALIZE MODULE, GATE POSITION. Presets from pass 3 load what still maps."]),
     ("v0.1a pass 3", &["Columns follow ROUTING (drag a number to swap), GATE as a routing slot, OUT per module + module meters, DELAY OFFSET / TAPE / MOD, SPRING TENSION / CHIRP, REVERB MOD SHAPE / TARGET + character cells, SCALE, RESONATOR TAME + vibrato, the SAT view: BIAS / TILE / ASYM and a drawn curve."]),
@@ -1018,6 +1041,25 @@ fn fmt_slot(n: usize, v: f32) -> String {
             if k < 0 { "ANY".into() } else { note_name(k) }
         }
         S_CH => choice(&MIDI_CHANNELS, v),
+        S_RMS => {
+            if v < 0.05 { "PEAK".into() } else { ms(v) }
+        }
+        S_SC_HP => {
+            if v <= 20.5 { "OFF".into() } else { hz(v) }
+        }
+        S_SC_LP => {
+            if v >= 19900.0 { "OFF".into() } else { hz(v) }
+        }
+        S_ARP_SYNC => choice(&SYNC_MODES, v),
+        S_ARP_DIV => choice(&DIV_NAMES, v),
+        S_ARP_HZ => {
+            if v >= 10.0 { format!("{:.1}Hz", v) } else { format!("{:.2}Hz", v) }
+        }
+        S_DUTY => format!("{:.0}/{:.0}", v, 100.0 - v),
+        DP_DENS => {
+            let r = if p <= 0.0 { 0.0 } else { 0.5 * 160f32.powf(p) };
+            if r <= 0.0 { "OFF".into() } else if r >= 10.0 { format!("{:.0}/s", r) } else { format!("{:.1}/s", r) }
+        }
         D_MODE => choice(&DLY_MODES, v),
         D_FREQ | R_FREQ | H_FREQ => hz(v),
         R_RATE | D_MOD_RATE | H_MOD_RATE | O_MOD_RATE => {
@@ -1577,7 +1619,7 @@ impl<'a> Gui<'a> {
             if press {
                 if inside && row >= 0 && (row as usize) < rows {
                     if let Some(it) = m.items.get(m.scroll + row as usize) {
-                        if it.kind == 0 {
+                        if it.kind == 0 || it.kind == 3 {
                             chosen = Some((it.id, m.kind));
                         } else {
                             return self.eat_menu_input();
@@ -1654,7 +1696,8 @@ impl<'a> Gui<'a> {
                 }
                 _ => {
                     let hot = self.hit(x, y, mw, mh) && hov == i as i32;
-                    self.setc(false);
+                    // kind 3: an item in use (the member menu's members in a slot) in the accent
+                    self.setc(it.kind == 3);
                     if hot {
                         self.cv.fill(x + 1.0, iy, mw - 2.0, MENU_ROW_H);
                         self.cv.setbg();
@@ -2015,9 +2058,10 @@ impl<'a> Gui<'a> {
     }
 
     /// A slot column's head: [#] (its place in ROUTING; drag it onto another column to swap the two), [TAG] (the family; lit
-    /// while the member is on; click = on / off) and [< NAME >] (DELAY: its mode; REVERB / TEXTURE: the member, the arrows
-    /// step to the next one of the family not in another slot, the name opens the member menu). Right-click the tag or the
-    /// name = the member menu (Initialize module, then the sixteen members). [S] solos the slot.
+    /// while the member is on; click = on / off; shift+click = SOLO, accent while soloed, the label reads SOLO while shift
+    /// is held) and [< NAME >] (DELAY: the arrows step its mode; others: the arrows step to the next member of the family
+    /// not in another slot). Click the name or right-click the head = the member menu (Initialize module, then the sixteen
+    /// members).
     fn module_head(&mut self, k: usize, m: u8, x: f32, bd: f32, order: [u8; 4]) {
         self.set_dk(bd);
         self.route_num(k as u8, x, TAG_Y, order);
@@ -2040,19 +2084,26 @@ impl<'a> Gui<'a> {
             self.rpress = false;
             self.open_member_menu(k, m, x, TAG_Y + 20.0);
         }
-        if self.hbtn(x, TAG_Y, tw, 20.0, tag, on as u8) {
-            self.click_set(on_s, if on { 0.0 } else { 1.0 });
-        }
-        // [S]: solo this slot (a mute macro over the other two; the gate still applies; saved with the project)
+        // shift+click: SOLO this slot (a mute macro over the other two; the gate still applies; saved with the project)
         let solo = self.env.params.solo.load(Ordering::Relaxed);
-        let sx = x + tw + 2.0;
-        if self.hbtn(sx, TAG_Y, 18.0, 20.0, "S", (solo & (1 << k) != 0) as u8) {
-            self.env.params.solo.store((solo ^ (1 << k)) & 7, Ordering::Relaxed);
+        let soloed = solo & (1 << k) != 0;
+        let lbl = if self.shift { "SOLO" } else { tag };
+        if self.hbtn(x, TAG_Y, tw, 20.0, lbl, if soloed { 2 } else { on as u8 }) {
+            if self.shift {
+                self.env.params.solo.store((solo ^ (1 << k)) & 7, Ordering::Relaxed);
+            } else {
+                self.click_set(on_s, if on { 0.0 } else { 1.0 });
+            }
         }
-        self.help_area("solo", sx, TAG_Y, 18.0, 20.0);
         self.dim_if(!on, bd);
-        let (mx, mw) = (sx + 20.0, w - tw - 22.0);
+        let (mx, mw) = (x + tw + 2.0, w - tw - 2.0);
         if m == M_DLY {
+            // the name opens the member menu (the whole roster); the arrows step DELAY's modes
+            let aw = 16.0;
+            if self.hit(mx + aw, TAG_Y, mw - 2.0 * aw, 20.0) && self.press && self.act == 0 && self.menu.is_none() {
+                self.press = false;
+                self.open_member_menu(k, m, mx + aw, TAG_Y + 20.0);
+            }
             self.arrow_sel(D_MODE, mx, TAG_Y, mw, 20.0, &DLY_MODES);
         } else {
             self.member_sel(k, m, mx, TAG_Y, mw, 20.0);
@@ -2112,13 +2163,17 @@ impl<'a> Gui<'a> {
             items.push(MItem { label: String::new(), kind: 2, id: -1 });
         }
         for f in 0..3u8 {
+            if f > 0 {
+                items.push(MItem { label: String::new(), kind: 2, id: -1 });
+            }
             items.push(MItem { label: FAMILY_NAMES[f as usize].into(), kind: 1, id: -1 });
             for &v in FAMILY_MEMBERS[f as usize] {
-                let label = match cols.iter().position(|&c| c == v) {
-                    Some(j) if j != k => format!("{}  [{}]", MEMBER_NAMES[v as usize], j + 1),
-                    _ => MEMBER_NAMES[v as usize].to_string(),
+                let used = cols.iter().position(|&c| c == v);
+                let label = match used {
+                    Some(j) => format!("{}  [{}]", MEMBER_NAMES[v as usize], j + 1),
+                    None => MEMBER_NAMES[v as usize].to_string(),
                 };
-                items.push(MItem { label, kind: 0, id: v as i32 });
+                items.push(MItem { label, kind: if used.is_some() { 3 } else { 0 }, id: v as i32 });
             }
         }
         self.menu = Some(Menu { kind: MenuKind::Member(k), x, y, items, checked: m as i32, scroll: 0 });
@@ -2929,41 +2984,46 @@ impl<'a> Gui<'a> {
         self.cv.text_n(x + 4.0, y + 4.0, &format!("{} {:.0}dB", RAIN_MODES[(r.mode as usize).min(1)], r.level_db));
     }
 
-    /// WATERDROP: what one attack strikes, as stems across SPREAD (COUNT drops, the first the tallest), each topped by its
-    /// drop (bigger = lower PITCH); the time window under it.
+    /// WATERDROP: the steady fall (drops at DENSITY landing at random places, each a stem topped by its drop: bigger =
+    /// lower TONE, RAND varies them), refreshed as they fall; the attack burst's COUNT in the accent when STRIKE is up.
     fn drops_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         let d = self.env.dsp.textures[WATERDROP as usize].drops;
-        let spread = 0.8 * d.spread.clamp(0.0, 1.0) as f32;
-        let win = (spread * 1.25).max(0.1);
+        let rate = d.rate() as f32;
         let (bx, bw) = (x + 6.0, w - 12.0);
-        let (base, span) = (y + h - 14.0, h - 30.0);
-        let n = d.count.clamp(1, 12);
-        let hash = |i: u32| -> f32 {
-            let mut v = i.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995;
+        let (base, span) = (y + h - 4.0, h - 22.0);
+        let hash = |i: u32, s: u32| -> f32 {
+            let mut v = i.wrapping_mul(0x9E37_79B9) ^ s.wrapping_mul(0x85EB_CA6B) ^ 0x5bd1_e995;
             v ^= v >> 13;
             v = v.wrapping_mul(0x2C1B_3C6D);
+            v ^= v >> 15;
             (v & 0xFFFF) as f32 / 65535.0
         };
         self.cv.fill(x + 1.0, base, w - 2.0, 1.0);
+        // the steady fall: up to 24 drops on view, each lives ~0.6 s at its own phase, so DENSITY reads as how many show
+        let n = (rate * 0.6).ceil().min(24.0) as u32;
+        let rnd = d.size_rand.clamp(0.0, 1.0) as f32;
         for i in 0..n {
-            let t = if i == 0 { 0.0 } else { spread * hash(i as u32) };
-            let a = if i == 0 { 1.0 } else { 0.45 + 0.45 * hash(i as u32 + 40) };
-            let px = (bx + t / win * bw).floor();
-            let hh = (a * span).floor().max(3.0);
-            let rnd = (hash(i as u32 + 80) - 0.5) * d.size_rand.clamp(0.0, 1.0) as f32;
-            let rad = (1.5 + 3.0 * (1.0 - (d.size as f32 + rnd).clamp(0.0, 1.0))).floor();
-            self.setc(i == 0);
+            let life = (self.now as f32 / 0.6 + hash(i, 7)).fract();
+            let gen = (self.now as f32 / 0.6 + hash(i, 7)).floor() as u32;
+            let px = (bx + hash(i, 11 + gen) * bw).floor();
+            let a = (0.35 + 0.65 * hash(i, 23 + gen)) * (1.0 - life);
+            let hh = (a * span).floor().max(2.0);
+            let tone = (d.size as f32 + (hash(i, 31 + gen) - 0.5) * rnd).clamp(0.0, 1.0);
+            let rad = (1.5 + 3.0 * (1.0 - tone)).floor();
+            self.setc(false);
             self.cv.fill(px, base - hh, 1.0, hh);
             self.cv.disc(px + 0.5, base - hh, rad);
         }
-        self.setc(false);
         self.cv.set_font(1);
-        self.cv.text_n(x + 4.0, y + 4.0, &format!("x{}", n));
-        self.cv.textr_n(x, y + 4.0, w - 4.0, &ms(spread * 1000.0));
-        self.cv.text_n(x + 4.0, y + h - 11.0, "0");
-        self.cv.textr_n(x, y + h - 11.0, w - 4.0, &ms(win * 1000.0));
+        let r = if rate <= 0.0 { "OFF".to_string() } else if rate < 10.0 { format!("{rate:.1}/s") } else { format!("{rate:.0}/s") };
+        self.cv.text_n(x + 4.0, y + 4.0, &r);
+        if d.strike > 0.0 {
+            self.setc(true);
+            self.cv.textr_n(x, y + 4.0, w - 4.0, &format!("x{} / {}", d.count.clamp(1, 12), ms(d.spread_s() as f32 * 1000.0)));
+        }
+        self.setc(false);
     }
 
     /// BOUNCE: the hits of the ball, each sooner and quieter by ELASTIC, the drop time first.
@@ -3470,18 +3530,26 @@ impl<'a> Gui<'a> {
                 self.cell2(RN_MOD, RN_MOD_RATE, c(1), R3, CW, CH, "GUST", "RATE");
             }
             WATERDROP => {
-                self.cell1(DP_SENS, x, DISP_Y, DISP_W, 16.0, "SENS");
-                self.drops_viz(x, DISP_Y + 15.0, DISP_W, DISP_H - 15.0);
-                self.help_area("drops", x, DISP_Y + 15.0, DISP_W, DISP_H - 15.0);
+                // the steady fall (SENS, DENSITY ...) over the viewport; the attack burst (STRIKE, COUNT over TIME) under it
+                let hw = (DISP_W * 0.5).floor();
+                self.cell1(DP_SENS, x, DISP_Y, hw + 1.0, 16.0, "SENS");
+                self.cell1(DP_STRIKE, x + hw, DISP_Y, DISP_W - hw, 16.0, "STRIKE");
+                self.drops_viz(x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                self.help_area("drops", x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                let keep = self.dk;
+                self.dim_if(self.env.dsp.textures[WATERDROP as usize].drops.strike <= 0.0, keep);
+                self.wheel_int(DP_COUNT, x, fy, hw + 1.0, 16.0);
+                self.cell1(DP_COUNT, x, fy, hw + 1.0, 16.0, "COUNT");
+                self.cell1(DP_SPREAD, x + hw, fy, DISP_W - hw, 16.0, "TIME");
+                self.set_dk(keep);
                 if theme {
                     return;
                 }
-                self.cell(DP_RISE, c(0), R1, CW, CH, "RISE");
-                self.cell(DP_DECAY, c(1), R1, CW, CH, "DECAY");
-                self.wheel_int(DP_COUNT, c(2), R1, CW, CH);
-                self.cell(DP_COUNT, c(2), R1, CW, CH, "COUNT");
+                self.cell(DP_DENS, c(0), R1, CW, CH, "DENSITY");
+                self.cell(DP_RISE, c(1), R1, CW, CH, "RISE");
+                self.cell(DP_DECAY, c(2), R1, CW, CH, "DECAY");
                 self.band_graph(DP_FREQ, DP_BW, c(0), R2, CW, CH, 1120 + k as i32);
-                self.cell2(DP_SPREAD, DP_WIDTH, c(1), R2, CW, CH, "TIME", "WIDTH");
+                self.cell(DP_WIDTH, c(1), R2, CW, CH, "WIDTH");
                 self.cell2(DP_CAVE, DP_CAVE_SIZE, c(2), R2, CW, CH, "CAVE", "SIZE");
                 self.cell2(DP_FREQ, DP_BW, c(0), R3, CW, CH, "FREQ", "BW");
                 self.cell2(DP_SIZE, DP_SIZE_R, c(1), R3, CW, CH, "TONE", "RAND");
@@ -3532,19 +3600,31 @@ impl<'a> Gui<'a> {
                 self.choice2(GD_STACK, GD_RATIO, c(1), R3, "STACK", "RATIO", &["OFF", "ON"], &GDL_RATIOS);
             }
             _ => {
-                self.reso_viz(x, DISP_Y, DISP_W, DISP_H);
-                self.help_area("reso", x, DISP_Y, DISP_W, DISP_H);
+                self.reso_viz(x, DISP_Y, DISP_W, DISP_H - 15.0);
+                self.help_area("reso", x, DISP_Y, DISP_W, DISP_H - 15.0);
+                // the footer: TRACK (OFF | MIDI | AUDIO) and GLIDE (between tracked notes)
+                let track = self.env.dsp.textures[RESONATOR as usize].reso.track as usize;
+                let tracking = track != TRACK_OFF as usize;
+                let hw = (DISP_W * 0.55).floor();
+                if let Some(i) = self.seg(x, fy, hw + 1.0, 16.0, &TRACK_NAMES, track.min(2)) {
+                    self.click_set(O_TRACK, i as f32);
+                    self.press = false;
+                }
+                self.help_slot(O_TRACK, x, fy, hw + 1.0, 16.0);
+                let keep = self.dk;
+                self.dim_if(!tracking, keep);
+                self.cell1(O_GLIDE, x + hw, fy, DISP_W - hw, 16.0, "GLIDE");
+                self.set_dk(keep);
                 if theme {
                     return;
                 }
-                let tracking = self.env.dsp.textures[RESONATOR as usize].reso.track != TRACK_OFF;
                 self.cell(O_TUNE, c(0), R1, CW, CH, if tracking { "TRANSPOSE" } else { "TUNE" });
                 self.cell(O_INH, c(1), R1, CW, CH, "INHARM");
                 self.cell(O_DEC, c(2), R1, CW, CH, "DECAY");
                 self.cell(O_DET, c(0), R2, CW, CH, "DETUNE");
-                self.cell2(O_BRI, O_DAMP, c(1), R2, CW, CH, "BRIGHT", "DAMP");
-                self.cell(O_TAME, c(2), R2, CW, CH, "TAME");
-                self.choice_val(O_TRACK, O_GLIDE, c(0), R3, "TRACK", "GLIDE", &TRACK_NAMES);
+                self.cell(O_BRI, c(1), R2, CW, CH, "BRIGHT");
+                self.cell(O_DAMP, c(2), R2, CW, CH, "DAMP");
+                self.cell(O_TAME, c(0), R3, CW, CH, "TAME");
                 self.cell2(O_MOD, O_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
             }
         }
@@ -4094,6 +4174,9 @@ impl<'a> Gui<'a> {
                     if shown != order {
                         self.set_order(shown);
                     }
+                } else if self.shift && t < 3 {
+                    let solo = self.env.params.solo.load(Ordering::Relaxed);
+                    self.env.params.solo.store((solo ^ (1 << t)) & 7, Ordering::Relaxed);
                 } else if let Some(k) = on_of(t) {
                     let on = self.sget(k) > 0.5;
                     self.click_set(k, if on { 0.0 } else { 1.0 });
@@ -4103,13 +4186,24 @@ impl<'a> Gui<'a> {
             }
         }
         self.cv.set_font(1);
+        let solo = self.env.params.solo.load(Ordering::Relaxed);
         for (i, &t) in shown.iter().enumerate() {
             let (bx, bw) = geom(i);
             let on = on_of(t).map(|k| self.sget(k) > 0.5).unwrap_or(false);
             let lifted = self.chip_drag == t as i32 && self.chip_moved;
+            let soloed = t < 3 && solo & (1 << t) != 0;
             let fade = if t < 3 { self.env.shared.activity[t as usize].load(Ordering::Relaxed) } else { 1.0 };
-            let name = if t == GTE { "GTE" } else if cols[t as usize] == NONE { "--" } else { MEMBER_SHORT[cols[t as usize] as usize] };
-            self.setc(lifted);
+            let name = if t == GTE {
+                "GTE"
+            } else if self.shift {
+                "SOLO"
+            } else if cols[t as usize] == NONE {
+                "--"
+            } else {
+                MEMBER_SHORT[cols[t as usize] as usize]
+            };
+            let on = on || soloed;
+            self.setc(lifted || soloed);
             if on {
                 self.cv.fill(bx, y, bw, h);
                 self.cv.setbg();
@@ -4168,10 +4262,14 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ pages
-    /// The GATE page (a mini SatGate on the wet): the switches and source over the scope, the six timing / level cells under it.
+    /// The GATE page (a mini SatGate on the wet): the switches and source over the scope (drag up / down = THRESHOLD), the
+    /// key and ARP cells under it (RMS, KEY HP / LP; ARP RATE, DUTY, SMOOTH), the six timing / level cells at the foot.
     fn gate_page(&mut self, bd: f32) {
         let d = self.env.dsp;
-        let (on, midi) = (d.gate_on, d.gate_src == SRC_MIDI);
+        let src = d.gate_src;
+        let on = d.gate_on;
+        let (midi, arp) = (src == SRC_MIDI, src == SRC_ARP);
+        let key = !midi && !arp;
         let (x, w) = (COL_X[0], COL_X[2] + MOD_W - COL_X[0]);
         self.set_dk(bd);
         if self.hbtn(x, TAG_Y, 72.0, 20.0, "GATE ON", on as u8) {
@@ -4187,26 +4285,40 @@ impl<'a> Gui<'a> {
         self.dim_if(!on || !midi, bd);
         self.wheel_int(S_NOTE, x + 308.0, TAG_Y, 104.0, 20.0);
         self.cell1(S_NOTE, x + 308.0, TAG_Y, 104.0, 20.0, "NOTE");
+        // CH is RESONATOR TRACK MIDI's channel too (spec 23.2a): lit while either listens
+        let track_midi = valid_slots(d.slots).contains(&M_RSO) && d.textures[RESONATOR as usize].reso.track == satverb_dsp::resonator::TRACK_MIDI;
+        self.dim_if(!((on && midi) || track_midi), bd);
         self.rclick_list(S_CH, x + 416.0, TAG_Y, 92.0, 20.0, Some(&MIDI_CHANNELS));
         self.wheel_int(S_CH, x + 416.0, TAG_Y, 92.0, 20.0);
         self.cell1(S_CH, x + 416.0, TAG_Y, 92.0, 20.0, "CH");
         // the sidechain bus, as the host has it
-        self.dim_if(!on || d.gate_src != satverb_dsp::chain::SRC_EXT, bd);
+        self.dim_if(!on || src != satverb_dsp::chain::SRC_EXT, bd);
         let sc = self.env.shared.sc_present.load(Ordering::Relaxed);
         self.lamp(x + 512.0, TAG_Y, w - 512.0, 20.0, if sc { "SC IN" } else { "NO SC" }, sc, false);
         self.help_area("sc", x + 512.0, TAG_Y, w - 512.0, 20.0);
         self.dim_if(!on, bd);
-        let sh = R3 + CH - 17.0 - DISP_Y - 2.0;
+        let sh = R3 - 8.0 - 17.0 - 2.0 - DISP_Y;
         self.draw_scope(x, DISP_Y, w, sh);
         self.help_area("scope", x, DISP_Y, w, sh);
         self.scope_row(x, DISP_Y + sh + 2.0, w);
         let cw = ((w - 5.0 * 8.0) / 6.0).floor();
         let gx = |i: usize| x + (cw + 8.0) * i as f32;
-        self.dim_if(!on || midi, bd);
+        // the key (DRY / EXT): detector window, filters
+        self.dim_if(!on || !key, bd);
+        self.cell(S_RMS, gx(0), R3, cw, CH, "RMS");
+        self.cell(S_SC_HP, gx(1), R3, cw, CH, "KEY HP");
+        self.cell(S_SC_LP, gx(2), R3, cw, CH, "KEY LP");
+        // ARP: the internal square
+        self.dim_if(!on || !arp, bd);
+        self.sync_cell(S_ARP_SYNC, S_ARP_HZ, S_ARP_DIV, gx(3), R3, cw, CH, "RATE");
+        self.cell(S_DUTY, gx(4), R3, cw, CH, "DUTY");
+        self.cell(S_SMOOTH, gx(5), R3, x + w - gx(5), CH, "SMOOTH");
+        self.dim_if(!on || !key, bd);
         self.cell(S_THRESH, gx(0), STRIP_Y, cw, STRIP_H, "THRESHOLD");
         self.cell(S_HYST, gx(1), STRIP_Y, cw, STRIP_H, "HYSTERESIS");
         self.dim_if(!on, bd);
         self.cell(S_RANGE, gx(2), STRIP_Y, cw, STRIP_H, "RANGE");
+        self.dim_if(!on || arp, bd);
         self.cell(S_ATTACK, gx(3), STRIP_Y, cw, STRIP_H, "ATTACK");
         self.cell(S_HOLD, gx(4), STRIP_Y, cw, STRIP_H, "HOLD");
         self.cell(S_RELEASE, gx(5), STRIP_Y, x + w - gx(5), STRIP_H, "RELEASE");
@@ -4218,13 +4330,15 @@ impl<'a> Gui<'a> {
         (self.cols(), order4(self.env.dsp.gate_pos))
     }
 
-    fn main_page(&mut self, byp: bool, editing: bool) {
+    /// `about`: the About page covers the three columns (drawn by the caller); the meters and the output column stay.
+    fn main_page(&mut self, byp: bool, editing: bool, about: bool) {
         let bd = if byp { 0.5 } else { 1.0 };
         let d = self.env.dsp;
         let page = self.env.params.hub_tab.load(Ordering::Relaxed).clamp(0, PAGE_GATE) == PAGE_GATE;
         let (cols, order) = self.columns();
-        let modules_shown = !page || editing;
-        if modules_shown {
+        let modules_shown = (!page || editing) && !about;
+        if about {
+        } else if modules_shown {
             for (i, &m) in cols.iter().enumerate() {
                 self.module_col(i, m, COL_X[i], bd, editing && i == 1, order);
             }
@@ -4244,7 +4358,7 @@ impl<'a> Gui<'a> {
         let sq = STRIP_H;
         let gap = ((COL_OUT + OUT_W - COL_MTR - 3.0 * sq) * 0.5).floor();
         self.cell(S_MIX, COL_MTR, STRIP_Y, sq, STRIP_H, "MIX");
-        self.cell_o(S_IN_GAIN, COL_MTR + sq + gap, STRIP_Y, sq, STRIP_H, "IN dB");
+        self.cell(S_IN_GAIN, COL_MTR + sq + gap, STRIP_Y, sq, STRIP_H, "IN dB");
 
         // ---------- OUTPUT: [#][GATE], correlation + goniometer, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, OUT GAIN
         self.route_num(GTE, COL_OUT, TAG_Y, order);
@@ -4401,9 +4515,11 @@ impl<'a> Gui<'a> {
         }
 
         if self.app.about > 0 {
-            self.draw_about(Rect::new(COL_X[0], TAG_Y, COL_X[2] + MOD_W - COL_X[0], STRIP_Y + STRIP_H - TAG_Y), byp);
+            // the page's tab row sits at TAG_Y (it draws 22 above its rect), under the header
+            self.main_page(byp, editing, true);
+            self.draw_about(Rect::new(COL_X[0], TAG_Y + 22.0, COL_X[2] + MOD_W - COL_X[0], STRIP_Y + STRIP_H - TAG_Y - 22.0), byp);
         } else {
-            self.main_page(byp, editing);
+            self.main_page(byp, editing, false);
         }
         self.set_dk(1.0);
 

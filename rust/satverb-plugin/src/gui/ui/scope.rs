@@ -63,21 +63,32 @@ impl<'a> Gui<'a> {
     pub(super) fn draw_scope(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let (src, full) = (self.sc_get(1, 3).min(2), self.sc_get(3, 1) == 1);
         let (win, ceil) = (self.sc_get(4, 15).min(WIN_S.len() - 1), self.sc_get(8, 31).min(CEIL_N - 1));
-        // viewport drag (relative): x steps through the window, y moves the ceiling (down = lower ceiling = zoomed in)
+        // viewport drag (relative): x steps through the window; y moves THRESHOLD (its line follows the pointer) while the
+        // key is a level (DRY / EXT; MIDI and ARP have none). CEIL is the slider under the scope.
+        let d = self.env.dsp;
+        let key = d.gate_src != satverb_dsp::chain::SRC_MIDI && d.gate_src != satverb_dsp::chain::SRC_ARP;
+        let span = if full { ((h - 2.0) * 0.5).floor() } else { h - 2.0 };
+        let zoom0 = 10f32.powf(-ceil_db(ceil) as f32 / 20.0);
         if self.hit(x, y, w, h) && self.press && self.act == 0 {
             self.act = 1144;
-            self.vt1 = 0;
+            self.vt1 = if key { S_THRESH } else { 0 };
             self.vt2 = 0;
-            self.scope_drag = (self.mx, self.my, win, ceil);
+            // the threshold's height on the scope when the drag starts (px over the baseline)
+            let lvl = 10f32.powf(d.gate_thresh_db as f32 / 20.0);
+            self.scope_drag = (self.mx, self.my, win, (lvl * zoom0 * span).round() as usize);
             self.press = false;
         }
         let dragging = self.act == 1144;
         if dragging && self.down {
-            let (sx, sy, w0, c0) = self.scope_drag;
+            let (sx, sy, w0, off0) = self.scope_drag;
             let nw = (w0 as f32 + (self.mx - sx) / w * (WIN_S.len() - 1) as f32).round().clamp(0.0, (WIN_S.len() - 1) as f32);
-            let nc = (c0 as f32 + (self.my - sy) / h * (CEIL_N - 1) as f32).round().clamp(0.0, (CEIL_N - 1) as f32);
             self.sc_set(4, 15, nw as usize);
-            self.sc_set(8, 31, nc as usize);
+            if key {
+                let off = (off0 as f32 + (sy - self.my)).clamp(0.0, span);
+                let lvl = (off / (zoom0 * span)).max(1e-4);
+                let db = (20.0 * lvl.log10()).clamp(-80.0, 0.0);
+                self.setv(S_THRESH, db);
+            }
         }
         let (win, ceil) = (self.sc_get(4, 15).min(WIN_S.len() - 1), self.sc_get(8, 31).min(CEIL_N - 1));
         let zoom = 10f32.powf(-ceil_db(ceil) as f32 / 20.0); // 1 / ceiling amplitude
@@ -99,7 +110,6 @@ impl<'a> Gui<'a> {
         for (c, col) in cols.iter_mut().enumerate() {
             *col = scope_col(&ring, head, last - (ncol - 1 - c) as i64, k);
         }
-        let span = if full { ((h - 2.0) * 0.5).floor() } else { h - 2.0 };
         let hpx = |v: f32| ((v * zoom).min(1.0) * span).floor();
         let base = if full { y + (h * 0.5).floor() } else { y + h - 1.0 };
         let solid = self.env.params.fft_solid.load(Ordering::Relaxed);
@@ -200,7 +210,7 @@ impl<'a> Gui<'a> {
         }
         self.scope_guides(x, w, base, span, zoom, full);
         if dragging {
-            let t = format!("WIN {}  CEIL {}", WIN_L[win], fmt_db(ceil_db(ceil)));
+            let t = if key { format!("WIN {}  THR {:.1}dB", WIN_L[win], self.sget(S_THRESH)) } else { format!("WIN {}", WIN_L[win]) };
             let tw = self.cv.text_w_n(&t);
             self.cv.setbg();
             self.cv.fill(x + 4.0, y + 4.0, tw + 8.0, 13.0);
@@ -217,7 +227,7 @@ impl<'a> Gui<'a> {
     /// ceiling.
     fn scope_guides(&mut self, x: f32, w: f32, base: f32, span: f32, zoom: f32, full: bool) {
         let d = self.env.dsp;
-        if d.gate_src == satverb_dsp::chain::SRC_MIDI || !d.gate_on {
+        if d.gate_src == satverb_dsp::chain::SRC_MIDI || d.gate_src == satverb_dsp::chain::SRC_ARP || !d.gate_on {
             return;
         }
         let db = |v: f64| 10f64.powf(v / 20.0) as f32;

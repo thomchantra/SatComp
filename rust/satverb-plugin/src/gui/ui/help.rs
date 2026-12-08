@@ -6,16 +6,16 @@ use crate::gui::{H, W};
 use satcomp_ui::help::{common as c, h, Help, HelpKey};
 use satcomp_ui::kit::Widgets;
 
-const DLY_ON: Help = h("DELAY", "Switches DELAY on or off (its chip under ROUTING does the same).\n[Right-click] The member menu");
-const RVB_ON: Help = h("REVERB", "Switches this reverb on or off (its chip under ROUTING does the same). Each reverb keeps its own settings.\n[Right-click] The member menu");
-const TXT_ON: Help = h("TEXTURE", "Switches this texture on or off (its chip under ROUTING does the same). Each texture keeps its own settings.\n[Right-click] The member menu");
+const DLY_ON: Help = h("DELAY", "Switches this delay on or off (its chip under ROUTING does the same). Each delay keeps its own settings.\n[Shift+click] Solo (accent while soloed)\n[Right-click] The member menu");
+const RVB_ON: Help = h("REVERB", "Switches this reverb on or off (its chip under ROUTING does the same). Each reverb keeps its own settings.\n[Shift+click] Solo (accent while soloed)\n[Right-click] The member menu");
+const TXT_ON: Help = h("TEXTURE", "Switches this texture on or off (its chip under ROUTING does the same). Each texture keeps its own settings.\n[Shift+click] Solo (accent while soloed)\n[Right-click] The member menu");
 const MEMBER: Help = h(
     "MEMBER",
-    "Which effect sits in this slot: a delay (DELAY, BOUNCE, GRAIN DELAY), a reverb (ROOM, CHAMBER, TILE, PLATE, HALL, CLOUD, TANK, VAST) or a texture (VAPORIZE, SHIMMER, RESONATOR, RAIN, WATERDROP). Each effect is in one slot at most and keeps its settings and its on / off when it moves; one from another slot swaps with this one. A change crossfades.\n[Click arrows] The next of the family not in use\n[Click name] The member menu\n[Right-click] The member menu, with [INITIALIZE MODULE]: this effect's settings back to its defaults",
+    "Which effect sits in this slot: a delay (DELAY, BOUNCE, GRAIN DELAY), a reverb (ROOM, CHAMBER, TILE, PLATE, HALL, CLOUD, TANK, VAST) or a texture (VAPORIZE, SHIMMER, RESONATOR, RAIN, WATERDROP). Each effect is in one slot at most and keeps its settings and its on / off when it moves; one from another slot swaps with this one. A change crossfades.\n[Click arrows] The next of the family not in use (DELAY: its modes)\n[Click name] The member menu: every effect by family, the ones in a slot in the accent with the slot's number\n[Right-click] The member menu, with [INITIALIZE MODULE]: this effect's settings back to its defaults",
 );
 const SLOT: Help = h("SLOT", "The effect in this slot (see the member menu: right-click a column's head).");
 const GATE_POS: Help = h("GATE POSITION", "Where the gate sits in the chain: before slot 1, 2 or 3, or last.");
-const DLY_MODE: Help = h("DELAY MODE", "[ECHO] repeats, [PING] repeats bouncing left / right, [DUAL] two delays with their own RATE, [SPRING] a spring tank (RATE = its length).\n[Click arrows] Steps\n[Click name] The list");
+const DLY_MODE: Help = h("DELAY MODE", "[ECHO] repeats, [PING] repeats bouncing left / right, [DUAL] two delays with their own RATE, [SPRING] a spring tank (RATE = its length).\n[Click arrows] Steps the mode\n[Click name] The member menu");
 const RATE: Help = h("RATE", "The delay time: in ms ([FREE]) or a note division at the host tempo ([SYNC]). SPRING: the spring's length.");
 const SYNC: Help = h("FREE / SYNC", "[FREE] sets the time in ms, [SYNC] as a note division at the host tempo. SPRING has neither.");
 const DLY_FB: Help = h("FEEDBACK", "How loud each repeat is. Past 100 % the repeats grow until the ceiling holds them.");
@@ -81,7 +81,7 @@ const FRZ_RATE: Help = h("RATE", "The LOOP freeze's length, in ms ([FREE]) or a 
 const FRZ_FILTER: Help = h("FILTER", "Thins the frozen sound pass after pass.");
 const FRZ_DECAY: Help = h("DECAY", "How long the frozen sound lasts: 100 % = forever.");
 const ROUTING: Help = h("ROUTING", "The three slots and the gate, left to right as they run. GATE at the end cuts the whole tail; before an effect it gates what feeds it, and that effect rings out.");
-const CHIP: Help = h("ROUTING", "One slot's effect (or the gate) in the chain. The columns are the slots, left to right.\n[Click] On / off\n[Drag sideways] Moves it in the order");
+const CHIP: Help = h("ROUTING", "One slot's effect (or the gate) in the chain. The columns are the slots, left to right.\n[Click] On / off\n[Shift+click] Solo (accent while soloed)\n[Drag sideways] Moves it in the order");
 const ROUTE: Help = h("ROUTE #", "Where this slot (or the gate) sits in the chain, 1 to 4.\n[Drag onto another column] Swaps the two effects (onto GATE: moves the gate here)");
 const MVU: Help = h("MODULE METER", "The module's own output, left and right, with a peak hold. It turns accent for a second after an over (above 0 dBFS): pull its OUT down. The notches mark OUT.\n[Drag] OUT\n[Wheel] OUT\n[Double-click] OUT back to 0 dB");
 const EXT: Help = h("SAT VIEW", "Opens the saturator's big view: the curve as heard, BIAS / TILE and ASYM, and the curve editor (pencil).\n[Click] Opens / closes");
@@ -107,7 +107,7 @@ const SHM_MOD: Help = h("MOD / RATE", "Random movement of the loop's lines (SHIM
 const RSO_MOD: Help = h("MOD / RATE", "A vibrato on the ring, up to 50 cents. [RATE] how fast.");
 const TRACK: Help = h(
     "TRACK",
-    "Tunes the RESONATOR to what plays. [MIDI] the last note played (any channel; it holds after release), [AUDIO] the pitch of the input (one note at a time: best on samples and single lines, unsure on chords; it holds when unsure). While tracking, TUNE is a transpose. Until a first note the bank stays at TUNE.\nMost synth plug-ins do not pass MIDI on: in REAPER, send MIDI only from the keyboard's track to SatVerb's.\n[Drag / wheel] Steps\n[Right-click] The list",
+    "Tunes the RESONATOR to what plays. [MIDI] the last note played (on the GATE page's CH; it holds after release), [AUDIO] the pitch of the input (one note at a time: best on samples and single lines, unsure on chords; it holds when unsure). While tracking, TUNE is a transpose. Until a first note the bank stays at TUNE.\nMost synth plug-ins do not pass MIDI on: in REAPER, send MIDI only from the keyboard's track to SatVerb's.\n[Drag / wheel] Steps\n[Right-click] The list",
 );
 const TAME: Help = h("TAME", "Holds down the lowest mode (the accent) and its neighbour while they ring loud, so a tone that lands on them cannot blast. A single strike rings as before.");
 const BIAS: Help = h("BIAS", "Shifts the signal along the curve: an uneven, tube-like colour (even harmonics).");
@@ -115,11 +115,11 @@ const ASYM: Help = h("ASYM", "How much of the curve's lopsided part is kept: 100
 const TILE: Help = h("TILE", "What the curve does past its edge: [FLAT] clips, [MIRROR] folds back, [REPEAT] starts over. The folding shapes tile already.");
 const GATE_ON: Help = h("GATE ON", "Switches the gate on the wet on or off.");
 const GATE_MODE: Help = h("GATE / DUCK", "[GATE] cuts the tail when the source stops (the 80s gated reverb). [DUCK] lowers the wet while the source plays, so it blooms in the gaps.");
-const GATE_SRC: Help = h("SOURCE", "What opens the gate: the dry input ([DRY]), the sidechain bus ([EXT]) or held [MIDI] notes.");
+const GATE_SRC: Help = h("SOURCE", "What opens the gate: the dry input ([DRY]), the sidechain bus ([EXT]), held [MIDI] notes, or [ARP]: an internal square at RATE, open for DUTY of each step.");
 const NOTE: Help = h("NOTE", "MIDI: only this note opens the gate ([ANY] = every note).");
-const CH: Help = h("CH", "MIDI: only notes on this channel open the gate ([ANY] = every channel).");
+const CH: Help = h("CH", "MIDI: the channel the gate and RESONATOR TRACK listen on ([ANY] = every channel).");
 const SC: Help = h("SIDECHAIN", "Whether the host sends a sidechain (SOURCE EXT keys the gate from it).");
-const THRESH: Help = h("THRESHOLD", "The level that opens the gate (DUCK: that ducks the wet). It is marked on the scope.");
+const THRESH: Help = h("THRESHOLD", "The level that opens the gate (DUCK: that ducks the wet). It is marked on the scope; drag the scope up / down to set it.");
 const HYST: Help = h("HYSTERESIS", "The gate closes this far under [THRESHOLD], so a signal hovering around it does not chatter.");
 const RANGE: Help = h("RANGE", "How far the wet goes down: the closed gate's level, or how deep DUCK ducks. [-INF] = silent.");
 const ATTACK: Help = h("ATTACK", "How fast the gate opens (DUCK: how fast the wet ducks).");
@@ -127,7 +127,7 @@ const HOLD: Help = h("HOLD", "How long the gate stays open after the source fall
 const RELEASE: Help = h("RELEASE", "How fast the gate closes (DUCK: how fast the wet comes back).");
 const SCOPE: Help = h(
     "SCOPE",
-    "The wet after the gate; what the gate removed is drawn on top in the accent color. [THR] marks the threshold, [CLOSE] the level the gate closes at.\n[Drag up/down] Zooms in or out ([CEIL])\n[Drag left/right] Sets the time window ([WIN])",
+    "The wet after the gate; what the gate removed is drawn on top in the accent color. [THR] marks the threshold, [CLOSE] the level the gate closes at.\n[Drag up/down] THRESHOLD (DRY / EXT)\n[Drag left/right] Sets the time window ([WIN])",
 );
 const CORR: Help = h("CORRELATION", "How alike left and right are: right = mono-like, the middle = wide, left (accent) = out of phase.");
 const GONIO: Help = h("GONIOMETER", "The output's stereo picture: up = mid, across = side. A line = mono, a wide cloud = a wide tail.");
@@ -135,7 +135,15 @@ const IN_METER: Help = h("I", "The input level, left and right, and IN GAIN (the
 const OUT_METER: Help = h("O", "The output level, left and right, and OUT GAIN (the notches). The lamp latches after an over.\n[Drag] OUT GAIN\n[Double-click] OUT GAIN back to 0 dB\n[Click lamp] Resets it\n[Right-click] Cycles the meter range");
 const IN_GAIN: Help = h("IN", "IN GAIN: the level into the chain, dB, before every module (the dry follows it too). Also on the I meter.");
 const MUTE: Help = h("MUTE", "Cuts the input (the dry and what feeds the modules); the tails ring out (not a bypass). The I meter dims while it is on.");
-const SOLO: Help = h("SOLO", "Solo this slot to tune it alone: the slots not soloed pass their input through (two soloed run in series). The gate still applies. Saved with the project.");
+const SOLO: Help = h("SOLO", "Shift+click a module's tag or its chip: solo it to tune it alone; the slots not soloed pass their input through (two soloed run in series). The gate still applies. Saved with the project.");
+const RMS: Help = h("RMS", "How the key's level is read: [PEAK] follows every peak, longer windows read the average (steadier on dense material).");
+const KEY_HP: Help = h("KEY HP", "Takes the lows out of the key (DRY or EXT) before the detector: the gate ignores the bass. [OFF] at the bottom.");
+const KEY_LP: Help = h("KEY LP", "Takes the highs out of the key before the detector: open on the kick, not on the hats. [OFF] at the top.");
+const ARP_RATE: Help = h("RATE", "ARP: how fast the square gate steps, in Hz ([FREE]) or a note division locked to the host's beat ([SYNC]).");
+const DUTY: Help = h("DUTY", "ARP: how much of each step is open, 5 to 95 % (the square's pulse width): 20/80 = short chops, 80/20 = long notes with short gaps.");
+const ARP_SMOOTH: Help = h("SMOOTH", "ARP: tapers the square's edges (0 = a hard square).");
+const DROP_DENS: Help = h("DENSITY", "WATERDROP: how many drops fall each second while the input sounds (0.5 to 80; [OFF] = only the attack bursts).");
+const STRIKE: Help = h("STRIKE", "WATERDROP: an attack also strikes a burst of COUNT drops over TIME; how loud it is (0 = no bursts).");
 const FLUTTER: Help = h("FLUTTER", "TILE: the flutter echo between two hard, close walls (the bathroom ring).");
 const EARLY_C: Help = h("EARLY", "ROOM / CHAMBER: the level of the early reflections.");
 const DAMP: Help = h("DAMP", "How much faster the high modes die than the low ones: wood and cloth at 100 %, glass and metal at 0.");
@@ -149,14 +157,15 @@ const RAIN_DENS: Help = h("DENSITY", "How many droplets fall each second (2 to 4
 const RAIN_WIDTH: Help = h("WIDTH", "The stereo width of the rain: 0 = mono.");
 const GUST: Help = h("GUST / RATE", "Slow swells of the noise, like gusts of rain. [RATE] how fast.");
 const RAIN_VIZ: Help = h("RAIN", "The droplets falling (DENSITY; CRACKLE strikes some in the accent) over the noise's slope at its LEVEL.");
-const SENS: Help = h("SENS", "WATERDROP: how hard an attack must hit to strike drops.");
+const SENS: Help = h("SENS", "WATERDROP: how loud the input must be for drops to fall (and an attack to strike a burst). Their level follows the input.");
 const DROP_PITCH: Help = h("TONE / RAND", "The drops' size: low = big, deep drops, high = small, high ones. [RAND] how much each drop strays.");
 const RISE: Help = h("RISE", "How far each drop's pitch rises (the bubble's bloop).");
 const DROP_DECAY: Help = h("DECAY", "How long a drop rings (10 to 400 ms).");
-const COUNT: Help = h("COUNT", "How many drops one attack strikes (1 to 12).");
-const DROP_SPREAD: Help = h("TIME / WIDTH", "How far the drops scatter after the attack (up to 800 ms); [WIDTH] how far across the stereo field.");
+const COUNT: Help = h("COUNT", "STRIKE: how many drops one attack strikes (1 to 12).");
+const DROP_SPREAD: Help = h("TIME", "STRIKE: how far the burst's drops scatter after the attack (up to 800 ms).");
+const DROP_WIDTH: Help = h("WIDTH", "How far across the stereo field the drops land.");
 const CAVE: Help = h("CAVE / SIZE", "Drops in a cave: a short echoing space around them. [SIZE] how big.");
-const DROPS_VIZ: Help = h("WATERDROP", "What one attack strikes: COUNT drops across SPREAD, the first the tallest; bigger heads = a lower TONE.");
+const DROPS_VIZ: Help = h("WATERDROP", "The drops falling at DENSITY (the rate top left), each with its own pitch, pan and level; bigger heads = a lower TONE. Top right in the accent: the attack burst (COUNT over TIME) when STRIKE is up.");
 const BNC_DROP: Help = h("DROP", "The time to the first bounce, in ms ([FREE]) or a note division ([SYNC]).");
 const ELASTIC: Help = h("ELASTIC", "How much each bounce keeps: low = the ball dies quickly, high = a long, tightening rattle.");
 const HITS: Help = h("HITS", "How many bounces at most (2 to 48).");
@@ -199,6 +208,14 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             30 => RANGE,
             31 => NOTE,
             32 => CH,
+            35 => RMS,
+            36 => KEY_HP,
+            37 => KEY_LP,
+            38 | 39 | 59 => ARP_RATE,
+            60 => DUTY,
+            61 => ARP_SMOOTH,
+            632 => DROP_DENS,
+            633 => STRIKE,
             47 => MIX,
             40 => DLY_ON,
             41 => DLY_MODE,
@@ -281,7 +298,8 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             623 => RISE,
             624 => DROP_DECAY,
             625 => COUNT,
-            626 | 627 => DROP_SPREAD,
+            626 => DROP_SPREAD,
+            627 => DROP_WIDTH,
             628 | 629 => CAVE,
             640 | 660 => SYNC,
             641 | 642 => BNC_DROP,
@@ -351,7 +369,8 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "pencil" => PENCIL,
             "curve" | "LINEAR" | "CURVE" => CURVE,
             "MUTE" => MUTE,
-            "solo" | "S" => SOLO,
+            "solo" | "S" | "SOLO" => SOLO,
+            "OFF" | "MIDI" | "AUDIO" => TRACK,
             "rain" => RAIN_VIZ,
             "drops" => DROPS_VIZ,
             "bounce" => BOUNCE_VIZ,
@@ -392,7 +411,7 @@ mod tests {
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "DELAY", "REVERB", "TEXTURE", "SAT", "MOD", "FREE", "SYNC", "in_out", "routing",
             "chip", "CLEAR", "FREEZE", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
-            "corr", "gonio", "in_meter", "out_meter", "route", "member", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE", "MUTE", "solo", "S", "rain",
+            "corr", "gonio", "in_meter", "out_meter", "route", "member", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE", "MUTE", "solo", "S", "SOLO", "OFF", "MIDI", "AUDIO", "rain",
             "drops", "bounce", "gdly", "FLOOR", "GEN", "WHITE", "PINK", "BROWN",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");

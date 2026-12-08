@@ -49,6 +49,8 @@ struct Rig {
     tex: std::collections::HashMap<egui::TextureId, (usize, usize, Vec<egui::Color32>)>,
     /// the last frame's shapes
     shapes: Vec<egui::epaint::ClippedShape>,
+    /// shift held (the modifiers of every frame's input)
+    shift: bool,
 }
 
 impl Rig {
@@ -63,7 +65,7 @@ impl Rig {
         let mut p = SatVerbParams::from_defaults(None); // hermetic: ignore this machine's defaults file
         tweak(&mut p);
         let params = Arc::new(p);
-        Self { ctx, host: Arc::new(FakeHost::default()), shared: Arc::new(Shared::new()), st: State::new(0, false, 0, &params), params, t: 1.0, hash: 0xcbf29ce484222325, trail: Vec::new(), last: 0, feed: true, tex: Default::default(), shapes: Vec::new() }
+        Self { ctx, host: Arc::new(FakeHost::default()), shared: Arc::new(Shared::new()), st: State::new(0, false, 0, &params), params, t: 1.0, hash: 0xcbf29ce484222325, trail: Vec::new(), last: 0, feed: true, tex: Default::default(), shapes: Vec::new(), shift: false }
     }
 
     fn frame(&mut self, events: Vec<Event>) {
@@ -86,7 +88,7 @@ impl Rig {
                 self.shared.meter.push([0.4, if open { 1.0 } else { 0.05 }, v, v, if open { (i % 60.0) / 60.0 } else { -1.0 }, open as u8 as f32]);
             }
         }
-        let raw = RawInput { time: Some(self.t), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(super::W * 1.5, super::H * 1.5))), events, ..Default::default() };
+        let raw = RawInput { time: Some(self.t), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(super::W * 1.5, super::H * 1.5))), events, modifiers: if self.shift { Modifiers::SHIFT } else { Modifiers::NONE }, ..Default::default() };
         let setter = ParamSetter::new(&*self.host);
         let (p, sh) = (self.params.clone(), self.shared.clone());
         let st = &mut self.st;
@@ -356,20 +358,26 @@ fn a_route_number_dropped_on_another_column_swaps_the_two() {
 /// step through the family's free members, Initialize module resets the member but not its ON.
 #[test]
 fn the_member_menu_picks_swaps_and_initializes() {
-    // menu rows (column 2, CLOUD): INITIALIZE, -, DELAY:, DELAY, BOUNCE, GRAIN DELAY, REVERB:, ROOM, CHAMBER, TILE, PLATE, HALL,
-    // CLOUD, TANK, VAST, TEXTURE:, VAP ..
+    // menu rows (column 2, CLOUD): INITIALIZE, -, DELAY:, DELAY, BOUNCE, GRAIN DELAY, -, REVERB:, ROOM, CHAMBER, TILE, PLATE,
+    // HALL, CLOUD, TANK, VAST, -, TEXTURE:, VAP ..
     let row = |i: usize| TAG_MENU_Y + 1.0 + 14.0 * i as f32 + 7.0;
     let mut r = Rig::new();
     r.frame(vec![]);
     r.rclick(290.0, 48.0);
     assert!(r.log().is_empty(), "opening the menu writes nothing: {:?}", r.log());
-    r.click(300.0, row(13)); // TANK
+    r.click(300.0, row(14)); // TANK
     assert!(wrote(&r, "Slot 2", 5.0, 15.0), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
     r.rclick(290.0, 48.0);
     r.click(300.0, row(3)); // DELAY, which sits in slot 1: the two swap
     assert!(wrote(&r, "Slot 1", 4.0, 15.0) && wrote(&r, "Slot 2", 0.0, 15.0), "{:?}", r.log());
+    // DELAY's name (column 1) opens the same member menu, not its modes: pick BOUNCE (row 4)
+    let mut r = Rig::new();
+    r.frame(vec![]);
+    r.click(150.0, 48.0);
+    r.click(160.0, row(4));
+    assert!(wrote(&r, "Slot 1", 12.0, 15.0), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
     r.click(464.0, 48.0); // CLOUD's [>]: the next reverb (TANK)
@@ -387,39 +395,53 @@ fn the_member_menu_picks_swaps_and_initializes() {
     assert!(!log.iter().any(|l| l.starts_with("Delay") || l.starts_with("Slot") || l.starts_with("Room")), "only CLOUD's: {log:?}");
 }
 
-/// SOLO: the S between a column's tag and its member selector toggles that slot's bit in the persisted solo mask (not a
-/// host parameter: no write); the meters drag IN / OUT GAIN; a module meter drags that member's OUT.
+/// SOLO: shift+click a column's tag (or its ROUTING chip) toggles that slot's bit in the persisted solo mask (not a host
+/// parameter: no write; a plain click still switches the member); the meters drag IN / OUT GAIN; a module meter drags that
+/// member's OUT.
 #[test]
 fn solo_mute_and_the_meter_faders() {
-    use satcomp_ui::help::HelpKey;
     use std::sync::atomic::Ordering;
     let mut r = Rig::new();
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    // find column 2's S with the help mode (its x depends on the tag's text width)
-    r.click(463.0, 16.0);
-    let mut sx = None;
-    for x in (250..340).step_by(2) {
-        r.frame(vec![Event::PointerMoved(Rig::at(x as f32, 48.0))]);
-        if r.st.kit.help_hit.as_ref() == Some(&HelpKey::Id("solo".into())) {
-            sx = Some(x as f32 + 1.0);
-            break;
-        }
-    }
-    r.click(463.0, 16.0);
-    let sx = sx.expect("an S button in column 2's head");
     let n = r.log().len();
-    r.click(sx, 48.0);
+    r.shift = true;
+    r.click(272.0, 48.0); // column 2's tag (REVERB)
     assert_eq!(r.params.solo.load(Ordering::Relaxed), 2, "column 2 soloed");
-    r.click(sx, 48.0);
-    assert_eq!(r.params.solo.load(Ordering::Relaxed), 0, "and back");
+    r.click(610.0, 16.0); // the second chip (column 2): back
+    assert_eq!(r.params.solo.load(Ordering::Relaxed), 0, "and back from the chip");
+    r.shift = false;
     assert_eq!(r.log().len(), n, "solo is not a host parameter: {:?}", &r.log()[n..]);
     r.drag(753.0, 200.0, 753.0, 180.0); // the O meter
     assert!(r.log()[n..].iter().any(|l| l.starts_with("Out Gain")), "{:?}", &r.log()[n..]);
     let n = r.log().len();
     r.drag(229.0, 120.0, 229.0, 100.0); // column 1's meter (DELAY): its OUT
     assert!(r.log()[n..].iter().any(|l| l.starts_with("Delay Out")), "{:?}", &r.log()[n..]);
+}
+
+/// GATE page: a vertical drag on the scope writes THRESHOLD (DRY key); under SOURCE ARP it does not.
+#[test]
+fn the_gate_scope_drags_the_threshold() {
+    let mut r = Rig::with_params(|p| {
+        p.gate_on = BoolParam::new("Gate", true);
+    });
+    r.params.hub_tab.store(1, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.drag(300.0, 150.0, 300.0, 120.0);
+    assert!(r.log().iter().any(|l| l.starts_with("Gate Threshold")), "{:?}", r.log());
+    let mut r = Rig::with_params(|p| {
+        p.gate_on = BoolParam::new("Gate", true);
+        p.gate_src = IntParam::new("Gate Source", 3, IntRange::Linear { min: 0, max: 3 });
+    });
+    r.params.hub_tab.store(1, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.drag(300.0, 150.0, 300.0, 120.0);
+    assert!(!r.log().iter().any(|l| l.starts_with("Gate Threshold")), "{:?}", r.log());
 }
 
 /// The menu's top edge under a column's tag.
@@ -497,6 +519,7 @@ fn render_pictures() {
         ("pass5_a", [M_BOUNCE, M_CHAMBER, M_RAIN], 0, true, true),
         ("pass5_b", [M_GDLY, M_TILE, M_DROP], 0, true, true),
         ("spring_solo", [M_DLY, M_CLOUD, M_RSO], 0, true, true),
+        ("about", [M_DLY, M_CLOUD, M_VAP], 0, true, true),
     ] {
         // nih-plug's setters are sealed: the parameters are rebuilt at the values wanted
         let mut r = Rig::with_params(|p| {
@@ -541,6 +564,7 @@ fn render_pictures() {
         match name {
             "ext" => r.st.open_ext(1, false),
             "curve" => r.st.open_ext(1, true),
+            "about" => r.st.open_about(),
             _ => {}
         }
         r.params.hub_tab.store(page, std::sync::atomic::Ordering::Relaxed);
