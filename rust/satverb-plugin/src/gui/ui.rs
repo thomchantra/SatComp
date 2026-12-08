@@ -421,6 +421,8 @@ enum MenuKind {
 
 /// the member menu's Initialize module
 const MENU_INIT: i32 = 100;
+/// the member menu's DELAY modes (DELAY's subfamily): id = MENU_DLY_MODE + mode
+const MENU_DLY_MODE: i32 = 1000;
 
 /// kind: 0 selectable item, 1 header (dim, not selectable), 2 separator
 #[derive(Clone)]
@@ -433,7 +435,7 @@ struct MItem {
 /// Meter ranges: (dB span, dB values labelled), cycled by clicking the bars.
 const VU_RANGES: [(f32, &[i32]); 4] = [(48.0, &[-6, -12, -24, -36]), (24.0, &[-3, -6, -12, -18]), (72.0, &[-12, -24, -48, -60]), (12.0, &[-2, -4, -6, -9])];
 
-const MENU_ROWS: usize = 24;
+const MENU_ROWS: usize = 27;
 const MENU_ROW_H: f32 = 14.0;
 
 /// Window scale steps (percent of the W x H base size).
@@ -1654,6 +1656,10 @@ impl<'a> Gui<'a> {
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
                     MenuKind::Preset => self.preset_action(id),
                     MenuKind::Member(k) if id == MENU_INIT => self.init_member(k),
+                    MenuKind::Member(k) if id >= MENU_DLY_MODE => {
+                        self.pick_member(k, M_DLY);
+                        self.click_set(D_MODE, (id - MENU_DLY_MODE) as f32);
+                    }
                     MenuKind::Member(k) => self.pick_member(k, id as u8),
                 }
             }
@@ -2174,9 +2180,18 @@ impl<'a> Gui<'a> {
                     None => MEMBER_NAMES[v as usize].to_string(),
                 };
                 items.push(MItem { label, kind: if used.is_some() { 3 } else { 0 }, id: v as i32 });
+                // DELAY's subfamily: its modes, indented (one engine, so modes, not members); picking one puts DELAY here
+                if v == M_DLY {
+                    for (i, name) in DLY_MODES.iter().enumerate() {
+                        let lit = used.is_some() && i == self.env.dsp.delay.mode as usize;
+                        items.push(MItem { label: format!("  {name}"), kind: if lit { 3 } else { 0 }, id: MENU_DLY_MODE + i as i32 });
+                    }
+                }
             }
         }
-        self.menu = Some(Menu { kind: MenuKind::Member(k), x, y, items, checked: m as i32, scroll: 0 });
+        // the dot: the member here, or (DELAY) its mode
+        let checked = if m == M_DLY { MENU_DLY_MODE + self.env.dsp.delay.mode as i32 } else { m as i32 };
+        self.menu = Some(Menu { kind: MenuKind::Member(k), x, y, items, checked, scroll: 0 });
     }
 
     /// Member `nm` into slot column `k`; from another slot it swaps with the member here. Its stored ON stays (spec 21.10).

@@ -359,26 +359,32 @@ fn a_route_number_dropped_on_another_column_swaps_the_two() {
 /// step through the family's free members, Initialize module resets the member but not its ON.
 #[test]
 fn the_member_menu_picks_swaps_and_initializes() {
-    // menu rows (column 2, CLOUD): INITIALIZE, -, DELAY:, DELAY, BOUNCE, GRAIN DELAY, -, REVERB:, ROOM, CHAMBER, TILE, PLATE,
-    // HALL, CLOUD, TANK, VAST, -, TEXTURE:, VAP ..
+    // menu rows (column 2, CLOUD): INITIALIZE, -, DELAY:, DELAY, ECHO, PING, DUAL, SPRING, BOUNCE, GRAIN DELAY, -, REVERB:,
+    // ROOM, CHAMBER, TILE, PLATE, HALL, CLOUD, TANK, VAST, -, TEXTURE:, VAP ..
     let row = |i: usize| TAG_MENU_Y + 1.0 + 14.0 * i as f32 + 7.0;
     let mut r = Rig::new();
     r.frame(vec![]);
     r.rclick(290.0, 48.0);
     assert!(r.log().is_empty(), "opening the menu writes nothing: {:?}", r.log());
-    r.click(300.0, row(14)); // TANK
+    r.click(300.0, row(18)); // TANK
     assert!(wrote(&r, "Slot 2", 5.0, 15.0), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
     r.rclick(290.0, 48.0);
     r.click(300.0, row(3)); // DELAY, which sits in slot 1: the two swap
     assert!(wrote(&r, "Slot 1", 4.0, 15.0) && wrote(&r, "Slot 2", 0.0, 15.0), "{:?}", r.log());
-    // DELAY's name (column 1) opens the same member menu, not its modes: pick BOUNCE (row 4)
+    // DELAY's name (column 1) opens the same member menu: pick BOUNCE (row 8)
     let mut r = Rig::new();
     r.frame(vec![]);
     r.click(150.0, 48.0);
-    r.click(160.0, row(4));
+    r.click(160.0, row(8));
     assert!(wrote(&r, "Slot 1", 12.0, 15.0), "{:?}", r.log());
+    // DELAY's subfamily from column 2: SPRING (row 7) puts DELAY here (a swap with slot 1) and sets its mode
+    let mut r = Rig::new();
+    r.frame(vec![]);
+    r.rclick(290.0, 48.0);
+    r.click(300.0, row(7));
+    assert!(wrote(&r, "Slot 2", 0.0, 15.0) && wrote(&r, "Delay Mode", 3.0, 3.0), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
     r.click(464.0, 48.0); // CLOUD's [>]: the next reverb (TANK)
@@ -445,8 +451,9 @@ fn the_gate_scope_drags_the_threshold() {
     assert!(!r.log().iter().any(|l| l.starts_with("Gate Threshold")), "{:?}", r.log());
 }
 
-/// The menu's top edge under a column's tag.
-const TAG_MENU_Y: f32 = 58.0;
+/// The member menu's top edge: under a column's tag (58), lifted to fit the window (27 rows of 14 + 2: the whole roster
+/// with DELAY's four modes).
+const TAG_MENU_Y: f32 = if 58.0 + 27.0 * 14.0 + 2.0 > super::H { super::H - 27.0 * 14.0 - 2.0 } else { 58.0 };
 
 #[test]
 fn the_curve_editor_stores_the_curve_but_writes_no_parameter_for_it() {
