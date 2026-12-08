@@ -4274,10 +4274,13 @@ impl<'a> Gui<'a> {
         }
         let hot = page || self.hit(x, y, w, h);
         self.sqind(sq.0, sq.1, sq.2, on, hot, !on);
-        // reducing (the gate closed or ducking past 1 dB): the square blinks in the accent (4 Hz)
-        let env = self.mval(1);
-        let reducing = on && self.env.dsp.gate_range_db < -1.0 && if self.env.dsp.gate_mode == GATE_DUCK { env > 0.11 } else { env < 0.89 };
-        if reducing && (self.now * 4.0).fract() < 0.5 {
+        // reducing: the gate is taking more than 1 dB off a wet that is there (the scope's newest bucket: the wet before the
+        // gate against after it); the square holds the accent for as long as it does, so the gate's timing reads directly
+        let ring = &self.env.shared.scope;
+        let head = ring.head();
+        let (post, pre) = if head > 0 { ring.get(head - 1) } else { (0.0, 0.0) };
+        let reducing = on && pre > 1e-3 && post < pre * 0.89;
+        if reducing {
             self.setc(true);
             self.cv.fill(sq.0, sq.1, sq.2, sq.2);
             self.setc(false);

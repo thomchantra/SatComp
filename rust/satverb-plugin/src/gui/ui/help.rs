@@ -93,7 +93,7 @@ const CURVE: Help = h(
 );
 const IN_OUT: Help = h("I>O", "The output level against the input level over the last moment, in dB.");
 const OS: Help = h("OVERSAMPLING", "The oversampling of every saturator (PRE, POST and the grain saturator). Higher reduces aliasing at a higher CPU cost.");
-const GATE: Help = h("GATE", "Opens the GATE page: a gate or ducker on the wet. The square blinks in the accent while the gate is turning the wet down.\n[Click] Shows / hides the page\n[Click square] Switches the gate on or off");
+const GATE: Help = h("GATE", "Opens the GATE page: a gate or ducker on the wet. The square turns accent while the gate is turning the wet down (more than 1 dB), so you can follow its timing.\n[Click] Shows / hides the page\n[Click square] Switches the gate on or off");
 const OFFSET: Help = h("OFFSET", "ECHO / PING: makes one side up to 50 % longer (right = the right side) for a wider, uneven bounce.");
 const TAPE: Help = h("TAPE", "ECHO / PING / DUAL: tape wow and flutter on the repeats, each pass a little darker.");
 const DLY_MOD: Help = h("MOD / RATE", "Smooth random movement of the delay lines (a gentle chorus on the repeats); SPRING: the spring's wobble. [RATE] how fast.");
