@@ -443,6 +443,7 @@ impl Grains {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::TAU;
 
     fn tone(sr: f64, f: f64, n: usize) -> Vec<f64> {
         (0..n).map(|i| (TAU * f * i as f64 / sr).sin() * 0.5).collect()
