@@ -378,9 +378,9 @@ const DISP_W: f32 = MOD_W - VU_W - 2.0;
 /// the sat strip's curve thumbnail
 const THUMB: f32 = 44.0;
 /// a cell and the step between cells
-const CW: f32 = 68.0;
-const CS: f32 = 78.0;
-const CH: f32 = 42.0;
+const CW: f32 = 70.0;
+const CS: f32 = 77.0;
+const CH: f32 = 44.0;
 const HEAD_Y: f32 = 8.0;
 const TAG_Y: f32 = 38.0;
 const DISP_Y: f32 = 64.0;
@@ -2847,7 +2847,10 @@ impl<'a> Gui<'a> {
             self.cv.disc(px, cy - pan.clamp(-1.0, 1.0) * half, r);
         }
         self.cv.set_font(1);
-        self.cv.text_n(x + 4.0, y + 4.0, &format!("{} GRAINS", n));
+        // the count right-aligned in a two-digit slot, so the word does not move as the count passes 10
+        let slot = self.cv.text_w_n("88");
+        self.cv.textr_n(x + 4.0, y + 4.0, slot, &n.to_string());
+        self.cv.text_n(x + 4.0 + slot, y + 4.0, " GRAINS");
         self.cv.textr_n(x, y + 4.0, w - 4.0, &format!("POS {}", ms(pos * 1000.0)));
         self.set_dk(keep * 0.5);
         self.setc(false);

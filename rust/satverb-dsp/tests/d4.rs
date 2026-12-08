@@ -1,7 +1,7 @@
 //! D4: the chain (spec 19), on pass 4's members and slots (spec 21).
 
 use satverb_dsp::blocks::Rng;
-use satverb_dsp::chain::{valid_slots, Chain, ChainParams, MEMBERS, M_CLOUD, M_DLY, M_PLATE, M_SHM, M_TANK, M_VAP, M_VAST, NONE};
+use satverb_dsp::chain::{valid_slots, Chain, ChainParams, MEMBERS, M_CLOUD, M_DLY, M_PLATE, M_SHM, M_TANK, M_VAP, M_VAST, FRZ_TAIL, NONE};
 use satverb_dsp::strip::{StripParams, LOOP, POST, PRE, SHAPES, WEAR};
 use satverb_dsp::reverb::{CLOUD, PLATE, TANK, VAST};
 use satverb_dsp::texture::{SHIMMER, VAPORIZE};
@@ -212,7 +212,7 @@ fn the_gate_slot_gates_the_feed_or_the_tail() {
 #[test]
 fn tail_freeze_holds_the_tail_and_mutes_the_dry() {
     let mut c = Chain::new(SR);
-    let mut p = ChainParams { slots: [M_DLY, M_VAST, M_VAP], mix: 0.5, ..ChainParams::default() };
+    let mut p = ChainParams { slots: [M_DLY, M_VAST, M_VAP], mix: 0.5, frz_mode: FRZ_TAIL, frz_filter: 0.0, frz_decay: 1.0, ..ChainParams::default() };
     c.set(&p);
     run(&mut c, &mut noise(4, 0.3), 96000);
     p.freeze = true;

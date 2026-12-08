@@ -262,7 +262,7 @@ fn script() -> (u64, Vec<String>) {
     r.click(795.0, 16.0); // CLEAR
     r.click(818.0, 186.0); // FREEZE
     r.drag(818.0, 308.0, 818.0, 315.0); // freeze DECAY (down from 100 %)
-    r.drag(740.0, 360.0, 740.0, 350.0); // MIX
+    r.drag(740.0, 350.0, 740.0, 360.0); // MIX (down from 100 %)
     r.drag(792.0, 360.0, 792.0, 350.0); // IN GAIN
     r.drag(842.0, 360.0, 842.0, 350.0); // OUT GAIN
     r.click(741.0, 48.0); // MUTE on

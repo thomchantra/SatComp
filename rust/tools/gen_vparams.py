@@ -39,19 +39,19 @@ add(5, "slot_3", "Slot 3", "int", 0, 15, 7)
 add(6, "gate_pos", "Gate Position", "int", 0, 3, 3)               # params::GATE_POS_NAMES (3 = after slot 3)
 add(2, "clear", "Clear", "bool", 0, 1, 0)                        # momentary: a rising edge wipes every tail
 add(7, "os", "Oversampling", "int", 0, 2, 0)                     # x1 x2 x4, every sat stage
-pct(47, "mix", "Mix", 35)
+pct(47, "mix", "Mix", 100)
 add(22, "out_gain", "Out Gain", "f", -24, 12, 0, 0.1, " dB")
 add(26, "bypass", "Bypass", "bool", 0, 1, 0)
 add(33, "in_gain", "In Gain", "f", -24, 24, 0, 0.1, " dB")
 add(34, "mute", "Mute", "bool", 0, 1, 0)                          # the input out of everything, the tails ring on
 # FREEZE (output column)
 add(10, "freeze", "Freeze", "bool", 0, 1, 0)
-add(11, "frz_mode", "Freeze Mode", "int", 0, 2, 0)               # TAIL, LOOP, L>VRB
+add(11, "frz_mode", "Freeze Mode", "int", 0, 2, 1)               # TAIL, LOOP, L>VRB (default LOOP)
 add(12, "frz_sync", "Freeze Sync", "int", 0, 1, 1)               # FREE, SYNC (the LOOP window)
 add(13, "frz_ms", "Freeze Window", "f", 10, 4000, 500, 1, " ms")
-add(14, "frz_div", "Freeze Division", "int", 0, 19, 9)           # SatFilt's division table (9 = 1/4)
-pct(15, "frz_filter", "Freeze Filter", 0)
-pct(16, "frz_decay", "Freeze Decay", 100)
+add(14, "frz_div", "Freeze Division", "int", 0, 19, 7)           # SatFilt's division table (7 = 1/8D, the default; 9 = 1/4)
+pct(15, "frz_filter", "Freeze Filter", 20)
+pct(16, "frz_decay", "Freeze Decay", 70)
 # GATE page (gate / duck on the wet)
 add(20, "gate_on", "Gate", "bool", 0, 1, 0)
 add(21, "gate_mode", "Gate Mode", "int", 0, 1, 0)                # GATE, DUCK
@@ -119,7 +119,7 @@ for a, (pre, name) in enumerate(REVERBS):
     add(b + 7, f"{pre}_mod_rate", f"{name} Mod Rate", "f", 0.05, 10, 0.5, 0.01, " Hz")
     add(b + 8, f"{pre}_freq", f"{name} Freq", "f", 20, 20000, d["freq"], 1, " Hz")
     pct(b + 9, f"{pre}_bw", f"{name} BW", d["bw"])
-    pct(b + 10, f"{pre}_mix", f"{name} Mix", 100)
+    pct(b + 10, f"{pre}_mix", f"{name} Mix", 35 if pre == "cloud" else 100)
     strip(b + 11, pre, name, 4, b + 18)                          # PRE / POST / LOOP / WEAR
     add(b + 15, f"{pre}_mod_shape", f"{name} Mod Shape", "int", 0, 1, 0)      # RND, SINE
     add(b + 16, f"{pre}_mod_target", f"{name} Mod Target", "int", 0, 2, 2)    # LINES, DIFF, BOTH

@@ -145,6 +145,7 @@ impl ReverbParams {
             PLATE => Self { pre_ms: 30.0, size: 0.5, feedback: 0.55, ..d },
             HALL => Self { pre_ms: 20.0, size: 0.85, feedback: 0.85, ..d },
             TANK => Self { feedback: 0.85, ..d },
+            CLOUD => Self { mix: 0.35, ..d },
             VAST => Self { size: 0.8, diffusion: 0.95, mod_depth: 0.45, ..d },
             CHAMBER => Self { pre_ms: 8.0, size: 0.5, feedback: 0.6, diffusion: 0.9, mod_depth: 0.2, early: 0.6, band: Band { freq: 900.0, bw: 0.85 }, ..d },
             TILE => Self { pre_ms: 2.0, size: 0.35, feedback: 0.5, diffusion: 0.55, mod_depth: 0.1, band: Band { freq: 2500.0, bw: 0.92 }, ..d },
