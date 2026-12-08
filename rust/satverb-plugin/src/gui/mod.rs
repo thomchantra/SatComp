@@ -17,7 +17,7 @@ use ui::{Env, Gui, State};
 
 /// Logical grid (units); the window scales it in quarter steps.
 pub const W: f32 = 874.0;
-pub const H: f32 = 394.0;
+pub const H: f32 = 444.0;
 /// The window at 100 % (the start size scales it).
 pub const EDITOR_W: f32 = W;
 pub const EDITOR_H: f32 = H;

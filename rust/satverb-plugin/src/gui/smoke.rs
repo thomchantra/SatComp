@@ -240,12 +240,12 @@ fn script() -> (u64, Vec<String>) {
     r.click(50.0, 48.0); // DELAY tag: on
     r.drag(122.0, 205.0, 122.0, 190.0); // delay FEEDBACK
     r.click(226.0, 48.0); // delay mode: next (PING)
-    r.drag(420.0, 156.0, 420.0, 140.0); // reverb FEEDBACK (the IR's footer)
+    r.drag(360.0, 205.0, 360.0, 190.0); // reverb FEEDBACK (row 1)
     r.drag(270.0, 250.0, 300.0, 235.0); // reverb band graph (FREQ + BW)
-    r.click(305.0, 344.0); // reverb SAT on
-    r.click(320.0, 367.0); // reverb STAGE: next
-    r.drag(420.0, 367.0, 420.0, 350.0); // reverb DRIVE
-    r.click(463.0, 344.0); // reverb sat: the extended view
+    r.click(305.0, 394.0); // reverb SAT on
+    r.click(320.0, 417.0); // reverb STAGE: next
+    r.drag(420.0, 417.0, 420.0, 400.0); // reverb DRIVE
+    r.click(463.0, 394.0); // reverb sat: the extended view
     r.drag(300.0, 285.0, 300.0, 270.0); // BIAS
     r.click(330.0, 308.0); // TILE: MIRROR
     r.drag(440.0, 300.0, 440.0, 310.0); // ASYM
@@ -253,10 +253,10 @@ fn script() -> (u64, Vec<String>) {
     r.click(330.0, 150.0); // a point added
     r.drag(330.0, 150.0, 340.0, 120.0); // and moved
     r.click(461.0, 75.0); // the editor closed
-    r.click(463.0, 344.0); // and the extended view
+    r.click(463.0, 394.0); // and the extended view
     r.click(530.0, 48.0); // TEXTURE tag: on
     r.drag(530.0, 156.0, 530.0, 140.0); // VAPORIZE DENSITY (the grains' footer)
-    r.click(540.0, 344.0); // VAPORIZE MOD on
+    r.click(540.0, 394.0); // VAPORIZE MOD on
     r.click(702.0, 48.0); // slot 3's member: the next texture (SHIMMER)
     r.drag(520.0, 186.0, 520.0, 176.0); // SHIMMER PITCH
     r.click(795.0, 16.0); // CLEAR
@@ -266,9 +266,9 @@ fn script() -> (u64, Vec<String>) {
     r.click(854.0, 186.0); // the FREEZE page
     r.drag(818.0, 308.0, 818.0, 315.0); // freeze DECAY
     r.click(854.0, 186.0); // and closed (the cross)
-    r.drag(740.0, 350.0, 740.0, 360.0); // MIX (down from 100 %)
-    r.drag(792.0, 360.0, 792.0, 350.0); // IN GAIN
-    r.drag(842.0, 360.0, 842.0, 350.0); // OUT GAIN
+    r.drag(740.0, 400.0, 740.0, 410.0); // MIX (down from 100 %)
+    r.drag(792.0, 410.0, 792.0, 400.0); // IN GAIN
+    r.drag(842.0, 410.0, 842.0, 400.0); // OUT GAIN
     r.click(741.0, 48.0); // MUTE on
     r.click(741.0, 48.0); // and off
     r.drag(731.0, 200.0, 731.0, 190.0); // the I meter as a fader: IN GAIN
@@ -281,7 +281,7 @@ fn script() -> (u64, Vec<String>) {
     r.click(840.0, 48.0); // the GATE page
     r.click(46.0, 48.0); // GATE ON
     r.drag(300.0, 150.0, 340.0, 130.0); // scope viewport
-    r.drag(50.0, 360.0, 50.0, 345.0); // THRESHOLD
+    r.drag(50.0, 410.0, 50.0, 395.0); // THRESHOLD
     r.click(840.0, 48.0); // back to the modules
     r.click(60.0, 16.0); // About page on
     for _ in 0..3 {
@@ -291,8 +291,8 @@ fn script() -> (u64, Vec<String>) {
     r.click(570.0, 16.0); // the first chip (DLY): off
     r.drag(570.0, 16.0, 700.0, 16.0); // and moved to the end
     r.drag(20.0, 48.0, 600.0, 200.0); // a route number onto the third column: a swap
-    r.rclick(866.0, 386.0); // grip: size menu
-    r.rclick(866.0, 386.0);
+    r.rclick(866.0, 436.0); // grip: size menu
+    r.rclick(866.0, 436.0);
     r.reopen_editor();
     r.frame(vec![]);
     (r.hash, r.log())
@@ -395,7 +395,7 @@ fn the_member_menu_picks_swaps_and_initializes() {
     assert!(wrote(&r, "Slot 2", 5.0, 15.0), "{:?}", r.log());
     let mut r = Rig::new();
     r.frame(vec![]);
-    r.drag(420.0, 156.0, 420.0, 140.0); // CLOUD FEEDBACK moved
+    r.drag(360.0, 205.0, 360.0, 190.0); // CLOUD FEEDBACK moved
     r.click(290.0, 48.0); // and switched off
     let n = r.log().len();
     r.rclick(290.0, 48.0);
@@ -404,6 +404,17 @@ fn the_member_menu_picks_swaps_and_initializes() {
     assert!(log.iter().any(|l| *l == format!("Cloud Feedback {:.3}", 70.0 / 120.0)), "{log:?}");
     assert!(!log.iter().any(|l| l.starts_with("Cloud ") && l.split(' ').count() == 2), "ON stays: {log:?}");
     assert!(!log.iter().any(|l| l.starts_with("Delay") || l.starts_with("Slot") || l.starts_with("Room")), "only CLOUD's: {log:?}");
+}
+
+/// The MODE cell (row 4): a click opens the list and writes nothing; a hold-drag up steps through the modes.
+#[test]
+fn the_mode_cell_clicks_to_its_list_and_drags_through_the_modes() {
+    let mut r = Rig::new();
+    r.click(280.0, 335.0); // CLOUD's MODE: the list
+    assert!(r.log().is_empty(), "a click writes nothing: {:?}", r.log());
+    r.click(280.0, 335.0); // closed
+    r.drag(280.0, 335.0, 280.0, 305.0); // 30 px up: two modes on (CHORUS)
+    assert_eq!(r.log().last().map(String::as_str), Some("Cloud Mod Mode 0.500"), "{:?}", r.log());
 }
 
 /// SOLO: shift+click a column's tag (or its ROUTING chip) toggles that slot's bit in the persisted solo mask (not a host
@@ -463,7 +474,7 @@ const TAG_MENU_Y: f32 = if 58.0 + 27.0 * 14.0 + 2.0 > super::H { super::H - 27.0
 fn the_curve_editor_stores_the_curve_but_writes_no_parameter_for_it() {
     let mut r = Rig::new();
     r.frame(vec![]);
-    r.click(463.0, 344.0); // reverb sat: the extended view
+    r.click(463.0, 394.0); // reverb sat: the extended view
     assert!(r.log().is_empty(), "{:?}", r.log());
     r.click(461.0, 75.0); // the pencil: CUSTOM
     let want = format!("Cloud Sat Shape {:.3}", 1.0);
@@ -505,8 +516,10 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 818.0, 110.0, HelpKey::Id("gonio".into()));
     hover(&mut r, 20.0, 48.0, HelpKey::Id("route".into()));
     hover(&mut r, 228.0, 110.0, HelpKey::Id("mvu".into()));
-    hover(&mut r, 463.0, 344.0, HelpKey::Id("ext".into()));
-    hover(&mut r, 263.0, 356.0, HelpKey::Slot(302)); // CLOUD's strip thumbnail: its SHAPE (cloud_sat_shape)
+    hover(&mut r, 463.0, 394.0, HelpKey::Id("ext".into()));
+    hover(&mut r, 263.0, 406.0, HelpKey::Slot(302));
+    hover(&mut r, 280.0, 335.0, HelpKey::Slot(313)); // CLOUD's MODE (row 4)
+    hover(&mut r, 280.0, 360.0, HelpKey::Slot(314)); // and DEPTH // CLOUD's strip thumbnail: its SHAPE (cloud_sat_shape)
     hover(&mut r, 400.0, 48.0, HelpKey::Id("member".into()));
 }
 

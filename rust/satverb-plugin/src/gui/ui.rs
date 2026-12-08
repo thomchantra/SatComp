@@ -32,6 +32,7 @@ use satverb_dsp::params::{
 use satverb_dsp::resonator::{track_transpose, TRACK_NAMES, TRACK_OFF};
 use satverb_dsp::reverb::{CHAMBER, CLOUD, PLATE, ROOM, TILE};
 use satverb_dsp::texture::{BOUNCE, GRAIN_DELAY, RAIN, RESONATOR, SHIMMER, VAPORIZE, WATERDROP};
+use satverb_dsp::modfx::{LOOP_MODES, MODE_NAMES, RSO_MODES, TXT_MODES};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -317,7 +318,8 @@ fn member_of(n: usize) -> Option<u8> {
         return Some(texture_member(a));
     }
     Some(match n {
-        40..=58 | 130..=136 | 160..=162 => M_DLY,
+        40..=58 | 130..=138 | 160..=162 => M_DLY,
+        700..=727 => texture_member(((n - 700) / 4) as u8),
         90..=108 | 151 => M_VAP,
         110..=117 | 152..=154 => M_SHM,
         120..=124 | 155..=157 | 430..=432 => M_RSO,
@@ -327,6 +329,37 @@ fn member_of(n: usize) -> Option<u8> {
         660..=672 => M_GDLY,
         _ => return None,
     })
+}
+
+/// A member's MOD department (pass 8): its MODE slot (DEPTH is the next), its MOD / RATE pair and its menu's mode ids.
+fn mode_slot(m: u8) -> usize {
+    match engine(m) {
+        ENG_DLY => 137,
+        ENG_RVB => rvb_bank(reverb_algo(m)) + 23,
+        _ => 700 + 4 * texture_algo(m) as usize,
+    }
+}
+fn modrate_slots(m: u8) -> (usize, usize) {
+    match engine(m) {
+        ENG_DLY => (D_MOD, D_MOD_RATE),
+        ENG_RVB => (real(m, R_MOD), real(m, R_RATE)),
+        _ => match texture_algo(m) {
+            SHIMMER => (H_MOD, H_MOD_RATE),
+            RESONATOR => (O_MOD, O_MOD_RATE),
+            RAIN => (RN_MOD, RN_MOD_RATE),
+            a => (702 + 4 * a as usize, 703 + 4 * a as usize),
+        },
+    }
+}
+fn mode_menu(m: u8) -> &'static [u8] {
+    if engine(m) == ENG_DLY || engine(m) == ENG_RVB {
+        return &LOOP_MODES;
+    }
+    match texture_algo(m) {
+        SHIMMER => &LOOP_MODES,
+        RESONATOR => &RSO_MODES,
+        _ => &TXT_MODES,
+    }
 }
 
 /// A member's ON, and its strip's first slot and BIAS (None: VAPORIZE, whose row is MOD).
@@ -398,7 +431,9 @@ const DISP_H: f32 = 100.0;
 const R1: f32 = 176.0;
 const R2: f32 = 226.0;
 const R3: f32 = 276.0;
-const STRIP_Y: f32 = 334.0;
+/// pass 8: every slot is 3 x 4; row 4 = [MODE | DEPTH] [MOD | RATE] [MIX | OUT]
+const R4: f32 = 326.0;
+const STRIP_Y: f32 = 384.0;
 const STRIP_H: f32 = 44.0;
 
 /// The strip's shapes as the menu shows them (`params::STRIP_SHAPES`, upper case; the grain saturator has all but CUSTOM).
@@ -522,6 +557,8 @@ pub struct State {
     frz_page: bool,
     /// the output column's viewport shows the spectrum instead of the goniometer (click it to switch)
     spec_view: bool,
+    /// a MODE picker held: (slot, press y, index at the press, dragged) -- a drag steps the modes, a click opens the list
+    mpick: Option<(usize, f32, i32, bool)>,
     /// I>O as displayed (eased)
     io_disp: f32,
     /// the correlation as displayed (eased)
@@ -632,7 +669,7 @@ impl State {
             match canon(n) {
                 R_FREQ => sp(n, 1, 0, 1.0),
                 R_PRE => sp(n, 2, 1, 0.1),
-                R_RATE => sp(n, 1, 0, 0.01),
+                R_RATE | 703 => sp(n, 1, 0, 0.01),
                 _ => {}
             }
         }
@@ -696,6 +733,7 @@ impl State {
             vu_ri: 0,
             frz_page: false,
             spec_view: false,
+            mpick: None,
             io_disp: 0.0,
             corr_disp: 1.0,
             menu_check2: -1,
@@ -1087,7 +1125,8 @@ fn fmt_slot(n: usize, v: f32) -> String {
         }
         D_MODE => choice(&DLY_MODES, v),
         D_FREQ | R_FREQ | H_FREQ => hz(v),
-        R_RATE | D_MOD_RATE | H_MOD_RATE | O_MOD_RATE => {
+        // (703: the textures' MOD RATE, canonical)
+        R_RATE | D_MOD_RATE | H_MOD_RATE | O_MOD_RATE | 703 => {
             if v >= 10.0 {
                 format!("{:.0}Hz", v)
             } else if v >= 0.1 {
@@ -2793,12 +2832,11 @@ impl<'a> Gui<'a> {
     /// ticked along the edges: L on top, R at the bottom), FREE | SYNC under it.
     fn delay_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let d = self.env.dsp.delay;
-        self.cell1(D_DUCK, x, y, w, 16.0, "DUCK");
         // SPRING has no FREE / SYNC (its RATE is the spring's length): the scope takes the row
         let spring = d.mode == SPRING;
-        let sh = if spring { h - 15.0 } else { h - 30.0 };
-        self.delay_scope(x, y + 15.0, w, sh);
-        self.help_area("dscope", x, y + 15.0, w, sh);
+        let sh = if spring { h } else { h - 15.0 };
+        self.delay_scope(x, y, w, sh);
+        self.help_area("dscope", x, y, w, sh);
         if !spring {
             if let Some(i) = self.seg(x, y + h - 16.0, w, 16.0, &SYNC_MODES, d.sync as usize) {
                 self.click_set(D_SYNC, i as f32);
@@ -3489,6 +3527,74 @@ impl<'a> Gui<'a> {
         self.cell2(n1, n2, x, y, CW, CH, l1, l2);
     }
 
+    /// MODE over DEPTH (row 4): the mode's name with the list mark; click = the list, hold and drag up / down = step
+    /// through the modes, wheel steps, right-click lists. DEPTH is a slider under it.
+    fn mode_depth(&mut self, m: u8, x: f32, y: f32) {
+        let ns = mode_slot(m);
+        let menu = mode_menu(m);
+        let names: Vec<&str> = menu.iter().map(|&md| MODE_NAMES[md as usize]).collect();
+        let (w, hh) = (CW, (CH * 0.5).floor());
+        let last = names.len() as i32 - 1;
+        let cur = ((self.sget(ns) + 0.5).floor() as i32).clamp(0, last);
+        self.help_slot(ns, x, y, w, hh);
+        let hv = self.hit(x, y, w, hh) && self.menu.is_none();
+        if hv && self.press && self.act == 0 {
+            self.mpick = Some((ns, self.my, cur, false));
+            self.press = false;
+        }
+        let mut held = false;
+        if let Some((n, y0, c0, moved)) = self.mpick {
+            if n == ns {
+                if self.down {
+                    held = true;
+                    let steps = ((y0 - self.my) / 12.0).trunc() as i32;
+                    if moved || steps != 0 {
+                        let nx = (c0 + steps).clamp(0, last);
+                        if nx != cur {
+                            self.click_set(ns, nx as f32);
+                        }
+                        self.mpick = Some((n, y0, c0, true));
+                    }
+                } else {
+                    self.mpick = None;
+                    if !moved {
+                        let items = names.iter().map(|s| s.to_string()).collect();
+                        self.open_menu(MenuKind::Param(ns), x, y + hh, items, cur as usize);
+                    }
+                }
+            }
+        }
+        if hv && self.wheel != 0 {
+            let nx = (cur + if self.wheel > 0 { 1 } else { -1 }).clamp(0, last);
+            self.click_set(ns, nx as f32);
+            self.wheel = 0;
+        }
+        self.rclick_list(ns, x, y, w, hh, Some(&names));
+        let cur = ((self.sget(ns) + 0.5).floor() as i32).clamp(0, last);
+        self.setc(held);
+        self.cv.boxr(x, y, w, hh + 1.0);
+        self.cv.set_font(1);
+        self.cv.text(x + 3.0, y + ((hh - 8.0) * 0.5).floor() + 1.0, names[cur as usize]);
+        let (tx, ty) = (x + w - 8.0, y + ((hh - 4.0) * 0.5).floor() + 1.0);
+        self.cv.tri((tx - 3.0, ty), (tx + 3.0, ty), (tx, ty + 4.0));
+        self.setc(false);
+        self.cell1(ns + 1, x, y + hh, w, CH - hh, "DEPTH");
+    }
+
+    /// Row 4 of every slot: [MODE | DEPTH] [MOD | RATE] [MIX | OUT].
+    fn mod_row(&mut self, m: u8, x: f32) {
+        let c = |i: usize| x + CS * i as f32;
+        self.mode_depth(m, c(0), R4);
+        let (nm, nr) = modrate_slots(m);
+        self.cell2(nm, nr, c(1), R4, CW, CH, "MOD", "RATE");
+        let (mx, ox) = match engine(m) {
+            ENG_DLY => (D_MIX, D_OUT),
+            ENG_RVB => (real(m, R_MIX), real(m, R_OUT)),
+            _ => (real(m, T_MIX), real(m, T_OUT)),
+        };
+        self.mix_out(mx, ox, c(2), R4);
+    }
+
     /// MIX over OUT with OUT as a lit block (the gain-stage cells' inverted fill, as OUT GAIN).
     fn mix_out(&mut self, na: usize, nb: usize, x: f32, y: f32) {
         let (w, h) = (CW, CH);
@@ -3512,6 +3618,12 @@ impl<'a> Gui<'a> {
         let (va, vb) = (self.sget(na), self.sget(nb));
         let (sa, sb) = (self.fmt(na, va), self.fmt(nb, vb));
         let (ta, tb) = (self.n2t(na, va), self.n2t(nb, vb));
+        // MIX, the hot spot: a faint fill marks it out
+        let keep = self.dk;
+        self.set_dk(keep * 0.16);
+        self.setc(false);
+        self.cv.fill(x, y, w, hh + 1.0);
+        self.set_dk(keep);
         self.setc(act == na as i32);
         self.cv.boxr(x, y, w, hh + 1.0);
         self.cv.set_font(1);
@@ -3571,6 +3683,11 @@ impl<'a> Gui<'a> {
             }
         }
         self.set_dk(bdm);
+        // row 4: the MOD department and MIX / OUT (under the extended view too)
+        if !theme {
+            self.mod_row(m, x);
+            self.set_dk(bdm);
+        }
         if vap {
             self.vap_mod_row(x, STRIP_Y, MOD_W, bdm);
         } else {
@@ -3590,10 +3707,11 @@ impl<'a> Gui<'a> {
         let c = |i: usize| x + CS * i as f32;
         let spring = d.mode == SPRING;
         let sync = d.sync && !spring;
-        if d.mode == DUAL {
+        let dual = d.mode == DUAL;
+        if dual {
             self.rate_cell(D_TIME, D_DIV, c(0), R1, "RATE L", sync);
             self.rate_cell(D_TIME_R, D_DIV_R, c(1), R1, "RATE R", sync);
-            self.cell2(D_FB, D_XT, c(2), R1, CW, CH, "FDBK", "XTALK");
+            self.cell(D_FB, c(2), R1, CW, CH, "FEEDBACK");
         } else {
             self.rate_cell(D_TIME, D_DIV, c(0), R1, if spring { "LENGTH" } else { "RATE" }, sync);
             self.cell(D_FB, c(1), R1, CW, CH, "FEEDBACK");
@@ -3611,8 +3729,12 @@ impl<'a> Gui<'a> {
             self.cell(D_TAPE, c(2), R2, CW, CH, "TAPE");
         }
         self.cell2(D_FREQ, D_BW, c(0), R3, CW, CH, "FREQ", "BW");
-        self.cell2(D_MOD, D_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
-        self.mix_out(D_MIX, D_OUT, c(2), R3);
+        self.cell(D_DUCK, c(1), R3, CW, CH, "DUCK");
+        if dual {
+            self.cell(D_XT, c(2), R3, CW, CH, "XTALK");
+        } else {
+            self.empty_cell(c(2), R3);
+        }
     }
 
     /// REVERB: the IR over SIZE / FEEDBACK; PRE-DLY, DIFFUSION, WIDTH; the band, MOD SHAPE / TARGET, the algo's character
@@ -3620,31 +3742,32 @@ impl<'a> Gui<'a> {
     fn reverb_body(&mut self, k: usize, m: u8, x: f32, theme: bool) {
         let algo = reverb_algo(m);
         let r = |c: usize| real(m, c);
-        let fy = DISP_Y + DISP_H - 16.0;
-        self.draw_ir(k, algo, x, DISP_Y, DISP_W, DISP_H - 15.0);
-        self.help_area("ir", x, DISP_Y, DISP_W, DISP_H - 15.0);
-        let hw = (DISP_W * 0.5).floor();
-        self.cell1(r(R_SIZE), x, fy, hw + 1.0, 16.0, "SIZE");
-        self.cell1(r(R_FB), x + hw, fy, DISP_W - hw, 16.0, "FEEDBACK");
+        self.draw_ir(k, algo, x, DISP_Y, DISP_W, DISP_H);
+        self.help_area("ir", x, DISP_Y, DISP_W, DISP_H);
         if theme {
             return;
         }
         let c = |i: usize| x + CS * i as f32;
-        self.cell(r(R_PRE), c(0), R1, CW, CH, "PRE-DLY");
-        self.cell(r(R_DIFF), c(1), R1, CW, CH, "DIFFUSION");
-        self.cell(r(R_WIDTH), c(2), R1, CW, CH, "WIDTH");
+        self.cell(r(R_SIZE), c(0), R1, CW, CH, "SIZE");
+        self.cell(r(R_FB), c(1), R1, CW, CH, "FEEDBACK");
+        self.cell(r(R_PRE), c(2), R1, CW, CH, "PRE-DLY");
         self.band_graph(r(R_FREQ), r(R_BW), c(0), R2, CW, CH, 1120 + k as i32);
-        self.choice2(r(R_MOD_SHAPE), r(R_MOD_TGT), c(1), R2, "SHAPE", "TGT", &MOD_SHAPES, &MOD_TARGETS);
-        match algo {
-            ROOM | CHAMBER => self.cell(r(R_EARLY), c(2), R2, CW, CH, "EARLY"),
-            TILE => self.cell(r(R_FLUTTER), c(2), R2, CW, CH, "FLUTTER"),
-            PLATE => self.cell(r(R_BANDW), c(2), R2, CW, CH, "BANDWIDTH"),
-            CLOUD => self.cell2(r(R_SPREAD), r(R_BLOOM), c(2), R2, CW, CH, "SPREAD", "BLOOM"),
-            _ => self.empty_cell(c(2), R2),
-        }
+        self.cell(r(R_DIFF), c(1), R2, CW, CH, "DIFFUSION");
+        self.cell(r(R_WIDTH), c(2), R2, CW, CH, "WIDTH");
         self.cell2(r(R_FREQ), r(R_BW), c(0), R3, CW, CH, "FREQ", "BW");
-        self.cell2(r(R_MOD), r(R_RATE), c(1), R3, CW, CH, "MOD", "RATE");
-        self.mix_out(r(R_MIX), r(R_OUT), c(2), R3);
+        // the algo's character (pass 8: full cells; HALL / TANK / VAST have none)
+        match algo {
+            ROOM | CHAMBER => self.cell(r(R_EARLY), c(1), R3, CW, CH, "EARLY"),
+            TILE => self.cell(r(R_FLUTTER), c(1), R3, CW, CH, "FLUTTER"),
+            PLATE => self.cell(r(R_BANDW), c(1), R3, CW, CH, "BANDWIDTH"),
+            CLOUD => self.cell(r(R_SPREAD), c(1), R3, CW, CH, "SPREAD"),
+            _ => self.empty_cell(c(1), R3),
+        }
+        if algo == CLOUD {
+            self.cell(r(R_BLOOM), c(2), R3, CW, CH, "BLOOM");
+        } else {
+            self.empty_cell(c(2), R3);
+        }
     }
 
     /// TEXTURE: VAPORIZE, SHIMMER or RESONATOR.
@@ -3674,6 +3797,7 @@ impl<'a> Gui<'a> {
                 self.cell(V_RATE, c(2), R2, CW, CH, "RAND RATE");
                 self.val_choice(V_SEM, V_SCALE, c(0), R3, "PITCH", "SET", &SETS);
                 self.cell(V_SEM_R, c(1), R3, CW, CH, "PITCH RAND");
+                self.empty_cell(c(2), R3);
             }
             SHIMMER => {
                 self.shimmer_viz(x, DISP_Y, DISP_W, DISP_H - 15.0);
@@ -3689,7 +3813,8 @@ impl<'a> Gui<'a> {
                 self.cell(H_DIFF, c(1), R2, CW, CH, "DIFFUSION");
                 self.cell(H_SIZE, c(2), R2, CW, CH, "SIZE");
                 self.cell2(H_FREQ, H_BW, c(0), R3, CW, CH, "FREQ", "BW");
-                self.cell2(H_MOD, H_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
+                self.empty_cell(c(1), R3);
+                self.empty_cell(c(2), R3);
             }
             RAIN => {
                 let mode = self.env.dsp.textures[RAIN as usize].rain.mode as usize;
@@ -3720,7 +3845,8 @@ impl<'a> Gui<'a> {
                 self.cell(RN_DENS, c(1), R2, CW, CH, "DENSITY");
                 self.cell(RN_WIDTH, c(2), R2, CW, CH, "WIDTH");
                 self.cell2(RN_FREQ, RN_BW, c(0), R3, CW, CH, "FREQ", "BW");
-                self.cell2(RN_MOD, RN_MOD_RATE, c(1), R3, CW, CH, "GUST", "RATE");
+                self.empty_cell(c(1), R3);
+                self.empty_cell(c(2), R3);
             }
             WATERDROP => {
                 // the steady fall (SENS, DENSITY ...) over the viewport; the attack burst (STRIKE, COUNT over TIME) under it
@@ -3743,15 +3869,15 @@ impl<'a> Gui<'a> {
                 self.cell(DP_DECAY, c(2), R1, CW, CH, "DECAY");
                 self.band_graph(DP_FREQ, DP_BW, c(0), R2, CW, CH, 1120 + k as i32);
                 self.cell(DP_WIDTH, c(1), R2, CW, CH, "WIDTH");
-                self.cell2(DP_CAVE, DP_CAVE_SIZE, c(2), R2, CW, CH, "CAVE", "SIZE");
+                self.cell(DP_CAVE, c(2), R2, CW, CH, "CAVE");
                 self.cell2(DP_FREQ, DP_BW, c(0), R3, CW, CH, "FREQ", "BW");
-                self.cell2(DP_SIZE, DP_SIZE_R, c(1), R3, CW, CH, "TONE", "RAND");
+                self.cell(DP_CAVE_SIZE, c(1), R3, CW, CH, "CAVE SIZE");
+                self.cell2(DP_SIZE, DP_SIZE_R, c(2), R3, CW, CH, "TONE", "RAND");
             }
             BOUNCE => {
                 let b = self.env.dsp.textures[BOUNCE as usize].bounce;
-                self.cell1(BN_JITTER, x, DISP_Y, DISP_W, 16.0, "JITTER");
-                self.bounce_viz(x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
-                self.help_area("bounce", x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
+                self.bounce_viz(x, DISP_Y, DISP_W, DISP_H - 15.0);
+                self.help_area("bounce", x, DISP_Y, DISP_W, DISP_H - 15.0);
                 if let Some(i) = self.seg(x, fy, DISP_W, 16.0, &SYNC_MODES, b.sync as usize) {
                     self.click_set(BN_SYNC, i as f32);
                     self.press = false;
@@ -3767,7 +3893,8 @@ impl<'a> Gui<'a> {
                 self.cell(BN_STIFF, c(1), R2, CW, CH, "STIFF");
                 self.cell(BN_SPREAD, c(2), R2, CW, CH, "SPREAD");
                 self.cell2(BN_FREQ, BN_BW, c(0), R3, CW, CH, "FREQ", "BW");
-                self.empty_cell(c(1), R3);
+                self.cell(BN_JITTER, c(1), R3, CW, CH, "JITTER");
+                self.empty_cell(c(2), R3);
             }
             GRAIN_DELAY => {
                 let g = self.env.dsp.textures[GRAIN_DELAY as usize].gdly;
@@ -3791,6 +3918,7 @@ impl<'a> Gui<'a> {
                 self.cell(GD_SPREAD, c(2), R2, CW, CH, "SPREAD");
                 self.cell2(GD_FREQ, GD_BW, c(0), R3, CW, CH, "FREQ", "BW");
                 self.choice2(GD_STACK, GD_RATIO, c(1), R3, "STACK", "RATIO", &["OFF", "ON"], &GDL_RATIOS);
+                self.empty_cell(c(2), R3);
             }
             _ => {
                 self.reso_viz(x, DISP_Y, DISP_W, DISP_H - 15.0);
@@ -3818,10 +3946,10 @@ impl<'a> Gui<'a> {
                 self.cell(O_BRI, c(1), R2, CW, CH, "BRIGHT");
                 self.cell(O_DAMP, c(2), R2, CW, CH, "DAMP");
                 self.cell(O_TAME, c(0), R3, CW, CH, "TAME");
-                self.cell2(O_MOD, O_MOD_RATE, c(1), R3, CW, CH, "MOD", "RATE");
+                self.empty_cell(c(1), R3);
+                self.empty_cell(c(2), R3);
             }
         }
-        self.mix_out(real(m, T_MIX), real(m, T_OUT), c(2), R3);
     }
 
     // ------------------------------------------------------------------ the sat strip's extended view
@@ -4501,7 +4629,7 @@ impl<'a> Gui<'a> {
         self.lamp(x + 512.0, TAG_Y, w - 512.0, 20.0, if sc { "SC IN" } else { "NO SC" }, sc, false);
         self.help_area("sc", x + 512.0, TAG_Y, w - 512.0, 20.0);
         self.dim_if(!on, bd);
-        let sh = R3 - 8.0 - 17.0 - 2.0 - DISP_Y;
+        let sh = R4 - 8.0 - 17.0 - 2.0 - DISP_Y;
         self.draw_scope(x, DISP_Y, w, sh);
         self.help_area("scope", x, DISP_Y, w, sh);
         self.scope_row(x, DISP_Y + sh + 2.0, w);
@@ -4509,14 +4637,14 @@ impl<'a> Gui<'a> {
         let gx = |i: usize| x + (cw + 8.0) * i as f32;
         // the key (DRY / EXT): detector window, filters
         self.dim_if(!on || !key, bd);
-        self.cell(S_RMS, gx(0), R3, cw, CH, "RMS");
-        self.cell(S_SC_HP, gx(1), R3, cw, CH, "KEY HP");
-        self.cell(S_SC_LP, gx(2), R3, cw, CH, "KEY LP");
+        self.cell(S_RMS, gx(0), R4, cw, CH, "RMS");
+        self.cell(S_SC_HP, gx(1), R4, cw, CH, "KEY HP");
+        self.cell(S_SC_LP, gx(2), R4, cw, CH, "KEY LP");
         // ARP: the internal square
         self.dim_if(!on || !arp, bd);
-        self.sync_cell(S_ARP_SYNC, S_ARP_HZ, S_ARP_DIV, gx(3), R3, cw, CH, "RATE");
-        self.cell(S_DUTY, gx(4), R3, cw, CH, "DUTY");
-        self.cell(S_SMOOTH, gx(5), R3, x + w - gx(5), CH, "SMOOTH");
+        self.sync_cell(S_ARP_SYNC, S_ARP_HZ, S_ARP_DIV, gx(3), R4, cw, CH, "RATE");
+        self.cell(S_DUTY, gx(4), R4, cw, CH, "DUTY");
+        self.cell(S_SMOOTH, gx(5), R4, x + w - gx(5), CH, "SMOOTH");
         self.dim_if(!on || !key, bd);
         self.cell(S_THRESH, gx(0), STRIP_Y, cw, STRIP_H, "THRESHOLD");
         self.cell(S_HYST, gx(1), STRIP_Y, cw, STRIP_H, "HYSTERESIS");
@@ -4556,7 +4684,7 @@ impl<'a> Gui<'a> {
             self.click_set(S_MUTE, if muted { 0.0 } else { 1.0 });
         }
         let my = TAG_Y + 26.0;
-        let mh = R3 + CH - my;
+        let mh = R4 + CH - my;
         self.in_meter(COL_MTR, my, 20.0, mh);
         self.out_meter(COL_MTR + 22.0, my, 20.0, mh);
         let sq = STRIP_H;
@@ -4734,6 +4862,9 @@ impl<'a> Gui<'a> {
         }
         self.set_dk(1.0);
 
+        if !self.down {
+            self.mpick = None;
+        }
         self.resize_grip();
         self.help_area("ui_scale", W - 16.0, H - 16.0, 16.0, 16.0);
         self.menu_draw();
