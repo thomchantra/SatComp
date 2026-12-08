@@ -5,7 +5,8 @@
   "params": {
     "order": 5.0,
     "txt_on": 1.0,
-    "vap_sem_rand": 50.0,
+    "vap_sem_rand": 100.0,
+    "vap_oct": 3.0,
     "vap_rev": 30.0,
     "txt_mix": 70.0,
     "rvb_algo": 5.0,

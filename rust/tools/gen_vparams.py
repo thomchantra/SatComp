@@ -153,7 +153,8 @@ pct(93, "vap_rev", "Grain Reverse", 0)
 pct(94, "vap_length", "Grain Length", 52)                        # 10 .. 2000 ms
 pct(95, "vap_len_rand", "Grain Length Rand", 20)
 add(96, "vap_sem", "Grain Pitch", "f", -24, 24, 0, 1, " st")     # snapped to the SET
-pct(97, "vap_sem_rand", "Grain Pitch Rand", 0)                   # 0 .. 24 st, each draw a SET member (grains::pitch_pool)
+pct(97, "vap_sem_rand", "Grain Pitch Chance", 0)                 # how often a grain takes a chord tone of SET (grains::chord_pool)
+add(109, "vap_oct", "Grain Octave", "int", 0, 3, 0)               # the octave stack on chord tones: OFF, -1, +1, BOTH
 add(151, "vap_scale", "Grain Set", "int", 0, 10, 0)              # grains::SET_NAMES (OCT .. CHROM)
 pct(98, "vap_pos", "Grain Position", 55)                         # 5 .. 2000 ms back
 pct(99, "vap_pos_rand", "Grain Position Rand", 30)
@@ -320,7 +321,7 @@ MAP = [
     "                vapor: VaporParams {",
     f"                    shape: self.vap_shape.value() as u8, density: {p100('vap_density')}, detune: {p100('vap_detune')}, rev: {p100('vap_rev')},",
     f"                    length: {p100('vap_length')}, length_rand: {p100('vap_len_rand')}, sem: self.vap_sem.value() as f64, sem_rand: {p100('vap_sem_rand')},",
-    "                    scale: self.vap_scale.value() as u8,",
+    "                    scale: self.vap_scale.value() as u8, oct: self.vap_oct.value() as u8,",
     f"                    pos: {p100('vap_pos')}, pos_rand: {p100('vap_pos_rand')}, pan: {p100('vap_pan')}, pan_rand: {p100('vap_pan_rand')},",
     f"                    gain: {p100('vap_gain')}, gain_rand: {p100('vap_gain_rand')}, rand_rate: self.vap_rate.value() as f64,",
     "                    fx: self.vap_fx.value() as u8, fx_shape: crate::params::strip_shape(self.vap_fx_shape.value()),",
@@ -504,7 +505,7 @@ CHOICES = {"slot_1": "&crate::params::MEMBERS", "slot_2": "&crate::params::MEMBE
            "gate_mode": "&crate::params::GATE_MODES", "gate_arp_sync": "&crate::params::SYNC_MODES", "gate_arp_div": "&crate::params::DIV_NAMES", "gate_src": "&crate::params::GATE_SOURCES", "gate_ch": "&crate::params::MIDI_CHANNELS",
            "dly_mode": "&crate::params::DLY_MODES", "dly_sync": "&crate::params::SYNC_MODES",
            "dly_div": "&crate::params::DIV_NAMES", "dly_div_r": "&crate::params::DIV_NAMES", "vap_fx_shape": "&crate::params::GRAIN_FX_SHAPES",
-           "vap_scale": "&crate::params::SETS", "shm_scale": "&crate::params::SETS", "dly_sat_stage": "&[\"PRE\", \"POST\"]",
+           "vap_scale": "&crate::params::SETS", "vap_oct": "&crate::grains::OCT_NAMES", "shm_scale": "&crate::params::SETS", "dly_sat_stage": "&[\"PRE\", \"POST\"]",
            "rso_sat_stage": "&[\"PRE\", \"POST\"]", "shm_sat_stage": "&crate::params::STAGES",
            "vap_shape": "&crate::params::GRAIN_SHAPES", "vap_fx": "&crate::params::VAP_FX", "shm_mode": "&crate::params::SHIMMER_MODES", "rso_track": "&crate::params::TRACK_NAMES",
            "rain_mode": "&crate::params::RAIN_MODES", "rain_color": "&crate::params::RAIN_COLORS", "bnc_sync": "&crate::params::SYNC_MODES",

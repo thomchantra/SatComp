@@ -596,6 +596,8 @@ pub struct SatVerbParams {
     pub vap_sem: FloatParam,
     #[id = "vap_sem_rand"]
     pub vap_sem_rand: FloatParam,
+    #[id = "vap_oct"]
+    pub vap_oct: IntParam,
     #[id = "vap_scale"]
     pub vap_scale: IntParam,
     #[id = "vap_pos"]
@@ -1224,7 +1226,8 @@ impl SatVerbParams {
             vap_length: FloatParam::new("Grain Length", 52.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_len_rand: FloatParam::new("Grain Length Rand", 20.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_sem: FloatParam::new("Grain Pitch", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" st").with_step_size(1.0),
-            vap_sem_rand: FloatParam::new("Grain Pitch Rand", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_sem_rand: FloatParam::new("Grain Pitch Chance", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_oct: IntParam::new("Grain Octave", 0, IntRange::Linear { min: 0, max: 3 }),
             vap_scale: IntParam::new("Grain Set", 0, IntRange::Linear { min: 0, max: 10 }),
             vap_pos: FloatParam::new("Grain Position", 55.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_pos_rand: FloatParam::new("Grain Position Rand", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1696,7 +1699,8 @@ impl SatVerbParams {
             vap_length: FloatParam::new("Grain Length", over(94).unwrap_or(self.vap_length.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_len_rand: FloatParam::new("Grain Length Rand", over(95).unwrap_or(self.vap_len_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_sem: FloatParam::new("Grain Pitch", over(96).unwrap_or(self.vap_sem.value()), FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" st").with_step_size(1.0),
-            vap_sem_rand: FloatParam::new("Grain Pitch Rand", over(97).unwrap_or(self.vap_sem_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_sem_rand: FloatParam::new("Grain Pitch Chance", over(97).unwrap_or(self.vap_sem_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_oct: IntParam::new("Grain Octave", over(109).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vap_oct.value()), IntRange::Linear { min: 0, max: 3 }),
             vap_scale: IntParam::new("Grain Set", over(151).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vap_scale.value()), IntRange::Linear { min: 0, max: 10 }),
             vap_pos: FloatParam::new("Grain Position", over(98).unwrap_or(self.vap_pos.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_pos_rand: FloatParam::new("Grain Position Rand", over(99).unwrap_or(self.vap_pos_rand.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -2159,6 +2163,7 @@ impl SatVerbParams {
             vap_len_rand: self.vap_len_rand.value(),
             vap_sem: self.vap_sem.value(),
             vap_sem_rand: self.vap_sem_rand.value(),
+            vap_oct: self.vap_oct.value(),
             vap_scale: self.vap_scale.value(),
             vap_pos: self.vap_pos.value(),
             vap_pos_rand: self.vap_pos_rand.value(),
@@ -2605,6 +2610,7 @@ impl SatVerbParams {
             95 => self.vap_len_rand.as_ptr(),
             96 => self.vap_sem.as_ptr(),
             97 => self.vap_sem_rand.as_ptr(),
+            109 => self.vap_oct.as_ptr(),
             151 => self.vap_scale.as_ptr(),
             98 => self.vap_pos.as_ptr(),
             99 => self.vap_pos_rand.as_ptr(),

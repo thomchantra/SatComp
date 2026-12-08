@@ -131,6 +131,7 @@ const V_FX: usize = 105;
 const V_FX_SHAPE: usize = 106;
 const V_FX_DRIVE: usize = 107;
 const V_FX_RAND: usize = 108;
+const V_OCT: usize = 109;
 const H_SHIFT: usize = 110;
 const H_MODE: usize = 111;
 const H_FB: usize = 112;
@@ -321,7 +322,7 @@ fn member_of(n: usize) -> Option<u8> {
     Some(match n {
         40..=58 | 130..=138 | 160..=162 => M_DLY,
         700..=727 => texture_member(((n - 700) / 4) as u8),
-        90..=108 | 151 => M_VAP,
+        90..=109 | 151 => M_VAP,
         110..=117 | 152..=154 => M_SHM,
         120..=124 | 155..=157 | 430..=432 => M_RSO,
         600..=610 => M_RAIN,
@@ -1090,6 +1091,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
         // the 44-unit squares: the unit is in their labels
         S_IN_GAIN => format!("{:+.1}", v),
         S_OUT_GAIN => format!("{:+.1}dB", v),
+        V_OCT => choice(&satverb_dsp::grains::OCT_NAMES, v),
         S_FRZ_MODE => choice(&FRZ_MODES, v),
         S_FRZ_SYNC | D_SYNC => choice(&SYNC_MODES, v),
         S_FRZ_DIV | D_DIV | D_DIV_R => choice(&DIV_NAMES, v),
@@ -1168,7 +1170,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
         V_DET => format!("{:.0}ct", 100.0 * p),
         // in semitones (the unit is left off: PITCH +12 fits its half cell next to SCALE)
         V_SEM | H_SHIFT => format!("{:+.0}", v),
-        V_SEM_R => format!("+-{:.0}st", (24.0 * p).round()),
+        V_SEM_R => format!("{:.0}%", v),
         V_RATE => {
             if v >= 99.95 {
                 "GRAIN".into()
@@ -3801,8 +3803,11 @@ impl<'a> Gui<'a> {
                 self.cell2(V_GAIN, V_GAIN_R, c(1), R2, CW, CH, "GAIN", "RAND");
                 self.cell(V_RATE, c(2), R2, CW, CH, "RAND RATE");
                 self.val_choice(V_SEM, V_SCALE, c(0), R3, "PITCH", "SET", &SETS);
-                self.cell(V_SEM_R, c(1), R3, CW, CH, "PITCH RAND");
-                self.empty_cell(c(2), R3);
+                self.cell(V_SEM_R, c(1), R3, CW, CH, "CHANCE");
+                let keep = self.dk;
+                self.dim_if(self.sget(V_SEM_R) <= 0.0, keep);
+                self.drop(V_OCT, c(2), R3, CW, CH, "OCTAVE", &satverb_dsp::grains::OCT_NAMES, true);
+                self.set_dk(keep);
             }
             SHIMMER => {
                 self.shimmer_viz(x, DISP_Y, DISP_W, DISP_H - 15.0);

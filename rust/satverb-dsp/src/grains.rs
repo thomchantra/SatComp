@@ -68,6 +68,23 @@ pub fn pitch_pool(set: u8, center: f64, range: f64) -> ([i8; POOL_CAP], u8) {
     (pool, n as u8)
 }
 
+/// VAPORIZE's chord tones (pass 8): the set's members above PITCH within its octave, the root left out (OCT: the root only,
+/// for the octave stack to double). A grain that leaves PITCH (CHANCE) picks one evenly.
+pub fn chord_pool(set: u8, center: f64) -> ([i8; POOL_CAP], u8) {
+    let steps = SET_STEPS[(set as usize).min(SET_STEPS.len() - 1)];
+    let c = center.round().clamp(-24.0, 24.0) as i32;
+    let mut pool = [0i8; POOL_CAP];
+    let mut n = 0usize;
+    for &st in steps.iter().filter(|&&s| s != 0 || steps.len() == 1) {
+        pool[n] = (c + st) as i8;
+        n += 1;
+    }
+    (pool, n as u8)
+}
+
+/// The octave stack's names (VAPORIZE OCT): a grain on a chord tone may also move an octave down, up, or either.
+pub const OCT_NAMES: [&str; 4] = ["OFF", "-1", "+1", "BOTH"];
+
 /// `st` semitones moved to the nearest interval of `scale` (an interval set; ties go toward 0).
 pub fn snap_scale(scale: u8, st: f64) -> f64 {
     let steps = SET_STEPS[(scale as usize).min(SET_STEPS.len() - 1)];
@@ -123,10 +140,11 @@ pub struct GrainSet {
     /// grain length, s, and its random range 0..1 (up to x/÷ 3)
     pub len: f64,
     pub len_rand: f64,
-    /// pitch, semitones (on the set); its random range (0..24 st) and the pool a draw picks from (`pitch_pool`); DETUNE =
-    /// random cents (0..100)
+    /// pitch, semitones (on the set); CHANCE 0..1 (how often a grain leaves it for one of `pool`, `chord_pool`) and the
+    /// octave stack (OCT_NAMES); DETUNE = random cents (0..100)
     pub sem: f64,
     pub sem_rand: f64,
+    pub oct: u8,
     pub pool: [i8; POOL_CAP],
     pub n_pool: u8,
     pub detune_ct: f64,
@@ -165,6 +183,7 @@ impl Default for GrainSet {
             len_rand: 0.0,
             sem: 0.0,
             sem_rand: 0.0,
+            oct: 0,
             detune_ct: 0.0,
             pool: [0; POOL_CAP],
             n_pool: 0,
@@ -307,9 +326,23 @@ impl Grains {
         let len = (s.len * 3f64.powf(s.len_rand.clamp(0.0, 1.0) * self.draw(R_LEN, pg))).clamp(0.004, 2.0) * sr;
         let mut sem = s.sem;
         if s.sem_rand > 0.0 && s.n_pool > 0 {
-            let n = s.n_pool as usize;
-            let k = ((u(self.draw(R_SEM, pg)) * n as f64) as usize).min(n - 1);
-            sem = s.pool[k] as f64;
+            // one draw (RAND RATE holds it): under CHANCE a chord tone, its remainder the octave
+            let v = u(self.draw(R_SEM, pg));
+            let ch = s.sem_rand.min(1.0);
+            if v < ch {
+                let n = s.n_pool as usize;
+                let x = (v / ch) * n as f64;
+                let k = (x as usize).min(n - 1);
+                let f = x - k as f64;
+                let o = match s.oct {
+                    1 if f < 0.5 => -12.0,
+                    2 if f < 0.5 => 12.0,
+                    3 if f < 1.0 / 3.0 => -12.0,
+                    3 if f < 2.0 / 3.0 => 12.0,
+                    _ => 0.0,
+                };
+                sem = s.pool[k] as f64 + o;
+            }
         }
         if s.dual {
             self.flip = !self.flip;
@@ -470,6 +503,36 @@ mod tests {
             let t = &y[48000..];
             assert!(goertzel(t, 880.0, sr) > 4.0 * goertzel(t, 440.0, sr), "rev {rev}: an octave up");
         }
+    }
+
+    #[test]
+    fn chord_tones_sit_above_pitch_and_oct_keeps_the_root() {
+        let maj = SET_NAMES.iter().position(|&n| n == "MAJ").unwrap() as u8;
+        let (p, n) = chord_pool(maj, 2.0);
+        assert_eq!(&p[..n as usize], &[6, 9]);
+        let (p, n) = chord_pool(0, -12.0);
+        assert_eq!(&p[..n as usize], &[-12]);
+    }
+
+    /// CHANCE 100 % on MAJ: the grains sit on the third and the fifth, not the root; OCT +1 adds the octave above them.
+    #[test]
+    fn chance_draws_chord_tones_and_oct_stacks_them() {
+        let sr = 48000.0;
+        let x = tone(sr, 440.0, 144000);
+        let maj = SET_NAMES.iter().position(|&n| n == "MAJ").unwrap() as u8;
+        let run = |oct: u8| {
+            let mut g = Grains::new(sr, 3);
+            let (pool, n_pool) = chord_pool(maj, 0.0);
+            let s = GrainSet { scale: maj, sem_rand: 1.0, oct, pool, n_pool, density: 40.0, len: 0.08, pos: 0.05, ..GrainSet::default() };
+            let y: Vec<f64> = x.iter().map(|&v| g.tick([v, v], true, &s)[0]).collect();
+            y[48000..].to_vec()
+        };
+        let f = |st: f64| 440.0 * 2f64.powf(st / 12.0);
+        let t = run(0);
+        let (root, third, fifth) = (goertzel(&t, f(0.0), sr), goertzel(&t, f(4.0), sr), goertzel(&t, f(7.0), sr));
+        assert!(third > 4.0 * root && fifth > 4.0 * root, "root {root:.0}, third {third:.0}, fifth {fifth:.0}");
+        let up = run(2);
+        assert!(goertzel(&up, f(16.0), sr) + goertzel(&up, f(19.0), sr) > 4.0 * (goertzel(&t, f(16.0), sr) + goertzel(&t, f(19.0), sr)), "OCT +1 adds the octave above");
     }
 
     #[test]

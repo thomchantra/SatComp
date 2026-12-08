@@ -22,7 +22,7 @@ use crate::graindelay::{GrainDelay, GrainDelayParams};
 use crate::rain::{Rain, RainParams};
 use crate::cores::Knobs;
 use crate::filter::{Band, FLOOR_HZ};
-use crate::grains::{pitch_pool, snap_scale, GrainSet, Grains, RATE_PER_GRAIN};
+use crate::grains::{chord_pool, snap_scale, GrainSet, Grains, RATE_PER_GRAIN};
 use crate::module::{mix_gains, out_gain, Ctx, OutPeaks};
 use crate::resonator::{ResoParams, Resonator};
 use crate::strip::{LoopSat, SatStrip, StripParams, POST, PRE};
@@ -57,10 +57,11 @@ pub struct VaporParams {
     /// 0..1 = 10 .. 2000 ms
     pub length: f64,
     pub length_rand: f64,
-    /// PITCH, semitones -24..24 (snapped to the set `scale`), RAND 0..1 = 0 .. 24 st of random range, every draw a set member
-    /// (past 12 st the root's octaves count twice: `pitch_pool`)
+    /// PITCH, semitones -24..24 (snapped to the set `scale`); CHANCE 0..1 = how often a grain takes a chord tone of the set
+    /// instead (`chord_pool`); OCT = the octave stack on those (grains::OCT_NAMES)
     pub sem: f64,
     pub sem_rand: f64,
+    pub oct: u8,
     /// grains::SET_NAMES index
     pub scale: u8,
     /// 0..1 = 5 .. 2000 ms back
@@ -92,6 +93,7 @@ impl Default for VaporParams {
             length_rand: 0.2,
             sem: 0.0,
             sem_rand: 0.0,
+            oct: 0,
             scale: 0,
             pos: 0.55,
             pos_rand: 0.3,
@@ -111,14 +113,15 @@ impl Default for VaporParams {
 impl VaporParams {
     pub fn grain_set(&self) -> GrainSet {
         let sem = snap_scale(self.scale, self.sem.clamp(-24.0, 24.0));
-        let (pool, n_pool) = pitch_pool(self.scale, sem, 24.0 * self.sem_rand.clamp(0.0, 1.0));
+        let (pool, n_pool) = chord_pool(self.scale, sem);
         GrainSet {
             shape: self.shape.min(7),
             density: 200f64.powf(self.density.clamp(0.0, 1.0)),
             len: 0.01 * 200f64.powf(self.length.clamp(0.0, 1.0)),
             len_rand: self.length_rand,
             sem,
-            sem_rand: 24.0 * self.sem_rand.clamp(0.0, 1.0),
+            sem_rand: self.sem_rand.clamp(0.0, 1.0),
+            oct: self.oct.min(3),
             pool,
             n_pool,
             detune_ct: 100.0 * self.detune.clamp(0.0, 1.0),

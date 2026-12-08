@@ -42,7 +42,9 @@ const DENSITY: Help = h("DENSITY", "How many grains start each second (1 to 200)
 const DETUNE: Help = h("DETUNE", "A random detune per grain, up to 100 cents: the chorus that makes the cloud.");
 const REV: Help = h("REV", "The share of grains played backwards.");
 const LENGTH: Help = h("LENGTH / RAND", "How long a grain is (10 ms to 2 s); [RAND] how far each grain may stretch from it.");
-const SEM: Help = h("PITCH / RAND", "Shifts every grain, on the SET; [RAND] each grain a random set member up to two octaves either way.");
+const SEM: Help = h("PITCH", "Shifts every grain, snapped to the SET.");
+const CHANCE: Help = h("CHANCE", "How often a grain leaves PITCH for a chord tone of the SET (the notes above PITCH within its octave; OCT: PITCH itself, for OCTAVE to double).");
+const V_OCT: Help = h("OCTAVE", "The octave stack on the chord tones: [-1] some go an octave down, [+1] up, [BOTH] either way. [OFF] they stay in PITCH's octave.\n[Click] The list\n[Wheel] Steps");
 const SCALE: Help = h(
     "SET",
     "The intervals PITCH and its random draws land on, counted from what plays: [OCT] octaves, [5TH], [4TH], [SUS] (4th + 5th), the chords [MAJ], [MIN], [7TH] (5th + b7), [DOM7], [MAJ7], [MIN7], or [CHROM] every semitone. Random draws pick only set members, so a set turns any sound into its chord; past 12 st of PITCH RAND the root's octaves come up twice as often.\n[Right-click] The list",
@@ -260,7 +262,9 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             92 => DETUNE,
             93 => REV,
             94 | 95 => LENGTH,
-            96 | 97 => SEM,
+            96 => SEM,
+            97 => CHANCE,
+            109 => V_OCT,
             98 | 99 => POS,
             100 | 101 => PAN,
             102 | 103 => GAIN,
