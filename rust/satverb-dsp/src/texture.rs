@@ -26,6 +26,7 @@ use crate::grains::{pitch_pool, snap_scale, GrainSet, Grains, RATE_PER_GRAIN};
 use crate::module::{mix_gains, out_gain, Ctx, OutPeaks};
 use crate::resonator::{ResoParams, Resonator};
 use crate::strip::{LoopSat, SatStrip, StripParams, POST, PRE};
+use crate::modfx::{mod_knobs, ModFx, ModSpec};
 use crate::vast::Vast;
 
 pub const VAPORIZE: u8 = 0;
@@ -182,6 +183,12 @@ pub struct TextureParams {
     pub sat: StripParams,
     /// the module's OUT, dB
     pub out_db: f64,
+    /// the MOD department (spec 24): MODE (a modfx id) and DEPTH; MOD / RATE for the members without their own (SHIMMER and
+    /// RESONATOR read theirs from their params)
+    pub mod_mode: u8,
+    pub mod_macro: f64,
+    pub mod_depth: f64,
+    pub mod_rate: f64,
 }
 
 impl Default for TextureParams {
@@ -199,6 +206,10 @@ impl Default for TextureParams {
             mix: 0.5,
             sat: StripParams::default(),
             out_db: 0.0,
+            mod_mode: crate::modfx::VIBRATO,
+            mod_macro: 1.0,
+            mod_depth: 0.0,
+            mod_rate: 0.5,
         }
     }
 }
@@ -222,7 +233,7 @@ impl Shimmer {
         self.grains.clear();
     }
 
-    fn set(&mut self, p: &ShimmerParams, sat: LoopSat, ctx: &Ctx) {
+    fn set(&mut self, p: &ShimmerParams, sat: LoopSat, ctx: &Ctx, mode: u8, depth: f64) {
         let sr = ctx.sr;
         let rough = 1.0 - p.smooth.clamp(0.0, 1.0);
         let len = 0.11 - 0.05 * rough;
@@ -241,14 +252,16 @@ impl Shimmer {
             ..GrainSet::default()
         };
         let (lo, hi) = p.band.edges();
+        let (wob, wob_inc, wob_rnd) = mod_knobs(mode, depth, p.mod_depth.clamp(0.0, 1.0).powi(2) * 0.003 * sr, p.mod_rate.clamp(0.01, 20.0) / sr, false, sr);
         self.kn = Knobs {
             size: p.size.clamp(0.0, 1.0),
             fb: p.feedback.clamp(0.0, 1.1),
             diff: p.diffusion.clamp(0.0, 1.0),
             damp_a: if hi > 0.0 { coef(hi, sr) } else { 1.0 },
             hp_a: coef(if lo > 0.0 { lo } else { FLOOR_HZ }, sr),
-            wob: p.mod_depth.clamp(0.0, 1.0).powi(2) * 0.003 * sr,
-            wob_inc: p.mod_rate.clamp(0.01, 20.0) / sr,
+            wob,
+            wob_inc,
+            wob_rnd,
             sh: sat.sh,
             q: sat.q,
             frz_tg: ctx.frz_tg,
@@ -284,6 +297,8 @@ pub struct TextureModule {
     eng: Engine,
     vset: GrainSet,
     sat: SatStrip,
+    /// the MOD department's post modes on the wet
+    mfx: ModFx,
     dry_g: f64,
     wet_g: f64,
     out_g: f64,
@@ -298,7 +313,13 @@ impl TextureParams {
         let algo = algo.min(GRAIN_DELAY);
         // (tools/gen_vparams.py's NEWTX mix column mirrors these)
         let mix = if algo == GRAIN_DELAY { 0.4 } else { 0.5 };
-        Self { algo, on: algo != VAPORIZE, mix, ..Self::default() }
+        // MOD departments: SHIMMER's ring wobbles (loop family), RESONATOR's DEPTH starts at half (the old quarter-cycle offset)
+        let (mod_mode, mod_macro) = match algo {
+            SHIMMER => (crate::modfx::WOBBLE, 1.0),
+            RESONATOR => (crate::modfx::VIBRATO, 0.5),
+            _ => (crate::modfx::VIBRATO, 1.0),
+        };
+        Self { algo, on: algo != VAPORIZE, mix, mod_mode, mod_macro, ..Self::default() }
     }
 }
 
@@ -315,7 +336,7 @@ impl TextureModule {
             GRAIN_DELAY => Engine::GrainDelay(Box::new(GrainDelay::new(sr))),
             _ => Engine::Reso(Box::new(Resonator::new(sr))),
         };
-        let mut m = Self { p, algo, eng, vset: GrainSet::default(), sat: SatStrip::new(sr), dry_g: 1.0, wet_g: 0.0, out_g: 1.0, pk: 0.0, opk: OutPeaks::default() };
+        let mut m = Self { p, algo, eng, vset: GrainSet::default(), sat: SatStrip::new(sr), mfx: ModFx::new(sr), dry_g: 1.0, wet_g: 0.0, out_g: 1.0, pk: 0.0, opk: OutPeaks::default() };
         m.set(&p, &Ctx::new(sr), true);
         m
     }
@@ -367,6 +388,7 @@ impl TextureModule {
             Engine::GrainDelay(g) => g.clear(),
         }
         self.sat.clear();
+        self.mfx.clear();
     }
 
     pub fn set(&mut self, p: &TextureParams, ctx: &Ctx, snap: bool) {
@@ -380,13 +402,23 @@ impl TextureModule {
         let ls = self.sat.loop_sat();
         match &mut self.eng {
             Engine::Vapor(_) => self.vset = p.vapor.grain_set(),
-            Engine::Shimmer(s) => s.set(&p.shimmer, ls, ctx),
-            Engine::Reso(r) => r.set(&p.reso),
+            Engine::Shimmer(s) => s.set(&p.shimmer, ls, ctx, p.mod_mode, p.mod_macro),
+            Engine::Reso(r) => r.set(&ResoParams { mode: p.mod_mode, macro_depth: p.mod_macro, ..p.reso }),
             Engine::Rain(r) => r.set(&p.rain),
             Engine::Drops(d) => d.set(&p.drops),
             Engine::Bounce(b) => b.set(&p.bounce, ctx),
             Engine::GrainDelay(g) => g.set(&p.gdly, ctx),
         }
+        // the post modes: MOD / RATE are SHIMMER's, RESONATOR's and RAIN's own, the generic pair for the rest
+        let (amt, rate) = match self.algo {
+            SHIMMER => (p.shimmer.mod_depth, p.shimmer.mod_rate),
+            RESONATOR => (p.reso.mod_depth, p.reso.mod_rate),
+            RAIN => (p.rain.mod_depth, p.rain.mod_rate),
+            _ => (p.mod_depth, p.mod_rate),
+        };
+        // RESONATOR's and RAIN's VIBRATO are their own (in the engine); the post block's is for the rest
+        let post = if matches!(self.algo, RESONATOR | RAIN) && p.mod_mode == crate::modfx::VIBRATO { crate::modfx::WANDER } else { p.mod_mode };
+        self.mfx.set(&ModSpec { mode: post, depth: p.mod_macro, amt, rate });
         (self.dry_g, self.wet_g) = mix_gains(p.mix);
         if self.algo == RAIN {
             // additive: the noise rides under the untouched dry
@@ -413,6 +445,7 @@ impl TextureModule {
             Engine::Bounce(b) => b.tick(v, frz),
             Engine::GrainDelay(g) => g.tick(v, frz),
         };
+        y = self.mfx.tick(y);
         if stage == Some(POST) {
             y = self.sat.tick(y);
         }

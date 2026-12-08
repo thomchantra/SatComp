@@ -13,6 +13,7 @@ pub mod filter;
 pub mod freeze;
 pub mod graindelay;
 pub mod grains;
+pub mod modfx;
 pub mod module;
 pub mod params;
 pub mod preset;

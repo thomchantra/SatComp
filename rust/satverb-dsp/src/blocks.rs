@@ -172,18 +172,27 @@ impl Wob {
     /// `inc` = rate / sr.
     #[inline]
     pub fn tick(&mut self, inc: f64, sine: bool) -> f64 {
+        self.tick_mix(inc, if sine { 0.0 } else { 1.0 })
+    }
+
+    /// `tick` with the shape as a blend: `rnd` 0 = the sine, 1 = the smooth random (exactly either at the ends).
+    #[inline]
+    pub fn tick_mix(&mut self, inc: f64, rnd: f64) -> f64 {
         self.ph += inc;
         if self.ph >= 1.0 {
             self.ph -= 1.0;
             self.a = self.b;
             self.b = self.rng.next();
         }
-        if sine {
-            sin_turn(self.ph)
+        let sine = || sin_turn(self.ph);
+        // 0.5 - 0.5 cos(pi ph) = 0.5 + 0.5 sin(pi (ph - 0.5))
+        let rand = || self.a + (self.b - self.a) * (0.5 + 0.5 * sin_pi_half(self.ph - 0.5));
+        if rnd >= 1.0 {
+            rand()
+        } else if rnd <= 0.0 {
+            sine()
         } else {
-            // 0.5 - 0.5 cos(pi ph) = 0.5 + 0.5 sin(pi (ph - 0.5))
-            let t = 0.5 + 0.5 * sin_pi_half(self.ph - 0.5);
-            self.a + (self.b - self.a) * t
+            sine() + (rand() - sine()) * rnd
         }
     }
 }
@@ -206,10 +215,10 @@ impl WobRamp {
         Self { w, v, d: 0.0 }
     }
 
-    /// Aim at the value WOB_STEP samples on (`inc` = rate / sr per sample, as `Wob::tick`).
+    /// Aim at the value WOB_STEP samples on (`inc` = rate / sr per sample, `rnd` the shape, as `Wob::tick_mix`).
     #[inline]
-    pub fn aim(&mut self, inc: f64, sine: bool) {
-        let t = self.w.tick(inc * WOB_STEP as f64, sine);
+    pub fn aim(&mut self, inc: f64, rnd: f64) {
+        let t = self.w.tick_mix(inc * WOB_STEP as f64, rnd);
         self.d = (t - self.v) * (1.0 / WOB_STEP as f64);
     }
 

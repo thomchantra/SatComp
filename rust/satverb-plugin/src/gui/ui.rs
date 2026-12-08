@@ -272,12 +272,19 @@ pub(crate) fn canon(n: usize) -> usize {
                 _ => R_SPREAD,
             },
             22 => R_BLOOM,
+            // the MOD department (pass 8): MODE / DEPTH read as the delay's
+            23 => 137,
+            24 => 138,
             o if o < RVB_CANON.len() => RVB_CANON[o],
             _ => n,
         };
     }
     if let Some((_, o)) = txt_of(n) {
         return TXT_CANON[o];
+    }
+    // the textures' MOD department at 700 + 4 * algo: MODE / DEPTH as the delay's, MOD / RATE as VAPORIZE's
+    if (700..728).contains(&n) {
+        return [137, 138, 702, 703][(n - 700) % 4];
     }
     n
 }

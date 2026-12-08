@@ -105,6 +105,12 @@ const DLY_MOD: Help = h("MOD / RATE", "Smooth random movement of the delay lines
 const TENSION: Help = h("TENSION", "SPRING: slack and dark at 0, taut and bright at 100 %.");
 const CHIRP: Help = h("CHIRP", "SPRING: how strongly the spring's drip sweeps down.");
 const OUT_M: Help = h("OUT", "The module's output level, after its MIX (also: drag the module's meter).");
+const MOD_MODE: Help = h(
+    "MODE",
+    "How the module moves. Reverbs / DELAY: [WOBBLE] the lines' smooth random (DEPTH blends a steady sine into it), [DRIFT] a slower, wider pitch drift, [CHORUS] / [FLANGE] / [PHASER] on the module's output. RESONATOR: [VIBRATO] on the ring, [WANDER] the modes drift, [STRIKE] each attack re-rolls them. The textures: VIBRATO (their own movement) or a CHORUS / FLANGE / PHASER after them.\n[Click] The list\n[Drag] Steps through the modes",
+);
+const DEPTH_M: Help = h("DEPTH", "The mode's character, 0 to 100 %: WOBBLE random against sine, DRIFT how far, CHORUS / FLANGE / PHASER the spread and feedback, VIBRATO the left / right offset, WANDER / STRIKE how far the modes stray.");
+const TX_MOD: Help = h("MOD / RATE", "How much the MODE moves (0 = still) and how fast.");
 const MOD_SHAPE: Help = h("SHAPE / TARGET", "The movement's shape: [RND] smooth random, [SINE] a steady swing. [TARGET] what moves: the [LINES], the diffusers ([DIFF]) or [BOTH].");
 const BANDWIDTH: Help = h("BANDWIDTH", "PLATE: how bright the plate is fed.");
 const SPREAD: Help = h("SPREAD / BLOOM", "CLOUD: [SPREAD] extra movement for a wider, chorused tail; [BLOOM] diffusion inside the loop, so the tail swells.");
@@ -278,6 +284,9 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             135 => CHIRP,
             136 | 146 | 150 => OUT_M,
             140 | 141 => MOD_SHAPE,
+            137 => MOD_MODE,
+            138 => DEPTH_M,
+            702 | 703 => TX_MOD,
             142 => EARLY_C,
             147 => FLUTTER,
             143 => BANDWIDTH,

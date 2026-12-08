@@ -131,7 +131,7 @@ impl Vast {
         if self.wn == 0 {
             for i in 0..n {
                 for j in 0..APS {
-                    self.wob[i][j].aim(k.wob_inc * self.wf[i][j], false);
+                    self.wob[i][j].aim(k.wob_inc * self.wf[i][j], k.wob_rnd);
                 }
             }
             self.wn = WOB_STEP;

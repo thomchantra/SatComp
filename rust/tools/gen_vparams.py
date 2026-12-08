@@ -100,6 +100,9 @@ add(133, "dly_mod_rate", "Delay Mod Rate", "f", 0.05, 10, 0.5, 0.01, " Hz")
 pct(134, "dly_tension", "Delay Tension", 50)                     # SPRING
 pct(135, "dly_chirp", "Delay Chirp", 60)                         # SPRING
 add(136, "dly_out", "Delay Out", "f", -24, 12, 0, 0.1, " dB")
+# the MOD department (spec 24): MODE = an index into the family's menu (modfx::LOOP_MODES / RSO_MODES / TXT_MODES), DEPTH = its macro
+add(137, "dly_mod_mode", "Delay Mod Mode", "int", 0, 4, 0)
+pct(138, "dly_depth", "Delay Depth", 100)
 # REVERB members (ROOM .. VAST = reverb::ALGO_NAMES order); each its own bank at 200 + 30 * algo. Defaults per member
 # (reverb::ReverbParams::member mirrors them): what the old per-algo factory presets set.
 REVERBS = [("room", "Room"), ("plate", "Plate"), ("hall", "Hall"), ("cloud", "Cloud"), ("tank", "Tank"), ("vast", "Vast"),
@@ -128,6 +131,8 @@ for a, (pre, name) in enumerate(REVERBS):
     add(b + 15, f"{pre}_mod_shape", f"{name} Mod Shape", "int", 0, 1, 0)      # RND, SINE
     add(b + 16, f"{pre}_mod_target", f"{name} Mod Target", "int", 0, 2, 2)    # LINES, DIFF, BOTH
     add(b + 17, f"{pre}_out", f"{name} Out", "f", -24, 12, 0, 0.1, " dB")
+    add(b + 23, f"{pre}_mod_mode", f"{name} Mod Mode", "int", 0, 4, 0)
+    pct(b + 24, f"{pre}_depth", f"{name} Depth", 100)
     if pre == "room":
         pct(b + 21, "room_early", "Room Early", 50)
     if pre == "plate":
@@ -256,6 +261,15 @@ add(669, "gdl_stack", "Grain Delay Stack", "int", 0, 1, 0)       # OFF, ON
 add(670, "gdl_ratio", "Grain Delay Ratio", "int", 0, 8, 5)       # graindelay::RATIO_NAMES (5 = 3/2)
 add(671, "gdl_freq", "Grain Delay Freq", "f", 20, 20000, 1500, 1, " Hz")
 pct(672, "gdl_bw", "Grain Delay BW", 85)
+# the textures' MOD department at 700 + 4 * algo: MODE, DEPTH, and MOD / RATE for the members without their own
+TXMOD = [("vap", "Vaporize", 3), ("shm", "Shimmer", 4), ("rso", "Resonator", 5), ("rain", "Rain", 3), ("drp", "Waterdrop", 3),
+         ("bnc", "Bounce", 3), ("gdl", "Grain Delay", 3)]
+for t, (pre, name, mx) in enumerate(TXMOD):
+    add(700 + 4 * t, f"{pre}_mod_mode", f"{name} Mod Mode", "int", 0, mx, 0)
+    pct(701 + 4 * t, f"{pre}_depth", f"{name} Depth", 50 if pre == "rso" else 100)
+    if pre in ("vap", "drp", "bnc", "gdl"):
+        pct(702 + 4 * t, f"{pre}_mod", f"{name} Mod", 0)
+        add(703 + 4 * t, f"{pre}_mod_rate", f"{name} Mod Rate", "f", 0.05, 10, 0.5, 0.01, " Hz")
 import specgen
 
 def p100(i):
@@ -278,6 +292,7 @@ for a, (pre, name) in enumerate(REVERBS):
         f"                mix: {p100(pre + '_mix')}, sat: {strip_expr(pre)},",
         f"                mod_sine: self.{pre}_mod_shape.value() == 1, mod_target: self.{pre}_mod_target.value() as u8,{cells}",
         f"                out_db: self.{pre}_out.value() as f64,",
+        f"                mod_mode: crate::modfx::mode_of(crate::modfx::FAM_LOOP, self.{pre}_mod_mode.value() as f64), mod_macro: {p100(pre + '_depth')},",
         f"                ..ReverbParams::member({a})",
         "            },",
     ]
@@ -295,6 +310,7 @@ MAP = [
     f"            mix: {p100('dly_mix')}, duck: {p100('dly_duck')}, sat: {strip_expr('dly')},",
     f"            offset: {p100('dly_offset')}, tape: {p100('dly_tape')}, mod_depth: {p100('dly_mod')}, mod_rate: self.dly_mod_rate.value() as f64,",
     f"            tension: {p100('dly_tension')}, chirp: {p100('dly_chirp')}, out_db: self.dly_out.value() as f64,",
+    f"            mod_mode: crate::modfx::mode_of(crate::modfx::FAM_LOOP, self.dly_mod_mode.value() as f64), mod_macro: {p100('dly_depth')},",
     "        },",
 ] + REVERB_MAP + [
     "        textures: [",
@@ -309,6 +325,7 @@ MAP = [
     "                    fx: self.vap_fx.value() as u8, fx_shape: crate::params::strip_shape(self.vap_fx_shape.value()),",
     f"                    fx_drive: {p100('vap_fx_drive')}, fx_rand: {p100('vap_fx_rand')},",
     "                },",
+    f"                mod_mode: crate::modfx::mode_of(crate::modfx::FAM_TXT, self.vap_mod_mode.value() as f64), mod_macro: {p100('vap_depth')}, mod_depth: {p100('vap_mod')}, mod_rate: self.vap_mod_rate.value() as f64,",
     "                ..TextureParams::member(0)",
     "            },",
     "            TextureParams {",
@@ -319,6 +336,7 @@ MAP = [
     f"                    diffusion: {p100('shm_diff')}, size: {p100('shm_size')}, smooth: {p100('shm_smooth')},",
     "                    band: crate::params::band(self.shm_freq.value(), self.shm_bw.value()),",
     "                },",
+    f"                mod_mode: crate::modfx::mode_of(crate::modfx::FAM_LOOP, self.shm_mod_mode.value() as f64), mod_macro: {p100('shm_depth')},",
     "                ..TextureParams::member(1)",
     "            },",
     "            TextureParams {",
@@ -328,7 +346,9 @@ MAP = [
     f"                    detune: {p100('rso_detune')}, bright: {p100('rso_bright')}, mod_depth: {p100('rso_mod')}, mod_rate: self.rso_mod_rate.value() as f64,",
     f"                    tame: {p100('rso_tame')}, track: self.rso_track.value() as u8,",
     f"                    damp: {p100('rso_damp')}, glide_ms: self.rso_glide.value() as f64,",
+    "                    ..ResoParams::default()",
     "                },",
+    f"                mod_mode: crate::modfx::mode_of(crate::modfx::FAM_RSO, self.rso_mod_mode.value() as f64), mod_macro: {p100('rso_depth')},",
     "                ..TextureParams::member(2)",
     "            },",
     "            TextureParams {",
@@ -338,6 +358,7 @@ MAP = [
     f"                    response: {p100('rain_resp')}, crackle: {p100('rain_crackle')}, density: {p100('rain_density')}, width: {p100('rain_width')},",
     f"                    mod_depth: {p100('rain_mod')}, mod_rate: self.rain_mod_rate.value() as f64, band: crate::params::band(self.rain_freq.value(), self.rain_bw.value()),",
     "                },",
+    f"                mod_mode: crate::modfx::mode_of(crate::modfx::FAM_TXT, self.rain_mod_mode.value() as f64), mod_macro: {p100('rain_depth')},",
     "                ..TextureParams::member(3)",
     "            },",
     "            TextureParams {",
@@ -348,6 +369,7 @@ MAP = [
     f"                    cave: {p100('drp_cave')}, cave_size: {p100('drp_cave_size')}, band: crate::params::band(self.drp_freq.value(), self.drp_bw.value()),",
     f"                    density: {p100('drp_density')}, strike: {p100('drp_strike')},",
     "                },",
+    f"                mod_mode: crate::modfx::mode_of(crate::modfx::FAM_TXT, self.drp_mod_mode.value() as f64), mod_macro: {p100('drp_depth')}, mod_depth: {p100('drp_mod')}, mod_rate: self.drp_mod_rate.value() as f64,",
     "                ..TextureParams::member(4)",
     "            },",
     "            TextureParams {",
@@ -357,6 +379,7 @@ MAP = [
     f"                    elastic: {p100('bnc_elastic')}, hits: self.bnc_hits.value() as usize, stiff: {p100('bnc_stiff')}, spread: {p100('bnc_spread')},",
     f"                    jitter: {p100('bnc_jitter')}, band: crate::params::band(self.bnc_freq.value(), self.bnc_bw.value()),",
     "                },",
+    f"                mod_mode: crate::modfx::mode_of(crate::modfx::FAM_TXT, self.bnc_mod_mode.value() as f64), mod_macro: {p100('bnc_depth')}, mod_depth: {p100('bnc_mod')}, mod_rate: self.bnc_mod_rate.value() as f64,",
     "                ..TextureParams::member(5)",
     "            },",
     "            TextureParams {",
@@ -367,6 +390,7 @@ MAP = [
     f"                    reverse: {p100('gdl_rev')}, spread: {p100('gdl_spread')}, stack: self.gdl_stack.value() == 1, ratio: self.gdl_ratio.value() as u8,",
     "                    band: crate::params::band(self.gdl_freq.value(), self.gdl_bw.value()),",
     "                },",
+    f"                mod_mode: crate::modfx::mode_of(crate::modfx::FAM_TXT, self.gdl_mod_mode.value() as f64), mod_macro: {p100('gdl_depth')}, mod_depth: {p100('gdl_mod')}, mod_rate: self.gdl_mod_rate.value() as f64,",
     "                ..TextureParams::member(6)",
     "            },",
     "        ],",

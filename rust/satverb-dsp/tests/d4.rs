@@ -351,3 +351,68 @@ fn the_out_stage_filters_the_wet_and_mono_sub_centres_the_lows() {
     let lp = level(ChainParams { out_lp: 1000.0, ..base }, false);
     assert!((lp / open - 1.0).abs() < 0.05, "LPF at 1 kHz leaves 50 Hz: {lp}");
 }
+
+/// Pass 8's MOD department: every mode of every member stays finite and bounded, and every mode other than the default
+/// changes the sound (MOD up, DEPTH at 80 %).
+#[test]
+fn every_mod_mode_plays_and_differs_from_the_default() {
+    use satverb_dsp::chain::{reverb_algo, texture_algo};
+    use satverb_dsp::modfx::{family_modes, FAM_LOOP, FAM_RSO};
+    use satverb_dsp::texture::{RAIN, RESONATOR};
+    let render = |m: u8, mode: Option<u8>| -> Vec<[f64; 2]> {
+        let mut p = ChainParams { slots: [m, NONE, NONE], ..all_on() };
+        let fam = satverb_dsp::chain::engine(m);
+        if fam == satverb_dsp::chain::ENG_DLY {
+            p.delay.mod_depth = 0.6;
+            if let Some(md) = mode {
+                p.delay.mod_mode = md;
+                p.delay.mod_macro = 0.8;
+            }
+        } else if fam == satverb_dsp::chain::ENG_RVB {
+            let r = &mut p.reverbs[reverb_algo(m) as usize];
+            r.mod_depth = 0.6;
+            if let Some(md) = mode {
+                r.mod_mode = md;
+                r.mod_macro = 0.8;
+            }
+        } else {
+            let t = &mut p.textures[texture_algo(m) as usize];
+            t.mix = 1.0;
+            t.mod_depth = 0.6;
+            t.shimmer.mod_depth = 0.6;
+            t.reso.mod_depth = 0.6;
+            t.rain.mod_depth = 0.6;
+            if let Some(md) = mode {
+                t.mod_mode = md;
+                t.mod_macro = 0.8;
+            }
+        }
+        let mut c = Chain::new(SR);
+        c.set(&p);
+        let mut src = noise(31, 0.3);
+        run(&mut c, &mut |i| if i < 24000 || (i / 6000) % 4 == 0 { src(i) } else { [0.0; 2] }, 72000)
+    };
+    for m in 0..MEMBERS as u8 {
+        let fam = satverb_dsp::chain::engine(m);
+        let menu = if fam == satverb_dsp::chain::ENG_TXT {
+            match texture_algo(m) {
+                RESONATOR => FAM_RSO,
+                satverb_dsp::texture::SHIMMER => FAM_LOOP,
+                _ => satverb_dsp::modfx::FAM_TXT,
+            }
+        } else {
+            FAM_LOOP
+        };
+        let base = render(m, None);
+        for &md in family_modes(menu) {
+            let y = render(m, Some(md));
+            assert!(y.iter().all(|v| v[0].is_finite() && v[1].is_finite() && v[0].abs() < 8.0), "member {m} mode {md}");
+            let d: f64 = y.iter().zip(&base).map(|(a, b)| (a[0] - b[0]).abs()).sum();
+            // the default mode at DEPTH 80 may sit near the default; RAIN's VIBRATO is its own gust (DEPTH-free)
+            let default = family_modes(menu)[0] == md;
+            if !default && !(texture_algo(m) == RAIN && fam == satverb_dsp::chain::ENG_TXT && md == satverb_dsp::modfx::VIBRATO) {
+                assert!(d > 1.0, "member {m} mode {md} changes the sound: {d}");
+            }
+        }
+    }
+}

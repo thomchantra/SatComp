@@ -43,11 +43,14 @@ pub struct ResoParams {
     /// GLIDE (ms) between tracked notes (was a fixed 30 ms)
     pub damp: f64,
     pub glide_ms: f64,
+    /// the MOD department (spec 24): MODE (modfx: VIBRATO, WANDER, STRIKE; the post modes silence the vibrato) and DEPTH
+    pub mode: u8,
+    pub macro_depth: f64,
 }
 
 impl Default for ResoParams {
     fn default() -> Self {
-        Self { tune: 48.0, inharm: 0.0, decay: 0.7, detune: 0.35, bright: 0.5, mod_depth: 0.0, mod_rate: 5.0, tame: 0.25, track: TRACK_OFF, damp: 0.0, glide_ms: 30.0 }
+        Self { tune: 48.0, inharm: 0.0, decay: 0.7, detune: 0.35, bright: 0.5, mod_depth: 0.0, mod_rate: 5.0, tame: 0.25, track: TRACK_OFF, damp: 0.0, glide_ms: 30.0, mode: crate::modfx::VIBRATO, macro_depth: 0.5 }
     }
 }
 
@@ -259,6 +262,19 @@ pub struct Resonator {
     glide_c: f64,
     retune_n: u32,
     yin: Box<Yin>,
+    /// WANDER / STRIKE: per mode a pitch offset (ratio - 1), a decay factor and a gain, folded into `retune`
+    det_off: [f64; MODES],
+    t_mul: [f64; MODES],
+    g_off: [f64; MODES],
+    /// WANDER: a slow random drift per mode (pitch, decay) and its counter; STRIKE: the onset followers, hold-off, dice
+    wan: Vec<[crate::blocks::Wob; 2]>,
+    mod_n: u32,
+    env_f: f64,
+    env_s: f64,
+    hold: u32,
+    rng: crate::blocks::Rng,
+    /// the vibrato's side offset (cycles): DEPTH x half a cycle
+    voff: f64,
 }
 
 impl Resonator {
@@ -292,6 +308,16 @@ impl Resonator {
             glide_c: 1.0 - (-(RETUNE_EVERY as f64) / (0.03 * sr)).exp(),
             retune_n: 0,
             yin: Box::new(Yin::new(sr)),
+            det_off: [0.0; MODES],
+            t_mul: [1.0; MODES],
+            g_off: [1.0; MODES],
+            wan: (0..MODES).map(|i| [crate::blocks::Wob::new(700 + 2 * i as u64), crate::blocks::Wob::new(701 + 2 * i as u64)]).collect(),
+            mod_n: 0,
+            env_f: 0.0,
+            env_s: 0.0,
+            hold: 0,
+            rng: crate::blocks::Rng::new(77),
+            voff: 0.25,
         };
         s.set(&ResoParams::default());
         s
@@ -344,6 +370,8 @@ impl Resonator {
             let t = self.t60 / (1.0 + 4.0 * k * (1.0 - br)) / (1.0 + 3.0 * damp * damp * (f / 1000.0));
             self.amp[i] = 1.0 / (1.0 + 6.0 * k * (1.0 - br) * (1.0 - br)) / (1.0 + i as f64 * 0.15);
             let d = dt * (1.0 + 0.3 * k);
+            let (f, t) = (f * (1.0 + self.det_off[i]), t * self.t_mul[i]);
+            self.amp[i] *= self.g_off[i];
             self.r[i][0].set(f * (1.0 + d), t, self.sr);
             self.r[i][1].set(f * (1.0 - d), t, self.sr);
         }
@@ -367,8 +395,55 @@ impl Resonator {
         let rate = p.mod_rate.clamp(0.05, 20.0);
         let dev = (2f64.powf(0.5 * p.mod_depth.clamp(0.0, 1.0) / 12.0) - 1.0).max(0.0);
         self.vinc = rate / self.sr;
-        self.vamp = (dev * self.sr / (TAU * rate)).min(VIB_MAX_S * self.sr);
+        self.vamp = if p.mode == crate::modfx::VIBRATO { (dev * self.sr / (TAU * rate)).min(VIB_MAX_S * self.sr) } else { 0.0 };
+        self.voff = 0.5 * p.macro_depth.clamp(0.0, 1.0);
+        if p.mode != crate::modfx::WANDER && p.mode != crate::modfx::STRIKE {
+            self.det_off = [0.0; MODES];
+            self.t_mul = [1.0; MODES];
+            self.g_off = [1.0; MODES];
+        }
         self.retune();
+    }
+
+    /// WANDER / STRIKE per sample. WANDER: every RETUNE_EVERY samples each mode's pitch (MOD: up to +-1 %) and ring (DEPTH: up
+    /// to +-50 %) move along their own slow random drift (RATE). STRIKE: an onset (a fast follower jumping over a slow one)
+    /// re-rolls each mode's gain (DEPTH: up to +-6 dB) and pitch (MOD: up to +-0.4 %); RATE = how often it may re-roll.
+    #[inline]
+    fn modulate(&mut self, s: f64) {
+        use crate::modfx::{STRIKE, WANDER};
+        match self.p.mode {
+            WANDER => {
+                self.mod_n += 1;
+                if self.mod_n >= RETUNE_EVERY {
+                    self.mod_n = 0;
+                    let inc = self.p.mod_rate.clamp(0.05, 20.0) * RETUNE_EVERY as f64 / self.sr;
+                    let (amt, dep) = (self.p.mod_depth.clamp(0.0, 1.0), self.p.macro_depth.clamp(0.0, 1.0));
+                    for i in 0..MODES {
+                        let [a, b] = &mut self.wan[i];
+                        self.det_off[i] = 0.01 * amt * a.tick(inc * (0.7 + 0.06 * i as f64), false);
+                        self.t_mul[i] = 1.0 + 0.5 * dep * b.tick(inc * (0.5 + 0.05 * i as f64), false);
+                    }
+                    self.retune();
+                }
+            }
+            STRIKE => {
+                let a = s.abs();
+                self.env_f += (a - self.env_f) * if a > self.env_f { 0.3 } else { 0.002 };
+                self.env_s += (a - self.env_s) * 0.0004;
+                if self.hold > 0 {
+                    self.hold -= 1;
+                } else if self.env_f > 2.0 * self.env_s + 1e-4 {
+                    self.hold = (self.sr / self.p.mod_rate.clamp(0.05, 20.0)) as u32;
+                    let (amt, dep) = (self.p.mod_depth.clamp(0.0, 1.0), self.p.macro_depth.clamp(0.0, 1.0));
+                    for i in 0..MODES {
+                        self.g_off[i] = 10f64.powf(6.0 * dep * self.rng.next() / 20.0);
+                        self.det_off[i] = 0.004 * amt * self.rng.next();
+                    }
+                    self.retune();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// TRACK per sample: AUDIO feeds the detector; a glide in progress retunes the bank every `RETUNE_EVERY` samples.
@@ -401,6 +476,9 @@ impl Resonator {
         if self.p.track != TRACK_OFF {
             self.track(s);
         }
+        if self.p.mode == crate::modfx::WANDER || self.p.mode == crate::modfx::STRIKE {
+            self.modulate(s);
+        }
         let mut out = [0.0; 2];
         for i in 0..MODES {
             if !self.on[i] {
@@ -432,7 +510,7 @@ impl Resonator {
                 self.ph -= 1.0;
             }
             for c in 0..2 {
-                let t = self.vamp * (1.0 + (TAU * (self.ph + 0.25 * c as f64)).sin()) + 2.0;
+                let t = self.vamp * (1.0 + (TAU * (self.ph + self.voff * c as f64)).sin()) + 2.0;
                 out[c] = self.vib[c].read(t);
             }
         }

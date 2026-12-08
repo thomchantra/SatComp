@@ -12,6 +12,7 @@
 
 use crate::blocks::{coef, Line};
 use crate::cores::{self, Fdn, Knobs, Plate};
+use crate::modfx::{mod_knobs, ModFx, ModSpec};
 use crate::filter::{Band, FLOOR_HZ};
 use crate::module::{mix_gains, out_gain, width, Ctx, OutPeaks};
 use crate::strip::{SatStrip, StripParams, POST, PRE};
@@ -71,6 +72,9 @@ pub struct ReverbParams {
     pub flutter: f64,
     /// the module's OUT, dB
     pub out_db: f64,
+    /// the MOD department (spec 24): MODE (modfx ids, LOOP_MODES) and DEPTH, its macro (MOD / RATE above)
+    pub mod_mode: u8,
+    pub mod_macro: f64,
 }
 
 impl ReverbParams {
@@ -109,6 +113,8 @@ impl Default for ReverbParams {
             bloom: 1.0,
             flutter: 0.4,
             out_db: 0.0,
+            mod_mode: crate::modfx::WOBBLE,
+            mod_macro: 1.0,
         }
     }
 }
@@ -122,6 +128,8 @@ pub struct ReverbModule {
     pre_d: f64,
     core: Core,
     sat: SatStrip,
+    /// the MOD department's post modes (CHORUS / FLANGE / PHASER) on the wet
+    mfx: ModFx,
     dry_g: f64,
     wet_g: f64,
     out_g: f64,
@@ -175,6 +183,7 @@ impl ReverbModule {
             pre_d: 2.0,
             core,
             sat: SatStrip::new(sr),
+            mfx: ModFx::new(sr),
             dry_g: 0.0,
             wet_g: 1.0,
             out_g: 1.0,
@@ -223,6 +232,7 @@ impl ReverbModule {
     }
 
     fn clear_cores(&mut self) {
+        self.mfx.clear();
         match &mut self.core {
             Core::Fdn(c) => c.clear(),
             Core::Plate(c) => c.clear(),
@@ -249,6 +259,8 @@ impl ReverbModule {
         let (lo, hi) = p.band.edges();
         self.sat.set(&p.sat, ctx.os, sr, snap);
         let ls2 = self.sat.loop_sat();
+        let (wob, wob_inc, wob_rnd) = mod_knobs(p.mod_mode, p.mod_macro, d * d * 0.003 * sr, p.mod_rate.clamp(0.01, 20.0) / sr, p.mod_sine, sr);
+        self.mfx.set(&ModSpec { mode: p.mod_mode, depth: p.mod_macro, amt: d, rate: p.mod_rate });
         self.kn = Knobs {
             size: p.size.clamp(0.0, 1.0),
             fb: p.feedback.clamp(0.0, 1.2),
@@ -257,9 +269,9 @@ impl ReverbModule {
             damp_a: if hi > 0.0 { coef(hi, sr) } else { 1.0 },
             hp_a: coef(if lo > 0.0 { lo } else { FLOOR_HZ }, sr),
             c: p.cells(self.algo),
-            wob: d * d * 0.003 * sr,
-            wob_inc: p.mod_rate.clamp(0.01, 20.0) / sr,
-            wob_sine: p.mod_sine,
+            wob,
+            wob_inc,
+            wob_rnd,
             wob_lines: p.mod_target != TGT_DIFF,
             wob_diff: p.mod_target != TGT_LINES,
             sh: ls2.sh,
@@ -293,7 +305,7 @@ impl ReverbModule {
             Core::Vast(c) => c.tick(u, k, frz),
             Core::Fdn(c) => c.tick(u, k, frz),
         };
-        let mut y = width(w, self.p.width);
+        let mut y = self.mfx.tick(width(w, self.p.width));
         if stage == Some(POST) {
             y = self.sat.tick(y);
         }

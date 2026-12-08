@@ -16,6 +16,7 @@
 
 use crate::blocks::{coef, Line, LoopShaper, OnePole, Wob};
 use crate::cores::{Knobs, Spring};
+use crate::modfx::{mod_knobs, ModFx, ModSpec};
 use crate::filter::{Band, BandFilter};
 use crate::module::{frz_g, mix_gains, out_gain, width, Ctx, OutPeaks, Swap};
 use crate::strip::{SatStrip, StripParams, POST, PRE};
@@ -62,6 +63,9 @@ pub struct DelayParams {
     pub chirp: f64,
     /// the module's OUT, dB
     pub out_db: f64,
+    /// the MOD department (spec 24): MODE (modfx LOOP_MODES) and DEPTH, its macro (MOD / RATE above; TAPE stays its own)
+    pub mod_mode: u8,
+    pub mod_macro: f64,
 }
 
 impl Default for DelayParams {
@@ -88,6 +92,8 @@ impl Default for DelayParams {
             tension: 0.5,
             chirp: 0.6,
             out_db: 0.0,
+            mod_mode: crate::modfx::WOBBLE,
+            mod_macro: 1.0,
         }
     }
 }
@@ -118,6 +124,10 @@ pub struct DelayModule {
     flut: [Wob; 2],
     wob_d: f64,
     wob_inc: f64,
+    /// the wobble's shape (WOBBLE's DEPTH: 0 sine .. 1 smooth random)
+    wob_rnd: f64,
+    /// the MOD department's post modes on the wet
+    mfx: ModFx,
     flut_d: f64,
     flut_inc: f64,
     /// TAPE's loop darkening (one-pole coefficient, 1 = open)
@@ -157,6 +167,8 @@ impl DelayModule {
             flut: [Wob::new(33), Wob::new(34)],
             wob_d: 0.0,
             wob_inc: 0.0,
+            wob_rnd: 1.0,
+            mfx: ModFx::new(sr),
             flut_d: 0.0,
             flut_inc: 0.0,
             tape_lp: [OnePole::default(); 2],
@@ -185,6 +197,7 @@ impl DelayModule {
         self.spring.clear();
         self.sat.clear();
         self.duck_env = 0.0;
+        self.mfx.clear();
     }
 
     pub fn set(&mut self, p: &DelayParams, ctx: &Ctx, snap: bool) {
@@ -207,9 +220,14 @@ impl DelayModule {
         let d = p.mod_depth.clamp(0.0, 1.0);
         let tape = p.tape.clamp(0.0, 1.0);
         let rate = p.mod_rate.clamp(0.01, 20.0);
-        // MOD: up to 3 ms of smooth random travel (as the reverbs); TAPE adds a slow wow and a fast flutter
-        self.wob_d = d * d * 3.0 * ms + tape * 1.5 * ms;
-        self.wob_inc = rate * (1.0 + tape) / sr;
+        // MOD: up to 3 ms of smooth random travel (as the reverbs), shaped by the MOD department's MODE; TAPE adds a slow wow
+        // and a fast flutter
+        let (md, mi, mr) = mod_knobs(p.mod_mode, p.mod_macro, d * d * 3.0 * ms, rate / sr, false, sr);
+        self.wob_d = md + tape * 1.5 * ms;
+        self.wob_inc = mi * (1.0 + tape);
+        self.wob_rnd = mr;
+        self.mfx.set(&ModSpec { mode: p.mod_mode, depth: p.mod_macro, amt: d, rate });
+        let (sw, si, _) = mod_knobs(p.mod_mode, p.mod_macro, d * d * 0.003 * sr, rate / sr, false, sr);
         self.flut_d = tape * 0.12 * ms;
         self.flut_inc = 7.0 / sr;
         self.tape_a = if tape > 0.0 { coef(14000.0 * 0.15f64.powf(tape), sr) } else { 1.0 };
@@ -225,8 +243,8 @@ impl DelayModule {
         let (lo, hi) = p.band.edges();
         self.kn = Knobs {
             c: [p.chirp.clamp(0.0, 1.0), (len / 0.085).ln() / 0.3f64.ln(), p.tension.clamp(0.0, 1.0)],
-            wob: d * d * 0.003 * sr,
-            wob_inc: rate / sr,
+            wob: sw,
+            wob_inc: si,
             fb: p.feedback.clamp(0.0, 1.1),
             rt: 0.3 * 20f64.powf(p.feedback.clamp(0.0, 1.0)),
             damp_a: if hi > 0.0 { coef(hi, sr) } else { 1.0 },
@@ -271,7 +289,7 @@ impl DelayModule {
                 let mut t = self.cur[c];
                 if self.wob_d > 0.0 {
                     // centred on RATE: the travel swings both ways
-                    t += self.wob[c].tick(self.wob_inc, false) * self.wob_d;
+                    t += self.wob[c].tick_mix(self.wob_inc, self.wob_rnd) * self.wob_d;
                 }
                 if self.flut_d > 0.0 {
                     t += self.flut[c].tick(self.flut_inc, true) * self.flut_d;
@@ -295,7 +313,7 @@ impl DelayModule {
             }
             y
         };
-        y = width(y, self.p.width);
+        y = self.mfx.tick(width(y, self.p.width));
         if stage == Some(POST) {
             y = self.sat.tick(y);
         }

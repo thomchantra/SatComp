@@ -26,7 +26,8 @@ pub struct Knobs {
     /// WOBBLE depth in samples, its LFO increment, sine (else smooth random), and where it goes
     pub wob: f64,
     pub wob_inc: f64,
-    pub wob_sine: bool,
+    /// the wobble's shape: 0 = sine, 1 = smooth random (WOBBLE's DEPTH), as `Wob::tick_mix`
+    pub wob_rnd: f64,
     pub wob_lines: bool,
     pub wob_diff: bool,
     /// the loop shaper: scene A, scene B and the morph between them (set per sample), and how much of it is heard
@@ -73,7 +74,7 @@ impl Knobs {
             c: [0.5; 3],
             wob: 0.0,
             wob_inc: 0.5 / sr,
-            wob_sine: false,
+            wob_rnd: 1.0,
             wob_lines: true,
             wob_diff: true,
             sh: LoopShaper::default(),
@@ -213,7 +214,7 @@ impl Echo {
                 self.cur[c] = target[c];
             }
             self.cur[c] += (target[c] - self.cur[c]) * k.slew;
-            let w = if k.wob_lines || tape > 0.0 { self.wob[c].tick(k.wob_inc * (1.0 + tape), k.wob_sine) * wob_depth } else { 0.0 };
+            let w = if k.wob_lines || tape > 0.0 { self.wob[c].tick_mix(k.wob_inc * (1.0 + tape), k.wob_rnd) * wob_depth } else { 0.0 };
             // ECHO's input allpasses delay by their lengths (8.4 ms): the line gives it back so TIME stays exact
             let comp = if self.mode == ECHO { (IN_DIFF_MS[0] + IN_DIFF_MS[1]) * ms } else { 0.0 };
             y[c] = self.l[c].read((self.cur[c] - comp + w + wob_depth).clamp(2.0, self.l[c].cap()));
@@ -227,7 +228,7 @@ impl Echo {
             if self.mode == SMEAR {
                 let gd = 0.72 * k.diff;
                 for (i, a) in self.smear[c].iter_mut().enumerate() {
-                    let wd = if k.wob_diff { self.wob[c].tick(0.0, k.wob_sine) * k.wob * 0.3 } else { 0.0 };
+                    let wd = if k.wob_diff { self.wob[c].tick_mix(0.0, k.wob_rnd) * k.wob * 0.3 } else { 0.0 };
                     v = a.tick(v, SMEAR_MS[i] * ms * (0.6 + 0.8 * k.size) + wd, gd);
                 }
             }
@@ -405,7 +406,7 @@ impl Fdn {
         if k.wob_lines {
             if self.wn == 0 {
                 for i in 0..n {
-                    self.wob[i].aim(k.wob_inc * (0.8 + 0.06 * i as f64), k.wob_sine);
+                    self.wob[i].aim(k.wob_inc * (0.8 + 0.06 * i as f64), k.wob_rnd);
                 }
                 self.wn = WOB_STEP;
             }
@@ -599,7 +600,7 @@ impl Plate {
         let inputs = [v + self.last[1], v + self.last[0]];
         let mut dv = [0.0; 2];
         for h in 0..2 {
-            let m = self.wob[h].tick((1.0 / k.sr).max(k.wob_inc) * (1.0 + 0.3 * h as f64), k.wob_sine) * ex;
+            let m = self.wob[h].tick_mix((1.0 / k.sr).max(k.wob_inc) * (1.0 + 0.3 * h as f64), k.wob_rnd) * ex;
             let t = self.map[h].tick(inputs[h], MAP[h] * s + m + ex + 2.0, -dd1);
             let d = self.d1[h].read(D1[h] * s);
             self.d1[h].push(t);
@@ -765,7 +766,7 @@ impl Metal {
         let mut out = [0.0; 2];
         for c in 0..2 {
             let det = if c == 1 { 1.0 + 0.03 * k.c[2] } else { 1.0 };
-            let w = if k.wob_lines { 1.0 + self.wob[c].tick(k.wob_inc, k.wob_sine) * (k.wob / (0.003 * k.sr)).min(1.0) * 0.01 } else { 1.0 };
+            let w = if k.wob_lines { 1.0 + self.wob[c].tick_mix(k.wob_inc, k.wob_rnd) * (k.wob / (0.003 * k.sr)).min(1.0) * 0.01 } else { 1.0 };
             let mut y = 0.0;
             for i in 0..METAL_N {
                 let ratio = HARM[i] + (BELL[i] - HARM[i]) * k.c[0];
@@ -856,7 +857,7 @@ impl Spring {
         let mut fb = [0.0; 2];
         for c in 0..2 {
             let d = len_s * k.sr * if c == 1 { 1.13 } else { 1.0 };
-            let w = if k.wob_lines { self.wob[c].tick(k.wob_inc, k.wob_sine) * k.wob } else { 0.0 };
+            let w = if k.wob_lines { self.wob[c].tick_mix(k.wob_inc, k.wob_rnd) * k.wob } else { 0.0 };
             let z = self.d[c].read((d + w + k.wob + 2.0).min(self.d[c].cap()));
             let g = frz_g(self.g[c], frz, k.frz_tg);
             fb[c] = self.hp[c].hp(self.damp[c].lp(z, a), hp_a) * g;

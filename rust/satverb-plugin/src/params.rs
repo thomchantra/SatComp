@@ -194,6 +194,10 @@ pub struct SatVerbParams {
     pub dly_chirp: FloatParam,
     #[id = "dly_out"]
     pub dly_out: FloatParam,
+    #[id = "dly_mod_mode"]
+    pub dly_mod_mode: IntParam,
+    #[id = "dly_depth"]
+    pub dly_depth: FloatParam,
     #[id = "room_on"]
     pub room_on: BoolParam,
     #[id = "room_pre"]
@@ -236,6 +240,10 @@ pub struct SatVerbParams {
     pub room_mod_target: IntParam,
     #[id = "room_out"]
     pub room_out: FloatParam,
+    #[id = "room_mod_mode"]
+    pub room_mod_mode: IntParam,
+    #[id = "room_depth"]
+    pub room_depth: FloatParam,
     #[id = "room_early"]
     pub room_early: FloatParam,
     #[id = "plate_on"]
@@ -280,6 +288,10 @@ pub struct SatVerbParams {
     pub plate_mod_target: IntParam,
     #[id = "plate_out"]
     pub plate_out: FloatParam,
+    #[id = "plate_mod_mode"]
+    pub plate_mod_mode: IntParam,
+    #[id = "plate_depth"]
+    pub plate_depth: FloatParam,
     #[id = "plate_bandwidth"]
     pub plate_bandwidth: FloatParam,
     #[id = "hall_on"]
@@ -324,6 +336,10 @@ pub struct SatVerbParams {
     pub hall_mod_target: IntParam,
     #[id = "hall_out"]
     pub hall_out: FloatParam,
+    #[id = "hall_mod_mode"]
+    pub hall_mod_mode: IntParam,
+    #[id = "hall_depth"]
+    pub hall_depth: FloatParam,
     #[id = "cloud_on"]
     pub cloud_on: BoolParam,
     #[id = "cloud_pre"]
@@ -366,6 +382,10 @@ pub struct SatVerbParams {
     pub cloud_mod_target: IntParam,
     #[id = "cloud_out"]
     pub cloud_out: FloatParam,
+    #[id = "cloud_mod_mode"]
+    pub cloud_mod_mode: IntParam,
+    #[id = "cloud_depth"]
+    pub cloud_depth: FloatParam,
     #[id = "cloud_spread"]
     pub cloud_spread: FloatParam,
     #[id = "cloud_bloom"]
@@ -412,6 +432,10 @@ pub struct SatVerbParams {
     pub tank_mod_target: IntParam,
     #[id = "tank_out"]
     pub tank_out: FloatParam,
+    #[id = "tank_mod_mode"]
+    pub tank_mod_mode: IntParam,
+    #[id = "tank_depth"]
+    pub tank_depth: FloatParam,
     #[id = "vast_on"]
     pub vast_on: BoolParam,
     #[id = "vast_pre"]
@@ -454,6 +478,10 @@ pub struct SatVerbParams {
     pub vast_mod_target: IntParam,
     #[id = "vast_out"]
     pub vast_out: FloatParam,
+    #[id = "vast_mod_mode"]
+    pub vast_mod_mode: IntParam,
+    #[id = "vast_depth"]
+    pub vast_depth: FloatParam,
     #[id = "chamber_on"]
     pub chamber_on: BoolParam,
     #[id = "chamber_pre"]
@@ -496,6 +524,10 @@ pub struct SatVerbParams {
     pub chamber_mod_target: IntParam,
     #[id = "chamber_out"]
     pub chamber_out: FloatParam,
+    #[id = "chamber_mod_mode"]
+    pub chamber_mod_mode: IntParam,
+    #[id = "chamber_depth"]
+    pub chamber_depth: FloatParam,
     #[id = "chamber_early"]
     pub chamber_early: FloatParam,
     #[id = "tile_on"]
@@ -540,6 +572,10 @@ pub struct SatVerbParams {
     pub tile_mod_target: IntParam,
     #[id = "tile_out"]
     pub tile_out: FloatParam,
+    #[id = "tile_mod_mode"]
+    pub tile_mod_mode: IntParam,
+    #[id = "tile_depth"]
+    pub tile_depth: FloatParam,
     #[id = "tile_flutter"]
     pub tile_flutter: FloatParam,
     #[id = "vap_shape"]
@@ -848,6 +884,50 @@ pub struct SatVerbParams {
     pub gdl_freq: FloatParam,
     #[id = "gdl_bw"]
     pub gdl_bw: FloatParam,
+    #[id = "vap_mod_mode"]
+    pub vap_mod_mode: IntParam,
+    #[id = "vap_depth"]
+    pub vap_depth: FloatParam,
+    #[id = "vap_mod"]
+    pub vap_mod: FloatParam,
+    #[id = "vap_mod_rate"]
+    pub vap_mod_rate: FloatParam,
+    #[id = "shm_mod_mode"]
+    pub shm_mod_mode: IntParam,
+    #[id = "shm_depth"]
+    pub shm_depth: FloatParam,
+    #[id = "rso_mod_mode"]
+    pub rso_mod_mode: IntParam,
+    #[id = "rso_depth"]
+    pub rso_depth: FloatParam,
+    #[id = "rain_mod_mode"]
+    pub rain_mod_mode: IntParam,
+    #[id = "rain_depth"]
+    pub rain_depth: FloatParam,
+    #[id = "drp_mod_mode"]
+    pub drp_mod_mode: IntParam,
+    #[id = "drp_depth"]
+    pub drp_depth: FloatParam,
+    #[id = "drp_mod"]
+    pub drp_mod: FloatParam,
+    #[id = "drp_mod_rate"]
+    pub drp_mod_rate: FloatParam,
+    #[id = "bnc_mod_mode"]
+    pub bnc_mod_mode: IntParam,
+    #[id = "bnc_depth"]
+    pub bnc_depth: FloatParam,
+    #[id = "bnc_mod"]
+    pub bnc_mod: FloatParam,
+    #[id = "bnc_mod_rate"]
+    pub bnc_mod_rate: FloatParam,
+    #[id = "gdl_mod_mode"]
+    pub gdl_mod_mode: IntParam,
+    #[id = "gdl_depth"]
+    pub gdl_depth: FloatParam,
+    #[id = "gdl_mod"]
+    pub gdl_mod: FloatParam,
+    #[id = "gdl_mod_rate"]
+    pub gdl_mod_rate: FloatParam,
 }
 
 impl Default for SatVerbParams {
@@ -942,6 +1022,8 @@ impl SatVerbParams {
             dly_tension: FloatParam::new("Delay Tension", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             dly_chirp: FloatParam::new("Delay Chirp", 60.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             dly_out: FloatParam::new("Delay Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            dly_mod_mode: IntParam::new("Delay Mod Mode", 0, IntRange::Linear { min: 0, max: 4 }),
+            dly_depth: FloatParam::new("Delay Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             room_on: BoolParam::new("Room", true),
             room_pre: FloatParam::new("Room Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             room_size: FloatParam::new("Room Size", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -963,6 +1045,8 @@ impl SatVerbParams {
             room_mod_shape: IntParam::new("Room Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
             room_mod_target: IntParam::new("Room Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
             room_out: FloatParam::new("Room Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            room_mod_mode: IntParam::new("Room Mod Mode", 0, IntRange::Linear { min: 0, max: 4 }),
+            room_depth: FloatParam::new("Room Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             room_early: FloatParam::new("Room Early", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             plate_on: BoolParam::new("Plate", true),
             plate_pre: FloatParam::new("Plate Pre-Delay", 30.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
@@ -985,6 +1069,8 @@ impl SatVerbParams {
             plate_mod_shape: IntParam::new("Plate Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
             plate_mod_target: IntParam::new("Plate Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
             plate_out: FloatParam::new("Plate Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            plate_mod_mode: IntParam::new("Plate Mod Mode", 0, IntRange::Linear { min: 0, max: 4 }),
+            plate_depth: FloatParam::new("Plate Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             plate_bandwidth: FloatParam::new("Plate Bandwidth", 70.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             hall_on: BoolParam::new("Hall", true),
             hall_pre: FloatParam::new("Hall Pre-Delay", 20.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
@@ -1007,6 +1093,8 @@ impl SatVerbParams {
             hall_mod_shape: IntParam::new("Hall Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
             hall_mod_target: IntParam::new("Hall Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
             hall_out: FloatParam::new("Hall Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            hall_mod_mode: IntParam::new("Hall Mod Mode", 0, IntRange::Linear { min: 0, max: 4 }),
+            hall_depth: FloatParam::new("Hall Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             cloud_on: BoolParam::new("Cloud", true),
             cloud_pre: FloatParam::new("Cloud Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             cloud_size: FloatParam::new("Cloud Size", 60.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1028,6 +1116,8 @@ impl SatVerbParams {
             cloud_mod_shape: IntParam::new("Cloud Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
             cloud_mod_target: IntParam::new("Cloud Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
             cloud_out: FloatParam::new("Cloud Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            cloud_mod_mode: IntParam::new("Cloud Mod Mode", 0, IntRange::Linear { min: 0, max: 4 }),
+            cloud_depth: FloatParam::new("Cloud Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             cloud_spread: FloatParam::new("Cloud Spread", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             cloud_bloom: FloatParam::new("Cloud Bloom", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             tank_on: BoolParam::new("Tank", true),
@@ -1051,6 +1141,8 @@ impl SatVerbParams {
             tank_mod_shape: IntParam::new("Tank Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
             tank_mod_target: IntParam::new("Tank Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
             tank_out: FloatParam::new("Tank Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            tank_mod_mode: IntParam::new("Tank Mod Mode", 0, IntRange::Linear { min: 0, max: 4 }),
+            tank_depth: FloatParam::new("Tank Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vast_on: BoolParam::new("Vast", true),
             vast_pre: FloatParam::new("Vast Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             vast_size: FloatParam::new("Vast Size", 80.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1072,6 +1164,8 @@ impl SatVerbParams {
             vast_mod_shape: IntParam::new("Vast Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
             vast_mod_target: IntParam::new("Vast Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
             vast_out: FloatParam::new("Vast Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            vast_mod_mode: IntParam::new("Vast Mod Mode", 0, IntRange::Linear { min: 0, max: 4 }),
+            vast_depth: FloatParam::new("Vast Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             chamber_on: BoolParam::new("Chamber", true),
             chamber_pre: FloatParam::new("Chamber Pre-Delay", 8.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             chamber_size: FloatParam::new("Chamber Size", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1093,6 +1187,8 @@ impl SatVerbParams {
             chamber_mod_shape: IntParam::new("Chamber Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
             chamber_mod_target: IntParam::new("Chamber Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
             chamber_out: FloatParam::new("Chamber Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            chamber_mod_mode: IntParam::new("Chamber Mod Mode", 0, IntRange::Linear { min: 0, max: 4 }),
+            chamber_depth: FloatParam::new("Chamber Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             chamber_early: FloatParam::new("Chamber Early", 60.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             tile_on: BoolParam::new("Tile", true),
             tile_pre: FloatParam::new("Tile Pre-Delay", 2.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
@@ -1115,6 +1211,8 @@ impl SatVerbParams {
             tile_mod_shape: IntParam::new("Tile Mod Shape", 0, IntRange::Linear { min: 0, max: 1 }),
             tile_mod_target: IntParam::new("Tile Mod Target", 2, IntRange::Linear { min: 0, max: 2 }),
             tile_out: FloatParam::new("Tile Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            tile_mod_mode: IntParam::new("Tile Mod Mode", 0, IntRange::Linear { min: 0, max: 4 }),
+            tile_depth: FloatParam::new("Tile Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             tile_flutter: FloatParam::new("Tile Flutter", 40.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_shape: IntParam::new("Grain Shape", 0, IntRange::Linear { min: 0, max: 7 }),
             vap_density: FloatParam::new("Grain Density", 61.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1269,6 +1367,28 @@ impl SatVerbParams {
             gdl_ratio: IntParam::new("Grain Delay Ratio", 5, IntRange::Linear { min: 0, max: 8 }),
             gdl_freq: FloatParam::new("Grain Delay Freq", 1500.0, FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             gdl_bw: FloatParam::new("Grain Delay BW", 85.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_mod_mode: IntParam::new("Vaporize Mod Mode", 0, IntRange::Linear { min: 0, max: 3 }),
+            vap_depth: FloatParam::new("Vaporize Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_mod: FloatParam::new("Vaporize Mod", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_mod_rate: FloatParam::new("Vaporize Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            shm_mod_mode: IntParam::new("Shimmer Mod Mode", 0, IntRange::Linear { min: 0, max: 4 }),
+            shm_depth: FloatParam::new("Shimmer Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_mod_mode: IntParam::new("Resonator Mod Mode", 0, IntRange::Linear { min: 0, max: 5 }),
+            rso_depth: FloatParam::new("Resonator Depth", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rain_mod_mode: IntParam::new("Rain Mod Mode", 0, IntRange::Linear { min: 0, max: 3 }),
+            rain_depth: FloatParam::new("Rain Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            drp_mod_mode: IntParam::new("Waterdrop Mod Mode", 0, IntRange::Linear { min: 0, max: 3 }),
+            drp_depth: FloatParam::new("Waterdrop Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            drp_mod: FloatParam::new("Waterdrop Mod", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            drp_mod_rate: FloatParam::new("Waterdrop Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            bnc_mod_mode: IntParam::new("Bounce Mod Mode", 0, IntRange::Linear { min: 0, max: 3 }),
+            bnc_depth: FloatParam::new("Bounce Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            bnc_mod: FloatParam::new("Bounce Mod", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            bnc_mod_rate: FloatParam::new("Bounce Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            gdl_mod_mode: IntParam::new("Grain Delay Mod Mode", 0, IntRange::Linear { min: 0, max: 3 }),
+            gdl_depth: FloatParam::new("Grain Delay Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            gdl_mod: FloatParam::new("Grain Delay Mod", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            gdl_mod_rate: FloatParam::new("Grain Delay Mod Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
         }
     }
 }
@@ -1373,6 +1493,8 @@ impl SatVerbParams {
             dly_tension: FloatParam::new("Delay Tension", over(134).unwrap_or(self.dly_tension.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             dly_chirp: FloatParam::new("Delay Chirp", over(135).unwrap_or(self.dly_chirp.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             dly_out: FloatParam::new("Delay Out", over(136).unwrap_or(self.dly_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            dly_mod_mode: IntParam::new("Delay Mod Mode", over(137).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_mod_mode.value()), IntRange::Linear { min: 0, max: 4 }),
+            dly_depth: FloatParam::new("Delay Depth", over(138).unwrap_or(self.dly_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             room_on: BoolParam::new("Room", over(200).map(|v| v > 0.5).unwrap_or(self.room_on.value())),
             room_pre: FloatParam::new("Room Pre-Delay", over(201).unwrap_or(self.room_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             room_size: FloatParam::new("Room Size", over(202).unwrap_or(self.room_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1394,6 +1516,8 @@ impl SatVerbParams {
             room_mod_shape: IntParam::new("Room Mod Shape", over(215).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.room_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
             room_mod_target: IntParam::new("Room Mod Target", over(216).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.room_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
             room_out: FloatParam::new("Room Out", over(217).unwrap_or(self.room_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            room_mod_mode: IntParam::new("Room Mod Mode", over(223).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.room_mod_mode.value()), IntRange::Linear { min: 0, max: 4 }),
+            room_depth: FloatParam::new("Room Depth", over(224).unwrap_or(self.room_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             room_early: FloatParam::new("Room Early", over(221).unwrap_or(self.room_early.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             plate_on: BoolParam::new("Plate", over(230).map(|v| v > 0.5).unwrap_or(self.plate_on.value())),
             plate_pre: FloatParam::new("Plate Pre-Delay", over(231).unwrap_or(self.plate_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
@@ -1416,6 +1540,8 @@ impl SatVerbParams {
             plate_mod_shape: IntParam::new("Plate Mod Shape", over(245).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.plate_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
             plate_mod_target: IntParam::new("Plate Mod Target", over(246).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.plate_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
             plate_out: FloatParam::new("Plate Out", over(247).unwrap_or(self.plate_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            plate_mod_mode: IntParam::new("Plate Mod Mode", over(253).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.plate_mod_mode.value()), IntRange::Linear { min: 0, max: 4 }),
+            plate_depth: FloatParam::new("Plate Depth", over(254).unwrap_or(self.plate_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             plate_bandwidth: FloatParam::new("Plate Bandwidth", over(251).unwrap_or(self.plate_bandwidth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             hall_on: BoolParam::new("Hall", over(260).map(|v| v > 0.5).unwrap_or(self.hall_on.value())),
             hall_pre: FloatParam::new("Hall Pre-Delay", over(261).unwrap_or(self.hall_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
@@ -1438,6 +1564,8 @@ impl SatVerbParams {
             hall_mod_shape: IntParam::new("Hall Mod Shape", over(275).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hall_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
             hall_mod_target: IntParam::new("Hall Mod Target", over(276).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hall_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
             hall_out: FloatParam::new("Hall Out", over(277).unwrap_or(self.hall_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            hall_mod_mode: IntParam::new("Hall Mod Mode", over(283).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.hall_mod_mode.value()), IntRange::Linear { min: 0, max: 4 }),
+            hall_depth: FloatParam::new("Hall Depth", over(284).unwrap_or(self.hall_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             cloud_on: BoolParam::new("Cloud", over(290).map(|v| v > 0.5).unwrap_or(self.cloud_on.value())),
             cloud_pre: FloatParam::new("Cloud Pre-Delay", over(291).unwrap_or(self.cloud_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             cloud_size: FloatParam::new("Cloud Size", over(292).unwrap_or(self.cloud_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1459,6 +1587,8 @@ impl SatVerbParams {
             cloud_mod_shape: IntParam::new("Cloud Mod Shape", over(305).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.cloud_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
             cloud_mod_target: IntParam::new("Cloud Mod Target", over(306).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.cloud_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
             cloud_out: FloatParam::new("Cloud Out", over(307).unwrap_or(self.cloud_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            cloud_mod_mode: IntParam::new("Cloud Mod Mode", over(313).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.cloud_mod_mode.value()), IntRange::Linear { min: 0, max: 4 }),
+            cloud_depth: FloatParam::new("Cloud Depth", over(314).unwrap_or(self.cloud_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             cloud_spread: FloatParam::new("Cloud Spread", over(311).unwrap_or(self.cloud_spread.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             cloud_bloom: FloatParam::new("Cloud Bloom", over(312).unwrap_or(self.cloud_bloom.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             tank_on: BoolParam::new("Tank", over(320).map(|v| v > 0.5).unwrap_or(self.tank_on.value())),
@@ -1482,6 +1612,8 @@ impl SatVerbParams {
             tank_mod_shape: IntParam::new("Tank Mod Shape", over(335).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tank_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
             tank_mod_target: IntParam::new("Tank Mod Target", over(336).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tank_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
             tank_out: FloatParam::new("Tank Out", over(337).unwrap_or(self.tank_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            tank_mod_mode: IntParam::new("Tank Mod Mode", over(343).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tank_mod_mode.value()), IntRange::Linear { min: 0, max: 4 }),
+            tank_depth: FloatParam::new("Tank Depth", over(344).unwrap_or(self.tank_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vast_on: BoolParam::new("Vast", over(350).map(|v| v > 0.5).unwrap_or(self.vast_on.value())),
             vast_pre: FloatParam::new("Vast Pre-Delay", over(351).unwrap_or(self.vast_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             vast_size: FloatParam::new("Vast Size", over(352).unwrap_or(self.vast_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1503,6 +1635,8 @@ impl SatVerbParams {
             vast_mod_shape: IntParam::new("Vast Mod Shape", over(365).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vast_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
             vast_mod_target: IntParam::new("Vast Mod Target", over(366).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vast_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
             vast_out: FloatParam::new("Vast Out", over(367).unwrap_or(self.vast_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            vast_mod_mode: IntParam::new("Vast Mod Mode", over(373).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vast_mod_mode.value()), IntRange::Linear { min: 0, max: 4 }),
+            vast_depth: FloatParam::new("Vast Depth", over(374).unwrap_or(self.vast_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             chamber_on: BoolParam::new("Chamber", over(500).map(|v| v > 0.5).unwrap_or(self.chamber_on.value())),
             chamber_pre: FloatParam::new("Chamber Pre-Delay", over(501).unwrap_or(self.chamber_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             chamber_size: FloatParam::new("Chamber Size", over(502).unwrap_or(self.chamber_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1524,6 +1658,8 @@ impl SatVerbParams {
             chamber_mod_shape: IntParam::new("Chamber Mod Shape", over(515).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.chamber_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
             chamber_mod_target: IntParam::new("Chamber Mod Target", over(516).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.chamber_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
             chamber_out: FloatParam::new("Chamber Out", over(517).unwrap_or(self.chamber_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            chamber_mod_mode: IntParam::new("Chamber Mod Mode", over(523).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.chamber_mod_mode.value()), IntRange::Linear { min: 0, max: 4 }),
+            chamber_depth: FloatParam::new("Chamber Depth", over(524).unwrap_or(self.chamber_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             chamber_early: FloatParam::new("Chamber Early", over(521).unwrap_or(self.chamber_early.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             tile_on: BoolParam::new("Tile", over(530).map(|v| v > 0.5).unwrap_or(self.tile_on.value())),
             tile_pre: FloatParam::new("Tile Pre-Delay", over(531).unwrap_or(self.tile_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
@@ -1546,6 +1682,8 @@ impl SatVerbParams {
             tile_mod_shape: IntParam::new("Tile Mod Shape", over(545).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tile_mod_shape.value()), IntRange::Linear { min: 0, max: 1 }),
             tile_mod_target: IntParam::new("Tile Mod Target", over(546).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tile_mod_target.value()), IntRange::Linear { min: 0, max: 2 }),
             tile_out: FloatParam::new("Tile Out", over(547).unwrap_or(self.tile_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            tile_mod_mode: IntParam::new("Tile Mod Mode", over(553).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.tile_mod_mode.value()), IntRange::Linear { min: 0, max: 4 }),
+            tile_depth: FloatParam::new("Tile Depth", over(554).unwrap_or(self.tile_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             tile_flutter: FloatParam::new("Tile Flutter", over(551).unwrap_or(self.tile_flutter.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             vap_shape: IntParam::new("Grain Shape", over(90).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vap_shape.value()), IntRange::Linear { min: 0, max: 7 }),
             vap_density: FloatParam::new("Grain Density", over(91).unwrap_or(self.vap_density.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1700,6 +1838,28 @@ impl SatVerbParams {
             gdl_ratio: IntParam::new("Grain Delay Ratio", over(670).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gdl_ratio.value()), IntRange::Linear { min: 0, max: 8 }),
             gdl_freq: FloatParam::new("Grain Delay Freq", over(671).unwrap_or(self.gdl_freq.value()), FloatRange::Linear { min: 20.0, max: 20000.0 }).with_unit(" Hz").with_step_size(1.0),
             gdl_bw: FloatParam::new("Grain Delay BW", over(672).unwrap_or(self.gdl_bw.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_mod_mode: IntParam::new("Vaporize Mod Mode", over(700).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.vap_mod_mode.value()), IntRange::Linear { min: 0, max: 3 }),
+            vap_depth: FloatParam::new("Vaporize Depth", over(701).unwrap_or(self.vap_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_mod: FloatParam::new("Vaporize Mod", over(702).unwrap_or(self.vap_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            vap_mod_rate: FloatParam::new("Vaporize Mod Rate", over(703).unwrap_or(self.vap_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            shm_mod_mode: IntParam::new("Shimmer Mod Mode", over(704).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shm_mod_mode.value()), IntRange::Linear { min: 0, max: 4 }),
+            shm_depth: FloatParam::new("Shimmer Depth", over(705).unwrap_or(self.shm_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_mod_mode: IntParam::new("Resonator Mod Mode", over(708).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rso_mod_mode.value()), IntRange::Linear { min: 0, max: 5 }),
+            rso_depth: FloatParam::new("Resonator Depth", over(709).unwrap_or(self.rso_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rain_mod_mode: IntParam::new("Rain Mod Mode", over(712).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rain_mod_mode.value()), IntRange::Linear { min: 0, max: 3 }),
+            rain_depth: FloatParam::new("Rain Depth", over(713).unwrap_or(self.rain_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            drp_mod_mode: IntParam::new("Waterdrop Mod Mode", over(716).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.drp_mod_mode.value()), IntRange::Linear { min: 0, max: 3 }),
+            drp_depth: FloatParam::new("Waterdrop Depth", over(717).unwrap_or(self.drp_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            drp_mod: FloatParam::new("Waterdrop Mod", over(718).unwrap_or(self.drp_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            drp_mod_rate: FloatParam::new("Waterdrop Mod Rate", over(719).unwrap_or(self.drp_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            bnc_mod_mode: IntParam::new("Bounce Mod Mode", over(720).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.bnc_mod_mode.value()), IntRange::Linear { min: 0, max: 3 }),
+            bnc_depth: FloatParam::new("Bounce Depth", over(721).unwrap_or(self.bnc_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            bnc_mod: FloatParam::new("Bounce Mod", over(722).unwrap_or(self.bnc_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            bnc_mod_rate: FloatParam::new("Bounce Mod Rate", over(723).unwrap_or(self.bnc_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            gdl_mod_mode: IntParam::new("Grain Delay Mod Mode", over(724).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gdl_mod_mode.value()), IntRange::Linear { min: 0, max: 3 }),
+            gdl_depth: FloatParam::new("Grain Delay Depth", over(725).unwrap_or(self.gdl_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            gdl_mod: FloatParam::new("Grain Delay Mod", over(726).unwrap_or(self.gdl_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            gdl_mod_rate: FloatParam::new("Grain Delay Mod Rate", over(727).unwrap_or(self.gdl_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
         }
     }
 
@@ -1794,6 +1954,8 @@ impl SatVerbParams {
             dly_tension: self.dly_tension.value(),
             dly_chirp: self.dly_chirp.value(),
             dly_out: self.dly_out.value(),
+            dly_mod_mode: self.dly_mod_mode.value(),
+            dly_depth: self.dly_depth.value(),
             room_on: self.room_on.value(),
             room_pre: self.room_pre.value(),
             room_size: self.room_size.value(),
@@ -1815,6 +1977,8 @@ impl SatVerbParams {
             room_mod_shape: self.room_mod_shape.value(),
             room_mod_target: self.room_mod_target.value(),
             room_out: self.room_out.value(),
+            room_mod_mode: self.room_mod_mode.value(),
+            room_depth: self.room_depth.value(),
             room_early: self.room_early.value(),
             plate_on: self.plate_on.value(),
             plate_pre: self.plate_pre.value(),
@@ -1837,6 +2001,8 @@ impl SatVerbParams {
             plate_mod_shape: self.plate_mod_shape.value(),
             plate_mod_target: self.plate_mod_target.value(),
             plate_out: self.plate_out.value(),
+            plate_mod_mode: self.plate_mod_mode.value(),
+            plate_depth: self.plate_depth.value(),
             plate_bandwidth: self.plate_bandwidth.value(),
             hall_on: self.hall_on.value(),
             hall_pre: self.hall_pre.value(),
@@ -1859,6 +2025,8 @@ impl SatVerbParams {
             hall_mod_shape: self.hall_mod_shape.value(),
             hall_mod_target: self.hall_mod_target.value(),
             hall_out: self.hall_out.value(),
+            hall_mod_mode: self.hall_mod_mode.value(),
+            hall_depth: self.hall_depth.value(),
             cloud_on: self.cloud_on.value(),
             cloud_pre: self.cloud_pre.value(),
             cloud_size: self.cloud_size.value(),
@@ -1880,6 +2048,8 @@ impl SatVerbParams {
             cloud_mod_shape: self.cloud_mod_shape.value(),
             cloud_mod_target: self.cloud_mod_target.value(),
             cloud_out: self.cloud_out.value(),
+            cloud_mod_mode: self.cloud_mod_mode.value(),
+            cloud_depth: self.cloud_depth.value(),
             cloud_spread: self.cloud_spread.value(),
             cloud_bloom: self.cloud_bloom.value(),
             tank_on: self.tank_on.value(),
@@ -1903,6 +2073,8 @@ impl SatVerbParams {
             tank_mod_shape: self.tank_mod_shape.value(),
             tank_mod_target: self.tank_mod_target.value(),
             tank_out: self.tank_out.value(),
+            tank_mod_mode: self.tank_mod_mode.value(),
+            tank_depth: self.tank_depth.value(),
             vast_on: self.vast_on.value(),
             vast_pre: self.vast_pre.value(),
             vast_size: self.vast_size.value(),
@@ -1924,6 +2096,8 @@ impl SatVerbParams {
             vast_mod_shape: self.vast_mod_shape.value(),
             vast_mod_target: self.vast_mod_target.value(),
             vast_out: self.vast_out.value(),
+            vast_mod_mode: self.vast_mod_mode.value(),
+            vast_depth: self.vast_depth.value(),
             chamber_on: self.chamber_on.value(),
             chamber_pre: self.chamber_pre.value(),
             chamber_size: self.chamber_size.value(),
@@ -1945,6 +2119,8 @@ impl SatVerbParams {
             chamber_mod_shape: self.chamber_mod_shape.value(),
             chamber_mod_target: self.chamber_mod_target.value(),
             chamber_out: self.chamber_out.value(),
+            chamber_mod_mode: self.chamber_mod_mode.value(),
+            chamber_depth: self.chamber_depth.value(),
             chamber_early: self.chamber_early.value(),
             tile_on: self.tile_on.value(),
             tile_pre: self.tile_pre.value(),
@@ -1967,6 +2143,8 @@ impl SatVerbParams {
             tile_mod_shape: self.tile_mod_shape.value(),
             tile_mod_target: self.tile_mod_target.value(),
             tile_out: self.tile_out.value(),
+            tile_mod_mode: self.tile_mod_mode.value(),
+            tile_depth: self.tile_depth.value(),
             tile_flutter: self.tile_flutter.value(),
             vap_shape: self.vap_shape.value(),
             vap_density: self.vap_density.value(),
@@ -2121,6 +2299,28 @@ impl SatVerbParams {
             gdl_ratio: self.gdl_ratio.value(),
             gdl_freq: self.gdl_freq.value(),
             gdl_bw: self.gdl_bw.value(),
+            vap_mod_mode: self.vap_mod_mode.value(),
+            vap_depth: self.vap_depth.value(),
+            vap_mod: self.vap_mod.value(),
+            vap_mod_rate: self.vap_mod_rate.value(),
+            shm_mod_mode: self.shm_mod_mode.value(),
+            shm_depth: self.shm_depth.value(),
+            rso_mod_mode: self.rso_mod_mode.value(),
+            rso_depth: self.rso_depth.value(),
+            rain_mod_mode: self.rain_mod_mode.value(),
+            rain_depth: self.rain_depth.value(),
+            drp_mod_mode: self.drp_mod_mode.value(),
+            drp_depth: self.drp_depth.value(),
+            drp_mod: self.drp_mod.value(),
+            drp_mod_rate: self.drp_mod_rate.value(),
+            bnc_mod_mode: self.bnc_mod_mode.value(),
+            bnc_depth: self.bnc_depth.value(),
+            bnc_mod: self.bnc_mod.value(),
+            bnc_mod_rate: self.bnc_mod_rate.value(),
+            gdl_mod_mode: self.gdl_mod_mode.value(),
+            gdl_depth: self.gdl_depth.value(),
+            gdl_mod: self.gdl_mod.value(),
+            gdl_mod_rate: self.gdl_mod_rate.value(),
         }
     }
 
@@ -2199,6 +2399,8 @@ impl SatVerbParams {
             134 => self.dly_tension.as_ptr(),
             135 => self.dly_chirp.as_ptr(),
             136 => self.dly_out.as_ptr(),
+            137 => self.dly_mod_mode.as_ptr(),
+            138 => self.dly_depth.as_ptr(),
             200 => self.room_on.as_ptr(),
             201 => self.room_pre.as_ptr(),
             202 => self.room_size.as_ptr(),
@@ -2220,6 +2422,8 @@ impl SatVerbParams {
             215 => self.room_mod_shape.as_ptr(),
             216 => self.room_mod_target.as_ptr(),
             217 => self.room_out.as_ptr(),
+            223 => self.room_mod_mode.as_ptr(),
+            224 => self.room_depth.as_ptr(),
             221 => self.room_early.as_ptr(),
             230 => self.plate_on.as_ptr(),
             231 => self.plate_pre.as_ptr(),
@@ -2242,6 +2446,8 @@ impl SatVerbParams {
             245 => self.plate_mod_shape.as_ptr(),
             246 => self.plate_mod_target.as_ptr(),
             247 => self.plate_out.as_ptr(),
+            253 => self.plate_mod_mode.as_ptr(),
+            254 => self.plate_depth.as_ptr(),
             251 => self.plate_bandwidth.as_ptr(),
             260 => self.hall_on.as_ptr(),
             261 => self.hall_pre.as_ptr(),
@@ -2264,6 +2470,8 @@ impl SatVerbParams {
             275 => self.hall_mod_shape.as_ptr(),
             276 => self.hall_mod_target.as_ptr(),
             277 => self.hall_out.as_ptr(),
+            283 => self.hall_mod_mode.as_ptr(),
+            284 => self.hall_depth.as_ptr(),
             290 => self.cloud_on.as_ptr(),
             291 => self.cloud_pre.as_ptr(),
             292 => self.cloud_size.as_ptr(),
@@ -2285,6 +2493,8 @@ impl SatVerbParams {
             305 => self.cloud_mod_shape.as_ptr(),
             306 => self.cloud_mod_target.as_ptr(),
             307 => self.cloud_out.as_ptr(),
+            313 => self.cloud_mod_mode.as_ptr(),
+            314 => self.cloud_depth.as_ptr(),
             311 => self.cloud_spread.as_ptr(),
             312 => self.cloud_bloom.as_ptr(),
             320 => self.tank_on.as_ptr(),
@@ -2308,6 +2518,8 @@ impl SatVerbParams {
             335 => self.tank_mod_shape.as_ptr(),
             336 => self.tank_mod_target.as_ptr(),
             337 => self.tank_out.as_ptr(),
+            343 => self.tank_mod_mode.as_ptr(),
+            344 => self.tank_depth.as_ptr(),
             350 => self.vast_on.as_ptr(),
             351 => self.vast_pre.as_ptr(),
             352 => self.vast_size.as_ptr(),
@@ -2329,6 +2541,8 @@ impl SatVerbParams {
             365 => self.vast_mod_shape.as_ptr(),
             366 => self.vast_mod_target.as_ptr(),
             367 => self.vast_out.as_ptr(),
+            373 => self.vast_mod_mode.as_ptr(),
+            374 => self.vast_depth.as_ptr(),
             500 => self.chamber_on.as_ptr(),
             501 => self.chamber_pre.as_ptr(),
             502 => self.chamber_size.as_ptr(),
@@ -2350,6 +2564,8 @@ impl SatVerbParams {
             515 => self.chamber_mod_shape.as_ptr(),
             516 => self.chamber_mod_target.as_ptr(),
             517 => self.chamber_out.as_ptr(),
+            523 => self.chamber_mod_mode.as_ptr(),
+            524 => self.chamber_depth.as_ptr(),
             521 => self.chamber_early.as_ptr(),
             530 => self.tile_on.as_ptr(),
             531 => self.tile_pre.as_ptr(),
@@ -2372,6 +2588,8 @@ impl SatVerbParams {
             545 => self.tile_mod_shape.as_ptr(),
             546 => self.tile_mod_target.as_ptr(),
             547 => self.tile_out.as_ptr(),
+            553 => self.tile_mod_mode.as_ptr(),
+            554 => self.tile_depth.as_ptr(),
             551 => self.tile_flutter.as_ptr(),
             90 => self.vap_shape.as_ptr(),
             91 => self.vap_density.as_ptr(),
@@ -2526,6 +2744,28 @@ impl SatVerbParams {
             670 => self.gdl_ratio.as_ptr(),
             671 => self.gdl_freq.as_ptr(),
             672 => self.gdl_bw.as_ptr(),
+            700 => self.vap_mod_mode.as_ptr(),
+            701 => self.vap_depth.as_ptr(),
+            702 => self.vap_mod.as_ptr(),
+            703 => self.vap_mod_rate.as_ptr(),
+            704 => self.shm_mod_mode.as_ptr(),
+            705 => self.shm_depth.as_ptr(),
+            708 => self.rso_mod_mode.as_ptr(),
+            709 => self.rso_depth.as_ptr(),
+            712 => self.rain_mod_mode.as_ptr(),
+            713 => self.rain_depth.as_ptr(),
+            716 => self.drp_mod_mode.as_ptr(),
+            717 => self.drp_depth.as_ptr(),
+            718 => self.drp_mod.as_ptr(),
+            719 => self.drp_mod_rate.as_ptr(),
+            720 => self.bnc_mod_mode.as_ptr(),
+            721 => self.bnc_depth.as_ptr(),
+            722 => self.bnc_mod.as_ptr(),
+            723 => self.bnc_mod_rate.as_ptr(),
+            724 => self.gdl_mod_mode.as_ptr(),
+            725 => self.gdl_depth.as_ptr(),
+            726 => self.gdl_mod.as_ptr(),
+            727 => self.gdl_mod_rate.as_ptr(),
             _ => return None,
         })
     }

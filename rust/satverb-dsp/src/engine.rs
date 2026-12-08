@@ -596,7 +596,7 @@ fn knobs(p: &VerbParams, sr: f64) -> Knobs {
         c,
         wob: wob * wob * 0.003 * sr,
         wob_inc: p.wob_rate.clamp(0.01, 20.0) / sr,
-        wob_sine: p.wob_shape == 1,
+        wob_rnd: if p.wob_shape == 1 { 0.0 } else { 1.0 },
         wob_lines: p.wob_target != 1,
         wob_diff: p.wob_target >= 1,
         sh,
