@@ -93,7 +93,7 @@ const CURVE: Help = h(
 );
 const IN_OUT: Help = h("I>O", "The output level against the input level over the last moment, in dB.");
 const OS: Help = h("OVERSAMPLING", "The oversampling of every saturator (PRE, POST and the grain saturator). Higher reduces aliasing at a higher CPU cost.");
-const GATE: Help = h("GATE", "Opens the GATE page: a gate or ducker on the wet.\n[Click] Shows / hides the page\n[Click square] Switches the gate on or off");
+const GATE: Help = h("GATE", "Opens the GATE page: a gate or ducker on the wet. The square blinks in the accent while the gate is turning the wet down.\n[Click] Shows / hides the page\n[Click square] Switches the gate on or off");
 const OFFSET: Help = h("OFFSET", "ECHO / PING: makes one side up to 50 % longer (right = the right side) for a wider, uneven bounce.");
 const TAPE: Help = h("TAPE", "ECHO / PING / DUAL: tape wow and flutter on the repeats, each pass a little darker.");
 const DLY_MOD: Help = h("MOD / RATE", "Smooth random movement of the delay lines (a gentle chorus on the repeats); SPRING: the spring's wobble. [RATE] how fast.");
@@ -127,7 +127,7 @@ const HOLD: Help = h("HOLD", "How long the gate stays open after the source fall
 const RELEASE: Help = h("RELEASE", "How fast the gate closes (DUCK: how fast the wet comes back).");
 const SCOPE: Help = h(
     "SCOPE",
-    "The wet after the gate; what the gate removed is drawn on top in the accent color. [THR] marks the threshold, [CLOSE] the level the gate closes at.\n[Drag up/down] THRESHOLD (DRY / EXT)\n[Drag left/right] Sets the time window ([WIN])",
+    "The wet after the gate; what the gate removed is drawn on top in the accent color. The faint line is the key (DRY / EXT) as the detector reads it, after KEY HP / LP and RMS. [THR] marks the threshold, [CLOSE] the level the gate closes at.\n[Drag up/down] THRESHOLD (DRY / EXT)\n[Drag left/right] Sets the time window ([WIN])",
 );
 const CORR: Help = h("CORRELATION", "How alike left and right are: right = mono-like, the middle = wide, left (accent) = out of phase.");
 const GONIO: Help = h("GONIOMETER", "The output's stereo picture: up = mid, across = side. A line = mono, a wide cloud = a wide tail.");

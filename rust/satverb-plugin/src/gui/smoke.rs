@@ -85,6 +85,7 @@ impl Rig {
                 let v = 0.3 + 0.2 * (i * 0.1).sin() + 0.1 * (i * 0.37).sin();
                 let open = (i as usize / 60) % 2 == 0;
                 self.shared.scope.push(if open { v } else { v * 0.05 }, v);
+                self.shared.kscope.push(v * 1.4, v * 1.4);
                 self.shared.meter.push([0.4, if open { 1.0 } else { 0.05 }, v, v, if open { (i % 60.0) / 60.0 } else { -1.0 }, open as u8 as f32]);
             }
         }
@@ -538,6 +539,9 @@ fn render_pictures() {
                 p.dly_mode = IntParam::new("Delay Mode", 3, IntRange::Linear { min: 0, max: 3 });
                 p.mute = BoolParam::new("Mute", true);
                 p.solo.store(2, std::sync::atomic::Ordering::Relaxed);
+            }
+            if name == "gate" {
+                p.gate_on = BoolParam::new("Gate", true);
             }
             if name == "pass5_b" {
                 p.gdl_stack = IntParam::new("Grain Delay Stack", 1, IntRange::Linear { min: 0, max: 1 });

@@ -4259,6 +4259,14 @@ impl<'a> Gui<'a> {
         }
         let hot = page || self.hit(x, y, w, h);
         self.sqind(sq.0, sq.1, sq.2, on, hot, !on);
+        // reducing (the gate closed or ducking past 1 dB): the square blinks in the accent (4 Hz)
+        let env = self.mval(1);
+        let reducing = on && self.env.dsp.gate_range_db < -1.0 && if self.env.dsp.gate_mode == GATE_DUCK { env > 0.11 } else { env < 0.89 };
+        if reducing && (self.now * 4.0).fract() < 0.5 {
+            self.setc(true);
+            self.cv.fill(sq.0, sq.1, sq.2, sq.2);
+            self.setc(false);
+        }
     }
 
     // ------------------------------------------------------------------ pages

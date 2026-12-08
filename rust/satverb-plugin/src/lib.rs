@@ -67,6 +67,9 @@ pub struct Shared {
     pub n_grains: AtomicUsize,
     /// per 2 ms bucket: the wet after GATE / DUCK and before it (pre - out = what the gate took), for the GATE scope
     pub scope: Arc<ScopeRing>,
+    /// the gate's key level as its detector reads it (after KEY HP / LP and RMS), bucket for bucket with `scope`: the GATE
+    /// scope's key underlay (spec 23 pass-6 notes)
+    pub kscope: Arc<ScopeRing>,
     /// animation values per 2 ms bucket: 0 output correlation (-1..1), 1 gate envelope (1 = open), 2 key peak, 3 wet peak,
     /// 4 LOOP freeze position (-1 while it does not play), 5 the freeze level (TAIL or LOOP, 0..1)
     pub meter: Arc<MeterRing>,
@@ -103,6 +106,7 @@ impl Shared {
             grains: std::array::from_fn(|_| [AtomicF32::new(0.0), AtomicF32::new(0.0), AtomicF32::new(0.0)]),
             n_grains: AtomicUsize::new(0),
             scope: Arc::new(ScopeRing::new()),
+            kscope: Arc::new(ScopeRing::new()),
             meter: Arc::new(MeterRing::new()),
             epoch: Instant::now(),
             sample_rate: AtomicF32::new(48000.0),
@@ -309,6 +313,7 @@ impl Plugin for SatVerb {
                 tp.n = 0;
                 let pk = e.take_peaks();
                 sh.scope.push(pk[2] as f32, pk[1] as f32);
+                sh.kscope.push(pk[3] as f32, pk[3] as f32);
                 let dpk = std::mem::take(&mut e.delay.pk);
                 sh.dscope.push(dpk as f32, pk[0] as f32);
                 tp.gn += 1;

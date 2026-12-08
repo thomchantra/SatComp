@@ -1,5 +1,6 @@
 //! The GATE page's waveform scope (SatLim's transient scope): half or full wave peak display of the gated signal in the UI
-//! colour, with what the gate removed stacked on top in the accent colour. Guides: THRESHOLD and the close level.
+//! colour, with what the gate removed stacked on top in the accent colour, the key (as the detector reads it) as a faint
+//! line behind. Guides: THRESHOLD and the close level.
 
 use super::*;
 
@@ -113,6 +114,29 @@ impl<'a> Gui<'a> {
         let hpx = |v: f32| ((v * zoom).min(1.0) * span).floor();
         let base = if full { y + (h * 0.5).floor() } else { y + h - 1.0 };
         let solid = self.env.params.fft_solid.load(Ordering::Relaxed);
+        // the key underlay (DRY / EXT, gate on): the level the detector reads, a faint line behind the wet, so it can be
+        // set against THR (there is no key CUE to listen to)
+        if key && d.gate_on {
+            let kring = self.env.shared.kscope.clone();
+            let kh = kring.head();
+            let keep = self.dk;
+            self.set_dk(keep * 0.45);
+            self.setc(false);
+            let mut prev: Option<f32> = None;
+            for c in 0..ncol {
+                let (kv, _, _) = scope_col(&kring, kh, last - (ncol - 1 - c) as i64, k);
+                let t = hpx(kv);
+                let p = prev.unwrap_or(t);
+                let (lo, hi) = (t.min(p), t.max(p));
+                let cx = x + 1.0 + c as f32;
+                self.cv.fill(cx, base - hi, 1.0, hi - lo + 1.0);
+                if full {
+                    self.cv.fill(cx, base + lo, 1.0, hi - lo + 1.0);
+                }
+                prev = Some(t);
+            }
+            self.set_dk(keep);
+        }
         // Heights of the layers per column, bottom to top: output (UI colour), then what the limiter removed (solid accent), then
         // what the clipper removed (hatched accent: every other column), stacked up to the pre-clip peak. They add up, so it does
         // not matter which of the two is larger. SRC GR shows the two removals alone from the baseline.
