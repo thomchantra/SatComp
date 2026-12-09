@@ -184,6 +184,8 @@ pub struct GateEngine {
     /// host tempo, BPM (SYNC)
     pub tempo: f64,
     pub scope: Arc<ScopeRing>,
+    /// per 2 ms bucket: the key level as the detector reads it (after the filters and RMS), the scope's key underlay
+    pub kscope: Arc<ScopeRing>,
     /// per 2 ms bucket: 0 gate gain, 1 the push p, 2 key peak, 3 gate open (0 / 1), 4 the threshold (linear), 5 the drawn
     /// envelope's position 0..1 (-1 at rest)
     pub meter: Arc<MeterRing>,
@@ -192,6 +194,7 @@ pub struct GateEngine {
     sc_o: f64,
     sc_p: f64,
     sc_k: f64,
+    sc_l: f64,
     // telemetry, audio -> UI (the shell takes the peaks and clears them)
     /// input peak per channel (after IN GAIN), linear
     pub ipk: [f64; 2],
@@ -268,12 +271,14 @@ impl GateEngine {
             vel_s: 1.0,
             tempo: 120.0,
             scope: Arc::new(ScopeRing::new()),
+            kscope: Arc::new(ScopeRing::new()),
             meter: Arc::new(MeterRing::new()),
             sc_len: 96,
             sc_n: 0,
             sc_o: 0.0,
             sc_p: 0.0,
             sc_k: 0.0,
+            sc_l: 0.0,
             ipk: [0.0; 2],
             kpk: 0.0,
             opk: [0.0; 2],
@@ -665,6 +670,7 @@ impl GateEngine {
             }
             _ => {
                 let lv = self.det.step(ka);
+                self.sc_l = self.sc_l.max(lv);
                 self.gate.step_level(lv)
             }
         };
@@ -761,6 +767,7 @@ impl GateEngine {
         if self.sc_n >= self.sc_len {
             // the transient scope (SatLim's): the gated peak and the peak before the gate, so pre - out = what the gate removed
             self.scope.push(self.sc_o as f32, self.sc_p.max(self.sc_o) as f32);
+            self.kscope.push(self.sc_l as f32, self.sc_l as f32);
             let open = if self.gate.open { 1.0 } else { 0.0 };
             let thr = 10f64.powf(thresh / 20.0);
             let ep = if gate_op == OP_ENV { self.env_ph } else { -1.0 };
@@ -768,6 +775,7 @@ impl GateEngine {
             self.sc_o = 0.0;
             self.sc_p = 0.0;
             self.sc_k = 0.0;
+            self.sc_l = 0.0;
             self.sc_n = 0;
         }
         (out[0], out[1])
