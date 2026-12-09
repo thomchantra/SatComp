@@ -1,5 +1,5 @@
 //! SatGate presets (the plug-in's and the CLI's shared format): JSON files of parameter values keyed by parameter id, plus the
-//! drawn curves (scene A, scene B, the envelope). Factory bank = every `presets/*.json` embedded at build time (+ built-in INIT).
+//! drawn envelope. Fields of older drafts (the scenes' curves, retired ids) are ignored on load. Factory bank = every `presets/*.json` embedded at build time (+ built-in INIT).
 //! User presets = `*.satgate` files in `user_dir()`.
 
 use crate::env_shapes::{EnvBank, EnvEdit, ENV_CUSTOM};
@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 static FACTORY_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/presets");
 
 pub const EXT: &str = "satgate";
-/// Never stored in a preset: Bypass is a performance switch, A / B is only the scene being edited.
-pub const EXCLUDED: [&str; 2] = ["bypass", "ab"];
+/// Never stored in a preset: Bypass is a performance switch.
+pub const EXCLUDED: [&str; 1] = ["bypass"];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Preset {
@@ -23,16 +23,6 @@ pub struct Preset {
     pub version: u32,
     pub name: String,
     pub params: BTreeMap<String, f32>,
-    /// Scene A's drawn waveshaper curve (absent = linear) and its handles (`Curve::ext`; absent = plain).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub curve: Vec<(f32, f32)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub curve_ext: Vec<f32>,
-    /// Scene B's.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub curve_b: Vec<(f32, f32)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub curve_ext_b: Vec<f32>,
     /// The drawn envelope (absent = the default envelope) and its handles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<(f32, f32)>,
@@ -54,22 +44,14 @@ fn is_custom(k: &i32) -> bool {
 }
 
 impl Preset {
-    /// A preset of the current settings: every parameter presets keep, read through `get(slot)`, and the drawn curves that are
-    /// not at their defaults.
-    pub fn capture(name: &str, get: impl Fn(usize) -> f32, curves: &[Curve; 3]) -> Self {
+    /// A preset of the current settings: every parameter presets keep, read through `get(slot)`, and the drawn envelope when
+    /// it is not the default.
+    pub fn capture(name: &str, get: impl Fn(usize) -> f32, env: &Curve) -> Self {
         let params = TABLE.iter().filter(|e| !EXCLUDED.contains(&e.1)).map(|e| (e.1.to_string(), get(e.0))).collect();
         let mut p = Self::new(name, params);
-        if curves[0] != Curve::linear() {
-            p.curve = curves[0].pts().to_vec();
-            p.curve_ext = curves[0].ext();
-        }
-        if curves[1] != Curve::linear() {
-            p.curve_b = curves[1].pts().to_vec();
-            p.curve_ext_b = curves[1].ext();
-        }
-        if curves[2] != default_env_curve() {
-            p.env = curves[2].pts().to_vec();
-            p.env_ext = curves[2].ext();
+        if *env != default_env_curve() {
+            p.env = env.pts().to_vec();
+            p.env_ext = env.ext();
         }
         p
     }
@@ -95,10 +77,13 @@ impl Preset {
         EnvBank::from_parts(self.env_shape, &self.env_bank)
     }
 
-    /// The drawn curves a load stores (absent = the default; a load never keeps the previous preset's curves).
-    pub fn drawn(&self) -> [Curve; 3] {
-        let env = if self.env.is_empty() { default_env_curve() } else { Curve::from_parts(&self.env, &self.env_ext) };
-        [Curve::from_parts(&self.curve, &self.curve_ext), Curve::from_parts(&self.curve_b, &self.curve_ext_b), env]
+    /// The drawn envelope a load stores (absent = the default; a load never keeps the previous preset's).
+    pub fn drawn(&self) -> Curve {
+        if self.env.is_empty() {
+            default_env_curve()
+        } else {
+            Curve::from_parts(&self.env, &self.env_ext)
+        }
     }
 
     pub fn new(name: &str, params: BTreeMap<String, f32>) -> Self {
@@ -107,10 +92,6 @@ impl Preset {
             version: 1,
             name: name.into(),
             params,
-            curve: Vec::new(),
-            curve_ext: Vec::new(),
-            curve_b: Vec::new(),
-            curve_ext_b: Vec::new(),
             env: Vec::new(),
             env_ext: Vec::new(),
             env_shape: ENV_CUSTOM,
@@ -198,9 +179,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn init_roundtrips_and_excludes_bypass_and_the_edited_scene() {
+    fn init_roundtrips_and_excludes_bypass() {
         let p = Preset::init();
-        assert!(!p.params.contains_key("bypass") && !p.params.contains_key("ab"));
+        assert!(!p.params.contains_key("bypass"));
         assert_eq!(p.params["thresh"], -40.0);
         let q = Preset::from_json(&p.to_json()).unwrap();
         assert_eq!(q.params, p.params);
@@ -208,16 +189,23 @@ mod tests {
     }
 
     #[test]
-    fn the_curves_roundtrip_and_absent_ones_load_as_their_defaults() {
+    fn the_envelope_roundtrips_and_an_absent_one_loads_as_the_default() {
         let p = Preset::init();
-        assert!(!p.to_json().contains("curve") && !p.to_json().contains("\"env\""));
-        let d = p.drawn();
-        assert_eq!(d, [Curve::linear(), Curve::linear(), default_env_curve()]);
+        assert!(!p.to_json().contains("\"env\""));
+        assert_eq!(p.drawn(), default_env_curve());
         let env = Curve::from_points_bends(&[(-1.0, 1.0), (1.0, -1.0)], &[0.5], true);
-        let b = Curve::from_points(&[(-1.0, -1.0), (0.2, 0.6), (1.0, 1.0)]);
-        let c = Preset::capture("x", |_| 0.0, &[Curve::linear(), b, env]);
-        let r = Preset::from_json(&c.to_json()).unwrap().drawn();
-        assert_eq!((r[1], r[2]), (b, env));
+        let c = Preset::capture("x", |_| 0.0, &env);
+        assert_eq!(Preset::from_json(&c.to_json()).unwrap().drawn(), env);
+    }
+
+    #[test]
+    fn a_draft_3_preset_loads_without_its_retired_fields() {
+        let old = r#"{"format":"satgate-preset","version":1,"name":"old","params":{"thresh":-30.0,"morph":40.0,"shape_b":5.0},
+            "curve":[[-1.0,-1.0],[1.0,1.0]],"curve_b":[[-1.0,-1.0],[1.0,1.0]]}"#;
+        let p = Preset::from_json(old).unwrap();
+        let w = p.writes();
+        assert!(w.iter().any(|&(n, v)| n == 10 && v == -30.0));
+        assert_eq!(w.len(), TABLE.len() - EXCLUDED.len());
     }
 
     #[test]
@@ -229,7 +217,7 @@ mod tests {
         let edited = Curve::from_points_bends(&[(-1.0, -1.0), (1.0, 0.25)], &[], true);
         bank.select(0, default_env_curve());
         bank.select(3, edited);
-        let c = Preset::capture("x", |_| 0.0, &[Curve::linear(), Curve::linear(), crate::env_shapes::template(3)]).with_env_bank(&bank);
+        let c = Preset::capture("x", |_| 0.0, &crate::env_shapes::template(3)).with_env_bank(&bank);
         let r = Preset::from_json(&c.to_json()).unwrap();
         assert_eq!(r.env_bank(), bank);
         assert_eq!(r.env_bank().stored(0), edited);

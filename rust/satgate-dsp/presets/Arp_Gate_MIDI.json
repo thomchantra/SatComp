@@ -2,5 +2,5 @@
   "format": "satgate-preset",
   "version": 1,
   "name": "Arp_Gate_MIDI",
-  "params": { "source": 2.0, "midi_note": -1.0, "midi_ch": 0.0, "attack": 2.0, "hold": 0.0, "release": 60.0, "reduction": -80.0, "env_mode": 1.0, "env_len": 180.0, "env_smooth": 10.0 }
+  "params": { "source": 2.0, "midi_note": -1.0, "midi_ch": 0.0, "attack": 2.0, "hold": 0.0, "release": 60.0, "reduction": -80.0, "gate_op": 1.0, "env_mode": 0.0, "sync": 0.0, "env_len": 180.0, "smooth": 10.0 }
 }

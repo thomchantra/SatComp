@@ -1,40 +1,57 @@
-//! SatGate engine (build steps 2-3 of docs/internal/SatGate_spec.md):
+//! SatGate engine (spec section 14, draft 4):
 //!
 //! ```text
-//! key (SC INT = the input, SC EXT = the sidechain) -> HPF / LPF -> detector -> gate (threshold, hysteresis, A / H / R)
-//! MIDI note-on / off (note + channel filter) ---------------------------------> gate (held)
-//! gate envelope e -> REDUCTION floor, INVERT -> gain g
+//! IN GAIN -> key (DRY = the input, EXT = the sidechain, ARP: the input for VOL) -> HPF / LPF -> detector -> gate (A / H / R)
+//! MIDI note-on / off (note + channel filter) ------------------------------------------------> gate (held)
+//! ARP: the square on the RATE clock (DUTY, SMOOTH; SYNC follows the host's beat; RETRIG: a note restarts it)
+//! GATE | ENVELOPE: the gate's own shape, or the drawn envelope it triggers (ONE-SHOT / RETRIG / LOOP / CYCLE)
+//! envelope e -> x lerp(1, v, VOL>GATE) -> REDUCTION floor, INVERT -> gain g
+//!            -> x lerp(1, v, VOL>SAT) x DEPTH -> the push p          (v = velocity, or the key volume through VOL SPEED)
 //!
-//! input -> lookahead delay -> PRE:  sat(A / B blend) -> x g (delayed by the saturator's latency)
-//!                             POST: x g -> sat(A / B blend)
-//!       -> MIX (against the input at the full latency) -> OUT GAIN -> BYPASS
+//! input -> lookahead delay -> PRE:  sat(A pushed by p) -> x g (delayed by the saturator's latency)
+//!                             POST: x g -> sat(A pushed by p)
+//!       -> COMP (one knob + SPEED) -> MIX (against the input at the full latency) -> OUT GAIN -> BYPASS
 //! ```
 //!
-//! The key is not delayed, so the gate opens LOOKAHEAD ms before the hit reaches it. Latency = lookahead + the saturator's
-//! oversampler, the same in PRE and POST. The A / B blend: MORPH is its resting position, DEPTH pushes it with the envelope
-//! (GATE = the gate envelope, LEVEL = the key level; SOURCE MIDI has no key level, so LEVEL follows the gate there). PHASE is
-//! reserved: until it is prototyped the blend rests at MORPH. With ENVELOPE MODE on, the drawn envelope (env.rs) replaces the
-//! gate's A / H / R shape. PUNCH / SUSTAIN and MIDI out come in later steps.
+//! The key is not delayed, so the gate opens LOOKAHEAD ms before the hit reaches it (the ARP clock is read LOOKAHEAD behind,
+//! so its edges stay on the beat as heard). Latency = lookahead + the saturator's oversampler (OS x1 = none).
+//! The sat stage: the resting shaper A (SHAPE at DRIVE) and the MODE's targets run in parallel on the same input, at the same
+//! latency; p crossfades along A -> targets (MORPH walks a chain, the other modes have one target). PHASE reads A's output
+//! through a short delay that follows its own level. DEPTH 0 = A alone, bit for bit.
 
-use crate::env::EnvPlayer;
+use crate::env::{level as env_level, EnvPlayer};
 use crate::gate::{Detector, Gate};
 use crate::params::*;
 use satcomp_dsp::delay::{Delay, StereoDelay};
 use satcomp_dsp::keyinput::KeyInput;
 use satcomp_dsp::level::{one_pole, LN10_20};
+use satcomp_dsp::onecomp::OneComp;
 use satcomp_dsp::{MeterRing, ScopeRing, Saturator};
 use satdiff_dsp::follower::Follower;
 use std::sync::Arc;
 
-/// Delay ring length: larger than the longest latency (10 ms lookahead + the x8 oversampler at 192 kHz).
+/// Delay ring length: larger than the longest latency (10 ms lookahead + the x4 oversampler at 192 kHz).
 const RING: usize = 4096;
-/// DRIFT ring: 10 ms lookahead + 200 ms drift at 192 kHz (heap-boxed).
-const DRIFT_RING: usize = 65536;
+/// PHASE's delay ring (1 ms at 192 kHz + the interpolator's taps).
+const PH_RING: usize = 512;
+/// PHASE's longest delay, seconds.
+const PH_MAX_S: f64 = 0.001;
+/// The most targets a MODE has (MORPH's chain past A).
+const MAX_T: usize = 3;
+/// The shapes MORPH walks (TUBE > DIODE > SINE FOLD > TRI FOLD).
+const MORPH_CHAIN: [i32; 4] = [0, 13, 6, 5];
+/// HARD, SINE FOLD, BITCRUSH, RECTIFY (`satcomp_dsp::shapers` indices).
+const SH_HARD: i32 = 4;
+const SH_SINE_FOLD: i32 = 6;
+const SH_CRUSH: i32 = 11;
+const SH_RECT: i32 = 10;
+/// The least drive a target shaper runs at (a target at drive 0 would be the clean signal).
+const TARGET_DRIVE: f64 = 40.0;
 
 /// A MIDI note event at a sample offset in the block. `ch` 1..16.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NoteEvent {
-    /// `vel` 1..127 (VEL>GATE / VEL>SAT)
+    /// `vel` 1..127 (VOL>GATE / VOL>SAT with a velocity source)
     On { at: usize, note: u8, ch: u8, vel: u8 },
     Off { at: usize, note: u8, ch: u8 },
 }
@@ -45,6 +62,54 @@ impl NoteEvent {
             NoteEvent::On { at, .. } | NoteEvent::Off { at, .. } => at,
         }
     }
+}
+
+/// The ARP square's level at phase `ph` (0..1): open over [0, duty), the edges tapered over `w` (a share of the period) with
+/// a raised cosine (SatVerb's).
+#[inline]
+pub fn arp_shape(ph: f64, duty: f64, w: f64) -> f64 {
+    let e = |t: f64| 0.5 - 0.5 * (std::f64::consts::PI * t.clamp(0.0, 1.0)).cos();
+    if ph >= duty {
+        0.0
+    } else if ph < w {
+        e(ph / w)
+    } else if ph > duty - w {
+        e((duty - ph) / w)
+    } else {
+        1.0
+    }
+}
+
+/// The MODE's targets for resting shape `a` at `drive`: (shape, drive, bias) each, and how many.
+pub fn targets(mode: i32, a: i32, drive: f64) -> ([(i32, f64, f64); MAX_T], usize) {
+    let mut t = [(0, 0.0, 0.0); MAX_T];
+    let td = drive.max(TARGET_DRIVE);
+    let hot = (drive + 50.0).min(100.0);
+    let one = |t: &mut [(i32, f64, f64); MAX_T], v: (i32, f64, f64)| {
+        t[0] = v;
+        1
+    };
+    let n = match mode {
+        MODE_MORPH => {
+            let chain: Vec<i32> = match MORPH_CHAIN.iter().position(|&s| s == a) {
+                Some(3) => MORPH_CHAIN[..3].iter().rev().copied().collect(),
+                Some(i) => MORPH_CHAIN[i + 1..].to_vec(),
+                None => MORPH_CHAIN[1..].to_vec(),
+            };
+            for (k, &s) in chain.iter().enumerate() {
+                t[k] = (s, td, 0.0);
+            }
+            chain.len()
+        }
+        MODE_DRIVE => one(&mut t, (a, drive + (100.0 - drive), 0.0)),
+        MODE_CLIP => one(&mut t, (SH_HARD, hot, 0.0)),
+        MODE_FOLD => one(&mut t, (SH_SINE_FOLD, hot, 0.0)),
+        MODE_BIAS => one(&mut t, (a, td, 60.0)),
+        MODE_CRUSH => one(&mut t, (SH_CRUSH, td, 0.0)),
+        MODE_RECT => one(&mut t, (SH_RECT, td, 0.0)),
+        _ => 0, // PHASE: no target shaper
+    };
+    (t, n)
 }
 
 pub struct GateEngine {
@@ -68,23 +133,37 @@ pub struct GateEngine {
     cue_ring: StereoDelay<RING>,
     /// the gate gain, delayed by the saturator's latency (PRE: the gain meets the saturated signal it belongs to)
     g_ring: Delay<RING>,
-    /// the morph envelope, delayed by `drift_d` (DRIFT, measured from the hit as heard)
-    drift_ring: Delay<DRIFT_RING>,
-    drift_d: usize,
     la: usize,
+    /// the resting shaper A and the MODE's targets
     sat: Saturator,
-    sat_b: Saturator,
-    b_on: bool,
-    /// LEVEL mode's follower (SatDiff's, SPEED sets its time constants)
+    tg: [Saturator; MAX_T],
+    n_t: usize,
+    t_on: bool,
+    /// CRUSH's sample-and-hold: the held sample and the phase towards the next grab
+    sh_v: [f64; 2],
+    sh_ph: f64,
+    /// PHASE: A's output, and the longest delay in samples
+    ph_ring: StereoDelay<PH_RING>,
+    ph_max: f64,
+    /// the volume follower (SatDiff's; VOL SPEED sets its time constants)
     follow: Follower,
-    /// GATE mode: the envelope smoothed by SPEED
-    u_s: f64,
-    u_c: f64,
-    /// blend position: target and the value in use
-    m_t: f64,
-    m_s: f64,
-    morph_s: f64,
-    depth_s: f64,
+    /// the push: target and the value in use (~1 ms slew)
+    p_t: f64,
+    p_s: f64,
+    p_c: f64,
+    /// ARP clock: phase 0..1, step per sample, the edge taper; the read is LOOKAHEAD behind (`arp_la`, a phase)
+    arp_ph: f64,
+    arp_inc: f64,
+    arp_w: f64,
+    arp_la: f64,
+    arp_prev_open: bool,
+    /// LOOP / CYCLE: the envelope read on the clock, slewed by SMOOTH
+    env_out: f64,
+    env_c: f64,
+    env_ph: f64,
+    playing: bool,
+    in_t: f64,
+    in_s: f64,
     floor_t: f64,
     floor_s: f64,
     mix_t: f64,
@@ -95,16 +174,17 @@ pub struct GateEngine {
     cue_s: f64,
     sm_c: f64,
     byp_c: f64,
+    comp: OneComp,
     /// MIDI: held notes, one bit per channel per note
     held: [u16; 128],
     n_held: u32,
-    /// the latest note-on velocity 0..1: target and the value in use (SOURCE MIDI: VEL>GATE / VEL>SAT)
+    /// the latest note-on velocity 0..1: target and the value in use
     vel_t: f64,
     vel_s: f64,
-    /// host tempo, BPM (ENV SYNC, step 5)
+    /// host tempo, BPM (SYNC)
     pub tempo: f64,
     pub scope: Arc<ScopeRing>,
-    /// per 2 ms bucket: 0 gate gain, 1 blend position, 2 key peak, 3 gate open (0 / 1), 4 the threshold (linear), 5 the drawn
+    /// per 2 ms bucket: 0 gate gain, 1 the push p, 2 key peak, 3 gate open (0 / 1), 4 the threshold (linear), 5 the drawn
     /// envelope's position 0..1 (-1 at rest)
     pub meter: Arc<MeterRing>,
     sc_len: usize,
@@ -113,13 +193,13 @@ pub struct GateEngine {
     sc_p: f64,
     sc_k: f64,
     // telemetry, audio -> UI (the shell takes the peaks and clears them)
-    /// input peak per channel, linear
+    /// input peak per channel (after IN GAIN), linear
     pub ipk: [f64; 2],
     /// key peak (after the key filters), linear
     pub kpk: f64,
     /// output peak per channel, linear
     pub opk: [f64; 2],
-    /// lowest gate gain since last cleared (the GATE meter)
+    /// lowest gate gain since last cleared (the G meter)
     pub g_min: f64,
     /// the gate opened since last cleared
     pub trig: bool,
@@ -147,19 +227,30 @@ impl GateEngine {
             inp: StereoDelay::new(),
             cue_ring: StereoDelay::new(),
             g_ring: Delay::new(),
-            drift_ring: Delay::new(),
-            drift_d: 0,
             la: 0,
             sat: Saturator::new(),
-            sat_b: Saturator::new(),
-            b_on: false,
+            tg: [Saturator::new(), Saturator::new(), Saturator::new()],
+            n_t: 0,
+            t_on: false,
+            sh_v: [0.0; 2],
+            sh_ph: 0.0,
+            ph_ring: StereoDelay::new(),
+            ph_max: 0.0,
             follow: Follower::default(),
-            u_s: 0.0,
-            u_c: 1.0,
-            m_t: 0.0,
-            m_s: 0.0,
-            morph_s: 0.0,
-            depth_s: 0.0,
+            p_t: 0.0,
+            p_s: 0.0,
+            p_c: 1.0,
+            arp_ph: 0.0,
+            arp_inc: 0.0,
+            arp_w: 0.0,
+            arp_la: 0.0,
+            arp_prev_open: false,
+            env_out: 0.0,
+            env_c: 1.0,
+            env_ph: -1.0,
+            playing: false,
+            in_t: 1.0,
+            in_s: 1.0,
             floor_t: 0.0,
             floor_s: 0.0,
             mix_t: 1.0,
@@ -170,6 +261,7 @@ impl GateEngine {
             cue_s: 0.0,
             sm_c: 1.0,
             byp_c: 1.0,
+            comp: OneComp::new(sr),
             held: [0; 128],
             n_held: 0,
             vel_t: 1.0,
@@ -200,7 +292,10 @@ impl GateEngine {
     }
 
     pub fn set_sample_rate(&mut self, sr: f64) {
-        self.sr = sr;
+        if sr != self.sr {
+            self.sr = sr;
+            self.comp = OneComp::new(sr);
+        }
         self.dirty = true;
     }
 
@@ -220,8 +315,9 @@ impl GateEngine {
         if *p != self.p {
             if p.source != self.p.source {
                 self.det.reset();
+                self.gate.reset();
             }
-            if p.env_mode != self.p.env_mode {
+            if p.env_mode != self.p.env_mode || p.gate_op != self.p.gate_op {
                 self.envp.reset();
             }
             self.p = *p;
@@ -243,9 +339,9 @@ impl GateEngine {
         (self.la + self.sat.latency()) as u32
     }
 
-    /// The A / B blend position in use, 0 (scene A) .. 1 (scene B).
-    pub fn morph_pos(&self) -> f64 {
-        self.m_s.clamp(0.0, 1.0)
+    /// The push in use, 0..1 (DEPTH x the envelope x VOL>SAT).
+    pub fn push(&self) -> f64 {
+        self.p_s.clamp(0.0, 1.0)
     }
 
     /// The gate envelope, 0 closed .. 1 open.
@@ -253,7 +349,12 @@ impl GateEngine {
         self.gate.env
     }
 
-    /// The host tempo (BPM) for ENV SYNC; call per block.
+    /// COMP's most gain reduction (dB) since the last call.
+    pub fn take_comp_gr(&mut self) -> f64 {
+        self.comp.take_gr()
+    }
+
+    /// The host tempo (BPM) for SYNC; call per block.
     pub fn set_tempo(&mut self, bpm: f64) {
         if bpm > 0.0 && (bpm - self.tempo).abs() > 1e-6 {
             self.tempo = bpm;
@@ -261,12 +362,41 @@ impl GateEngine {
         }
     }
 
+    /// The host transport at the block start: SYNC locks the ARP / LOOP / CYCLE clock to the beat position while playing
+    /// (free-running otherwise; ARP RETRIG keeps its own phase). `beats` = the block's first sample in quarter notes.
+    pub fn set_transport(&mut self, playing: bool, beats: Option<f64>) {
+        self.playing = playing;
+        let free = self.p.arp_retrig && self.p.source == SRC_ARP;
+        if let (true, Some(b), true, false) = (playing, beats, self.p.sync == 1, free) {
+            let len = DIV_BEATS[self.p.rate_div.clamp(0, 19) as usize];
+            self.arp_ph = (b / len).rem_euclid(1.0);
+        }
+    }
+
     /// The drawn envelope's length in seconds (LENGTH in FREE, the division at the host tempo in SYNC).
     pub fn env_len_s(&self) -> f64 {
-        if self.p.env_cycle == 1 {
+        if self.p.sync == 1 {
             DIV_BEATS[self.p.env_div.clamp(0, 19) as usize] * 60.0 / self.tempo.max(1.0)
         } else {
-            self.p.env_len * 1e-3
+            self.p.env_len.clamp(1.0, 8000.0) * 1e-3
+        }
+    }
+
+    /// The RATE clock's period in seconds.
+    pub fn rate_s(&self) -> f64 {
+        if self.p.sync == 1 {
+            DIV_BEATS[self.p.rate_div.clamp(0, 19) as usize] * 60.0 / self.tempo.max(1.0)
+        } else {
+            1.0 / self.p.rate_hz.clamp(0.01, 100.0)
+        }
+    }
+
+    /// The envelope's playhead 0..1 along the drawing, or None at rest (the editor draws it).
+    pub fn env_playhead(&self) -> Option<f64> {
+        if self.p.gate_op == OP_ENV && self.env_ph >= 0.0 {
+            Some(self.env_ph)
+        } else {
+            None
         }
     }
 
@@ -279,42 +409,53 @@ impl GateEngine {
             self.sm_c = one_pole(sr, 0.02);
             self.io_c = one_pole(sr, 0.3);
             self.byp_c = one_pole(sr, 0.01);
+            self.p_c = one_pole(sr, 0.001);
             self.sc_len = ((sr * ScopeRing::BUCKET_S).round() as usize).max(1);
+            self.ph_max = (PH_MAX_S * sr).min((PH_RING - 4) as f64);
         }
         self.key.derive(0.0, p.sc_hp, p.sc_lp, sr);
         self.det.set(p.rms_ms, sr);
         self.gate.set(p.thresh, p.hyst, p.attack, p.hold, p.release, sr);
         self.la = ((p.lookahead.clamp(0.0, 10.0) * 1e-3 * sr).round() as usize).min(RING / 2);
-        // the trigger comes LOOKAHEAD early (the key is not delayed): OFFSET 0 starts the envelope with the hit as heard
+        // the clock (ARP, LOOP, CYCLE) and its edges (0.5 ms at least: no click on a hard square)
+        let period_s = self.rate_s();
+        self.arp_inc = 1.0 / (period_s * sr).max(1.0);
+        self.arp_la = self.la as f64 * self.arp_inc;
+        let duty = (p.duty * 0.01).clamp(0.05, 0.95);
+        let sm = (p.smooth * 0.01).clamp(0.0, 1.0);
+        let half = 0.5 * duty.min(1.0 - duty);
+        self.arp_w = (sm * half).max(0.0005 / period_s).min(half);
+        // the envelope: the trigger comes LOOKAHEAD early (the key is not delayed), so DELAY 0 starts it with the hit as heard
         let start = (self.la as i64 + (p.env_offset * 1e-3 * sr).round() as i64).max(0) as u32;
-        self.envp.set(self.env_len_s(), start, p.env_smooth * 0.01, &p.env_curve, sr);
+        self.envp.set(self.env_len_s(), start, sm, &p.env_curve, sr);
+        self.envp.warp = 2f64.powf((duty - 0.5) * 4.0);
+        let t = (sm * sm * 0.05).max(if p.env_curve.step { crate::env::STEP_SLEW_S } else { 0.0 });
+        self.env_c = if t <= 0.0 { 1.0 } else { one_pole(sr, t) };
+        // the sat stage: A and the MODE's targets
         let steps = ((self.morph_ms * 0.001 * sr / satcomp_dsp::shapers::FADE_EVERY as f64).round() as u32).max(1);
-        for (sat, sp) in [(&mut self.sat, p.sat()), (&mut self.sat_b, p.sat_b())] {
+        let a = shape_of(p.shape);
+        let (tg, n) = targets(p.mode, a, p.drive);
+        self.n_t = n;
+        self.sat.set_dc_comp(true);
+        self.sat.set_morph_steps(steps);
+        self.sat.derive(&p.sat(), sr, self.snap, self.smoothing);
+        for (k, sat) in self.tg.iter_mut().enumerate() {
+            let (sh, dr, bi) = if k < n { tg[k] } else { (a, p.drive, 0.0) };
             sat.set_dc_comp(true);
             sat.set_morph_steps(steps);
-            sat.derive(&sp, sr, self.snap, self.smoothing);
+            sat.derive(&p.sat_for(sh, dr, bi), sr, self.snap, self.smoothing);
         }
-        // SPEED: 100 % = 0.5 ms, 0 % = 300 ms (GATE mode); LEVEL mode hands it to the follower
-        let slow = 1.0 - (p.morph_speed * 0.01).clamp(0.0, 1.0);
-        self.u_c = one_pole(sr, 0.0005 + slow * slow * 0.3);
-        // DRIFT, from the hit as heard (the key runs LOOKAHEAD early): 0 = with the hit, + up to 200 ms later (squared travel),
-        // - up to the whole lookahead earlier
-        let dr = (p.morph_drift * 0.01).clamp(-1.0, 1.0);
-        let d = if dr >= 0.0 { self.la as f64 + dr * dr * 0.2 * sr } else { self.la as f64 * (1.0 + dr) };
-        self.drift_d = (d.round().max(0.0) as usize).min(DRIFT_RING - 1);
-        self.follow.set_speed(p.morph_speed * 0.01, sr);
+        self.follow.set_speed(p.vol_speed * 0.01, sr);
+        self.comp.set_speed(p.comp * 0.01, p.comp_speed * 0.01);
+        self.in_t = (p.in_gain * LN10_20).exp();
         self.floor_t = if p.reduction <= REDUCTION_INF_DB { 0.0 } else { (p.reduction * LN10_20).exp() };
         self.mix_t = (p.mix * 0.01).clamp(0.0, 1.0);
         self.og_t = (p.out_gain * LN10_20).exp();
-        if !p.blending() {
-            self.m_t = 0.0;
-        }
         if self.snap || !self.smoothing {
+            self.in_s = self.in_t;
             self.floor_s = self.floor_t;
             self.mix_s = self.mix_t;
             self.og_s = self.og_t;
-            self.morph_s = p.morph * 0.01;
-            self.depth_s = p.morph_depth * 0.01;
         }
         if self.snap {
             self.byp_s = if p.bypass { 1.0 } else { 0.0 };
@@ -324,7 +465,7 @@ impl GateEngine {
     }
 
     fn cue_active(&self) -> bool {
-        self.p.cue && self.p.source != SRC_MIDI
+        self.p.cue && (self.p.source == SRC_DRY || self.p.source == SRC_EXT)
     }
 
     fn note(&mut self, on: bool, note: u8, ch: u8, vel: u8) {
@@ -339,6 +480,10 @@ impl GateEngine {
             self.vel_t = (vel.clamp(1, 127) as f64) / 127.0;
             if self.n_held == 0 {
                 self.vel_s = self.vel_t;
+            }
+            if self.p.source == SRC_ARP && self.p.arp_retrig {
+                self.arp_ph = self.arp_la;
+                self.arp_prev_open = false;
             }
         }
         if on && !was {
@@ -362,10 +507,12 @@ impl GateEngine {
             self.derive();
         }
         self.sat.begin_block();
-        self.sat_b.begin_block();
+        for s in self.tg.iter_mut() {
+            s.begin_block();
+        }
     }
 
-    /// One block in place. `key` is the sidechain bus (SC EXT; ignored otherwise, silence when absent), `events` the block's
+    /// One block in place. `key` is the sidechain bus (EXT; ignored otherwise, silence when absent), `events` the block's
     /// MIDI notes sorted by offset.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>, events: &[NoteEvent]) {
         let n = left.len().min(right.len());
@@ -393,90 +540,154 @@ impl GateEngine {
         }
     }
 
+    /// The ARP / LOOP / CYCLE clock as heard: the phase LOOKAHEAD behind the running one.
     #[inline]
-    fn sat_blend(&mut self, x: [f64; 2]) -> [f64; 2] {
-        let mut s = self.sat.tick(x, self.smoothing);
-        self.m_s = if self.smoothing { self.m_s + (self.m_t - self.m_s) * self.sm_c.max(self.u_c) } else { self.m_t };
-        if self.m_s > 1e-5 || self.m_t > 0.0 {
-            if !self.b_on {
-                self.sat_b.rewarm();
-                self.b_on = true;
-            }
-            let b = self.sat_b.tick(x, self.smoothing);
-            let m = self.m_s.clamp(0.0, 1.0);
-            s = [s[0] + (b[0] - s[0]) * m, s[1] + (b[1] - s[1]) * m];
+    fn clock(&self) -> f64 {
+        (self.arp_ph - self.arp_la).rem_euclid(1.0)
+    }
+
+    /// The drawn envelope for this sample, triggered by the gate (ARP: the first half of each period).
+    #[inline]
+    fn env_step(&mut self) -> f64 {
+        let ph = self.clock();
+        let (opened, open) = if self.p.source == SRC_ARP {
+            let open = ph < 0.5;
+            let o = (open && !self.arp_prev_open, open);
+            self.arp_prev_open = open;
+            o
         } else {
-            self.b_on = false;
+            (self.gate.opened, self.gate.open)
+        };
+        match self.p.env_mode {
+            ENV_ONESHOT | ENV_RETRIG => {
+                let v = self.envp.step(&self.p.env_curve, opened, open, self.p.env_mode == ENV_RETRIG);
+                self.env_ph = self.envp.playing().unwrap_or(-1.0);
+                v
+            }
+            m => {
+                // LOOP / CYCLE: the curve over one RATE period, its phase the clock
+                let g = self.envp.warp;
+                let lit = m == ENV_CYCLE || open;
+                let target = if lit { env_level(&self.p.env_curve, if g == 1.0 { ph } else { ph.powf(g) }) } else { 0.0 };
+                self.env_out += (target - self.env_out) * self.env_c;
+                self.env_ph = if lit { ph } else { -1.0 };
+                self.env_out
+            }
         }
-        s
+    }
+
+    /// The sat stage on `x`: A, pushed by the MODE by p.
+    #[inline]
+    fn sat_stage(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let sm = self.smoothing;
+        self.p_s = if sm { self.p_s + (self.p_t - self.p_s) * self.p_c } else { self.p_t };
+        let a = self.sat.tick(x, sm);
+        let p = self.p_s.clamp(0.0, 1.0);
+        if self.p.mode == MODE_PHASE {
+            self.ph_ring.advance();
+            self.ph_ring.put(a);
+            if p <= 1e-6 || !self.p.sat_on {
+                return a;
+            }
+            let mut y = [0.0; 2];
+            for c in 0..2 {
+                let d = p * self.ph_max * (0.5 + 0.5 * a[c].clamp(-1.0, 1.0));
+                y[c] = hermite(&self.ph_ring.0[c], d);
+            }
+            return y;
+        }
+        let n = self.n_t;
+        if n == 0 || (p <= 1e-6 && self.p_t <= 0.0) {
+            self.t_on = false;
+            return a;
+        }
+        if !self.t_on {
+            for s in self.tg.iter_mut().take(n) {
+                s.rewarm();
+            }
+            self.sh_ph = 1.0;
+            self.t_on = true;
+        }
+        let mut o = [[0.0; 2]; MAX_T];
+        for k in 0..n {
+            o[k] = self.tg[k].tick(x, sm);
+        }
+        if self.p.mode == MODE_CRUSH {
+            // sample-and-hold of 1 + 15 p samples on the target
+            self.sh_ph += 1.0 / (1.0 + 15.0 * p);
+            if self.sh_ph >= 1.0 {
+                self.sh_ph -= self.sh_ph.floor();
+                self.sh_v = o[0];
+            }
+            o[0] = self.sh_v;
+        }
+        // along A -> o[0] -> .. -> o[n - 1]
+        let pos = p * n as f64;
+        let k = (pos.floor() as usize).min(n - 1);
+        let f = pos - k as f64;
+        let lo = if k == 0 { a } else { o[k - 1] };
+        let hi = o[k];
+        [lo[0] + (hi[0] - lo[0]) * f, lo[1] + (hi[1] - lo[1]) * f]
     }
 
     #[inline]
     pub fn tick(&mut self, inp: [f64; 2], key: Option<[f64; 2]>) -> (f64, f64) {
-        // scalars only: the parameter struct carries three curves, too big to copy per sample
-        let (source, invert, sat_mode, env_mode, stage, bypass) = (self.p.source, self.p.invert, self.p.sat_mode, self.p.env_mode, self.p.stage, self.p.bypass);
-        let (morph, morph_depth, thresh, blending) = (self.p.morph, self.p.morph_depth, self.p.thresh, self.p.blending());
+        // scalars only: the parameter struct carries a curve, too big to copy per sample
+        let (source, invert, gate_op, stage, bypass, thresh) = (self.p.source, self.p.invert, self.p.gate_op, self.p.stage, self.p.bypass, self.p.thresh);
+        let sm = self.smoothing;
+        self.in_s = if sm { self.in_s + (self.in_t - self.in_s) * self.sm_c } else { self.in_t };
+        let inp = [inp[0] * self.in_s, inp[1] * self.in_s];
         self.ipk[0] = self.ipk[0].max(inp[0].abs());
         self.ipk[1] = self.ipk[1].max(inp[1].abs());
-        let midi = source == SRC_MIDI;
+        let vel_src = self.p.vel_source();
+        self.arp_ph += self.arp_inc;
+        if self.arp_ph >= 1.0 {
+            self.arp_ph -= 1.0;
+        }
 
         // key -> detector -> gate (the key is not delayed: the lookahead is the audio's)
         let raw = match source {
-            SRC_INT => Some(inp),
+            SRC_DRY | SRC_ARP => Some(inp),
             SRC_EXT => Some(key.unwrap_or([0.0; 2])),
             _ => None,
         };
         let k = self.key.tick(raw, 0);
         let ka = k[0].abs().max(k[1].abs());
         self.kpk = self.kpk.max(ka);
-        let ge = if midi {
-            self.gate.step_held(self.n_held > 0)
-        } else {
-            let lv = self.det.step(ka);
-            self.gate.step_level(lv)
+        let ge = match source {
+            SRC_MIDI => self.gate.step_held(self.n_held > 0),
+            SRC_ARP => {
+                let a = arp_shape(self.clock(), (self.p.duty * 0.01).clamp(0.05, 0.95), self.arp_w);
+                self.gate.env = a;
+                self.gate.opened = a > 0.5 && !self.gate.open;
+                self.gate.open = a > 0.5;
+                a
+            }
+            _ => {
+                let lv = self.det.step(ka);
+                self.gate.step_level(lv)
+            }
         };
-        // ENVELOPE MODE: the drawn envelope takes the gate's place (the gate still says when)
-        let e = if env_mode == ENV_OFF { ge } else { self.envp.step(&self.p.env_curve, self.gate.opened, self.gate.open, env_mode == ENV_CYCLE) };
+        // ENVELOPE: the drawn envelope takes the gate's place (the gate still says when)
+        let e = if gate_op == OP_ENV { self.env_step() } else { ge };
         if self.gate.opened {
             self.trig = true;
         }
-        let sm = self.smoothing;
         if sm {
             self.floor_s += (self.floor_t - self.floor_s) * self.sm_c;
         }
         let fl = self.floor_s;
-        // VEL>GATE / VEL>SAT (SOURCE MIDI): the open level and the morph push follow the note's velocity
-        let (vg, vs) = if midi {
+        // v: the velocity (MIDI, ARP RETRIG) or the key volume through VOL SPEED
+        let v = if vel_src {
             self.vel_s = if sm { self.vel_s + (self.vel_t - self.vel_s) * self.sm_c } else { self.vel_t };
-            let v = self.vel_s;
-            (1.0 + (v - 1.0) * self.p.vel_gate * 0.01, 1.0 + (v - 1.0) * self.p.vel_sat * 0.01)
+            self.vel_s
         } else {
-            (1.0, 1.0)
+            Follower::to_unit(self.follow.step(ka))
         };
+        let (vg, vs) = (1.0 + (v - 1.0) * self.p.vol_gate * 0.01, 1.0 + (v - 1.0) * self.p.vol_sat * 0.01);
         let eg = e * vg;
         let g = if invert { 1.0 - (1.0 - fl) * eg } else { fl + (1.0 - fl) * eg };
-
-        // the A / B blend: MORPH at rest, DEPTH x the envelope on top (delayed by DRIFT; the ring moves every sample)
-        self.drift_ring.advance();
-        if blending {
-            if sm {
-                self.morph_s += (morph * 0.01 - self.morph_s) * self.sm_c;
-                self.depth_s += (morph_depth * 0.01 - self.depth_s) * self.sm_c;
-            }
-            let u = if sat_mode == MODE_LEVEL && !midi {
-                Follower::to_unit(self.follow.step(ka))
-            } else if sat_mode == MODE_PHASE {
-                0.0
-            } else {
-                // the gate's shape before VEL>GATE, so the two velocity amounts stay independent
-                self.u_s += (e * vs - self.u_s) * self.u_c;
-                self.u_s
-            };
-            self.drift_ring.put(u);
-            let ud = self.drift_ring.tap(self.drift_d);
-            let m = (self.morph_s + self.depth_s * ud).clamp(0.0, 1.0);
-            self.m_t = if self.p.morph_flip { 1.0 - m } else { m };
-        }
+        self.p_t = if self.p.sat_on { (self.p.depth * 0.01 * e * vs).clamp(0.0, 1.0) } else { 0.0 };
 
         // the processed path
         self.inp.advance();
@@ -486,14 +697,15 @@ impl GateEngine {
         self.g_ring.advance();
         self.g_ring.put(g);
         let (y, ungated) = if stage == STAGE_PRE {
-            let s = self.sat_blend(a);
+            let s = self.sat_stage(a);
             let gd = self.g_ring.tap(lat_s);
             ([s[0] * gd, s[1] * gd], s)
         } else {
-            let s = self.sat_blend([a[0] * g, a[1] * g]);
+            let s = self.sat_stage([a[0] * g, a[1] * g]);
             let ad = self.inp.tap(self.la + lat_s);
             (s, ad)
         };
+        let y = self.comp.tick(y);
 
         // MIX against the input at the full latency, OUT GAIN, CUE, BYPASS
         let dry = self.inp.tap(self.la + lat_s);
@@ -551,8 +763,8 @@ impl GateEngine {
             self.scope.push(self.sc_o as f32, self.sc_p.max(self.sc_o) as f32);
             let open = if self.gate.open { 1.0 } else { 0.0 };
             let thr = 10f64.powf(thresh / 20.0);
-            let ep = if env_mode == ENV_OFF { -1.0 } else { self.envp.playing().unwrap_or(-1.0) };
-            self.meter.push([g as f32, self.morph_pos() as f32, self.sc_k as f32, open, thr as f32, ep as f32]);
+            let ep = if gate_op == OP_ENV { self.env_ph } else { -1.0 };
+            self.meter.push([g as f32, self.push() as f32, self.sc_k as f32, open, thr as f32, ep as f32]);
             self.sc_o = 0.0;
             self.sc_p = 0.0;
             self.sc_k = 0.0;
@@ -560,6 +772,19 @@ impl GateEngine {
         }
         (out[0], out[1])
     }
+}
+
+/// A fractional tap `d` samples back (d >= 0) from the newest sample of `r`, 4-point Hermite.
+#[inline]
+fn hermite<const N: usize>(r: &Delay<N>, d: f64) -> f64 {
+    let i = d.floor() as usize;
+    let f = d - i as f64;
+    let xm1 = if i == 0 { r.tap(0) } else { r.tap(i - 1) };
+    let (x0, x1, x2) = (r.tap(i), r.tap(i + 1), r.tap(i + 2));
+    let c1 = 0.5 * (x1 - xm1);
+    let c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
+    let c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+    ((c3 * f + c2) * f + c1) * f + x0
 }
 
 #[cfg(test)]
@@ -591,7 +816,7 @@ mod tests {
     #[test]
     fn reduction_0_db_without_saturation_is_an_exact_delayed_copy() {
         let x = sine(4800, 440.0, 0.5);
-        for os in 0..4 {
+        for os in 0..3 {
             for la in [0.0, 2.5] {
                 let p = GateParams { os, lookahead: la, ..open_clean() };
                 let (y, e) = run(&p, &x, None, &[]);
@@ -702,49 +927,22 @@ mod tests {
     }
 
     #[test]
-    fn vel_gate_sets_the_open_level_from_the_velocity() {
+    fn vol_gate_sets_the_open_level_from_the_velocity() {
         let x = sine(9600, 200.0, 0.001);
         let p = GateParams { source: SRC_MIDI, hold: 0.0, release: 1.0, attack: 0.01, os: 0, ..GateParams::default() };
         let on = |vel| [NoteEvent::On { at: 1000, note: 60, ch: 1, vel }];
         let gain = |y: &[f32]| y[2000] / x[2000];
-        // VEL>GATE 0: velocity ignored
+        // VOL>GATE 0: velocity ignored
         let (y, _) = run(&p, &x, None, &on(32));
         assert_eq!(gain(&y), 1.0);
-        // VEL>GATE 100: the open level = velocity / 127; 50 %: halfway to it
-        let (y, _) = run(&GateParams { vel_gate: 100.0, ..p }, &x, None, &on(32));
+        // VOL>GATE 100: the open level = velocity / 127; 50 %: halfway to it
+        let (y, _) = run(&GateParams { vol_gate: 100.0, ..p }, &x, None, &on(32));
         assert!((gain(&y) - 32.0 / 127.0).abs() < 1e-4, "{}", gain(&y));
-        let (y, _) = run(&GateParams { vel_gate: 50.0, ..p }, &x, None, &on(32));
+        let (y, _) = run(&GateParams { vol_gate: 50.0, ..p }, &x, None, &on(32));
         assert!((gain(&y) - (1.0 + 0.5 * (32.0 / 127.0 - 1.0))).abs() < 1e-4, "{}", gain(&y));
         // full velocity opens fully at any amount
-        let (y, _) = run(&GateParams { vel_gate: 100.0, ..p }, &x, None, &on(127));
+        let (y, _) = run(&GateParams { vol_gate: 100.0, ..p }, &x, None, &on(127));
         assert!((gain(&y) - 1.0).abs() < 1e-6);
-        // an audio source never sees a velocity
-        let (y, _) = run(&GateParams { source: SRC_INT, vel_gate: 100.0, reduction: 0.0, ..p }, &x, None, &[]);
-        assert!((y[2000] - x[2000]).abs() < 1e-9);
-    }
-
-    #[test]
-    fn vel_sat_scales_the_morph_push_but_not_the_gate() {
-        let x = sine(9600, 200.0, 0.001);
-        let p = GateParams {
-            source: SRC_MIDI,
-            hold: 0.0,
-            release: 1.0,
-            attack: 0.01,
-            morph_depth: 100.0,
-            morph_speed: 100.0,
-            sat_mode: MODE_GATE,
-            ..scenes()
-        };
-        let on = |vel| [NoteEvent::On { at: 1000, note: 60, ch: 1, vel }];
-        let (_, e) = run(&p, &x, None, &on(32));
-        assert!((e.morph_pos() - 1.0).abs() < 1e-3, "VEL>SAT 0: the full push");
-        let (y, e) = run(&GateParams { vel_sat: 100.0, ..p }, &x, None, &on(32));
-        assert!((e.morph_pos() - 32.0 / 127.0).abs() < 2e-3, "{}", e.morph_pos());
-        // the gate itself stays fully open (VEL>GATE 0), and VEL>GATE does not reach the morph
-        assert!(y[5000].abs() > 0.0);
-        let (_, e) = run(&GateParams { vel_gate: 100.0, ..p }, &x, None, &on(32));
-        assert!((e.morph_pos() - 1.0).abs() < 1e-3, "{}", e.morph_pos());
     }
 
     #[test]
@@ -766,29 +964,6 @@ mod tests {
     }
 
     #[test]
-    fn sat_mix_0_is_no_saturation() {
-        let x = sine(4800, 200.0, 0.5);
-        let (clean, _) = run(&open_clean(), &x, None, &[]);
-        let (y, _) = run(&GateParams { drive: 80.0, shape: 1, sat_mix: 0.0, ..open_clean() }, &x, None, &[]);
-        for i in 0..x.len() {
-            assert!((y[i] - clean[i]).abs() < 1e-6, "{i}");
-        }
-    }
-
-    #[test]
-    fn sat_off_is_no_saturation_at_the_same_latency() {
-        let x = sine(4800, 200.0, 0.5);
-        let p = GateParams { drive: 80.0, shape: 1, morph: 50.0, drive_b: 60.0, ..open_clean() };
-        let (clean, ec) = run(&GateParams { drive: 0.0, morph: 0.0, ..open_clean() }, &x, None, &[]);
-        let (y, e) = run(&GateParams { sat_on: false, ..p }, &x, None, &[]);
-        assert_eq!(e.latency(), ec.latency());
-        assert!(!GateParams { sat_on: false, ..p }.blending(), "scene B does not run while SAT is off");
-        for i in 0..x.len() {
-            assert!((y[i] - clean[i]).abs() < 1e-6, "{i}");
-        }
-    }
-
-    #[test]
     fn in_out_reads_what_the_gate_takes() {
         // a steady tone under the threshold with REDUCTION -12 dB: the output sits 12 dB under the input
         let x = sine(48000, 200.0, 0.01);
@@ -799,127 +974,6 @@ mod tests {
         assert!(e.io_db().unwrap().abs() < 0.05);
         let (_, e) = run(&open_clean(), &vec![0.0; 4800], None, &[]);
         assert!(e.io_db().is_none());
-    }
-
-    fn scenes() -> GateParams {
-        GateParams { reduction: 0.0, shape: 1, drive: 0.0, shape_b: 4, drive_b: 70.0, os: 0, ..GateParams::default() }
-    }
-
-    #[test]
-    fn morph_0_and_depth_0_is_scene_a_alone() {
-        let x = sine(4800, 200.0, 0.5);
-        let (a, e) = run(&scenes(), &x, None, &[]);
-        assert_eq!(e.morph_pos(), 0.0);
-        let (a_ref, _) = run(&GateParams { shape_b: 0, drive_b: 0.0, ..scenes() }, &x, None, &[]);
-        assert_eq!(a, a_ref, "scene B must not touch the sound while the blend is off");
-    }
-
-    #[test]
-    fn morph_100_is_scene_b() {
-        let x = sine(4800, 200.0, 0.5);
-        let (b, _) = run(&GateParams { morph: 100.0, ..scenes() }, &x, None, &[]);
-        let swapped = GateParams { shape: 4, drive: 70.0, ..scenes() };
-        let (b_ref, _) = run(&swapped, &x, None, &[]);
-        for i in 0..x.len() {
-            assert!((b[i] - b_ref[i]).abs() < 1e-6, "{i}");
-        }
-    }
-
-    #[test]
-    fn gate_mode_moves_the_blend_with_the_gate_in_both_directions() {
-        let mut x = sine(48000, 200.0, 0.5);
-        for v in x[24000..].iter_mut() {
-            *v *= 0.001; // the gate closes half way
-        }
-        // FLIP turns the push round: open = scene A, closed = scene B
-        for (flip, open_pos, closed_pos) in [(false, 1.0, 0.0), (true, 0.0, 1.0)] {
-            let depth = 100.0;
-            let p = GateParams { morph_flip: flip, morph_depth: depth, morph_speed: 100.0, sat_mode: MODE_GATE, ..scenes() };
-            let mut e = GateEngine::new(SR);
-            e.smoothing = false;
-            e.set_params(&p);
-            let mut l = x.clone();
-            let mut r = x.clone();
-            e.process(&mut l[..20000], &mut r[..20000], None, &[]);
-            assert!((e.morph_pos() - open_pos).abs() < 1e-3, "open {depth}: {}", e.morph_pos());
-            e.process(&mut l[20000..], &mut r[20000..], None, &[]);
-            assert!((e.morph_pos() - closed_pos).abs() < 1e-3, "closed {depth}: {}", e.morph_pos());
-        }
-    }
-
-    #[test]
-    fn flip_with_no_push_is_scene_b() {
-        let x = sine(4800, 200.0, 0.5);
-        let (b_only, _) = run(&GateParams { shape: 4, drive: 70.0, ..scenes() }, &x, None, &[]);
-        let (y, e) = run(&GateParams { morph_flip: true, ..scenes() }, &x, None, &[]);
-        assert!((e.morph_pos() - 1.0).abs() < 1e-9);
-        for i in 0..x.len() {
-            assert!((y[i] - b_only[i]).abs() < 1e-6, "{i}");
-        }
-    }
-
-    /// When the blend first passes half way after the gate opens on a hit at sample `hit` (in the output).
-    fn morph_rise(p: &GateParams, hit: usize) -> usize {
-        let mut x = vec![0.0f32; 24000];
-        for v in x[hit..].iter_mut() {
-            *v = 0.5;
-        }
-        let mut e = GateEngine::new(SR);
-        e.smoothing = false;
-        e.set_params(p);
-        let (mut l, mut r) = (x.clone(), x.clone());
-        for i in 0..x.len() {
-            e.process(&mut l[i..i + 1], &mut r[i..i + 1], None, &[]);
-            if e.morph_pos() > 0.5 {
-                return i;
-            }
-        }
-        usize::MAX
-    }
-
-    #[test]
-    fn drift_moves_the_morph_against_the_hit_as_heard() {
-        let base = GateParams { morph_depth: 100.0, morph_speed: 100.0, sat_mode: MODE_GATE, attack: 0.01, lookahead: 5.0, ..scenes() };
-        let la = (0.005 * SR) as usize;
-        // (compared against each other: SPEED's own smoothing adds the same few samples to each)
-        let t0 = morph_rise(&base, 6000);
-        let tm = morph_rise(&GateParams { morph_drift: -100.0, ..base }, 6000);
-        let tp = morph_rise(&GateParams { morph_drift: 100.0, ..base }, 6000);
-        let th = morph_rise(&GateParams { morph_drift: 50.0, ..base }, 6000);
-        // -100 % = the whole lookahead earlier (the key's own time, where the gate opens); it starts near the key's hit
-        assert!(tm >= 6000 && tm < 6000 + 40, "{tm}");
-        assert_eq!(t0 - tm, la, "DRIFT 0 = the hit as heard, LOOKAHEAD after the key");
-        assert_eq!(tp - t0, (0.2 * SR) as usize, "+100 % = 200 ms later");
-        assert_eq!(th - t0, (0.05 * SR) as usize, "+50 % = 50 ms (squared travel)");
-    }
-
-    #[test]
-    fn level_mode_follows_the_key_level_not_the_gate() {
-        // two loud-enough levels, both over the threshold: GATE sees open twice, LEVEL tells them apart
-        let x: Vec<f32> = (0..96000).map(|i| ((2.0 * PI * 200.0 * i as f64 / SR).sin() * if i < 48000 { 0.6 } else { 0.05 }) as f32).collect();
-        let pos = |mode| {
-            let p = GateParams { thresh: -60.0, morph_depth: 100.0, morph_speed: 100.0, sat_mode: mode, ..scenes() };
-            let mut e = GateEngine::new(SR);
-            e.smoothing = false;
-            e.set_params(&p);
-            let (mut l, mut r) = (x.clone(), x.clone());
-            e.process(&mut l[..47000], &mut r[..47000], None, &[]);
-            let a = e.morph_pos();
-            e.process(&mut l[47000..], &mut r[47000..], None, &[]);
-            (a, e.morph_pos())
-        };
-        let (g1, g2) = pos(MODE_GATE);
-        assert!(g1 > 0.99 && g2 > 0.99);
-        let (l1, l2) = pos(MODE_LEVEL);
-        assert!(l1 > 0.9 && l2 < 0.6 && l2 > 0.1, "{l1} {l2}");
-    }
-
-    #[test]
-    fn phase_mode_rests_the_blend_at_morph() {
-        let x = sine(24000, 200.0, 0.5);
-        let p = GateParams { morph: 40.0, morph_depth: 100.0, sat_mode: MODE_PHASE, ..scenes() };
-        let (_, e) = run(&p, &x, None, &[]);
-        assert!((e.morph_pos() - 0.4).abs() < 1e-9);
     }
 
     #[test]
@@ -953,7 +1007,7 @@ mod tests {
         let mut x = vec![0.0f32; 9600];
         x[2400] = 0.9;
         x[2401] = 0.9;
-        let p = GateParams { env_mode: ENV_ONESHOT, env_curve: flat_env(), env_len: 10.0, lookahead: 3.0, os: 0, ..GateParams::default() };
+        let p = GateParams { gate_op: OP_ENV, env_mode: ENV_ONESHOT, sync: 0, env_curve: flat_env(), env_len: 10.0, lookahead: 3.0, os: 0, ..GateParams::default() };
         let (y, e) = run(&p, &x, None, &[]);
         let d = e.latency() as usize;
         assert_eq!(d, 144);
@@ -968,23 +1022,24 @@ mod tests {
     fn one_shot_plays_length_regardless_of_the_release() {
         // a loud tone that stays over the threshold: ONE-SHOT still closes after the drawn LENGTH
         let x = sine(48000, 200.0, 0.5);
-        let p = GateParams { env_mode: ENV_ONESHOT, env_curve: flat_env(), env_len: 100.0, release: 2000.0, os: 0, ..GateParams::default() };
+        let p = GateParams { gate_op: OP_ENV, env_mode: ENV_ONESHOT, sync: 0, env_curve: flat_env(), env_len: 100.0, release: 2000.0, os: 0, ..GateParams::default() };
         let (y, _) = run(&p, &x, None, &[]);
         assert!(y[1000..2000].iter().any(|v| v.abs() > 0.4), "open in the first half");
         assert!(y[4000..].iter().all(|v| v.abs() < 1e-6), "closed after it, the tone still playing");
-        // CYCLE repeats while the gate is open
-        let (y, _) = run(&GateParams { env_mode: ENV_CYCLE, ..p }, &x, None, &[]);
+        // RETRIG repeats while the gate is open
+        let (y, _) = run(&GateParams { env_mode: ENV_RETRIG, ..p }, &x, None, &[]);
         assert!(y[4800 + 1000..4800 + 2000].iter().any(|v| v.abs() > 0.4), "second cycle open");
     }
 
     #[test]
     fn sync_length_follows_the_tempo() {
         let mut e = GateEngine::new(SR);
-        e.set_params(&GateParams { env_mode: ENV_ONESHOT, env_cycle: 1, env_div: 9, ..GateParams::default() });
+        e.set_params(&GateParams { gate_op: OP_ENV, sync: 1, env_div: 9, rate_div: 3, ..GateParams::default() });
         e.set_tempo(120.0);
         assert!((e.env_len_s() - 0.5).abs() < 1e-12, "1/4 at 120 BPM");
         e.set_tempo(60.0);
         assert!((e.env_len_s() - 1.0).abs() < 1e-12);
+        assert!((e.rate_s() - 0.25).abs() < 1e-12, "1/16 at 60 BPM");
     }
 
     /// Windows' host threads have a 1 MB stack (see the plug-in crates' guard tests): build and run the engine inside that budget.
@@ -994,7 +1049,7 @@ mod tests {
             .stack_size(1024 * 1024)
             .spawn(|| {
                 let mut e = GateEngine::new(SR);
-                e.set_params(&GateParams { os: 3, lookahead: 10.0, morph: 50.0, ..GateParams::default() });
+                e.set_params(&GateParams { os: 2, lookahead: 10.0, depth: 50.0, ..GateParams::default() });
                 let (mut l, mut r) = (vec![0.1f32; 512], vec![0.1f32; 512]);
                 e.process(&mut l, &mut r, None, &[]);
             })
@@ -1011,5 +1066,186 @@ mod tests {
         assert!(e.scope.head() > 400);
         let last = e.meter.get(e.meter.head() - 1);
         assert_eq!(last[3], 0.0);
+    }
+
+    #[test]
+    fn in_gain_scales_the_input_and_what_the_key_hears() {
+        let x = sine(9600, 200.0, 0.005); // -46 dB: under the -40 dB threshold
+        let (y, _) = run(&GateParams::default(), &x, None, &[]);
+        assert!(y[4800..].iter().all(|v| v.abs() < 1e-6));
+        let (y, e) = run(&GateParams { in_gain: 12.0, ..GateParams::default() }, &x, None, &[]);
+        let d = e.latency() as usize;
+        let g = 10f32.powf(12.0 / 20.0);
+        for i in 4800..9600 {
+            assert!((y[i] - x[i - d] * g).abs() < 1e-5, "{i}");
+        }
+    }
+
+    #[test]
+    fn os_x1_is_the_default_and_has_no_latency() {
+        let mut e = GateEngine::new(SR);
+        e.set_params(&GateParams::default());
+        assert_eq!(GateParams::default().os, 0);
+        assert_eq!(e.latency(), 0);
+    }
+
+    /// A tone that opens the gate, then a stretch under the threshold (the gate closes).
+    fn tone_then_quiet() -> Vec<f32> {
+        let mut x = sine(48000, 200.0, 0.5);
+        for v in x[24000..].iter_mut() {
+            *v *= 0.001;
+        }
+        x
+    }
+
+    fn sat_base() -> GateParams {
+        GateParams { reduction: 0.0, shape: 1, drive: 20.0, ..GateParams::default() }
+    }
+
+    #[test]
+    fn depth_0_is_the_resting_shaper_alone_in_every_mode() {
+        let x = tone_then_quiet();
+        let (a, _) = run(&sat_base(), &x, None, &[]);
+        for mode in 0..8 {
+            let (y, e) = run(&GateParams { mode, ..sat_base() }, &x, None, &[]);
+            assert_eq!(e.push(), 0.0);
+            assert_eq!(y, a, "mode {mode}");
+        }
+    }
+
+    #[test]
+    fn every_mode_moves_the_sound_with_the_open_gate_and_lets_go_when_it_closes() {
+        let x = tone_then_quiet();
+        let (a, _) = run(&sat_base(), &x, None, &[]);
+        for mode in 0..8 {
+            let p = GateParams { mode, depth: 100.0, ..sat_base() };
+            let (y, e) = run(&p, &x, None, &[]);
+            let diff = |r: std::ops::Range<usize>| r.map(|i| (y[i] - a[i]).abs()).fold(0.0f32, f32::max);
+            assert!(diff(12000..20000) > 0.02, "mode {mode}: open, pushed: {}", diff(12000..20000));
+            assert!(diff(40000..48000) < 1e-4, "mode {mode}: closed, at rest: {}", diff(40000..48000));
+            assert!(e.push() < 1e-3);
+            assert!(y.iter().all(|v| v.is_finite() && v.abs() < 4.0), "mode {mode}");
+        }
+    }
+
+    #[test]
+    fn morph_walks_a_chain_and_ends_on_its_last_shape() {
+        let (t, n) = targets(MODE_MORPH, 0, 30.0);
+        assert_eq!((n, t[0].0, t[1].0, t[2].0), (3, 13, 6, 5), "TUBE > DIODE > SINE FOLD > TRI FOLD");
+        let (t, n) = targets(MODE_MORPH, 6, 30.0);
+        assert_eq!((n, t[0].0), (1, 5), "from SINE FOLD: TRI FOLD left");
+        let (t, n) = targets(MODE_MORPH, 5, 30.0);
+        assert_eq!((n, t[0].0, t[2].0), (3, 6, 0), "from TRI FOLD: backwards");
+        let (t, n) = targets(MODE_MORPH, 4, 0.0);
+        assert_eq!((n, t[0].0, t[0].1), (3, 13, TARGET_DRIVE), "A outside the chain; a target never runs at drive 0");
+        // a full push = the chain's last shape alone (an open gate held long enough, no smoothing)
+        let x = sine(24000, 200.0, 0.5);
+        let p = GateParams { mode: MODE_MORPH, depth: 100.0, shape: 0, drive: 50.0, ..sat_base() };
+        let (y, _) = run(&p, &x, None, &[]);
+        let (z, _) = run(&GateParams { shape: 5, drive: 50.0, ..sat_base() }, &x, None, &[]);
+        for i in 12000..24000 {
+            assert!((y[i] - z[i]).abs() < 1e-3, "{i} {} {}", y[i], z[i]); // (the target's DC tracker warmed later than A's)
+        }
+    }
+
+    #[test]
+    fn vol_sat_follows_the_key_volume_and_velocity_where_there_is_one() {
+        // two levels over the threshold: the gate is open in both, VOL>SAT 100 pushes less on the quiet one
+        let x: Vec<f32> = (0..96000).map(|i| ((2.0 * PI * 200.0 * i as f64 / SR).sin() * if i < 48000 { 0.6 } else { 0.05 }) as f32).collect();
+        let pos = |vol_sat| {
+            let p = GateParams { thresh: -60.0, depth: 100.0, vol_sat, vol_speed: 100.0, ..sat_base() };
+            let mut e = GateEngine::new(SR);
+            e.smoothing = false;
+            e.set_params(&p);
+            let (mut l, mut r) = (x.clone(), x.clone());
+            e.process(&mut l[..47000], &mut r[..47000], None, &[]);
+            let a = e.push();
+            e.process(&mut l[47000..], &mut r[47000..], None, &[]);
+            (a, e.push())
+        };
+        let (g1, g2) = pos(0.0);
+        assert!(g1 > 0.99 && g2 > 0.99);
+        let (l1, l2) = pos(100.0);
+        assert!(l1 > 0.9 && l2 < 0.6 && l2 > 0.1, "{l1} {l2}");
+        // MIDI: the velocity, not the (absent) key
+        let q = sine(9600, 200.0, 0.001);
+        let p = GateParams { source: SRC_MIDI, hold: 0.0, release: 1.0, attack: 0.01, depth: 100.0, vol_sat: 100.0, ..sat_base() };
+        let (_, e) = run(&p, &q, None, &[NoteEvent::On { at: 1000, note: 60, ch: 1, vel: 32 }]);
+        assert!((e.push() - 32.0 / 127.0).abs() < 2e-3, "{}", e.push());
+    }
+
+    #[test]
+    fn vol_gate_with_an_audio_source_opens_quiet_hits_less() {
+        let x: Vec<f32> = (0..96000).map(|i| ((2.0 * PI * 200.0 * i as f64 / SR).sin() * if i < 48000 { 0.6 } else { 0.05 }) as f32).collect();
+        let p = GateParams { thresh: -60.0, vol_gate: 100.0, vol_speed: 100.0, ..GateParams::default() };
+        let (y, e) = run(&p, &x, None, &[]);
+        let d = e.latency() as usize;
+        let ratio = |r: std::ops::Range<usize>| {
+            let (a, b) = r.clone().fold((0.0f32, 0.0f32), |(m, n), i| (m.max(y[i].abs()), n.max(x[i - d].abs())));
+            a / b
+        };
+        assert!(ratio(40000..47000) > 0.9, "{}", ratio(40000..47000));
+        assert!(ratio(90000..96000) < 0.7, "{}", ratio(90000..96000));
+    }
+
+    #[test]
+    fn sat_off_is_no_saturation_and_no_push_at_the_same_latency() {
+        let x = tone_then_quiet();
+        let (clean, ec) = run(&GateParams { drive: 0.0, ..open_clean() }, &x, None, &[]);
+        let (y, e) = run(&GateParams { sat_on: false, drive: 80.0, shape: 1, depth: 100.0, mode: MODE_FOLD, ..open_clean() }, &x, None, &[]);
+        assert_eq!(e.latency(), ec.latency());
+        assert_eq!(e.push(), 0.0);
+        for i in 0..x.len() {
+            assert!((y[i] - clean[i]).abs() < 1e-6, "{i}");
+        }
+    }
+
+    #[test]
+    fn comp_0_is_a_pass_through_and_more_comp_takes_more() {
+        let x: Vec<f32> = (0..48000).map(|i| ((2.0 * PI * 200.0 * i as f64 / SR).sin() * if (i / 4800) % 2 == 0 { 0.8 } else { 0.1 }) as f32).collect();
+        let (a, _) = run(&open_clean(), &x, None, &[]);
+        let (y, mut e) = run(&GateParams { comp: 0.0, comp_speed: 90.0, ..open_clean() }, &x, None, &[]);
+        assert_eq!(y, a);
+        assert_eq!(e.take_comp_gr(), 0.0);
+        let (_, mut e) = run(&GateParams { comp: 80.0, ..open_clean() }, &x, None, &[]);
+        assert!(e.take_comp_gr() > 3.0);
+    }
+
+    #[test]
+    fn arp_opens_and_closes_on_its_clock_with_duty() {
+        let x = sine(48000, 200.0, 0.001); // under the threshold: only the clock opens it
+        let p = GateParams { source: SRC_ARP, sync: 0, rate_hz: 10.0, duty: 25.0, smooth: 0.0, ..GateParams::default() };
+        let (y, _) = run(&p, &x, None, &[]);
+        // 4800 samples per period, open for the first quarter
+        let pk = |r: std::ops::Range<usize>| r.map(|i| y[i].abs()).fold(0.0f32, f32::max);
+        assert!(pk(4800 + 200..4800 + 1000) > 0.0009, "open early in the period");
+        assert!(pk(4800 + 1300..4800 + 4700) < 1e-7, "closed past DUTY");
+    }
+
+    #[test]
+    fn arp_sync_locks_to_the_transport_and_retrig_restarts_on_a_note() {
+        let mut e = GateEngine::new(SR);
+        e.set_params(&GateParams { source: SRC_ARP, sync: 1, rate_div: 9, ..GateParams::default() });
+        e.set_transport(true, Some(2.25));
+        assert!((e.arp_ph - 0.25).abs() < 1e-12, "1/4 note clock at beat 2.25: a quarter in");
+        let mut e = GateEngine::new(SR);
+        e.set_params(&GateParams { source: SRC_ARP, sync: 1, rate_div: 9, arp_retrig: true, ..GateParams::default() });
+        e.set_transport(true, Some(2.25));
+        assert_eq!(e.arp_ph, 0.0, "RETRIG keeps its own phase");
+        e.arp_ph = 0.6;
+        let (mut l, mut r) = (vec![0.0f32; 4], vec![0.0f32; 4]);
+        e.process(&mut l, &mut r, None, &[NoteEvent::On { at: 0, note: 60, ch: 1, vel: 100 }]);
+        assert!(e.arp_ph < 0.01, "a note restarts the cycle: {}", e.arp_ph);
+    }
+
+    #[test]
+    fn cycle_runs_on_the_clock_whatever_the_gate_does_and_loop_only_while_open() {
+        let x = sine(48000, 200.0, 0.001); // the gate stays closed
+        let saw = satcomp_dsp::shapers::Curve::from_points_bends(&[(-1.0, 1.0), (1.0, -1.0)], &[], true);
+        let p = GateParams { gate_op: OP_ENV, env_mode: ENV_CYCLE, env_curve: saw, sync: 0, rate_hz: 5.0, ..GateParams::default() };
+        let (y, _) = run(&p, &x, None, &[]);
+        assert!(y[24000..].iter().any(|v| v.abs() > 0.0009), "CYCLE plays through a closed gate");
+        let (y, _) = run(&GateParams { env_mode: ENV_LOOP, ..p }, &x, None, &[]);
+        assert!(y[24000..].iter().all(|v| v.abs() < 1e-7), "LOOP waits for the gate");
     }
 }

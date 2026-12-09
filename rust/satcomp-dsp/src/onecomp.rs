@@ -2,7 +2,9 @@
 //! detector, soft knee, a slow release with a share of feedback: a tail evens out without pumping); towards the top it turns
 //! to punch (a peak detector, an attack slow enough to let the transient through, a fast release, a higher ratio). The
 //! threshold falls with AMOUNT and a partial make-up keeps the level near. AMOUNT 0 is a pass-through (bit-exact).
-//! A standalone block: SatVerb's OUT COMP first, the 8ightFX strip's COMPRESS slot later.
+//! SPEED (SatGate's COMP SPEED) trims the timing: 0.5 = as above; towards 0 the attack and release lengthen up to x4 and the ratio
+//! eases (glue), towards 1 they shorten to / 4 and the ratio rises (flatten).
+//! A standalone block: SatVerb's OUT COMP first, SatGate's COMP, the 8ightFX strip's COMPRESS slot later.
 
 use crate::compressor::{CompParams, Compressor};
 
@@ -10,6 +12,7 @@ pub struct OneComp {
     c: Compressor,
     sr: f64,
     amt: f64,
+    speed: f64,
     makeup: f64,
     /// the most GR (dB) since the last `take_gr`
     gr: f64,
@@ -23,7 +26,7 @@ fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
 
 impl OneComp {
     pub fn new(sr: f64) -> Self {
-        let mut s = Self { c: Compressor::new(), sr, amt: -1.0, makeup: 1.0, gr: 0.0 };
+        let mut s = Self { c: Compressor::new(), sr, amt: -1.0, speed: 0.5, makeup: 1.0, gr: 0.0 };
         s.set(0.0);
         s
     }
@@ -50,16 +53,37 @@ impl OneComp {
         (p, makeup)
     }
 
+    /// The compressor settings at AMOUNT `a` and SPEED `s` (0..1, 0.5 = `params(a)`), and the make-up (dB).
+    pub fn params_speed(a: f64, s: f64) -> (CompParams, f64) {
+        let (mut p, _) = Self::params(a);
+        let s = s.clamp(0.0, 1.0);
+        if s != 0.5 {
+            let k = 4f64.powf(1.0 - 2.0 * s);
+            p.attack *= k;
+            p.release *= k;
+            p.ratio = 1.0 + (p.ratio - 1.0) * 1.6f64.powf(2.0 * s - 1.0);
+        }
+        let makeup = (-p.thresh - 8.0).max(0.0) * (1.0 - 1.0 / p.ratio) * 0.35;
+        (p, makeup)
+    }
+
     pub fn set(&mut self, amount: f64) {
+        self.set_speed(amount, self.speed);
+    }
+
+    /// AMOUNT and SPEED together.
+    pub fn set_speed(&mut self, amount: f64, speed: f64) {
         let a = amount.clamp(0.0, 1.0);
-        if a == self.amt {
+        let sp = speed.clamp(0.0, 1.0);
+        if a == self.amt && sp == self.speed {
             return;
         }
+        self.speed = sp;
         if self.amt <= 0.0 && a > 0.0 {
             self.c = Compressor::new();
         }
         self.amt = a;
-        let (p, mk) = Self::params(a);
+        let (p, mk) = Self::params_speed(a, sp);
         self.c.derive(&p, self.sr);
         self.makeup = 10f64.powf(mk / 20.0);
     }
@@ -125,6 +149,19 @@ mod tests {
             }
             assert!(gr > last, "amount {a}: GR {gr} over {last}");
             last = gr;
+        }
+    }
+
+    #[test]
+    fn speed_half_is_the_plain_one_knob_and_the_ends_move_the_timing() {
+        for a in [0.2, 0.6, 1.0] {
+            let (p, m) = OneComp::params(a);
+            let (q, n) = OneComp::params_speed(a, 0.5);
+            assert_eq!((p.attack, p.release, p.ratio, m), (q.attack, q.release, q.ratio, n));
+            let (slow, _) = OneComp::params_speed(a, 0.0);
+            let (fast, _) = OneComp::params_speed(a, 1.0);
+            assert!(slow.attack > p.attack * 3.9 && fast.attack < p.attack / 3.9);
+            assert!(slow.ratio < p.ratio && fast.ratio > p.ratio);
         }
     }
 

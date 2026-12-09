@@ -1,0 +1,6 @@
+{
+  "format": "satgate-preset",
+  "version": 1,
+  "name": "Drum_Cooker",
+  "params": { "thresh": -32.0, "lookahead": 1.0, "attack": 0.3, "hold": 30.0, "release": 150.0, "reduction": -24.0, "shape": 0.0, "drive": 25.0, "mode": 0.0, "depth": 70.0, "vol_sat": 50.0, "comp": 40.0, "comp_speed": 60.0 }
+}
