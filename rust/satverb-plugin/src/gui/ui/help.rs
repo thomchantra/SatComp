@@ -142,6 +142,8 @@ const ENV_EDIT: Help = h("ENVELOPE", "The envelope over its length, from closed 
 const ENV_SHAPE: Help = h("SHAPE", "Ready envelopes. Switching keeps the edits of the one you leave; adding or removing a point on a stock shape turns it into CUSTOM.\n[Wheel] Steps");
 const ENV_GRID: Help = h("GRID", "The editor's time grid: steps across the length (SQR paints this many cells; OFF = 16).\n[LOCK] points land on a line [SNAP] they snap near one [FREE] no grid");
 const ENV_PREVIEW: Help = h("ENVELOPE", "The drawing, small, with the playhead.\n[Double-click] The selected shape's factory form");
+const ARP_RETRIG: Help = h("RETRIG", "ARP: each MIDI note (past NOTE / CH) restarts the cycle, so the arp or envelope loop starts on the hit instead of following the host's clock. [SYNC] then sets the length of a cycle only.");
+const MIDI_MON: Help = h("MIDI", "The last note event the plug-in received, with its velocity and channel; it flashes on each one (dim = NOTE / CH turn it away). A quick check that the host sends MIDI here. Most synths do not pass MIDI downstream: use a MIDI send from the synth's track.");
 const CUE: Help = h("CUE", "Listen to the key: the gate stage outputs what the detector hears, after KEY HPF / LPF (DRY / EXT), so the filters can be set by ear. Switch it off again to hear the gate.");
 const GATE_MIX: Help = h("MIX", "The gate stage's blend: the gated signal against the signal going in (100 % = all gated).");
 const GATE_GAIN: Help = h("GAIN", "The gate stage's output level, after the mix, dB.");
@@ -252,6 +254,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             60 => DUTY,
             61 => ARP_SMOOTH,
             139 => CUE,
+            168 => ARP_RETRIG,
             163 => GATE_OP,
             164 => ENV_MODE,
             165 | 166 => ENV_LEN,
@@ -398,6 +401,8 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "DUCK" => GATE_MODE,
             "sc" => SC,
             "CUE" => CUE,
+            "RETRIG" => ARP_RETRIG,
+            "midi_mon" => MIDI_MON,
             "env_edit" => ENV_EDIT,
             "env_shape" => ENV_SHAPE,
             "env_mode_cell" => ENV_MODE,
@@ -473,7 +478,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "DELAY", "REVERB", "TEXTURE", "SAT", "MOD", "FREE", "SYNC", "in_out", "routing",
-            "chip", "CLEAR", "FREEZE", "frz_page", "spectrum", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "CUE", "env_edit", "env_shape", "env_mode_cell", "env_grid", "env_preview", "key_viz", "gm_in", "gm_key", "gm_gate", "gm_out", "DISPLAY", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
+            "chip", "CLEAR", "FREEZE", "frz_page", "spectrum", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "CUE", "RETRIG", "midi_mon", "env_edit", "env_shape", "env_mode_cell", "env_grid", "env_preview", "key_viz", "gm_in", "gm_key", "gm_gate", "gm_out", "DISPLAY", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
             "corr", "gonio", "in_meter", "out_meter", "route", "member", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE", "MUTE", "solo", "S", "SOLO", "OFF", "MIDI", "AUDIO", "rain",
             "drops", "bounce", "gdly", "FLOOR", "GEN", "WHITE", "PINK", "BROWN",
         ] {

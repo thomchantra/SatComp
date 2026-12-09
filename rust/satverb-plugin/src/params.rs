@@ -176,6 +176,8 @@ pub struct SatVerbParams {
     pub env_len: FloatParam,
     #[id = "env_len_div"]
     pub env_len_div: IntParam,
+    #[id = "gate_arp_retrig"]
+    pub gate_arp_retrig: BoolParam,
     #[id = "env_offset"]
     pub env_offset: FloatParam,
     #[id = "dly_on"]
@@ -1047,6 +1049,7 @@ impl SatVerbParams {
             env_mode: IntParam::new("Env Mode", 0, IntRange::Linear { min: 0, max: 3 }),
             env_len: FloatParam::new("Env Length", 250.0, FloatRange::Linear { min: 10.0, max: 4000.0 }).with_unit(" ms").with_step_size(1.0),
             env_len_div: IntParam::new("Env Length Division", 9, IntRange::Linear { min: 0, max: 19 }),
+            gate_arp_retrig: BoolParam::new("Gate Arp Retrig", false),
             env_offset: FloatParam::new("Env Offset", 0.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(1.0),
             dly_on: BoolParam::new("Delay", false),
             dly_mode: IntParam::new("Delay Mode", 0, IntRange::Linear { min: 0, max: 3 }),
@@ -1532,6 +1535,7 @@ impl SatVerbParams {
             env_mode: IntParam::new("Env Mode", over(164).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.env_mode.value()), IntRange::Linear { min: 0, max: 3 }),
             env_len: FloatParam::new("Env Length", over(165).unwrap_or(self.env_len.value()), FloatRange::Linear { min: 10.0, max: 4000.0 }).with_unit(" ms").with_step_size(1.0),
             env_len_div: IntParam::new("Env Length Division", over(166).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.env_len_div.value()), IntRange::Linear { min: 0, max: 19 }),
+            gate_arp_retrig: BoolParam::new("Gate Arp Retrig", over(168).map(|v| v > 0.5).unwrap_or(self.gate_arp_retrig.value())),
             env_offset: FloatParam::new("Env Offset", over(167).unwrap_or(self.env_offset.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(1.0),
             dly_on: BoolParam::new("Delay", over(40).map(|v| v > 0.5).unwrap_or(self.dly_on.value())),
             dly_mode: IntParam::new("Delay Mode", over(41).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_mode.value()), IntRange::Linear { min: 0, max: 3 }),
@@ -2008,6 +2012,7 @@ impl SatVerbParams {
             env_mode: self.env_mode.value(),
             env_len: self.env_len.value(),
             env_len_div: self.env_len_div.value(),
+            gate_arp_retrig: self.gate_arp_retrig.value(),
             env_offset: self.env_offset.value(),
             dly_on: self.dly_on.value(),
             dly_mode: self.dly_mode.value(),
@@ -2464,6 +2469,7 @@ impl SatVerbParams {
             164 => self.env_mode.as_ptr(),
             165 => self.env_len.as_ptr(),
             166 => self.env_len_div.as_ptr(),
+            168 => self.gate_arp_retrig.as_ptr(),
             167 => self.env_offset.as_ptr(),
             40 => self.dly_on.as_ptr(),
             41 => self.dly_mode.as_ptr(),

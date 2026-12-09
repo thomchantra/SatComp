@@ -346,3 +346,31 @@ fn the_gate_stage_plays_a_drawn_envelope() {
     let (hi, lo) = (z[4800..].iter().cloned().fold(0.0, f64::max), z[4800..].iter().cloned().fold(1.0, f64::min));
     assert!(hi > 0.4 && lo < 0.05, "{hi} {lo}");
 }
+
+/// ARP RETRIG: a MIDI note restarts the cycle; without it the square keeps its own phase.
+#[test]
+fn arp_retrig_restarts_the_cycle_on_a_note() {
+    use satverb_dsp::chain::{Chain, ChainParams, SRC_ARP};
+    let sr = 48000.0;
+    // FREE 1 Hz, 20 % open: open for the first 200 ms of each second
+    let mut p = ChainParams { gate_on: true, gate_src: SRC_ARP, gate_arp_sync: false, gate_arp_hz: 1.0, gate_duty: 0.2, mix: 1.0, gate_arp_retrig: true, ..ChainParams::default() };
+    p.delay.on = false;
+    p.reverbs.iter_mut().for_each(|r| r.on = false);
+    p.textures.iter_mut().for_each(|t| t.on = false);
+    let mut c = Chain::new(sr);
+    c.set(&p);
+    // 0.5 s in, the cycle is closed; a note puts the open window at once
+    let _: Vec<f64> = (0..24000).map(|_| c.tick([0.5, 0.5])[0]).collect();
+    let before = c.tick([0.5, 0.5])[0];
+    c.note(true, 60, 1);
+    let after: Vec<f64> = (0..2400).map(|_| c.tick([0.5, 0.5])[0]).collect();
+    assert!(before.abs() < 0.01 && after[2000] > 0.4, "{before} {}", after[2000]);
+    // RETRIG off: the note does nothing to it
+    c.set(&ChainParams { gate_arp_retrig: false, ..p });
+    let mut c2 = Chain::new(sr);
+    c2.set(&ChainParams { gate_arp_retrig: false, ..p });
+    let _: Vec<f64> = (0..24000).map(|_| c2.tick([0.5, 0.5])[0]).collect();
+    c2.note(true, 60, 1);
+    let y = c2.tick([0.5, 0.5])[0];
+    assert!(y.abs() < 0.01, "{y}");
+}

@@ -6,7 +6,7 @@ column; pass 3: GATE in the routing, the modules' new cells, OUT per module, the
 is a member with its own parameters: DELAY, the six reverbs, VAPORIZE, SHIMMER, RESONATOR; three slots hold members and GATE POS
 places the gate). The ids are permanent once released (0.1a: nothing released yet; pass 4 retired order, rvb_* and txt_*).
 Slot numbers are the UI's addressing, in blocks: global 1..9 (routing 3..6, os 7, out_gain 22, bypass 26, mix 47), freeze 10..16,
-gate 20..32 + 35..39 + 59..61 + 139 + 148 + 149 + 163..167, DELAY 40..58 + 130..136 + its strip's extended view 160..162, VAPORIZE 90..108 + 151 + 400..402, SHIMMER 110..117 +
+gate 20..32 + 35..39 + 59..61 + 139 + 148 + 149 + 163..168, DELAY 40..58 + 130..136 + its strip's extended view 160..162, VAPORIZE 90..108 + 151 + 400..402, SHIMMER 110..117 +
 152..154 + 410..419, RESONATOR 120..124 + 155..157 + 420..430, the reverbs 200 + 30 * algo (ROOM 200 .. VAST 350, 23 each at
 most). Pass 5 (spec 22): CHAMBER / TILE banks at 500 / 530 (rvb_base), RAIN / WATERDROP / BOUNCE / GRAIN DELAY take
 texture-style banks at 440 / 450 / 460 / 470 (txt_base) and their cells at 600 / 620 / 640 / 660; RESONATOR DAMP / GLIDE
@@ -89,6 +89,7 @@ add(163, "gate_op", "Gate Operation", "int", 0, 1, 0)             # GATE, ENVELO
 add(164, "env_mode", "Env Mode", "int", 0, 3, 0)                  # ONE-SHOT, RETRIG, LOOP, CYCLE
 add(165, "env_len", "Env Length", "f", 10, 4000, 250, 1, " ms")
 add(166, "env_len_div", "Env Length Division", "int", 0, 19, 9)  # SYNC: the length as a division (9 = 1/4)
+add(168, "gate_arp_retrig", "Gate Arp Retrig", "bool", 0, 1, 0)       # ARP: a MIDI note restarts the cycle
 add(167, "env_offset", "Env Offset", "f", 0, 500, 0, 1, " ms")    # a start delay
 # DELAY
 add(40, "dly_on", "Delay", "bool", 0, 1, 0)
@@ -420,6 +421,7 @@ MAP = [
     f"        gate_duty: {p100('gate_duty')}, gate_smooth: {p100('gate_smooth')},",
     f"        gate_cue: self.gate_cue.value(), gate_mix: {p100('gate_mix')}, gate_gain_db: self.gate_gain.value() as f64,",
     "        gate_op: self.gate_op.value() as u8, env_mode: self.env_mode.value() as u8, env_len_ms: self.env_len.value() as f64,",
+    "        gate_arp_retrig: self.gate_arp_retrig.value(),",
     "        env_len_div: self.env_len_div.value() as usize, env_offset_ms: self.env_offset.value() as f64, env_curve: crate::chain::default_env_curve(),",
     f"        mix: {p100('mix')}, out_db: self.out_gain.value() as f64,",
     "        out_hp: self.out_hp.value() as f64, out_lp: self.out_lp.value() as f64, mono_sub: self.mono_sub.value() as f64,",

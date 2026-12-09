@@ -83,6 +83,7 @@ const S_SMOOTH: usize = 61;
 const S_GATE_CUE: usize = 139;
 const S_GATE_MIX: usize = 148;
 const S_GATE_GAIN: usize = 149;
+const S_ARP_RETRIG: usize = 168;
 const S_GATE_OP: usize = 163;
 const S_ENV_MODE: usize = 164;
 const S_ENV_LEN: usize = 165;
@@ -560,6 +561,9 @@ pub struct State {
     gin: f32,
     scv: [f32; 2],
     gclip_t: f64,
+    /// the MIDI monitor: the last counter seen and when it changed
+    midi_seen: u32,
+    midi_t: f64,
     ivr: f32,
     ihl_l: f32,
     ihl_r: f32,
@@ -752,6 +756,8 @@ impl State {
             gin: 0.0,
             scv: [0.0; 2],
             gclip_t: -10.0,
+            midi_seen: 0,
+            midi_t: -10.0,
             ivr: 0.0,
             ihl_l: 0.0,
             ihl_r: 0.0,
@@ -4678,18 +4684,32 @@ impl<'a> Gui<'a> {
             self.click_set(S_GATE_MODE, i as f32);
             self.press = false;
         }
-        self.drop(S_GATE_SRC, vx + 108.0, TAG_Y, 140.0, 20.0, "SOURCE", &GATE_SOURCES, false);
-        self.dim_if(!on || !midi, bd);
-        self.wheel_int(S_NOTE, vx + 252.0, TAG_Y, 104.0, 20.0);
-        self.cell1(S_NOTE, vx + 252.0, TAG_Y, 104.0, 20.0, "NOTE");
+        self.drop(S_GATE_SRC, vx + 108.0, TAG_Y, 120.0, 20.0, "SOURCE", &GATE_SOURCES, false);
+        // ARP RETRIG: a note (past NOTE / CH) restarts the cycle; NOTE / CH then filter it as they do for MIDI
+        let retrig = d.gate_arp_retrig;
+        let note_on = midi || (arp && retrig);
+        self.dim_if(!on || !note_on, bd);
+        self.wheel_int(S_NOTE, vx + 232.0, TAG_Y, 92.0, 20.0);
+        self.cell1(S_NOTE, vx + 232.0, TAG_Y, 92.0, 20.0, "NOTE");
         // CH is RESONATOR TRACK MIDI's channel too (spec 23.2a): lit while either listens
         let track_midi = valid_slots(d.slots).contains(&M_RSO) && d.textures[RESONATOR as usize].reso.track == satverb_dsp::resonator::TRACK_MIDI;
-        self.dim_if(!((on && midi) || track_midi), bd);
-        self.rclick_list(S_CH, vx + 360.0, TAG_Y, 92.0, 20.0, Some(&MIDI_CHANNELS));
-        self.wheel_int(S_CH, vx + 360.0, TAG_Y, 92.0, 20.0);
-        self.cell1(S_CH, vx + 360.0, TAG_Y, 92.0, 20.0, "CH");
-        self.dim_if(!on || !ext, bd);
-        self.ext_sc(vx + 456.0, TAG_Y, x + w - (vx + 456.0), 20.0);
+        self.dim_if(!((on && note_on) || track_midi), bd);
+        self.rclick_list(S_CH, vx + 328.0, TAG_Y, 84.0, 20.0, Some(&MIDI_CHANNELS));
+        self.wheel_int(S_CH, vx + 328.0, TAG_Y, 84.0, 20.0);
+        self.cell1(S_CH, vx + 328.0, TAG_Y, 84.0, 20.0, "CH");
+        self.dim_if(!on || !arp, bd);
+        if self.hbtn(vx + 416.0, TAG_Y, 58.0, 20.0, "RETRIG", retrig as u8) && arp && on {
+            self.click_set(S_ARP_RETRIG, if retrig { 0.0 } else { 1.0 });
+        }
+        self.help_slot(S_ARP_RETRIG, vx + 416.0, TAG_Y, 58.0, 20.0);
+        // the monitor: the MIDI notes arriving (MIDI source, or ARP RETRIG), else the host's sidechain bus
+        if note_on {
+            self.dim_if(!on, bd);
+            self.midi_monitor(vx + 478.0, TAG_Y, x + w - (vx + 478.0), 20.0);
+        } else {
+            self.dim_if(!on || !ext, bd);
+            self.ext_sc(vx + 478.0, TAG_Y, x + w - (vx + 478.0), 20.0);
+        }
         // ---------- left column: CUE over the four meters
         self.dim_if(!on || !key, bd);
         let cue = self.sget(S_GATE_CUE) > 0.5;
@@ -4816,6 +4836,45 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.boxr(x, y, w, h);
         self.set_dk(bd);
+    }
+
+    /// The MIDI monitor (SOURCE MIDI): the last note event as it arrives, "ON C3 v100 ch1" / "OFF C3", flashing for a moment on each
+    /// one; dim when the NOTE / CH filters would turn it away. It doubles as a check that the host sends MIDI at all.
+    fn midi_monitor(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let sh = self.env.shared;
+        let seq = sh.midi_seq.load(Ordering::Relaxed);
+        if seq != self.midi_seen {
+            self.midi_seen = seq;
+            self.midi_t = self.now;
+        }
+        let v = sh.midi_last.load(Ordering::Relaxed);
+        let heard = seq > 0;
+        let (on, ch, note, vel) = (v & (1 << 30) != 0, ((v >> 24) & 31) as u8, ((v >> 8) & 127) as i32, v & 127);
+        let d = self.env.dsp;
+        let passes = (d.gate_channel == 0 || d.gate_channel == ch) && (d.gate_note < 0 || d.gate_note == note);
+        let flash = heard && self.now - self.midi_t < 0.12;
+        self.setc(false);
+        if flash && passes {
+            self.cv.fill(x, y, w, h);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, h);
+        }
+        self.cv.set_font(1);
+        let ty = y + ((h - 8.0) * 0.5).floor();
+        if !heard {
+            self.cv.text(x + 4.0, ty, "NO MIDI");
+        } else {
+            let keep = self.dk;
+            if !passes {
+                self.set_dk(keep * 0.5);
+            }
+            let t = if on { format!("ON {} v{} ch{}", note_name(note), vel, ch) } else { format!("OFF {} ch{}", note_name(note), ch) };
+            self.cv.text(x + 4.0, ty, &t);
+            self.set_dk(keep);
+        }
+        self.setc(false);
+        self.help_area("midi_mon", x, y, w, h);
     }
 
     /// EXT SC: the label (NO SC while the host sends no sidechain) and the bus level, left and right, in segments.

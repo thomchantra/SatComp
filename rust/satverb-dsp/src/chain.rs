@@ -225,6 +225,8 @@ pub struct ChainParams {
     pub gate_arp_sync: bool,
     pub gate_arp_hz: f64,
     pub gate_arp_div: usize,
+    /// ARP RETRIG: each MIDI note (past the NOTE / CH filters) restarts the cycle instead of the host's clock holding its phase
+    pub gate_arp_retrig: bool,
     pub gate_duty: f64,
     pub gate_smooth: f64,
     /// CUE: the gate stage outputs the key after its filters (DRY / EXT), to set the key by ear
@@ -296,6 +298,7 @@ impl Default for ChainParams {
             gate_arp_sync: true,
             gate_arp_hz: 4.0,
             gate_arp_div: 3,
+            gate_arp_retrig: false,
             gate_duty: 0.5,
             gate_smooth: 0.0,
             gate_cue: false,
@@ -675,6 +678,10 @@ impl Chain {
             return;
         }
         self.notes = if on { self.notes + 1 } else { self.notes.saturating_sub(1) };
+        if on && p.gate_src == SRC_ARP && p.gate_arp_retrig {
+            self.arp_ph = 0.0;
+            self.env_prev_open = false;
+        }
     }
 
     pub fn notes_off(&mut self) {
@@ -785,7 +792,8 @@ impl Chain {
     /// otherwise). `beats` = the block's first sample in quarter notes.
     pub fn set_transport(&mut self, playing: bool, beats: Option<f64>) {
         self.playing = playing;
-        if let (true, Some(b), true) = (playing, beats, self.p.gate_arp_sync) {
+        let free = self.p.gate_arp_retrig && self.p.gate_src == SRC_ARP;
+        if let (true, Some(b), true, false) = (playing, beats, self.p.gate_arp_sync, free) {
             let len = DIV_BEATS[self.p.gate_arp_div.min(DIV_BEATS.len() - 1)];
             self.arp_ph = (b / len).rem_euclid(1.0);
         }

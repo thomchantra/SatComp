@@ -110,6 +110,9 @@ pub struct Shared {
     pub comp_gr: AtomicF32,
     /// the GATE page's meters: the peak going into the gate (fetch_max / swap(0)) and the external sidechain's per side
     pub gate_in: AtomicF32,
+    /// the last MIDI note event (the GATE page's monitor): bit 30 on, bits 24-28 channel (1-16), 8-14 note, 0-6 velocity; and a counter
+    pub midi_last: AtomicU32,
+    pub midi_seq: AtomicU32,
     /// the gate's key (DRY / EXT) as mono samples for the key filter view's spectrum; fed only while it is drawn
     pub key_tap: Arc<TapRing>,
     pub key_vis_ms: AtomicU64,
@@ -148,6 +151,8 @@ impl Shared {
             spec_vis_ms: AtomicU64::new(0),
             comp_gr: AtomicF32::new(0.0),
             gate_in: AtomicF32::new(0.0),
+            midi_last: AtomicU32::new(0),
+            midi_seq: AtomicU32::new(0),
             key_tap: Arc::new(TapRing::new()),
             key_vis_ms: AtomicU64::new(0),
             scpk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
@@ -320,8 +325,16 @@ impl Plugin for SatVerb {
                 }
                 // nih-plug's channel is 0..15, the gate's CH filter 1..16
                 match ev {
-                    NoteEvent::NoteOn { note, channel, .. } => e.note(true, note, channel + 1),
-                    NoteEvent::NoteOff { note, channel, .. } => e.note(false, note, channel + 1),
+                    NoteEvent::NoteOn { note, channel, velocity, .. } => {
+                        e.note(true, note, channel + 1);
+                        sh.midi_last.store((1 << 30) | ((channel as u32 + 1) << 24) | ((note as u32) << 8) | ((velocity * 127.0).round().clamp(1.0, 127.0) as u32), Ordering::Relaxed);
+                        sh.midi_seq.fetch_add(1, Ordering::Relaxed);
+                    }
+                    NoteEvent::NoteOff { note, channel, velocity, .. } => {
+                        e.note(false, note, channel + 1);
+                        sh.midi_last.store(((channel as u32 + 1) << 24) | ((note as u32) << 8) | ((velocity * 127.0).round().clamp(0.0, 127.0) as u32), Ordering::Relaxed);
+                        sh.midi_seq.fetch_add(1, Ordering::Relaxed);
+                    }
                     _ => {}
                 }
                 next = context.next_event();
