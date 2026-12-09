@@ -46,6 +46,9 @@ const SH_HARD: i32 = 4;
 const SH_SINE_FOLD: i32 = 6;
 const SH_CRUSH: i32 = 11;
 const SH_RECT: i32 = 10;
+/// Samples the processed path runs past the latency after resting, before the fade back to it starts (the saturators'
+/// rewarm and smoothers settle).
+const WAKE_N: usize = 64;
 /// The least drive a target shaper runs at (a target at drive 0 would be the clean signal).
 const TARGET_DRIVE: f64 = 40.0;
 
@@ -193,6 +196,9 @@ pub struct GateEngine {
     sm_c: f64,
     byp_c: f64,
     comp: OneComp,
+    /// the processed path rests (MIDI out only / BYPASS / MUTE, settled), and the samples left of its wake-up
+    resting: bool,
+    wake: u32,
     /// MIDI: held notes, one bit per channel per note
     held: [u16; 128],
     n_held: u32,
@@ -206,6 +212,8 @@ pub struct GateEngine {
     blk_i: usize,
     /// v: the volume / velocity behind VOL>GATE / VOL>SAT, 0..1 (the editor's indicator)
     vol_v: f64,
+    /// the follower's loudest level in this scope bucket (the VOL> indicator for the audio sources)
+    sc_vl: f64,
     pub scope: Arc<ScopeRing>,
     /// per 2 ms bucket: the key level as the detector reads it (after the filters and RMS), the scope's key underlay
     pub kscope: Arc<ScopeRing>,
@@ -290,6 +298,8 @@ impl GateEngine {
             sm_c: 1.0,
             byp_c: 1.0,
             comp: OneComp::new(sr),
+            resting: false,
+            wake: 0,
             held: [0; 128],
             n_held: 0,
             vel_t: 1.0,
@@ -298,6 +308,7 @@ impl GateEngine {
             midi: MidiOutState::default(),
             blk_i: 0,
             vol_v: 0.0,
+            sc_vl: 0.0,
             scope: Arc::new(ScopeRing::new()),
             kscope: Arc::new(ScopeRing::new()),
             meter: Arc::new(MeterRing::new()),
@@ -721,14 +732,24 @@ impl GateEngine {
         }
         let fl = self.floor_s;
         // v: the velocity (MIDI, ARP RETRIG) or the key volume through VOL SPEED
-        let v = if vel_src {
+        // (the follower's dB mapping, a log10, only when VOL> uses v: the indicator takes the bucket's loudest level instead,
+        // the same value since the mapping only rises)
+        let (vol_gate, vol_sat) = (self.p.vol_gate, self.p.vol_sat);
+        let (vg, vs) = if vel_src {
             self.vel_s = if sm { self.vel_s + (self.vel_t - self.vel_s) * self.sm_c } else { self.vel_t };
-            self.vel_s
+            let v = self.vel_s;
+            self.vol_v = self.vol_v.max(v);
+            (1.0 + (v - 1.0) * vol_gate * 0.01, 1.0 + (v - 1.0) * vol_sat * 0.01)
         } else {
-            Follower::to_unit(self.follow.step(ka))
+            let lv = self.follow.step(ka);
+            self.sc_vl = self.sc_vl.max(lv);
+            if vol_gate != 0.0 || vol_sat != 0.0 {
+                let v = Follower::to_unit(lv);
+                (1.0 + (v - 1.0) * vol_gate * 0.01, 1.0 + (v - 1.0) * vol_sat * 0.01)
+            } else {
+                (1.0, 1.0)
+            }
         };
-        self.vol_v = self.vol_v.max(v);
-        let (vg, vs) = (1.0 + (v - 1.0) * self.p.vol_gate * 0.01, 1.0 + (v - 1.0) * self.p.vol_sat * 0.01);
         let eg = e * vg;
         let g = if invert { 1.0 - (1.0 - fl) * eg } else { fl + (1.0 - fl) * eg };
         self.p_t = if self.p.sat_on { (self.p.depth * 0.01 * e * vs).clamp(0.0, 1.0) } else { 0.0 };
@@ -743,16 +764,38 @@ impl GateEngine {
         self.midi.tick(&self.p, at, open, opened, ka, vel, self.la + lat_s, self.sr);
         self.g_ring.advance();
         self.g_ring.put(g);
-        let (y, ungated) = if stage == STAGE_PRE {
-            let s = self.sat_stage(a);
-            let gd = self.g_ring.tap(lat_s);
-            ([s[0] * gd, s[1] * gd], s)
+        // MIDI out only / BYPASS / MUTE, settled: nobody hears the processed path, so it rests (the sat stage and COMP);
+        // waking, it runs for the latency + a few samples (rewarmed) before the fade back starts
+        let byp_t = if bypass || self.p.out_mode == OUT_MIDI { 1.0 } else { 0.0 };
+        let mute_t = if self.p.mute && !bypass { 1.0 } else { 0.0 };
+        let rest = self.byp_s == byp_t && self.mute_s == mute_t && (byp_t == 1.0 || mute_t == 1.0);
+        if rest {
+            if !self.resting {
+                self.resting = true;
+                self.t_on = false;
+            }
+        } else if self.resting {
+            self.resting = false;
+            self.wake = (lat_s + WAKE_N) as u32;
+            self.sat.rewarm();
+            self.comp.reset();
+        }
+        let (y, ungated) = if self.resting {
+            // the push keeps moving for the editor; the scope shows the gate alone
+            self.p_s = if sm { self.p_s + (self.p_t - self.p_s) * self.p_c } else { self.p_t };
+            ([a[0] * g, a[1] * g], a)
         } else {
-            let s = self.sat_stage([a[0] * g, a[1] * g]);
-            let ad = self.inp.tap(self.la + lat_s);
-            (s, ad)
+            let (y, ungated) = if stage == STAGE_PRE {
+                let s = self.sat_stage(a);
+                let gd = self.g_ring.tap(lat_s);
+                ([s[0] * gd, s[1] * gd], s)
+            } else {
+                let s = self.sat_stage([a[0] * g, a[1] * g]);
+                let ad = self.inp.tap(self.la + lat_s);
+                (s, ad)
+            };
+            (self.comp.tick(y), ungated)
         };
-        let y = self.comp.tick(y);
 
         // MIX against the input at the full latency, OUT GAIN, CUE, BYPASS
         let dry = self.inp.tap(self.la + lat_s);
@@ -786,26 +829,31 @@ impl GateEngine {
         } else {
             self.cue_s = 0.0;
         }
-        // BYPASS, and MIDI out only: the audio passes through
-        let byp_t = if bypass || self.p.out_mode == OUT_MIDI { 1.0 } else { 0.0 };
-        self.byp_s += (byp_t - self.byp_s) * self.byp_c;
-        if (self.byp_s - byp_t).abs() < 1e-6 {
-            self.byp_s = byp_t;
-        }
-        if self.byp_s > 0.0 {
-            for c in 0..2 {
-                out[c] += (dry[c] - out[c]) * self.byp_s;
+        // BYPASS, and MIDI out only: the audio passes through; MUTE: the audio out silenced (BYPASS wins). Both hold still
+        // while the processed path wakes.
+        if self.wake > 0 {
+            self.wake -= 1;
+        } else {
+            self.byp_s += (byp_t - self.byp_s) * self.byp_c;
+            if (self.byp_s - byp_t).abs() < 1e-6 {
+                self.byp_s = byp_t;
+            }
+            self.mute_s += (mute_t - self.mute_s) * self.byp_c;
+            if (self.mute_s - mute_t).abs() < 1e-6 {
+                self.mute_s = mute_t;
             }
         }
-
-        // MUTE: the audio out silenced (BYPASS wins)
-        let mute_t = if self.p.mute && !bypass { 1.0 } else { 0.0 };
-        self.mute_s += (mute_t - self.mute_s) * self.byp_c;
-        if (self.mute_s - mute_t).abs() < 1e-6 {
-            self.mute_s = mute_t;
-        }
-        if self.mute_s > 0.0 {
-            out = [out[0] * (1.0 - self.mute_s), out[1] * (1.0 - self.mute_s)];
+        if self.resting {
+            out = if self.mute_s >= 1.0 { [0.0; 2] } else { dry };
+        } else {
+            if self.byp_s > 0.0 {
+                for c in 0..2 {
+                    out[c] += (dry[c] - out[c]) * self.byp_s;
+                }
+            }
+            if self.mute_s > 0.0 {
+                out = [out[0] * (1.0 - self.mute_s), out[1] * (1.0 - self.mute_s)];
+            }
         }
 
         // telemetry
@@ -823,8 +871,10 @@ impl GateEngine {
             let open = if self.gate.open { 1.0 } else { 0.0 };
             let _ = thresh;
             let ep = if gate_op == OP_ENV { self.env_ph } else { -1.0 };
-            self.meter.push([g as f32, self.push() as f32, self.sc_k as f32, open, self.vol_v as f32, ep as f32]);
+            let vv = if self.sc_vl > 0.0 { self.vol_v.max(Follower::to_unit(self.sc_vl)) } else { self.vol_v };
+            self.meter.push([g as f32, self.push() as f32, self.sc_k as f32, open, vv as f32, ep as f32]);
             self.vol_v = 0.0;
+            self.sc_vl = 0.0;
             self.sc_o = 0.0;
             self.sc_p = 0.0;
             self.sc_k = 0.0;
@@ -1412,5 +1462,46 @@ mod tests {
         assert_eq!(midi_of(&e).iter().filter(|o| matches!(o.msg, MidiMsg::On { .. })).count(), 2);
         let (y, _) = run(&GateParams { mute: true, bypass: true, ..midi_base() }, &x, None, &[]);
         assert!(x.iter().zip(y.iter()).all(|(a, b)| (a - b).abs() < 1e-6));
+    }
+
+    /// MIDI out only rests the processed path (x4, saturating). Waking it must not let out the audio its saturators held from
+    /// before the rest: loud audio, then silence while resting, then AUDIO again stays silent.
+    #[test]
+    fn waking_from_midi_only_leaks_no_stale_audio() {
+        let p = GateParams { os: 2, drive: 60.0, depth: 50.0, reduction: 0.0, ..GateParams::default() };
+        let mut e = GateEngine::new(SR);
+        e.set_params(&p);
+        let loud = sine(4800, 300.0, 0.8);
+        let (mut l, mut r) = (loud.clone(), loud.clone());
+        e.process(&mut l, &mut r, None, &[]);
+        e.set_params(&GateParams { out_mode: OUT_MIDI, ..p });
+        for _ in 0..2 {
+            // the fade to bypass settles in ~140 ms
+            let (mut l, mut r) = (loud.clone(), loud.clone());
+            e.process(&mut l, &mut r, None, &[]);
+        }
+        assert!(e.resting, "settled MIDI only rests");
+        let (mut l, mut r) = (vec![0.0f32; 4800], vec![0.0f32; 4800]);
+        e.process(&mut l, &mut r, None, &[]);
+        e.set_params(&p);
+        let (mut l, mut r) = (vec![0.0f32; 4800], vec![0.0f32; 4800]);
+        e.process(&mut l, &mut r, None, &[]);
+        assert!(!e.resting);
+        let pk = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(pk < 1e-6, "stale audio after waking: {pk}");
+    }
+
+    /// Resting gives the dry input exactly (MIDI out only) and silence (MUTE).
+    #[test]
+    fn resting_passes_the_dry_input_or_silence() {
+        let x = sine(9600, 200.0, 0.5);
+        let base = GateParams { drive: 40.0, depth: 80.0, comp: 50.0, ..GateParams::default() };
+        let (y, e) = run(&GateParams { out_mode: OUT_MIDI, ..base }, &x, None, &[]);
+        let d = e.latency() as usize;
+        assert!(e.resting);
+        assert!((d..x.len()).all(|i| y[i] == x[i - d]));
+        let (y, e) = run(&GateParams { mute: true, ..base }, &x, None, &[]);
+        assert!(e.resting);
+        assert!(y.iter().all(|v| *v == 0.0));
     }
 }
