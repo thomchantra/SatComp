@@ -83,6 +83,11 @@ const S_SMOOTH: usize = 61;
 const S_GATE_CUE: usize = 139;
 const S_GATE_MIX: usize = 148;
 const S_GATE_GAIN: usize = 149;
+const S_GATE_OP: usize = 163;
+const S_ENV_MODE: usize = 164;
+const S_ENV_LEN: usize = 165;
+const S_ENV_LEN_DIV: usize = 166;
+const S_ENV_OFFSET: usize = 167;
 const S_MIX: usize = 47;
 // DELAY
 const D_ON: usize = 40;
@@ -469,6 +474,9 @@ enum MenuKind {
     VapFx,
     /// a slot column's member menu: id = a member (M_*), MENU_INIT = Initialize module
     Member(usize),
+    /// the envelope editor's SHAPE and GRID lists: id = the index in the list
+    EnvShape,
+    Grid,
 }
 
 /// the member menu's Initialize module
@@ -510,6 +518,7 @@ pub enum Dlg {
     Saved(String),
 }
 
+mod envedit;
 mod help;
 mod ir;
 mod scope;
@@ -608,6 +617,10 @@ pub struct State {
     sym_mode: bool,
     even: bool,
     cpt: usize,
+    /// SQR painting: the last cell and level
+    sqr_last: (usize, f32),
+    /// the GATE scope as an underlay only (the envelope operation draws over it): no drag
+    scope_ro: bool,
     chd: usize,
     chg: bool,
     /// the strips' shaper tables, for the curve pictures
@@ -672,7 +685,7 @@ impl State {
             meta[n].step = step;
         };
         // log travel: times, frequencies, rates (every reverb member's own slots by their canonical one)
-        for n in [D_TIME, D_TIME_R, S_FRZ_MS, S_RELEASE] {
+        for n in [D_TIME, D_TIME_R, S_FRZ_MS, S_RELEASE, S_ENV_LEN] {
             sp(n, 1, 0, 1.0);
         }
         for n in [D_FREQ, H_FREQ] {
@@ -776,6 +789,8 @@ impl State {
             sym_mode: true,
             even: false,
             cpt: 0,
+            sqr_last: (0, 0.0),
+            scope_ro: false,
             chd: 0,
             chg: false,
             luts: std::array::from_fn(|_| ShaperLut::new(0)),
@@ -1113,8 +1128,11 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_FRZ_MODE => choice(&FRZ_MODES, v),
         S_FRZ_SYNC | D_SYNC => choice(&SYNC_MODES, v),
         S_FRZ_DIV | D_DIV | D_DIV_R => choice(&DIV_NAMES, v),
-        S_FRZ_MS | D_TIME | D_TIME_R | R_PRE | S_HOLD | S_RELEASE | S_ATTACK => ms(v),
+        S_FRZ_MS | D_TIME | D_TIME_R | R_PRE | S_HOLD | S_RELEASE | S_ATTACK | S_ENV_LEN | S_ENV_OFFSET => ms(v),
         S_GATE_MODE => choice(&GATE_MODES, v),
+        S_GATE_OP => choice(&satverb_dsp::params::GATE_OPS, v),
+        S_ENV_MODE => choice(&satverb_dsp::params::ENV_MODES, v),
+        S_ENV_LEN_DIV => choice(&DIV_NAMES, v),
         S_GATE_SRC => choice(&GATE_SOURCES, v),
         S_THRESH | S_HYST => format!("{:.1}dB", v),
         S_RANGE => {
@@ -1814,6 +1832,8 @@ impl<'a> Gui<'a> {
                         self.click_set(D_MODE, (id - MENU_DLY_MODE) as f32);
                     }
                     MenuKind::Member(k) => self.pick_member(k, id as u8),
+                    MenuKind::EnvShape => self.pick_env_shape(satgate_dsp::env_shapes::ENV_MENU[(id as usize).min(satgate_dsp::env_shapes::ENV_COUNT - 1)]),
+                    MenuKind::Grid => self.pick_env_grid(id as usize),
                 }
             }
         }
@@ -4675,17 +4695,29 @@ impl<'a> Gui<'a> {
         let sh = R4 - 8.0 - 17.0 - 2.0 - DISP_Y;
         self.set_dk(bd);
         self.gate_meters(x, DISP_Y + 22.0, cw, R4 - 8.0 - (DISP_Y + 22.0), on, key);
-        // ---------- the scope and its five sliders
+        // ---------- the scope and its five sliders; in the ENVELOPE operation the scope is a dim underlay under the drawing
+        let envop = d.gate_op == satverb_dsp::chain::OP_ENV;
         self.dim_if(!on, bd);
+        if envop {
+            self.set_dk(bd * if on { 0.4 } else { 0.14 });
+            self.scope_ro = true;
+        }
         self.draw_scope(vx, DISP_Y, vw, sh);
-        self.help_area("scope", vx, DISP_Y, vw, sh);
+        self.scope_ro = false;
+        self.dim_if(!on, bd);
+        if envop {
+            self.env_edit(vx, DISP_Y, vw, sh);
+            self.help_area("env_edit", vx, DISP_Y + 24.0, vw, sh - 24.0);
+        } else {
+            self.help_area("scope", vx, DISP_Y, vw, sh);
+        }
         self.scope_row(vx, DISP_Y + sh + 2.0, vw);
         // ---------- row A
         self.dim_if(!on || !key, bd);
         self.cell(S_THRESH, gx(0), R4, cw, CH, "THRESHOLD");
         self.key_viz(gx(1), R4, cw, CH);
-        self.blank(gx(2), R4, cw, CH, bd);
         self.dim_if(!on, bd);
+        self.op_switch(gx(2), R4, cw, CH, envop);
         self.cell(S_RANGE, gx(3), R4, cw, CH, "REDUCTION");
         self.dim_if(!on || !key, bd);
         self.cell(S_HYST, gx(4), R4, cw, CH, "HYSTERESIS");
@@ -4694,24 +4726,71 @@ impl<'a> Gui<'a> {
         let hh = (STRIP_H * 0.5).floor();
         self.cell1(S_SC_HP, gx(1), STRIP_Y, cw, hh + 1.0, "KEY HPF");
         self.cell1(S_SC_LP, gx(1), STRIP_Y + hh, cw, STRIP_H - hh, "KEY LPF");
-        self.dim_if(!on || arp, bd);
-        self.cell(S_ATTACK, gx(2), STRIP_Y, cw, STRIP_H, "ATTACK");
-        self.cell(S_HOLD, gx(3), STRIP_Y, cw, STRIP_H, "HOLD");
-        self.cell(S_RELEASE, gx(4), STRIP_Y, cw, STRIP_H, "RELEASE");
-        // ARP's square: RATE, DUTY, SMOOTH sit in the cells the envelope page will take; blank dim cells otherwise
-        if arp {
+        if envop {
+            // SHAPE + the drawing's thumbnail; ENV MODE, RATE (the loops' clock, and ARP's), LENGTH / DELAY, SMOOTH / DUTY
             self.dim_if(!on, bd);
-            self.sync_cell(S_ARP_SYNC, S_ARP_HZ, S_ARP_DIV, gx(5), R4, cw, CH, "RATE");
-            self.cell(S_DUTY, gx(6), R4, gw(6), CH, "DUTY");
-            self.cell(S_SMOOTH, gx(5), STRIP_Y, cw, STRIP_H, "SMOOTH");
+            self.env_shape_cell(gx(5), R4, cw, CH);
+            self.env_preview(gx(6), R4, gw(6), CH);
+            let looped = d.env_mode >= satverb_dsp::chain::ENV_LOOP;
+            self.drop(S_ENV_MODE, gx(2), STRIP_Y, cw, STRIP_H, "ENV MODE", &satverb_dsp::params::ENV_MODES, true);
+            self.dim_if(!on || (!looped && !arp), bd);
+            self.sync_cell(S_ARP_SYNC, S_ARP_HZ, S_ARP_DIV, gx(3), STRIP_Y, cw, STRIP_H, "RATE");
+            self.dim_if(!on || looped, bd);
+            if d.gate_arp_sync {
+                self.choice_row(S_ENV_LEN_DIV, gx(4), STRIP_Y, cw, hh + 1.0, "LENGTH", &DIV_NAMES);
+            } else {
+                self.cell1(S_ENV_LEN, gx(4), STRIP_Y, cw, hh + 1.0, "LENGTH");
+            }
+            self.dim_if(!on, bd);
+            self.cell1(S_ENV_OFFSET, gx(4), STRIP_Y + hh, cw, STRIP_H - hh, "DELAY");
+            self.cell1(S_SMOOTH, gx(5), STRIP_Y, cw, hh + 1.0, "SMOOTH");
+            self.cell1(S_DUTY, gx(5), STRIP_Y + hh, cw, STRIP_H - hh, "DUTY");
         } else {
-            self.blank(gx(5), R4, cw, CH, bd);
-            self.blank(gx(6), R4, gw(6), CH, bd);
-            self.blank(gx(5), STRIP_Y, cw, STRIP_H, bd);
+            self.dim_if(!on || arp, bd);
+            self.cell(S_ATTACK, gx(2), STRIP_Y, cw, STRIP_H, "ATTACK");
+            self.cell(S_HOLD, gx(3), STRIP_Y, cw, STRIP_H, "HOLD");
+            self.cell(S_RELEASE, gx(4), STRIP_Y, cw, STRIP_H, "RELEASE");
+            // ARP's square: RATE, DUTY, SMOOTH sit in the cells the envelope page takes; blank dim cells otherwise
+            if arp {
+                self.dim_if(!on, bd);
+                self.sync_cell(S_ARP_SYNC, S_ARP_HZ, S_ARP_DIV, gx(5), R4, cw, CH, "RATE");
+                self.cell(S_DUTY, gx(6), R4, gw(6), CH, "DUTY");
+                self.cell(S_SMOOTH, gx(5), STRIP_Y, cw, STRIP_H, "SMOOTH");
+            } else {
+                self.blank(gx(5), R4, cw, CH, bd);
+                self.blank(gx(6), R4, gw(6), CH, bd);
+                self.blank(gx(5), STRIP_Y, cw, STRIP_H, bd);
+            }
         }
         self.dim_if(!on, bd);
         self.mix_out(S_GATE_MIX, S_GATE_GAIN, gx(6), STRIP_Y, gw(6), "GAIN");
         self.set_dk(bd);
+    }
+
+    /// GATE | ENVELOPE: the gate page's operation, two stacked buttons in one cell (the lit one is the current).
+    fn op_switch(&mut self, x: f32, y: f32, w: f32, h: f32, envop: bool) {
+        let hh = (h * 0.5).floor();
+        self.help_slot(S_GATE_OP, x, y, w, h);
+        for (i, lbl) in satverb_dsp::params::GATE_OPS.iter().enumerate() {
+            let (by, bh) = (y + hh * i as f32, if i == 0 { hh + 1.0 } else { h - hh });
+            let lit = (envop as usize == i) as u8;
+            let hv = self.hit(x, by, w, bh) && self.menu.is_none();
+            if lit > 0 || hv {
+                self.setc(false);
+                self.cv.fill(x, by, w, bh);
+                self.cv.setbg();
+            } else {
+                self.setc(false);
+                self.cv.boxr(x, by, w, bh);
+            }
+            self.cv.set_font(1);
+            self.cv.textc(x, by + ((bh - 8.0) * 0.5).floor(), w, lbl);
+            self.setc(false);
+            if hv && self.press && self.act == 0 && lit == 0 {
+                self.click_set(S_GATE_OP, i as f32);
+                self.press = false;
+            }
+        }
     }
 
     /// A blank cell of the grid: a dim outline, nothing to set.

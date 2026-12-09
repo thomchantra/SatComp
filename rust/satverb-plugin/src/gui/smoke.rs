@@ -539,6 +539,7 @@ fn render_pictures() {
         ("resonator", [M_DLY, M_CLOUD, M_RSO], 0, false, true),
         ("dual", [M_DLY, M_CLOUD, M_VAP], 0, true, false),
         ("gate", [M_DLY, M_CLOUD, M_VAP], 1, false, false),
+        ("gate_env", [M_DLY, M_CLOUD, M_VAP], 1, false, false),
         ("ext", [M_DLY, M_CLOUD, M_SHM], 0, true, true),
         ("curve", [M_DLY, M_CLOUD, M_SHM], 0, true, true),
         ("stack", [M_TANK, M_PLATE, M_CLOUD], 0, true, true),
@@ -566,6 +567,10 @@ fn render_pictures() {
                 p.dly_mode = IntParam::new("Delay Mode", 3, IntRange::Linear { min: 0, max: 3 });
                 p.mute = BoolParam::new("Mute", true);
                 p.solo.store(2, std::sync::atomic::Ordering::Relaxed);
+            }
+            if name == "gate_env" {
+                p.gate_on = BoolParam::new("Gate", true);
+                p.gate_op = IntParam::new("Gate Operation", 1, IntRange::Linear { min: 0, max: 1 });
             }
             if name == "gate" {
                 p.gate_on = BoolParam::new("Gate", true);

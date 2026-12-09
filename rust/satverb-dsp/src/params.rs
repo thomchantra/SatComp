@@ -19,6 +19,9 @@ pub const STAGES: [&str; 4] = crate::strip::STAGE_NAMES;
 pub const FRZ_MODES: [&str; 3] = ["TAIL", "LOOP", "L>VRB"];
 pub const SYNC_MODES: [&str; 2] = ["FREE", "SYNC"];
 pub const GATE_MODES: [&str; 2] = ["GATE", "DUCK"];
+/// the gate page's operation, and ENV MODE (chain::ENV_*)
+pub const GATE_OPS: [&str; 2] = ["GATE", "ENVELOPE"];
+pub const ENV_MODES: [&str; 4] = ["ONE-SHOT", "RETRIG", "LOOP", "CYCLE"];
 pub const GATE_SOURCES: [&str; 4] = ["DRY", "EXT", "MIDI", "ARP"];
 pub const TILE_NAMES: [&str; 3] = ["FLAT", "MIRROR", "REPEAT"];
 pub const OS_NAMES: [&str; 3] = ["x1", "x2", "x4"];

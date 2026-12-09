@@ -71,7 +71,7 @@ impl<'a> Gui<'a> {
         let key = d.gate_src != satverb_dsp::chain::SRC_MIDI && d.gate_src != satverb_dsp::chain::SRC_ARP;
         let span = if full { ((h - 2.0) * 0.5).floor() } else { h - 2.0 };
         let zoom0 = 10f32.powf(-ceil_db(ceil) as f32 / 20.0);
-        if self.hit(x, y, w, h) && self.press && self.act == 0 {
+        if !self.scope_ro && self.hit(x, y, w, h) && self.press && self.act == 0 {
             self.act = 1144;
             self.vt1 = if key { S_THRESH } else { 0 };
             self.vt2 = 0;
