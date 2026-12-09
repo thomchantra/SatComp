@@ -1,0 +1,6 @@
+{
+  "format": "satgate-preset",
+  "version": 1,
+  "name": "Kick_To_MIDI",
+  "params": { "thresh": -24.0, "sc_lp": 150.0, "lookahead": 2.0, "attack": 0.2, "hold": 40.0, "release": 80.0, "hyst": 4.0, "reduction": -80.0, "out_mode": 1, "out_note": 36, "out_ch": 1, "map_mode": 1, "map_target": 0, "map_in_lo": -30.0, "map_in_hi": -3.0, "map_out_lo": 30.0, "map_out_hi": 100.0, "map_curve": 20.0, "note_len": 0.0 }
+}

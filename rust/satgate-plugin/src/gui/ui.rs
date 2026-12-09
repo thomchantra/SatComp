@@ -540,7 +540,10 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
         CHANGELOG
     }
     fn manual_pdf(&self) -> Option<(&'static str, &'static [u8])> {
-        None // the manual comes with the release pass
+        Some((
+            concat!("SatGate-Manual-v", env!("CARGO_PKG_VERSION"), ".pdf"),
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/manual/SatGate/SatGate-Manual-v", env!("CARGO_PKG_VERSION"), ".pdf")),
+        ))
     }
     fn draw_flow(&mut self, r: Rect, byp: bool) {
         self.draw_flow_at(r.x, r.y, r.w, r.h, byp);
@@ -571,13 +574,15 @@ const ABOUT_TEXT: &[&[&str]] = &[
     &["[VOL>GATE] / [VOL>SAT]: how much the hit's loudness (MIDI: its velocity) sets how far the gate opens and how hard the sat is pushed. [VOL SPEED] how quickly that loudness is read."],
     &["The sat row: [SAT] on / off, [PRE-GTE] / [POST-GTE], a family shape at [DRIVE]. [MODE] is where the hits push it, [DEPTH] how far: [MORPH] walks TUBE > DIODE > SINE FOLD > TRI FOLD, [DRIVE], [CLIP], [FOLD], and the odd ones [PHASE], [BIAS], [CRUSH], [RECT]."],
     &["[COMP] one-knob compressor after it all; [SPEED] slow = glue, fast = flatten."],
+    &["[MIDI OUT] sends a note per hit (or [MIDI] only, the audio passing through); [MIDI MAP] maps the hit's level to the velocity or to a CC, aftertouch or pitch bend."],
     &["Oversampling is off by default (no latency without L.AHEAD); x2 / x4 in the header if the folds alias."],
-    &["== Meters ==", "[IN] / [OUT] peak readouts over the bars; [K] the key, [G] what the gate takes"],
+    &["== Meters ==", "[I] / [O] peak readouts over the bars; [K] the key, [G] what the gate takes"],
 ];
-const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Click] the OUT readout to clear the clip hold", "[Drag] the scope up / down: THRESHOLD; sideways: its time window"];
+const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Click] the O readout to clear the clip hold", "[Drag] the scope up / down: THRESHOLD; sideways: its time window"];
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1 pass 4", &["MIDI out (AUDIO / MIDI / BOTH, NOTE LEN) and the MIDI MAP page (FIXED / MAPPED: velocity, CC, aftertouch, pitch bend through a curve). LEN / MS under SYNC, the live loudness in VOL> / VEL>, I / O readouts. The manual."]),
     ("v0.1 pass 3", &["SatVerb's gate page: SOURCE ARP, GATE | ENVELOPE, ENV MODE ONE-SHOT / RETRIG / LOOP / CYCLE, RATE, DUTY, SMOOTH, the key filter view, the scope footer. One shaper + MODE / DEPTH (scenes retired), VOL>GATE / VOL>SAT / VOL SPEED, COMP / SPEED, IN GAIN, oversampling opt-in."]),
     ("v0.1 pass 2", &["ENV shapes, SQR drawing, VEL>GATE / VEL>SAT, FLIP, DRIFT."]),
     ("v0.1", &["First version: gate / envelope with a two-scene saturator."]),
