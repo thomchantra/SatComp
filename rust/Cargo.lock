@@ -2440,6 +2440,7 @@ dependencies = [
  "satdiff-dsp",
  "sateq-dsp",
  "satfilt-dsp",
+ "satgate-dsp",
  "satlim-dsp",
  "satxcomp-dsp",
  "serde_json",
