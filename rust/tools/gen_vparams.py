@@ -6,7 +6,7 @@ column; pass 3: GATE in the routing, the modules' new cells, OUT per module, the
 is a member with its own parameters: DELAY, the six reverbs, VAPORIZE, SHIMMER, RESONATOR; three slots hold members and GATE POS
 places the gate). The ids are permanent once released (0.1a: nothing released yet; pass 4 retired order, rvb_* and txt_*).
 Slot numbers are the UI's addressing, in blocks: global 1..9 (routing 3..6, os 7, out_gain 22, bypass 26, mix 47), freeze 10..16,
-gate 20..32 + 35..39 + 59..61, DELAY 40..58 + 130..136 + its strip's extended view 160..162, VAPORIZE 90..108 + 151 + 400..402, SHIMMER 110..117 +
+gate 20..32 + 35..39 + 59..61 + 139 + 148 + 149, DELAY 40..58 + 130..136 + its strip's extended view 160..162, VAPORIZE 90..108 + 151 + 400..402, SHIMMER 110..117 +
 152..154 + 410..419, RESONATOR 120..124 + 155..157 + 420..430, the reverbs 200 + 30 * algo (ROOM 200 .. VAST 350, 23 each at
 most). Pass 5 (spec 22): CHAMBER / TILE banks at 500 / 530 (rvb_base), RAIN / WATERDROP / BOUNCE / GRAIN DELAY take
 texture-style banks at 440 / 450 / 460 / 470 (txt_base) and their cells at 600 / 620 / 640 / 660; RESONATOR DAMP / GLIDE
@@ -79,6 +79,10 @@ add(39, "gate_arp_hz", "Gate Arp Rate", "f", 0.1, 30, 4, 0.01, " Hz")
 add(59, "gate_arp_div", "Gate Arp Division", "int", 0, 19, 3)     # 3 = 1/16
 pct(60, "gate_duty", "Gate Duty", 50, 95, 5)                      # the share of each period open (the square's PWM)
 pct(61, "gate_smooth", "Gate Smooth", 0)                         # tapers the edges; 0 = a hard square (0.5 ms anti-click)
+# GATE page pass 7: CUE (listen to the key after its filters), the module's MIX + GAIN like the other modules'
+add(139, "gate_cue", "Gate Cue", "bool", 0, 1, 0)
+pct(148, "gate_mix", "Gate Mix", 100)
+add(149, "gate_gain", "Gate Gain", "f", -24, 12, 0, 0.1, " dB")
 # DELAY
 add(40, "dly_on", "Delay", "bool", 0, 1, 0)
 add(41, "dly_mode", "Delay Mode", "int", 0, 3, 0)                # ECHO, PING, DUAL, SPRING
@@ -407,6 +411,7 @@ MAP = [
     "        gate_rms_ms: self.gate_rms.value() as f64, gate_sc_hp: self.gate_sc_hp.value() as f64, gate_sc_lp: self.gate_sc_lp.value() as f64,",
     "        gate_arp_sync: self.gate_arp_sync.value() == 1, gate_arp_hz: self.gate_arp_hz.value() as f64, gate_arp_div: self.gate_arp_div.value() as usize,",
     f"        gate_duty: {p100('gate_duty')}, gate_smooth: {p100('gate_smooth')},",
+    f"        gate_cue: self.gate_cue.value(), gate_mix: {p100('gate_mix')}, gate_gain_db: self.gate_gain.value() as f64,",
     f"        mix: {p100('mix')}, out_db: self.out_gain.value() as f64,",
     "        out_hp: self.out_hp.value() as f64, out_lp: self.out_lp.value() as f64, mono_sub: self.mono_sub.value() as f64,",
     f"        comp: {p100('comp')}, flt_mode: self.out_flt_mode.value() as u8,",

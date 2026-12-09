@@ -142,6 +142,12 @@ pub struct SatVerbParams {
     pub gate_duty: FloatParam,
     #[id = "gate_smooth"]
     pub gate_smooth: FloatParam,
+    #[id = "gate_cue"]
+    pub gate_cue: BoolParam,
+    #[id = "gate_mix"]
+    pub gate_mix: FloatParam,
+    #[id = "gate_gain"]
+    pub gate_gain: FloatParam,
     #[id = "dly_on"]
     pub dly_on: BoolParam,
     #[id = "dly_mode"]
@@ -1002,6 +1008,9 @@ impl SatVerbParams {
             gate_arp_div: IntParam::new("Gate Arp Division", 3, IntRange::Linear { min: 0, max: 19 }),
             gate_duty: FloatParam::new("Gate Duty", 50.0, FloatRange::Linear { min: 5.0, max: 95.0 }).with_unit(" %").with_step_size(0.1),
             gate_smooth: FloatParam::new("Gate Smooth", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            gate_cue: BoolParam::new("Gate Cue", false),
+            gate_mix: FloatParam::new("Gate Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            gate_gain: FloatParam::new("Gate Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             dly_on: BoolParam::new("Delay", false),
             dly_mode: IntParam::new("Delay Mode", 0, IntRange::Linear { min: 0, max: 3 }),
             dly_sync: IntParam::new("Delay Sync", 1, IntRange::Linear { min: 0, max: 1 }),
@@ -1476,6 +1485,9 @@ impl SatVerbParams {
             gate_arp_div: IntParam::new("Gate Arp Division", over(59).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_arp_div.value()), IntRange::Linear { min: 0, max: 19 }),
             gate_duty: FloatParam::new("Gate Duty", over(60).unwrap_or(self.gate_duty.value()), FloatRange::Linear { min: 5.0, max: 95.0 }).with_unit(" %").with_step_size(0.1),
             gate_smooth: FloatParam::new("Gate Smooth", over(61).unwrap_or(self.gate_smooth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            gate_cue: BoolParam::new("Gate Cue", over(139).map(|v| v > 0.5).unwrap_or(self.gate_cue.value())),
+            gate_mix: FloatParam::new("Gate Mix", over(148).unwrap_or(self.gate_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            gate_gain: FloatParam::new("Gate Gain", over(149).unwrap_or(self.gate_gain.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             dly_on: BoolParam::new("Delay", over(40).map(|v| v > 0.5).unwrap_or(self.dly_on.value())),
             dly_mode: IntParam::new("Delay Mode", over(41).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_mode.value()), IntRange::Linear { min: 0, max: 3 }),
             dly_sync: IntParam::new("Delay Sync", over(42).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_sync.value()), IntRange::Linear { min: 0, max: 1 }),
@@ -1940,6 +1952,9 @@ impl SatVerbParams {
             gate_arp_div: self.gate_arp_div.value(),
             gate_duty: self.gate_duty.value(),
             gate_smooth: self.gate_smooth.value(),
+            gate_cue: self.gate_cue.value(),
+            gate_mix: self.gate_mix.value(),
+            gate_gain: self.gate_gain.value(),
             dly_on: self.dly_on.value(),
             dly_mode: self.dly_mode.value(),
             dly_sync: self.dly_sync.value(),
@@ -2388,6 +2403,9 @@ impl SatVerbParams {
             59 => self.gate_arp_div.as_ptr(),
             60 => self.gate_duty.as_ptr(),
             61 => self.gate_smooth.as_ptr(),
+            139 => self.gate_cue.as_ptr(),
+            148 => self.gate_mix.as_ptr(),
+            149 => self.gate_gain.as_ptr(),
             40 => self.dly_on.as_ptr(),
             41 => self.dly_mode.as_ptr(),
             42 => self.dly_sync.as_ptr(),

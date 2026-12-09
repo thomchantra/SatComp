@@ -209,6 +209,11 @@ pub struct ChainParams {
     pub gate_arp_div: usize,
     pub gate_duty: f64,
     pub gate_smooth: f64,
+    /// CUE: the gate stage outputs the key after its filters (DRY / EXT), to set the key by ear
+    pub gate_cue: bool,
+    /// the stage's MIX (gated against the signal going in) and GAIN (dB, after the mix)
+    pub gate_mix: f64,
+    pub gate_gain_db: f64,
     pub mix: f64,
     pub out_db: f64,
     /// OUT stage on the wet before MIX (Hz): HP (20 = off), LP (20000 = off), MONO SUB = a side-only high-pass (20 = off)
@@ -267,6 +272,9 @@ impl Default for ChainParams {
             gate_arp_div: 3,
             gate_duty: 0.5,
             gate_smooth: 0.0,
+            gate_cue: false,
+            gate_mix: 1.0,
+            gate_gain_db: 0.0,
             mix: 1.0,
             out_db: 0.0,
             out_hp: 20.0,
@@ -362,6 +370,11 @@ pub struct Chain {
     key: KeyInput,
     /// the gate envelope as applied (any source), ARP's phase and its step per sample, its edge width (share of a period)
     genv: f64,
+    /// the gate stage's MIX and linear GAIN: targets and the smoothed values in use
+    gmix_t: f64,
+    ggain_t: f64,
+    gmix: f64,
+    ggain: f64,
     arp_ph: f64,
     arp_inc: f64,
     arp_w: f64,
@@ -414,6 +427,10 @@ impl Chain {
             gate: Gate::default(),
             key: KeyInput::new(),
             genv: 0.0,
+            gmix_t: 1.0,
+            ggain_t: 1.0,
+            gmix: 1.0,
+            ggain: 1.0,
             arp_ph: 0.0,
             arp_inc: 0.0,
             arp_w: 0.0,
@@ -500,6 +517,8 @@ impl Chain {
         q.gate_duty = duty;
         self.arp_w = (q.gate_smooth.clamp(0.0, 1.0) * 0.5 * duty.min(1.0 - duty)).max(0.0005 / period_s).min(0.5 * duty.min(1.0 - duty));
         self.gate.set(q.gate_thresh_db, q.gate_hyst_db, q.gate_attack_ms, q.gate_hold_ms, q.gate_release_ms, sr);
+        self.gmix_t = q.gate_mix.clamp(0.0, 1.0);
+        self.ggain_t = 10f64.powf(q.gate_gain_db.clamp(-24.0, 12.0) / 20.0);
         self.range = if q.gate_range_db <= -89.0 { 0.0 } else { 10f64.powf(q.gate_range_db.min(0.0) / 20.0) };
         self.out_g = 10f64.powf(q.out_db / 20.0);
         self.out_flt.set(q.out_hp, q.out_lp);
@@ -779,6 +798,7 @@ impl Chain {
     fn gate_slot(&mut self, v: [f64; 2], x: [f64; 2], key: Option<[f64; 2]>) -> [f64; 2] {
         self.pk[1] = self.pk[1].max(v[0].abs().max(v[1].abs()));
         let mut w = v;
+        let mut cue: Option<[f64; 2]> = None;
         if self.p.gate_on {
             let env = match self.p.gate_src {
                 SRC_MIDI => self.gate.step_held(self.notes > 0),
@@ -786,6 +806,7 @@ impl Chain {
                 src => {
                     let raw = if src == SRC_EXT { key.unwrap_or([0.0; 2]) } else { x };
                     let kx = self.key.tick(Some(raw), 0);
+                    cue = Some(kx);
                     let lvl = self.det.step(kx[0].abs().max(kx[1].abs()));
                     self.pk[3] = self.pk[3].max(lvl);
                     self.gate.step_level(lvl)
@@ -794,6 +815,27 @@ impl Chain {
             self.genv = env;
             let gg = if self.p.gate_mode == GATE_DUCK { 1.0 - (1.0 - self.range) * env } else { self.range + (1.0 - self.range) * env };
             w = [v[0] * gg, v[1] * gg];
+            // MIX (the gated signal against what went in) and GAIN: smoothed so a drag does not zipper; both at rest = untouched
+            self.gmix += (self.gmix_t - self.gmix) * 0.002;
+            self.ggain += (self.ggain_t - self.ggain) * 0.002;
+            if (self.gmix_t - self.gmix).abs() < 1e-6 {
+                self.gmix = self.gmix_t;
+            }
+            if (self.ggain_t - self.ggain).abs() < 1e-6 {
+                self.ggain = self.ggain_t;
+            }
+            if self.gmix != 1.0 {
+                w = [v[0] + (w[0] - v[0]) * self.gmix, v[1] + (w[1] - v[1]) * self.gmix];
+            }
+            if self.ggain != 1.0 {
+                w = [w[0] * self.ggain, w[1] * self.ggain];
+            }
+            // CUE: what the detector hears (the key after HP / LP), instead of the stage's output
+            if self.p.gate_cue {
+                if let Some(k) = cue {
+                    w = k;
+                }
+            }
         }
         self.pk[2] = self.pk[2].max(w[0].abs().max(w[1].abs()));
         w

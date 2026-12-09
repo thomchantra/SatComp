@@ -106,6 +106,9 @@ pub struct Shared {
     pub spec_vis_ms: AtomicU64,
     /// OUT COMP's most gain reduction (dB) since the editor last read it
     pub comp_gr: AtomicF32,
+    /// the GATE page's meters: the peak going into the gate (fetch_max / swap(0)) and the external sidechain's per side
+    pub gate_in: AtomicF32,
+    pub scpk: [AtomicF32; 2],
 }
 
 impl Shared {
@@ -138,6 +141,8 @@ impl Shared {
             dry_side: Arc::new(TapRing::new()),
             spec_vis_ms: AtomicU64::new(0),
             comp_gr: AtomicF32::new(0.0),
+            gate_in: AtomicF32::new(0.0),
+            scpk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
         }
     }
 
@@ -162,6 +167,7 @@ struct Taps {
     grains: [[f32; 3]; GRAINS],
     ipk: [f32; 2],
     opk: [f32; 2],
+    scpk: [f32; 2],
     ms_in: f64,
     ms_out: f64,
     ms_c: f64,
@@ -177,6 +183,7 @@ impl Taps {
             grains: [[0.0; 3]; GRAINS],
             ipk: [0.0; 2],
             opk: [0.0; 2],
+            scpk: [0.0; 2],
             ms_in: 0.0,
             ms_out: 0.0,
             ms_c: 1.0 - (-1.0 / (0.3 * sr)).exp(),
@@ -310,6 +317,10 @@ impl Plugin for SatVerb {
             }
             let x = [l[i] as f64, r[i] as f64];
             let key = sc_pair.map(|(a, b)| [a[i] as f64, b[i] as f64]);
+            if let Some(k) = key {
+                tp.scpk[0] = tp.scpk[0].max(k[0].abs() as f32);
+                tp.scpk[1] = tp.scpk[1].max(k[1].abs() as f32);
+            }
             let y = e.tick_key(x, key);
             let y = if bypass { x } else { y };
             l[i] = y[0] as f32;
@@ -341,6 +352,7 @@ impl Plugin for SatVerb {
                 let pk = e.take_peaks();
                 sh.scope.push(pk[2] as f32, pk[1] as f32);
                 sh.kscope.push(pk[3] as f32, pk[3] as f32);
+                sh.gate_in.fetch_max(pk[1] as f32, Ordering::Relaxed);
                 let dpk = std::mem::take(&mut e.delay.pk);
                 sh.dscope.push(dpk as f32, pk[0] as f32);
                 tp.gn += 1;
@@ -371,8 +383,12 @@ impl Plugin for SatVerb {
         if tp.opk[0].max(tp.opk[1]) > 1.0 {
             sh.clip.store(true, Ordering::Relaxed);
         }
+        for c in 0..2 {
+            sh.scpk[c].fetch_max(tp.scpk[c], Ordering::Relaxed);
+        }
         tp.ipk = [0.0; 2];
         tp.opk = [0.0; 2];
+        tp.scpk = [0.0; 2];
         sh.tempo.store(e.tempo() as f32, Ordering::Relaxed);
         sh.reso_root.store(e.reso_root() as f32, Ordering::Relaxed);
         for (a, v) in sh.activity.iter().zip(e.activity()) {

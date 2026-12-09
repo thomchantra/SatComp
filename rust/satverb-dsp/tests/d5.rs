@@ -258,3 +258,55 @@ fn the_gate_key_filter_applies_to_the_dry_key() {
     assert!(run(&p) > 0.4, "open without the filter");
     assert!(run(&ChainParams { gate_sc_hp: 2000.0, ..p }) < 1e-3, "closed: the HP takes the tone out of the key");
 }
+
+/// GATE page pass 7: the stage's MIX blends the gated signal with what went in, GAIN trims it after, CUE swaps in the key
+/// (after its filters); the defaults leave the gate as it was.
+#[test]
+fn the_gate_stage_has_mix_gain_and_cue() {
+    use satverb_dsp::chain::{Chain, ChainParams, SRC_ARP};
+    let sr = 48000.0;
+    // ARP at a closed floor (RANGE -inf, 0 % duty is not allowed: 5 %) so the gate is mostly shut; compare the level
+    let mut base = ChainParams { gate_on: true, gate_src: SRC_ARP, gate_arp_sync: false, gate_arp_hz: 10.0, gate_duty: 0.05, mix: 1.0, ..ChainParams::default() };
+    base.delay.on = false;
+    base.reverbs.iter_mut().for_each(|r| r.on = false);
+    base.textures.iter_mut().for_each(|t| t.on = false);
+    let level = |p: &ChainParams| {
+        let mut c = Chain::new(sr);
+        c.set(p);
+        let y: Vec<f64> = (0..48000).map(|_| c.tick([0.5, 0.5])[0]).collect();
+        y[24000..].iter().map(|v| v * v).sum::<f64>() / 24000.0
+    };
+    let gated = level(&base);
+    assert!(gated < 0.25 * 0.2, "mostly shut: {gated}");
+    // MIX 0: the signal going in, whole
+    let dry = level(&ChainParams { gate_mix: 0.0, ..base });
+    assert!((dry - 0.25).abs() < 1e-3, "{dry}");
+    // MIX 0.5 sits between
+    let half = level(&ChainParams { gate_mix: 0.5, ..base });
+    assert!(half > gated && half < dry, "{gated} {half} {dry}");
+    // GAIN +6.02 dB = x2 in amplitude
+    let g = level(&ChainParams { gate_gain_db: 6.0206, ..base });
+    assert!((g / gated - 4.0).abs() < 0.05, "{}", g / gated);
+}
+
+/// CUE (DRY key): the stage outputs the filtered key, so an HP at 2 kHz leaves a low tone nearly silent.
+#[test]
+fn cue_plays_the_key_after_its_filters() {
+    use satverb_dsp::chain::{Chain, ChainParams};
+    let sr = 48000.0;
+    let mut p = ChainParams { gate_on: true, gate_thresh_db: -20.0, mix: 1.0, ..ChainParams::default() };
+    p.delay.on = false;
+    p.reverbs.iter_mut().for_each(|r| r.on = false);
+    p.textures.iter_mut().for_each(|t| t.on = false);
+    let tone = |i: usize| 0.5 * (2.0 * std::f64::consts::PI * 100.0 * i as f64 / sr).sin();
+    let level = |p: &ChainParams| {
+        let mut c = Chain::new(sr);
+        c.set(p);
+        let y: Vec<f64> = (0..48000).map(|i| c.tick([tone(i), tone(i)])[0]).collect();
+        (y[24000..].iter().map(|v| v * v).sum::<f64>() / 24000.0).sqrt()
+    };
+    let open_cue = level(&ChainParams { gate_cue: true, gate_thresh_db: -80.0, ..p });
+    assert!(open_cue > 0.3, "unfiltered key = the tone: {open_cue}");
+    let filtered = level(&ChainParams { gate_cue: true, gate_sc_hp: 2000.0, gate_thresh_db: -80.0, ..p });
+    assert!(filtered < 0.01, "HP 2 kHz removes it: {filtered}");
+}
