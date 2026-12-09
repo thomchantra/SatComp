@@ -4861,25 +4861,32 @@ impl<'a> Gui<'a> {
         let (on, ch, note, vel) = (v & (1 << 30) != 0, ((v >> 24) & 31) as u8, ((v >> 8) & 127) as i32, v & 127);
         let d = self.env.dsp;
         let passes = (d.gate_channel == 0 || d.gate_channel == ch) && (d.gate_note < 0 || d.gate_note == note);
-        let flash = heard && self.now - self.midi_t < 0.12;
+        // three fields: a static MIDI tag that flashes while a note is down (or for a moment after), the note, the channel
+        let flash = heard && passes;
+        let w0 = 44.0f32.min(w * 0.3);
+        let w1 = ((w - w0) * 0.55).floor();
+        let w2 = w - w0 - w1;
         self.setc(false);
-        if flash && passes {
-            self.cv.fill(x, y, w, h);
+        if flash {
+            self.cv.fill(x, y, w0, h);
             self.cv.setbg();
         } else {
-            self.cv.boxr(x, y, w, h);
+            self.cv.boxr(x, y, w0, h);
         }
         self.cv.set_font(1);
         let ty = y + ((h - 8.0) * 0.5).floor();
-        if !heard {
-            self.cv.text(x + 4.0, ty, "NO MIDI");
-        } else {
+        self.cv.text(x + 4.0, ty, "MIDI");
+        self.setc(false);
+        self.cv.boxr(x + w0, y, w1, h);
+        self.cv.boxr(x + w0 + w1, y, w2, h);
+        if heard {
             let keep = self.dk;
             if !passes {
                 self.set_dk(keep * 0.5);
             }
-            let t = if on { format!("ON {} v{} ch{}", note_name(note), vel, ch) } else { format!("OFF {} ch{}", note_name(note), ch) };
-            self.cv.text(x + 4.0, ty, &t);
+            let nt = if on { format!("{} v{}", note_name(note), vel) } else { note_name(note) };
+            self.cv.text(x + w0 + 4.0, ty, &nt);
+            self.cv.text(x + w0 + w1 + 4.0, ty, &format!("CH{}", ch));
             self.set_dk(keep);
         }
         self.setc(false);
