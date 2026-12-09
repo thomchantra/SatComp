@@ -73,6 +73,7 @@ add(76, "note_len", "Note Length", "f", 0, 2000, 0, 1, " ms")  # 0 = GATE: the n
 # OUTPUT
 add(47, "mix", "Mix", "f", 0, 100, 100, 1, " %")
 add(22, "out_gain", "Out Gain", "f", -24, 12, 0, 0.1, " dB")
+add(77, "mute", "Mute", "bool", 0, 1, 0)                       # silences the audio out (MIDI out keeps going); BYPASS wins
 add(26, "bypass", "Bypass", "bool", 0, 1, 0)
 
 import specgen
@@ -91,7 +92,7 @@ MAP = [
     "        out_mode: v.out_mode, out_note: v.out_note, out_ch: v.out_ch, map_mode: v.map_mode, map_target: v.map_target, map_cc: v.map_cc,",
     "        map_vel: v.map_vel, map_in_lo: v.map_in_lo as f64, map_in_hi: v.map_in_hi as f64, map_out_lo: v.map_out_lo as f64,",
     "        map_out_hi: v.map_out_hi as f64, map_curve: v.map_curve as f64, map_smooth: v.map_smooth as f64, note_len: v.note_len as f64,",
-    "        mix: v.mix as f64, out_gain: v.out_gain as f64, bypass: v.bypass,",
+    "        mix: v.mix as f64, out_gain: v.out_gain as f64, mute: v.mute, bypass: v.bypass,",
     "    }",
 ]
 

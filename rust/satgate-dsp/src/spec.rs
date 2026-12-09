@@ -9,7 +9,7 @@ use crate::GateParams;
 use satcomp_dsp::shapers::Curve;
 
 /// Highest UI slot number + 1.
-pub const SLOTS: usize = 77;
+pub const SLOTS: usize = 78;
 
 /// (slot number, id, min, max, default) for every parameter.
 pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
@@ -69,6 +69,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (76, "note_len", 0.0, 2000.0, 0.0),
     (47, "mix", 0.0, 100.0, 100.0),
     (22, "out_gain", -24.0, 12.0, 0.0),
+    (77, "mute", 0.0, 1.0, 0.0),
     (26, "bypass", 0.0, 1.0, 0.0),
 ];
 
@@ -130,6 +131,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 76, id: "note_len", name: "Note Length", kind: Kind::Float, min: 0.0, max: 2000.0, default: 0.0, step: 1.0, unit: "ms", choices: &[] },
     ParamSpec { slot: 47, id: "mix", name: "Mix", kind: Kind::Float, min: 0.0, max: 100.0, default: 100.0, step: 1.0, unit: "%", choices: &[] },
     ParamSpec { slot: 22, id: "out_gain", name: "Out Gain", kind: Kind::Float, min: -24.0, max: 12.0, default: 0.0, step: 0.1, unit: "dB", choices: &[] },
+    ParamSpec { slot: 77, id: "mute", name: "Mute", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
     ParamSpec { slot: 26, id: "bypass", name: "Bypass", kind: Kind::Bool, min: 0.0, max: 1.0, default: 0.0, step: 1.0, unit: "", choices: &[] },
 ];
 
@@ -192,6 +194,7 @@ pub struct Values {
     pub note_len: f32,
     pub mix: f32,
     pub out_gain: f32,
+    pub mute: bool,
     pub bypass: bool,
 }
 
@@ -255,6 +258,7 @@ impl Default for Values {
             note_len: 0.0f32,
             mix: 100.0f32,
             out_gain: 0.0f32,
+            mute: false,
             bypass: false,
         }
     }
@@ -320,6 +324,7 @@ impl Values {
             76 => self.note_len,
             47 => self.mix,
             22 => self.out_gain,
+            77 => self.mute as i32 as f32,
             26 => self.bypass as i32 as f32,
             _ => return None,
         })
@@ -386,6 +391,7 @@ impl Values {
             76 => self.note_len = (((((v - 0.0) / (2000.0 - 0.0)).clamp(0.0, 1.0) * (2000.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 2000.0),
             47 => self.mix = (((((v - 0.0) / (100.0 - 0.0)).clamp(0.0, 1.0) * (100.0 - 0.0) + 0.0) / 1.0).round() * 1.0).clamp(0.0, 100.0),
             22 => self.out_gain = (((((v - -24.0) / (12.0 - -24.0)).clamp(0.0, 1.0) * (12.0 - -24.0) + -24.0) / 0.1).round() * 0.1).clamp(-24.0, 12.0),
+            77 => self.mute = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             26 => self.bypass = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             _ => return false,
         }
@@ -413,7 +419,7 @@ pub fn to_dsp(v: &Values, env_curve: Curve) -> GateParams {
         out_mode: v.out_mode, out_note: v.out_note, out_ch: v.out_ch, map_mode: v.map_mode, map_target: v.map_target, map_cc: v.map_cc,
         map_vel: v.map_vel, map_in_lo: v.map_in_lo as f64, map_in_hi: v.map_in_hi as f64, map_out_lo: v.map_out_lo as f64,
         map_out_hi: v.map_out_hi as f64, map_curve: v.map_curve as f64, map_smooth: v.map_smooth as f64, note_len: v.note_len as f64,
-        mix: v.mix as f64, out_gain: v.out_gain as f64, bypass: v.bypass,
+        mix: v.mix as f64, out_gain: v.out_gain as f64, mute: v.mute, bypass: v.bypass,
     }
 }
 

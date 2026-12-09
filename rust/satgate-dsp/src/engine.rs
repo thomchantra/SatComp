@@ -172,6 +172,7 @@ pub struct GateEngine {
     og_t: f64,
     og_s: f64,
     byp_s: f64,
+    mute_s: f64,
     cue_s: f64,
     sm_c: f64,
     byp_c: f64,
@@ -267,6 +268,7 @@ impl GateEngine {
             og_t: 1.0,
             og_s: 1.0,
             byp_s: 0.0,
+            mute_s: 0.0,
             cue_s: 0.0,
             sm_c: 1.0,
             byp_c: 1.0,
@@ -473,6 +475,7 @@ impl GateEngine {
         }
         if self.snap {
             self.byp_s = if p.bypass || p.out_mode == OUT_MIDI { 1.0 } else { 0.0 };
+            self.mute_s = if p.mute && !p.bypass { 1.0 } else { 0.0 };
             self.cue_s = if self.cue_active() { 1.0 } else { 0.0 };
             self.snap = false;
         }
@@ -772,6 +775,16 @@ impl GateEngine {
             for c in 0..2 {
                 out[c] += (dry[c] - out[c]) * self.byp_s;
             }
+        }
+
+        // MUTE: the audio out silenced (BYPASS wins)
+        let mute_t = if self.p.mute && !bypass { 1.0 } else { 0.0 };
+        self.mute_s += (mute_t - self.mute_s) * self.byp_c;
+        if (self.mute_s - mute_t).abs() < 1e-6 {
+            self.mute_s = mute_t;
+        }
+        if self.mute_s > 0.0 {
+            out = [out[0] * (1.0 - self.mute_s), out[1] * (1.0 - self.mute_s)];
         }
 
         // telemetry
@@ -1368,5 +1381,15 @@ mod tests {
         assert!((e.env_len_s() - 0.5).abs() < 1e-9, "1/4 at 120 BPM");
         e.set_params(&GateParams { sync: 1, env_div: 9, env_len: 333.0, len_ms: true, ..GateParams::default() });
         assert!((e.env_len_s() - 0.333).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mute_silences_the_audio_but_not_the_midi_and_bypass_wins() {
+        let x = bursts(&[0.5, 0.5]);
+        let (y, e) = run(&GateParams { mute: true, ..midi_base() }, &x, None, &[]);
+        assert!(y.iter().all(|v| *v == 0.0));
+        assert_eq!(midi_of(&e).iter().filter(|o| matches!(o.msg, MidiMsg::On { .. })).count(), 2);
+        let (y, _) = run(&GateParams { mute: true, bypass: true, ..midi_base() }, &x, None, &[]);
+        assert!(x.iter().zip(y.iter()).all(|(a, b)| (a - b).abs() < 1e-6));
     }
 }

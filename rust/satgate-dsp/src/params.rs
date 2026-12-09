@@ -207,6 +207,8 @@ pub struct GateParams {
     /// 0..100 %: the processed path against the dry input (latency-aligned)
     pub mix: f64,
     pub out_gain: f64,
+    /// silences the audio out (MIDI out keeps going: drums triggering a sampler on the same track); BYPASS wins
+    pub mute: bool,
     pub bypass: bool,
 }
 
