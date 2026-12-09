@@ -49,6 +49,10 @@ const SH_RECT: i32 = 10;
 /// Samples the processed path runs past the latency after resting, before the fade back to it starts (the saturators'
 /// rewarm and smoothers settle).
 const WAKE_N: usize = 64;
+/// How long a MORPH target keeps running after the crossfade has left it, seconds (against restarting it on every wobble).
+const TG_HOLD_S: f64 = 0.02;
+/// The history a restarted MORPH target is warmed on, samples (up to; at least half): ~20 ms at 48 kHz.
+const TG_WARM_N: usize = 960;
 /// The least drive a target shaper runs at (a target at drive 0 would be the clean signal).
 const TARGET_DRIVE: f64 = 40.0;
 
@@ -141,6 +145,8 @@ pub struct GateEngine {
     pub smoothing: bool,
     /// shaper crossfade time when the shape changes, ms
     pub morph_ms: f64,
+    /// the MODE's targets never rest (a reference for measuring what resting them costs in sound)
+    pub targets_always: bool,
     key: KeyInput,
     det: Detector,
     gate: Gate,
@@ -159,6 +165,10 @@ pub struct GateEngine {
     sat_key: Option<(i32, u64, i32, i32, bool, u64, bool, u64)>,
     n_t: usize,
     t_on: bool,
+    /// which targets run, the samples left of each one's hold once the crossfade has left it, and the hold length
+    tg_run: [bool; MAX_T],
+    tg_hold: [u32; MAX_T],
+    tg_hold_n: u32,
     /// CRUSH's sample-and-hold: the held sample and the phase towards the next grab
     sh_v: [f64; 2],
     sh_ph: f64,
@@ -254,6 +264,7 @@ impl GateEngine {
             snap: true,
             smoothing: true,
             morph_ms: 30.0,
+            targets_always: false,
             key: KeyInput::new(),
             det: Detector::default(),
             gate: Gate::default(),
@@ -267,6 +278,9 @@ impl GateEngine {
             sat_key: None,
             n_t: 0,
             t_on: false,
+            tg_run: [false; MAX_T],
+            tg_hold: [0; MAX_T],
+            tg_hold_n: 960,
             sh_v: [0.0; 2],
             sh_ph: 0.0,
             ph_ring: StereoDelay::new(),
@@ -456,6 +470,7 @@ impl GateEngine {
             self.p_c = one_pole(sr, 0.001);
             self.sc_len = ((sr * ScopeRing::BUCKET_S).round() as usize).max(1);
             self.ph_max = (PH_MAX_S * sr).min((PH_RING - 4) as f64);
+            self.tg_hold_n = (TG_HOLD_S * sr).round() as u32;
         }
         self.key.derive(0.0, p.sc_hp, p.sc_lp, sr);
         self.det.set(p.rms_ms, sr);
@@ -629,6 +644,40 @@ impl GateEngine {
         }
     }
 
+    /// Restart target `j` mid-signal: settle it at the quietest of the samples TG_WARM_N / 2 .. TG_WARM_N back, then run it over
+    /// what it heard since (its input is the delayed input, gated in POST), so its DC blocker and even-part filters have seen
+    /// the signal instead of taking one sample of it for DC. The outputs are dropped.
+    fn wake_target(&mut self, j: usize) {
+        let post = self.p.stage == STAGE_POST;
+        let (inp, g, la) = (&self.inp, &self.g_ring, self.la);
+        // `inp` and `g_ring` hold this sample already: d samples back is tap(la + d) / tap(d)
+        let xh = |d: usize| -> [f64; 2] {
+            let a = inp.tap(la + d);
+            if post {
+                let gd = g.tap(d);
+                [a[0] * gd, a[1] * gd]
+            } else {
+                a
+            }
+        };
+        let mut d0 = TG_WARM_N;
+        let mut m = f64::MAX;
+        for d in TG_WARM_N / 2..=TG_WARM_N {
+            let x = xh(d);
+            let v = x[0].abs().max(x[1].abs());
+            if v < m {
+                m = v;
+                d0 = d;
+            }
+        }
+        let sm = self.smoothing;
+        self.tg[j].rewarm();
+        for d in (1..=d0).rev() {
+            let x = xh(d);
+            self.tg[j].tick(x, sm);
+        }
+    }
+
     /// The sat stage on `x`: A, pushed by the MODE by p.
     #[inline]
     fn sat_stage(&mut self, x: [f64; 2]) -> [f64; 2] {
@@ -651,20 +700,39 @@ impl GateEngine {
             return y;
         }
         let n = self.n_t;
-        if n == 0 || (p <= 1e-6 && self.p_t <= 0.0) {
+        if n == 0 || (!self.targets_always && p <= 1e-6 && self.p_t <= 0.0) {
             self.t_on = false;
+            self.tg_run = [false; MAX_T];
             return a;
         }
         if !self.t_on {
-            for s in self.tg.iter_mut().take(n) {
-                s.rewarm();
-            }
             self.sh_ph = 1.0;
             self.t_on = true;
         }
+        // along A -> o[0] -> .. -> o[n - 1]: segment k blends o[k - 1] (A for k = 0) into o[k], so only those two run; the
+        // others rest (MORPH's chain: o[1] past p = 1/3, o[2] past 2/3) after a short hold, rewarmed when they are needed again.
+        // A target always leaves at a weight of 0 (no step); the one-target modes run it whenever the push is on, as before.
+        let pos = p * n as f64;
+        let k = (pos.floor() as usize).min(n - 1);
+        let f = pos - k as f64;
         let mut o = [[0.0; 2]; MAX_T];
-        for k in 0..n {
-            o[k] = self.tg[k].tick(x, sm);
+        for j in 0..n {
+            if j == k || j + 1 == k || self.targets_always {
+                self.tg_hold[j] = self.tg_hold_n;
+                if !self.tg_run[j] {
+                    self.wake_target(j);
+                    self.tg_run[j] = true;
+                }
+            } else if self.tg_run[j] {
+                if self.tg_hold[j] == 0 {
+                    self.tg_run[j] = false;
+                } else {
+                    self.tg_hold[j] -= 1;
+                }
+            }
+            if self.tg_run[j] {
+                o[j] = self.tg[j].tick(x, sm);
+            }
         }
         if self.p.mode == MODE_CRUSH {
             // sample-and-hold of 1 + 15 p samples on the target
@@ -675,10 +743,6 @@ impl GateEngine {
             }
             o[0] = self.sh_v;
         }
-        // along A -> o[0] -> .. -> o[n - 1]
-        let pos = p * n as f64;
-        let k = (pos.floor() as usize).min(n - 1);
-        let f = pos - k as f64;
         let lo = if k == 0 { a } else { o[k - 1] };
         let hi = o[k];
         [lo[0] + (hi[0] - lo[0]) * f, lo[1] + (hi[1] - lo[1]) * f]
@@ -774,6 +838,7 @@ impl GateEngine {
             if !self.resting {
                 self.resting = true;
                 self.t_on = false;
+                self.tg_run = [false; MAX_T];
             }
         } else if self.resting {
             self.resting = false;
@@ -1504,5 +1569,44 @@ mod tests {
         let (y, e) = run(&GateParams { mute: true, ..base }, &x, None, &[]);
         assert!(e.resting);
         assert!(y.iter().all(|v| *v == 0.0));
+    }
+
+    /// MORPH rests the targets the crossfade is not using and warms them on what they missed when it comes back to them: the
+    /// output stays close to targets that never rest (decaying hits that walk the push up and down the chain, x1 and x4).
+    #[test]
+    fn resting_morph_targets_stays_close_to_never_resting_them() {
+        let x: Vec<f32> = (0..48000)
+            .map(|i| {
+                let t = (i % 7200) as f64 / SR;
+                ((2.0 * PI * 90.0 * t).sin() * 0.8 * (-t * 9.0).exp() + (2.0 * PI * 1300.0 * i as f64 / SR).sin() * 0.05) as f32
+            })
+            .collect();
+        for os in [0, 2] {
+            let p = GateParams { drive: 30.0, depth: 90.0, os, thresh: -20.0, release: 60.0, ..GateParams::default() };
+            let render = |always: bool| {
+                let mut e = GateEngine::new(SR);
+                e.targets_always = always;
+                e.set_params(&p);
+                let mut y = Vec::new();
+                for c in x.chunks(512) {
+                    let (mut l, mut r) = (c.to_vec(), c.to_vec());
+                    e.process(&mut l, &mut r, None, &[]);
+                    y.extend(l);
+                }
+                y
+            };
+            let (a, b) = (render(true), render(false));
+            let (mut mx, mut ss, mut sy) = (0.0f64, 0.0f64, 0.0f64);
+            for (u, v) in a.iter().zip(b.iter()) {
+                let d = (*u - *v) as f64;
+                mx = mx.max(d.abs());
+                ss += d * d;
+                sy += (*u as f64) * (*u as f64);
+            }
+            let rel = 10.0 * (ss / sy).log10();
+            // (-34 dB / 0.15 here; the engine before target resting, which rewarmed every target on one sample at each hit,
+            // scored -18 dB / 0.52)
+            assert!(rel < -30.0 && mx < 0.25, "os {os}: rms {rel:.1} dB re the output, max {mx}");
+        }
     }
 }

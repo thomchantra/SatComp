@@ -150,6 +150,8 @@ fn main() {
             continue;
         }
         let mut e = GateEngine::new(SR);
+        // XB_REF: the MODE's targets never rest, the reference for what resting them changes
+        e.targets_always = std::env::var("XB_REF").is_ok();
         e.set_params(&p);
         e.set_tempo(120.0);
         let mut times = Vec::with_capacity(blocks);
