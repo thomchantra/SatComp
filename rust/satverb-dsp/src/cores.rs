@@ -284,6 +284,20 @@ const FDN_MS: [[f64; 8]; 6] = [
 ];
 const FDN_SIZE: [(f64, f64); 6] = [(0.4, 1.6), (0.5, 2.0), (0.6, 2.5), (0.3, 2.0), (0.5, 1.8), (0.5, 2.2)];
 
+/// What SIZE means in ms, for the display: the mean delay-line length of an FDN kind (`cores::ROOM` ..), the plate's first
+/// tank delay, at SIZE 0..1.
+pub fn fdn_size_ms(kind: u8, size: f64) -> f64 {
+    let ki = row(kind);
+    let (lo, hi) = FDN_SIZE[ki];
+    let s = lo * (hi / lo).powf(size.clamp(0.0, 1.0));
+    let l: Vec<f64> = FDN_MS[ki].iter().copied().filter(|v| *v > 0.0).collect();
+    s * l.iter().sum::<f64>() / l.len() as f64
+}
+
+pub fn plate_size_ms(size: f64) -> f64 {
+    4453.0 / P_SR * 1000.0 * (0.5 * 3f64.powf(size.clamp(0.0, 1.0))).min(1.55)
+}
+
 /// A kind's row in the tables.
 fn row(kind: u8) -> usize {
     match kind {

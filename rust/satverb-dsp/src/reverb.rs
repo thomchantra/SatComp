@@ -354,3 +354,22 @@ mod tests {
         assert_eq!(diff(&run(hall, 4800), &run(ReverbParams { early: 1.0, bloom: 0.0, ..hall }, 4800)), 0.0, "HALL has none");
     }
 }
+
+/// SIZE (0..1) of reverb `algo` as a length in ms (the mean delay line; PLATE its first tank delay): the display's unit.
+pub fn size_ms(algo: u8, size: f64) -> f64 {
+    match algo {
+        PLATE => cores::plate_size_ms(size),
+        VAST => crate::vast::size_ms(size),
+        a => cores::fdn_size_ms(
+            match a {
+                ROOM => cores::ROOM,
+                CLOUD => cores::CLOUD,
+                TANK => cores::TANK,
+                CHAMBER => cores::CHAMBER,
+                TILE => cores::TILE,
+                _ => cores::HALL,
+            },
+            size,
+        ),
+    }
+}

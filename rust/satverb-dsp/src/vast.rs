@@ -28,6 +28,11 @@ const AP_MS: [[f64; APS]; SEGS] = [
 const DL_MS: [f64; SEGS] = [113.3, 131.9, 97.1, 149.3, 121.7, 139.1, 107.9, 157.3];
 /// SIZE 0..1 scales the lengths across this range.
 pub const SIZE: (f64, f64) = (0.4, 3.0);
+/// SIZE in ms for the display: the mean of the long delays at SIZE 0..1.
+pub fn size_ms(size: f64) -> f64 {
+    let s = SIZE.0 * (SIZE.1 / SIZE.0).powf(size.clamp(0.0, 1.0));
+    s * DL_MS.iter().sum::<f64>() / SEGS as f64
+}
 pub const DIFF_MAX: f64 = 0.91;
 /// `half`'s output scale: its tail came out 2.4 dB over the full ring's at note-off (Mirage on the saw chord), matched here
 pub const HALF_OUT: f64 = 0.38;

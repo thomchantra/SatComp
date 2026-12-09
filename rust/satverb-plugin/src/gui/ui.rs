@@ -940,6 +940,15 @@ impl<'a> Widgets<'a> for Gui<'a> {
     }
     fn fmt(&self, n: usize, v: f32) -> String {
         let d = &self.env.dsp;
+        // SIZE reads as the loop's length in ms (the mean delay line), not a percentage
+        if let Some((a, o)) = rvb_of(n) {
+            if RVB_CANON.get(o) == Some(&R_SIZE) {
+                return ms(satverb_dsp::reverb::size_ms(a, (v / 100.0) as f64) as f32);
+            }
+        }
+        if n == H_SIZE {
+            return ms(satverb_dsp::vast::size_ms((v / 100.0) as f64) as f32);
+        }
         match canon(n) {
             // SPRING's RATE is its length, held to the spring's range
             D_TIME if d.delay.mode == SPRING => ms(v.clamp(SPRING_MS.0 as f32, SPRING_MS.1 as f32)),
