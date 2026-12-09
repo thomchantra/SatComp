@@ -634,7 +634,8 @@ impl GateEngine {
     fn sat_stage(&mut self, x: [f64; 2]) -> [f64; 2] {
         let sm = self.smoothing;
         self.p_s = if sm { self.p_s + (self.p_t - self.p_s) * self.p_c } else { self.p_t };
-        let a = self.sat.tick(x, sm);
+        // A idle and settled (no drive, no bias, x1) hands the input back: only its bookkeeping runs
+        let a = if self.sat.idle_settled() { self.sat.idle_tick(x) } else { self.sat.tick(x, sm) };
         let p = self.p_s.clamp(0.0, 1.0);
         if self.p.mode == MODE_PHASE {
             self.ph_ring.advance();
