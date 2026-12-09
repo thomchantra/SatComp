@@ -3909,7 +3909,9 @@ impl<'a> Gui<'a> {
                 self.drops_viz(x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
                 self.help_area("drops", x, DISP_Y + 15.0, DISP_W, DISP_H - 30.0);
                 let keep = self.dk;
-                self.dim_if(self.env.dsp.textures[WATERDROP as usize].drops.strike <= 0.0, keep);
+                // COUNT / TIME shape the attack burst and the steady fall: only a dead page (no STRIKE, no DENSITY) leaves them idle
+                let dr = self.env.dsp.textures[WATERDROP as usize].drops;
+                self.dim_if(dr.strike <= 0.0 && dr.density <= 0.0, keep);
                 self.wheel_int(DP_COUNT, x, fy, hw + 1.0, 16.0);
                 self.cell1(DP_COUNT, x, fy, hw + 1.0, 16.0, "COUNT");
                 self.cell1(DP_SPREAD, x + hw, fy, DISP_W - hw, 16.0, "TIME");

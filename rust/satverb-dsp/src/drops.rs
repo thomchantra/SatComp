@@ -2,7 +2,8 @@
 //! drops a second (random times), each a bubble ping (van den Doel's bubble model: a sine whose pitch rises while it dies
 //! away fast; the Minnaert pitch of a bubble falls with its size), its level following the input's envelope (silence in =
 //! silence out, like RAIN's FLOOR). Every drop draws its own pitch (SIZE with RAND), pan (WIDTH), level, ring and glide.
-//! Attacks add a burst on top: STRIKE sets its level (0 = none), COUNT its drops, SPREAD the time they scatter over. RISE
+//! Attacks add a burst on top: STRIKE sets its level (0 = none), COUNT its drops, SPREAD the time they scatter over (COUNT and
+//! SPREAD also shape the steady fall: each event is a cluster of COUNT drops over SPREAD, at DENSITY / COUNT events a second). RISE
 //! is the upward glide, DECAY the ring; CAVE sends the drops into a small, dark echo space (CAVE SIZE), the band shapes
 //! the result.
 
@@ -204,10 +205,23 @@ impl Drops {
         self.env += (a - self.env) * if a > self.env { self.ea } else { self.er };
         if self.env > self.thr {
             let over = (self.env / self.thr - 1.0).min(1.0);
-            let pr = self.p.rate() / self.sr * over;
+            // COUNT drops a cluster, SPREAD the time it scatters over: the events come at DENSITY / COUNT, so the overall
+            // density holds (COUNT 1 = single drops, as before); the first drop of a cluster lands at once
+            let n = self.p.count.clamp(1, 12);
+            let pr = self.p.rate() / n as f64 / self.sr * over;
             if 0.5 * (self.rng.next() + 1.0) < pr {
                 let g = self.env.min(1.5) * (0.35 + 0.65 * self.rng.next().abs());
                 self.spawn(g);
+                let sp = self.p.spread_s() * self.sr;
+                for _ in 1..n {
+                    if self.nq >= QUEUE {
+                        break;
+                    }
+                    let t = 0.5 * (self.rng.next() + 1.0) * sp;
+                    let g = self.env.min(1.5) * (0.35 + 0.65 * self.rng.next().abs());
+                    self.q[self.nq] = (t, g);
+                    self.nq += 1;
+                }
             }
         }
         // the queue
@@ -267,7 +281,7 @@ mod tests {
     fn a_held_tone_keeps_drops_falling_and_silence_stops_them() {
         let sr = 48000.0;
         let mut d = Drops::new(sr);
-        d.set(&DropParams { cave: 0.0, strike: 0.0, ..DropParams::default() });
+        d.set(&DropParams { cave: 0.0, strike: 0.0, count: 1, ..DropParams::default() });
         let y: Vec<f64> = (0..96000).map(|i| d.tick(if i < 48000 { [(TAU * 220.0 * i as f64 / sr).sin() * 0.5; 2] } else { [0.0; 2] }, 0.0)[0]).collect();
         // every quarter second of the held tone has drops in it
         for q in 1..4 {
@@ -281,6 +295,22 @@ mod tests {
         d.clear();
         let quiet: f64 = (0..48000).map(|i| d.tick([(TAU * 220.0 * i as f64 / sr).sin() * 0.01; 2], 0.0)[0].powi(2)).sum();
         assert!(quiet < 1e-12, "{quiet}");
+    }
+
+    #[test]
+    fn count_and_spread_shape_the_steady_fall_with_strike_at_zero() {
+        let sr = 48000.0;
+        let run = |count: usize, spread: f64| {
+            let mut d = Drops::new(sr);
+            d.set(&DropParams { cave: 0.0, strike: 0.0, count, spread, ..DropParams::default() });
+            (0..96000).map(|i| d.tick([(TAU * 220.0 * i as f64 / sr).sin() * 0.5; 2], 0.0)[0]).collect::<Vec<f64>>()
+        };
+        let (one, many, tight) = (run(1, 0.35), run(8, 0.35), run(8, 0.0));
+        assert!(one != many && many != tight, "COUNT and SPREAD are not a no-op");
+        // the same density: similar energy overall (clusters, not more drops)
+        let e = |y: &[f64]| y.iter().map(|v| v * v).sum::<f64>();
+        let (a, b) = (e(&one), e(&many));
+        assert!(b > a * 0.2 && b < a * 5.0, "{a} {b}");
     }
 
     #[test]

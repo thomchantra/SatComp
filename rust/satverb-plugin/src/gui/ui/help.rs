@@ -193,8 +193,8 @@ const SENS: Help = h("SENS", "WATERDROP: how loud the input must be for drops to
 const DROP_PITCH: Help = h("TONE / RAND", "The drops' size: low = big, deep drops, high = small, high ones. [RAND] how much each drop strays.");
 const RISE: Help = h("RISE", "How far each drop's pitch rises (the bubble's bloop).");
 const DROP_DECAY: Help = h("DECAY", "How long a drop rings (10 to 400 ms).");
-const COUNT: Help = h("COUNT", "STRIKE: how many drops one attack strikes (1 to 12).");
-const DROP_SPREAD: Help = h("TIME", "STRIKE: how far the burst's drops scatter after the attack (up to 800 ms).");
+const COUNT: Help = h("COUNT", "How many drops make a cluster (1 to 12): one attack strikes a burst of them (STRIKE), and the steady fall (DENSITY) comes as clusters too, at the same overall density. 1 = single drops.");
+const DROP_SPREAD: Help = h("TIME", "How far a cluster's drops scatter after its first (up to 800 ms), for the attack burst and the steady fall alike. 0 = a chord of drops at once.");
 const DROP_WIDTH: Help = h("WIDTH", "How far across the stereo field the drops land.");
 const CAVE: Help = h("CAVE / SIZE", "Drops in a cave: a short echoing space around them. [SIZE] how big.");
 const DROPS_VIZ: Help = h("WATERDROP", "The drops falling at DENSITY (the rate top left), each with its own pitch, pan and level; bigger heads = a lower TONE. Top right in the accent: the attack burst (COUNT over TIME) when STRIKE is up.");
