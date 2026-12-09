@@ -111,9 +111,9 @@ const FLT_MODE: Help = h("FILTER", "What HP / LP act on. [MIX] the final blend, 
 const COMP: Help = h("COMP", "One knob on the wet, before MIX. Low: evens the tail out (slow, no pumping); high: punch (the attack passes, then it clamps). The accent bar from the right is the gain reduction as it moves (12 dB = full).");
 const MOD_MODE: Help = h(
     "MODE",
-    "How the module moves. Reverbs / DELAY: [WOBBLE] the lines' smooth random (DEPTH blends a steady sine into it), [DRIFT] a slower, wider pitch drift, [CHORUS] / [FLANGE] / [PHASER] on the module's output. RESONATOR: [VIBRATO] on the ring, [WANDER] the modes drift, [STRIKE] each attack re-rolls them. The textures: VIBRATO (their own movement) or a CHORUS / FLANGE / PHASER after them.\n[Click] The list\n[Drag] Steps through the modes",
+    "How the module moves. Reverbs / DELAY: [WOBBLE] the lines' smooth random (DEPTH blends a steady sine into it), [DRIFT] a slower, wider pitch drift, [CHORUS] / [FLANGE] / [PHASER] on the module's output, [SHIFT] the output a few cents up (MOD = how many, up to 50). RESONATOR: [VIBRATO] on the ring, [WANDER] the modes drift, [STRIKE] each attack re-rolls them. The textures: VIBRATO (their own movement) or a CHORUS / FLANGE / PHASER after them.\n[Click] The list\n[Drag] Steps through the modes",
 );
-const DEPTH_M: Help = h("DEPTH", "The mode's character, 0 to 100 %: WOBBLE random against sine, DRIFT how far, CHORUS / FLANGE / PHASER the spread and feedback, VIBRATO the left / right offset, WANDER / STRIKE how far the modes stray.");
+const DEPTH_M: Help = h("DEPTH", "The mode's character, 0 to 100 %: WOBBLE random against sine, DRIFT how far, CHORUS / FLANGE / PHASER the spread and feedback, VIBRATO the left / right offset, SHIFT the shifted share against dry, WANDER / STRIKE how far the modes stray.");
 const TX_MOD: Help = h("MOD / RATE", "How much the MODE moves (0 = still) and how fast.");
 const MOD_SHAPE: Help = h("SHAPE / TARGET", "The movement's shape: [RND] smooth random, [SINE] a steady swing. [TARGET] what moves: the [LINES], the diffusers ([DIFF]) or [BOTH].");
 const BANDWIDTH: Help = h("BANDWIDTH", "PLATE: how bright the plate is fed.");

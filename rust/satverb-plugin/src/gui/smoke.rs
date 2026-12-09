@@ -416,7 +416,7 @@ fn the_mode_cell_clicks_to_its_list_and_drags_through_the_modes() {
     assert!(r.log().is_empty(), "a click writes nothing: {:?}", r.log());
     r.click(280.0, 335.0); // closed
     r.drag(280.0, 335.0, 280.0, 305.0); // 30 px up: two modes on (CHORUS)
-    assert_eq!(r.log().last().map(String::as_str), Some("Cloud Mod Mode 0.500"), "{:?}", r.log());
+    assert_eq!(r.log().last().map(String::as_str), Some("Cloud Mod Mode 0.400"), "{:?}", r.log());
 }
 
 /// SOLO: shift+click a column's tag (or its ROUTING chip) toggles that slot's bit in the persisted solo mask (not a host

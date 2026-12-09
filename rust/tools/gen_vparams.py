@@ -115,7 +115,7 @@ pct(134, "dly_tension", "Delay Tension", 50)                     # SPRING
 pct(135, "dly_chirp", "Delay Chirp", 60)                         # SPRING
 add(136, "dly_out", "Delay Out", "f", -24, 12, 0, 0.1, " dB")
 # the MOD department (spec 24): MODE = an index into the family's menu (modfx::LOOP_MODES / RSO_MODES / TXT_MODES), DEPTH = its macro
-add(137, "dly_mod_mode", "Delay Mod Mode", "int", 0, 4, 0)
+add(137, "dly_mod_mode", "Delay Mod Mode", "int", 0, 5, 0)
 pct(138, "dly_depth", "Delay Depth", 100)
 # REVERB members (ROOM .. VAST = reverb::ALGO_NAMES order); each its own bank at 200 + 30 * algo. Defaults per member
 # (reverb::ReverbParams::member mirrors them): what the old per-algo factory presets set.
@@ -145,7 +145,7 @@ for a, (pre, name) in enumerate(REVERBS):
     add(b + 15, f"{pre}_mod_shape", f"{name} Mod Shape", "int", 0, 1, 0)      # RND, SINE
     add(b + 16, f"{pre}_mod_target", f"{name} Mod Target", "int", 0, 2, 2)    # LINES, DIFF, BOTH
     add(b + 17, f"{pre}_out", f"{name} Out", "f", -24, 12, 0, 0.1, " dB")
-    add(b + 23, f"{pre}_mod_mode", f"{name} Mod Mode", "int", 0, 4, 0)
+    add(b + 23, f"{pre}_mod_mode", f"{name} Mod Mode", "int", 0, 5, 0)
     pct(b + 24, f"{pre}_depth", f"{name} Depth", 100)
     if pre == "room":
         pct(b + 21, "room_early", "Room Early", 50)

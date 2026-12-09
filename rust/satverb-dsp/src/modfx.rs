@@ -14,12 +14,13 @@ pub const PHASER: u8 = 4;
 pub const VIBRATO: u8 = 5;
 pub const WANDER: u8 = 6;
 pub const STRIKE: u8 = 7;
-pub const MODE_NAMES: [&str; 8] = ["WOBBLE", "DRIFT", "CHORUS", "FLANGE", "PHASER", "VIBRATO", "WANDER", "STRIKE"];
+pub const SHIFT: u8 = 8;
+pub const MODE_NAMES: [&str; 9] = ["WOBBLE", "DRIFT", "CHORUS", "FLANGE", "PHASER", "VIBRATO", "WANDER", "STRIKE", "SHIFT"];
 
 /// The menus, as mode ids in menu order: DELAY / the reverbs / SHIMMER (looped engines), RESONATOR, the other textures.
-pub const LOOP_MODES: [u8; 5] = [WOBBLE, DRIFT, CHORUS, FLANGE, PHASER];
-pub const RSO_MODES: [u8; 6] = [VIBRATO, WANDER, STRIKE, CHORUS, FLANGE, PHASER];
-pub const TXT_MODES: [u8; 4] = [VIBRATO, CHORUS, FLANGE, PHASER];
+pub const LOOP_MODES: [u8; 6] = [WOBBLE, DRIFT, CHORUS, FLANGE, PHASER, SHIFT];
+pub const RSO_MODES: [u8; 7] = [VIBRATO, WANDER, STRIKE, CHORUS, FLANGE, PHASER, SHIFT];
+pub const TXT_MODES: [u8; 5] = [VIBRATO, CHORUS, FLANGE, PHASER, SHIFT];
 pub const FAM_LOOP: u8 = 0;
 pub const FAM_RSO: u8 = 1;
 pub const FAM_TXT: u8 = 2;
@@ -40,7 +41,7 @@ pub fn mode_of(fam: u8, index: f64) -> u8 {
 
 /// Does `mode` run in the post block (else inside the engine)?
 pub fn is_post(mode: u8) -> bool {
-    matches!(mode, CHORUS | FLANGE | PHASER | VIBRATO)
+    matches!(mode, CHORUS | FLANGE | PHASER | VIBRATO | SHIFT)
 }
 
 /// An engine's line wobble for its MOD department: (depth in samples, phase step per sample, shape) from MODE, DEPTH, the
@@ -93,12 +94,14 @@ pub struct ModFx {
     a: [f64; 2],
     da: [f64; 2],
     cn: u32,
+    /// SHIFT: the sweep phase
+    sh_ph: f64,
 }
 
 impl ModFx {
     pub fn new(sr: f64) -> Self {
         let n = (0.05 * sr) as usize + 16;
-        Self { sr, m: ModSpec::default(), line: [Line::new(n), Line::new(n)], ph: 0.0, inc: 0.0, fb: [0.0; 2], ap: [[0.0; PH_STAGES]; 2], a: [0.0; 2], da: [0.0; 2], cn: 0 }
+        Self { sr, m: ModSpec::default(), line: [Line::new(n), Line::new(n)], ph: 0.0, inc: 0.0, fb: [0.0; 2], ap: [[0.0; PH_STAGES]; 2], a: [0.0; 2], da: [0.0; 2], cn: 0, sh_ph: 0.0 }
     }
 
     pub fn clear(&mut self) {
@@ -201,6 +204,22 @@ impl ModFx {
                     y[c] = 0.7 * (x[c] + v);
                 }
             }
+            SHIFT => {
+                // a few cents up (50 at MOD 100) by two crossfaded taps on a sawtooth-swept delay (the classic shifter, 40 ms
+                // window); DEPTH = how much of the shifted voice is heard against the dry
+                let win = 0.04 * self.sr;
+                let r = 2f64.powf(50.0 * amt / 1200.0) - 1.0;
+                self.sh_ph = (self.sh_ph + r / win).rem_euclid(1.0);
+                for c in 0..2 {
+                    self.line[c].push(x[c]);
+                    let mut v = 0.0;
+                    for k in 0..2 {
+                        let p = (self.sh_ph + 0.5 * k as f64).rem_euclid(1.0);
+                        v += self.line[c].read(2.0 + win * (1.0 - p)) * (std::f64::consts::PI * p).sin();
+                    }
+                    y[c] = x[c] * (1.0 - d) + v * d;
+                }
+            }
             _ => return x,
         }
         y
@@ -235,7 +254,7 @@ mod tests {
             let (_, d) = run(ModSpec { mode, depth: 1.0, amt: 1.0, rate: 1.0 });
             assert_eq!(d, 0.0, "{} runs in the engine", MODE_NAMES[mode as usize]);
         }
-        for mode in [VIBRATO, CHORUS, FLANGE, PHASER] {
+        for mode in [VIBRATO, CHORUS, FLANGE, PHASER, SHIFT] {
             let (_, d0) = run(ModSpec { mode, depth: 1.0, amt: 0.0, rate: 1.0 });
             assert_eq!(d0, 0.0, "MOD 0 = through");
             let (e, d) = run(ModSpec { mode, depth: 0.8, amt: 0.8, rate: 1.0 });
@@ -247,6 +266,7 @@ mod tests {
     fn menus_map_to_modes() {
         assert_eq!(mode_of(FAM_LOOP, 0.0), WOBBLE);
         assert_eq!(mode_of(FAM_RSO, 1.0), WANDER);
-        assert_eq!(mode_of(FAM_TXT, 9.0), PHASER);
+        assert_eq!(mode_of(FAM_TXT, 9.0), SHIFT);
+        assert_eq!(mode_of(FAM_LOOP, 5.0), SHIFT);
     }
 }
