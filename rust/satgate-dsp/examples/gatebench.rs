@@ -94,6 +94,7 @@ fn configs() -> Vec<(String, GateParams)> {
     c.push(("out BOTH mapped CC".into(), GateParams { out_mode: OUT_BOTH, map_mode: MAP_MAPPED, map_target: TGT_CC, ..d }));
     c.push(("mix 50 + out gain".into(), GateParams { mix: 50.0, out_gain: -3.0, ..d }));
     c.push(("vol>gate/sat 50".into(), GateParams { vol_gate: 50.0, vol_sat: 50.0, drive: 30.0, depth: 60.0, ..d }));
+    c.push(("static, Drum_Cooker-ish".into(), GateParams { drive: 25.0, depth: 70.0, comp: 40.0, ..d }));
     c.push(("automate thresh, INIT".into(), d));
     c.push(("automate thresh, Drum_Cooker-ish".into(), GateParams { drive: 25.0, depth: 70.0, comp: 40.0, ..d }));
     // the gate closes fully between hits: the targets go idle and re-warm on every hit

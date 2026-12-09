@@ -152,6 +152,8 @@ pub struct GateEngine {
     /// the resting shaper A and the MODE's targets
     sat: Saturator,
     tg: [Saturator; MAX_T],
+    /// what the saturators were last derived from (shape, drive, mode, os, sat_on, sr, smoothing, morph_ms)
+    sat_key: Option<(i32, u64, i32, i32, bool, u64, bool, u64)>,
     n_t: usize,
     t_on: bool,
     /// CRUSH's sample-and-hold: the held sample and the phase towards the next grab
@@ -254,6 +256,7 @@ impl GateEngine {
             la: 0,
             sat: Saturator::new(),
             tg: [Saturator::new(), Saturator::new(), Saturator::new()],
+            sat_key: None,
             n_t: 0,
             t_on: false,
             sh_v: [0.0; 2],
@@ -461,19 +464,23 @@ impl GateEngine {
         self.envp.warp = 2f64.powf((duty - 0.5) * 4.0);
         let t = (sm * sm * 0.05).max(if p.env_curve.step { crate::env::STEP_SLEW_S } else { 0.0 });
         self.env_c = if t <= 0.0 { 1.0 } else { one_pole(sr, t) };
-        // the sat stage: A and the MODE's targets
-        let steps = ((self.morph_ms * 0.001 * sr / satcomp_dsp::shapers::FADE_EVERY as f64).round() as u32).max(1);
-        let a = shape_of(p.shape);
-        let (tg, n) = targets(p.mode, a, p.drive);
-        self.n_t = n;
-        self.sat.set_dc_comp(true);
-        self.sat.set_morph_steps(steps);
-        self.sat.derive(&p.sat(), sr, self.snap, self.smoothing);
-        for (k, sat) in self.tg.iter_mut().enumerate() {
-            let (sh, dr, bi) = if k < n { tg[k] } else { (a, p.drive, 0.0) };
-            sat.set_dc_comp(true);
-            sat.set_morph_steps(steps);
-            sat.derive(&p.sat_for(sh, dr, bi), sr, self.snap, self.smoothing);
+        // the sat stage: A and the MODE's targets (only when something they read moved: automating the gate leaves them be)
+        let sat_key = (p.shape, p.drive.to_bits(), p.mode, p.os, p.sat_on, sr.to_bits(), self.smoothing, self.morph_ms.to_bits());
+        if self.snap || self.sat_key != Some(sat_key) {
+            self.sat_key = Some(sat_key);
+            let steps = ((self.morph_ms * 0.001 * sr / satcomp_dsp::shapers::FADE_EVERY as f64).round() as u32).max(1);
+            let a = shape_of(p.shape);
+            let (tg, n) = targets(p.mode, a, p.drive);
+            self.n_t = n;
+            self.sat.set_dc_comp(true);
+            self.sat.set_morph_steps(steps);
+            self.sat.derive(&p.sat(), sr, self.snap, self.smoothing);
+            for (k, sat) in self.tg.iter_mut().enumerate() {
+                let (sh, dr, bi) = if k < n { tg[k] } else { (a, p.drive, 0.0) };
+                sat.set_dc_comp(true);
+                sat.set_morph_steps(steps);
+                sat.derive(&p.sat_for(sh, dr, bi), sr, self.snap, self.smoothing);
+            }
         }
         self.follow.set_speed(p.vol_speed * 0.01, sr);
         self.comp.set_speed(p.comp * 0.01, p.comp_speed * 0.01);
