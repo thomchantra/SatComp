@@ -21,6 +21,7 @@
 
 use crate::env::{level as env_level, EnvPlayer};
 use crate::gate::{Detector, Gate};
+use crate::midiout::MidiOutState;
 use crate::params::*;
 use satcomp_dsp::delay::{Delay, StereoDelay};
 use satcomp_dsp::keyinput::KeyInput;
@@ -183,10 +184,15 @@ pub struct GateEngine {
     vel_s: f64,
     /// host tempo, BPM (SYNC)
     pub tempo: f64,
+    /// MIDI out: the block's messages (the shell sends them), and the sample's offset in the block
+    pub midi: MidiOutState,
+    blk_i: usize,
+    /// v: the volume / velocity behind VOL>GATE / VOL>SAT, 0..1 (the editor's indicator)
+    vol_v: f64,
     pub scope: Arc<ScopeRing>,
     /// per 2 ms bucket: the key level as the detector reads it (after the filters and RMS), the scope's key underlay
     pub kscope: Arc<ScopeRing>,
-    /// per 2 ms bucket: 0 gate gain, 1 the push p, 2 key peak, 3 gate open (0 / 1), 4 the threshold (linear), 5 the drawn
+    /// per 2 ms bucket: 0 gate gain, 1 the push p, 2 key peak, 3 gate open (0 / 1), 4 v (VOL> / VEL>'s level), 5 the drawn
     /// envelope's position 0..1 (-1 at rest)
     pub meter: Arc<MeterRing>,
     sc_len: usize,
@@ -270,6 +276,9 @@ impl GateEngine {
             vel_t: 1.0,
             vel_s: 1.0,
             tempo: 120.0,
+            midi: MidiOutState::default(),
+            blk_i: 0,
+            vol_v: 0.0,
             scope: Arc::new(ScopeRing::new()),
             kscope: Arc::new(ScopeRing::new()),
             meter: Arc::new(MeterRing::new()),
@@ -378,9 +387,9 @@ impl GateEngine {
         }
     }
 
-    /// The drawn envelope's length in seconds (LENGTH in FREE, the division at the host tempo in SYNC).
+    /// The drawn envelope's length in seconds (LENGTH in FREE or with LEN in ms, the division at the host tempo in SYNC).
     pub fn env_len_s(&self) -> f64 {
-        if self.p.sync == 1 {
+        if self.p.sync == 1 && !self.p.len_ms {
             DIV_BEATS[self.p.env_div.clamp(0, 19) as usize] * 60.0 / self.tempo.max(1.0)
         } else {
             self.p.env_len.clamp(1.0, 8000.0) * 1e-3
@@ -463,7 +472,7 @@ impl GateEngine {
             self.og_s = self.og_t;
         }
         if self.snap {
-            self.byp_s = if p.bypass { 1.0 } else { 0.0 };
+            self.byp_s = if p.bypass || p.out_mode == OUT_MIDI { 1.0 } else { 0.0 };
             self.cue_s = if self.cue_active() { 1.0 } else { 0.0 };
             self.snap = false;
         }
@@ -504,6 +513,8 @@ impl GateEngine {
     pub fn all_notes_off(&mut self) {
         self.held = [0; 128];
         self.n_held = 0;
+        let at = self.blk_i;
+        self.midi.release(at);
     }
 
     /// Per host block, before the samples.
@@ -522,8 +533,10 @@ impl GateEngine {
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>, events: &[NoteEvent]) {
         let n = left.len().min(right.len());
         self.begin_block();
+        self.midi.out.clear();
         let mut ev = 0;
         for i in 0..n {
+            self.blk_i = i;
             while ev < events.len() && events[ev].at() <= i {
                 match events[ev] {
                     NoteEvent::On { note, ch, vel, .. } => self.note(true, note, ch, vel),
@@ -690,6 +703,7 @@ impl GateEngine {
         } else {
             Follower::to_unit(self.follow.step(ka))
         };
+        self.vol_v = self.vol_v.max(v);
         let (vg, vs) = (1.0 + (v - 1.0) * self.p.vol_gate * 0.01, 1.0 + (v - 1.0) * self.p.vol_sat * 0.01);
         let eg = e * vg;
         let g = if invert { 1.0 - (1.0 - fl) * eg } else { fl + (1.0 - fl) * eg };
@@ -700,6 +714,9 @@ impl GateEngine {
         self.inp.put(inp);
         let a = self.inp.tap(self.la);
         let lat_s = self.sat.latency();
+        let (open, opened, at) = (self.gate.open, self.gate.opened, self.blk_i);
+        let vel = if vel_src { Some(self.vel_t) } else { None };
+        self.midi.tick(&self.p, at, open, opened, ka, vel, self.la + lat_s, self.sr);
         self.g_ring.advance();
         self.g_ring.put(g);
         let (y, ungated) = if stage == STAGE_PRE {
@@ -745,7 +762,8 @@ impl GateEngine {
         } else {
             self.cue_s = 0.0;
         }
-        let byp_t = if bypass { 1.0 } else { 0.0 };
+        // BYPASS, and MIDI out only: the audio passes through
+        let byp_t = if bypass || self.p.out_mode == OUT_MIDI { 1.0 } else { 0.0 };
         self.byp_s += (byp_t - self.byp_s) * self.byp_c;
         if (self.byp_s - byp_t).abs() < 1e-6 {
             self.byp_s = byp_t;
@@ -769,9 +787,10 @@ impl GateEngine {
             self.scope.push(self.sc_o as f32, self.sc_p.max(self.sc_o) as f32);
             self.kscope.push(self.sc_l as f32, self.sc_l as f32);
             let open = if self.gate.open { 1.0 } else { 0.0 };
-            let thr = 10f64.powf(thresh / 20.0);
+            let _ = thresh;
             let ep = if gate_op == OP_ENV { self.env_ph } else { -1.0 };
-            self.meter.push([g as f32, self.push() as f32, self.sc_k as f32, open, thr as f32, ep as f32]);
+            self.meter.push([g as f32, self.push() as f32, self.sc_k as f32, open, self.vol_v as f32, ep as f32]);
+            self.vol_v = 0.0;
             self.sc_o = 0.0;
             self.sc_p = 0.0;
             self.sc_k = 0.0;
@@ -798,6 +817,7 @@ fn hermite<const N: usize>(r: &Delay<N>, d: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::midiout::{MidiMsg, MidiOut};
     use std::f64::consts::PI;
 
     const SR: f64 = 48000.0;
@@ -1255,5 +1275,98 @@ mod tests {
         assert!(y[24000..].iter().any(|v| v.abs() > 0.0009), "CYCLE plays through a closed gate");
         let (y, _) = run(&GateParams { env_mode: ENV_LOOP, ..p }, &x, None, &[]);
         assert!(y[24000..].iter().all(|v| v.abs() < 1e-7), "LOOP waits for the gate");
+    }
+
+    /// Hits: `n` bursts of a 200 Hz tone at `amps[k]`, 30 ms each, every 200 ms (silence between).
+    fn bursts(amps: &[f32]) -> Vec<f32> {
+        let per = (0.2 * SR) as usize;
+        let on = (0.03 * SR) as usize;
+        let mut x = vec![0.0f32; per * amps.len() + per];
+        for (k, &a) in amps.iter().enumerate() {
+            for i in 0..on {
+                x[k * per + i] = a * (std::f32::consts::TAU * 200.0 * i as f32 / SR as f32).sin();
+            }
+        }
+        x
+    }
+
+    fn midi_of(e: &GateEngine) -> Vec<MidiOut> {
+        e.midi.out.clone()
+    }
+
+    fn midi_base() -> GateParams {
+        GateParams { out_mode: OUT_BOTH, thresh: -30.0, hold: 5.0, release: 10.0, ..GateParams::default() }
+    }
+
+    #[test]
+    fn midi_out_sends_one_note_per_opening_and_its_note_off() {
+        let x = bursts(&[0.5, 0.5, 0.5]);
+        let (_, e) = run(&midi_base(), &x, None, &[]);
+        let m = midi_of(&e);
+        let ons: Vec<_> = m.iter().filter(|o| matches!(o.msg, MidiMsg::On { .. })).collect();
+        let offs: Vec<_> = m.iter().filter(|o| matches!(o.msg, MidiMsg::Off { .. })).collect();
+        assert_eq!(ons.len(), 3, "{m:?}");
+        assert_eq!(offs.len(), 3, "{m:?}");
+        for (a, b) in ons.iter().zip(offs.iter()) {
+            assert!(a.at < b.at);
+            assert!(matches!(a.msg, MidiMsg::On { note: 60, ch: 1, vel: 100 }), "FIXED velocity: {:?}", a.msg);
+        }
+        // AUDIO sends nothing
+        let (_, e) = run(&GateParams { out_mode: OUT_AUDIO, ..midi_base() }, &x, None, &[]);
+        assert!(midi_of(&e).is_empty());
+    }
+
+    #[test]
+    fn mapped_velocity_rises_with_the_hit() {
+        let x = bursts(&[0.05, 0.15, 0.4, 0.9]);
+        let p = GateParams { map_mode: MAP_MAPPED, map_target: TGT_VEL, map_in_lo: -40.0, map_in_hi: 0.0, ..midi_base() };
+        let (_, e) = run(&p, &x, None, &[]);
+        let vels: Vec<u8> = midi_of(&e).iter().filter_map(|o| if let MidiMsg::On { vel, .. } = o.msg { Some(vel) } else { None }).collect();
+        assert_eq!(vels.len(), 4, "{vels:?}");
+        assert!(vels.windows(2).all(|w| w[1] > w[0]), "monotonic: {vels:?}");
+    }
+
+    #[test]
+    fn note_len_ends_the_note_on_time_and_the_note_comes_with_the_audio() {
+        let x = bursts(&[0.5]);
+        let p = GateParams { note_len: 100.0, lookahead: 5.0, ..midi_base() };
+        let (_, e) = run(&p, &x, None, &[]);
+        let m = midi_of(&e);
+        let on = m.iter().find(|o| matches!(o.msg, MidiMsg::On { .. })).unwrap().at;
+        let off = m.iter().find(|o| matches!(o.msg, MidiMsg::Off { .. })).unwrap().at;
+        assert_eq!(off - on, (0.1 * SR) as usize, "{m:?}");
+        // the hit starts at 0 and opens the gate at once: the note waits for the audio (L.AHEAD 5 ms = 240 samples)
+        assert!((240..260).contains(&on), "{on}");
+    }
+
+    #[test]
+    fn midi_mode_passes_the_audio_through() {
+        let x = bursts(&[0.5, 0.01]);
+        let p = GateParams { out_mode: OUT_MIDI, ..midi_base() };
+        let (y, e) = run(&p, &x, None, &[]);
+        assert_eq!(e.latency(), 0);
+        for (a, b) in x.iter().zip(y.iter()) {
+            assert!((a - b).abs() < 1e-6);
+        }
+        assert!(!midi_of(&e).is_empty());
+    }
+
+    #[test]
+    fn mapped_cc_follows_the_key_while_open_and_returns_on_close() {
+        let x = bursts(&[0.5]);
+        let p = GateParams { map_mode: MAP_MAPPED, map_target: TGT_CC, map_cc: 74, map_smooth: 0.0, ..midi_base() };
+        let (_, e) = run(&p, &x, None, &[]);
+        let ccs: Vec<u8> = midi_of(&e).iter().filter_map(|o| if let MidiMsg::Cc { cc: 74, val, .. } = o.msg { Some(val) } else { None }).collect();
+        assert!(ccs.iter().any(|&v| v > 100), "{ccs:?}");
+        assert_eq!(*ccs.last().unwrap(), 0, "back to the bottom of the range: {ccs:?}");
+    }
+
+    #[test]
+    fn len_ms_takes_length_in_ms_under_sync() {
+        let mut e = GateEngine::new(SR);
+        e.set_params(&GateParams { sync: 1, env_div: 9, env_len: 333.0, ..GateParams::default() });
+        assert!((e.env_len_s() - 0.5).abs() < 1e-9, "1/4 at 120 BPM");
+        e.set_params(&GateParams { sync: 1, env_div: 9, env_len: 333.0, len_ms: true, ..GateParams::default() });
+        assert!((e.env_len_s() - 0.333).abs() < 1e-9);
     }
 }

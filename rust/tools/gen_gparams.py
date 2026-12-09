@@ -54,10 +54,22 @@ add(57, "smooth", "Smooth", "f", 0, 100, 0, 1, " %")           # ARP's edges; sl
 add(36, "env_len", "Env Length", "f", 10, 4000, 250, 1, " ms")  # FREE
 add(37, "env_div", "Env Division", "int", 0, 19, 9)            # SYNC (9 = 1/4)
 add(39, "env_offset", "Env Delay", "f", -10, 500, 0, 0.1, " ms")  # the start delay from the hit as heard (- = into L.AHEAD)
-# MIDI OUT (output column; MAP comes with the finishing pass)
-add(43, "out_mode", "Output Mode", "int", 0, 2, 0)             # AUDIO, MIDI, BOTH
+add(65, "len_ms", "Env Length in ms", "bool", 0, 1, 0)         # SYNC: LENGTH in ms (env_len) instead of a division
+# MIDI OUT (output column + the MIDI MAP page, spec 4.5 / 7.2)
+add(43, "out_mode", "Output Mode", "int", 0, 2, 0)             # AUDIO, MIDI (audio passes through), BOTH
 add(45, "out_note", "Out Note", "int", 0, 127, 60)
 add(46, "out_ch", "Out Channel", "int", 1, 16, 1)
+add(66, "map_mode", "Map Mode", "int", 0, 1, 0)                # FIXED, MAPPED
+add(67, "map_target", "Map Target", "int", 0, 3, 0)            # VEL, CC, AT, PB
+add(68, "map_cc", "Map CC", "int", 0, 127, 1)
+add(69, "map_vel", "Out Velocity", "int", 1, 127, 100)         # FIXED's velocity
+add(70, "map_in_lo", "Map In Low", "f", -60, 0, -40, 0.1, " dB")
+add(71, "map_in_hi", "Map In High", "f", -60, 0, 0, 0.1, " dB")
+add(72, "map_out_lo", "Map Out Low", "f", 0, 100, 0, 0.1, " %")
+add(73, "map_out_hi", "Map Out High", "f", 0, 100, 100, 0.1, " %")
+add(74, "map_curve", "Map Curve", "f", -100, 100, 0, 1, " %")
+add(75, "map_smooth", "Map Smooth", "f", 0, 500, 20, 1, " ms")  # CC / AT / PB
+add(76, "note_len", "Note Length", "f", 0, 2000, 0, 1, " ms")  # 0 = GATE: the note ends when the gate closes
 # OUTPUT
 add(47, "mix", "Mix", "f", 0, 100, 100, 1, " %")
 add(22, "out_gain", "Out Gain", "f", -24, 12, 0, 0.1, " dB")
@@ -75,8 +87,10 @@ MAP = [
     "        reduction: v.reduction as f64, hyst: v.hyst as f64, vol_gate: v.vol_gate as f64, vol_sat: v.vol_sat as f64, vol_speed: v.vol_speed as f64,",
     "        invert: v.invert,",
     "        env_mode: v.env_mode, env_curve, sync: v.sync, rate_hz: v.rate_hz as f64, rate_div: v.rate_div, duty: v.duty as f64,",
-    "        smooth: v.smooth as f64, env_len: v.env_len as f64, env_div: v.env_div, env_offset: v.env_offset as f64,",
-    "        out_mode: v.out_mode, out_note: v.out_note, out_ch: v.out_ch,",
+    "        smooth: v.smooth as f64, env_len: v.env_len as f64, env_div: v.env_div, env_offset: v.env_offset as f64, len_ms: v.len_ms,",
+    "        out_mode: v.out_mode, out_note: v.out_note, out_ch: v.out_ch, map_mode: v.map_mode, map_target: v.map_target, map_cc: v.map_cc,",
+    "        map_vel: v.map_vel, map_in_lo: v.map_in_lo as f64, map_in_hi: v.map_in_hi as f64, map_out_lo: v.map_out_lo as f64,",
+    "        map_out_hi: v.map_out_hi as f64, map_curve: v.map_curve as f64, map_smooth: v.map_smooth as f64, note_len: v.note_len as f64,",
     "        mix: v.mix as f64, out_gain: v.out_gain as f64, bypass: v.bypass,",
     "    }",
 ]
@@ -175,6 +189,6 @@ specgen.write_spec("satgate-dsp/src/spec.rs", "gen_gparams.py", P, ["use crate::
                             "shape": "&satcomp_dsp::shapers::SHAPER_NAMES", "mode": "&crate::params::MODES",
                             "os": '&["x1", "x2", "x4"]', "gate_op": "&crate::params::GATE_OPS",
                             "env_mode": "&crate::params::ENV_MODES", "sync": "&crate::params::SYNC_MODES",
-                            "out_mode": "&crate::params::OUT_MODES", "env_div": "&crate::params::DIV_NAMES",
+                            "out_mode": "&crate::params::OUT_MODES", "map_mode": "&crate::params::MAP_MODES", "map_target": "&crate::params::MAP_TARGETS", "env_div": "&crate::params::DIV_NAMES",
                             "rate_div": "&crate::params::DIV_NAMES"})
 print(len(P), "params")

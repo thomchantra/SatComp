@@ -13,6 +13,8 @@ pub const GATE_OPS: [&str; 2] = ["GATE", "ENVELOPE"];
 pub const ENV_MODES: [&str; 4] = ["ONE-SHOT", "RETRIG", "LOOP", "CYCLE"];
 pub const SYNC_MODES: [&str; 2] = ["FREE", "SYNC"];
 pub const OUT_MODES: [&str; 3] = ["AUDIO", "MIDI", "BOTH"];
+pub const MAP_MODES: [&str; 2] = ["FIXED", "MAPPED"];
+pub const MAP_TARGETS: [&str; 4] = ["VEL", "CC", "AT", "PB"];
 
 /// `source` values.
 pub const SRC_DRY: i32 = 0;
@@ -43,6 +45,14 @@ pub const ENV_CYCLE: i32 = 3;
 /// `out_mode` values.
 pub const OUT_AUDIO: i32 = 0;
 pub const OUT_MIDI: i32 = 1;
+pub const OUT_BOTH: i32 = 2;
+/// `map_mode` / `map_target` values.
+pub const MAP_FIXED: i32 = 0;
+pub const MAP_MAPPED: i32 = 1;
+pub const TGT_VEL: i32 = 0;
+pub const TGT_CC: i32 = 1;
+pub const TGT_AT: i32 = 2;
+pub const TGT_PB: i32 = 3;
 
 /// REDUCTION at or below this is -inf (a fully closed gate).
 pub const REDUCTION_INF_DB: f64 = -80.0;
@@ -171,10 +181,28 @@ pub struct GateParams {
     pub env_div: i32,
     /// ms: the envelope's start delay from the hit as heard (- = into the lookahead)
     pub env_offset: f64,
+    /// SYNC: LENGTH in ms (env_len) instead of the division
+    pub len_ms: bool,
     // MIDI OUT
     pub out_mode: i32,
     pub out_note: i32,
     pub out_ch: i32,
+    /// FIXED (velocity = map_vel) or MAPPED (the detector level through the MAP curve)
+    pub map_mode: i32,
+    /// VEL (at note-on), CC / AT / PB (continuous while open)
+    pub map_target: i32,
+    pub map_cc: i32,
+    pub map_vel: i32,
+    /// the detector range, dB, and the output range, 0..100 % of the target's span
+    pub map_in_lo: f64,
+    pub map_in_hi: f64,
+    pub map_out_lo: f64,
+    pub map_out_hi: f64,
+    /// -100..100 %: the curve's bend (0 = straight)
+    pub map_curve: f64,
+    pub map_smooth: f64,
+    /// ms; 0 = the note ends when the gate closes
+    pub note_len: f64,
     // OUTPUT
     /// 0..100 %: the processed path against the dry input (latency-aligned)
     pub mix: f64,
@@ -217,3 +245,24 @@ impl GateParams {
         self.source == SRC_MIDI || (self.source == SRC_ARP && self.arp_retrig)
     }
 }
+
+/// The MAP curve: `x` (0..1 along the input range) bent by `curve` (-100..100 %) to 0..1.
+pub fn map_bend(x: f64, curve: f64) -> f64 {
+    x.clamp(0.0, 1.0).powf(4f64.powf(-curve.clamp(-100.0, 100.0) * 0.01))
+}
+
+impl GateParams {
+    /// The MAP: a detector level (dB) to 0..1 of the target's span, through the input range, the curve and the output range.
+    pub fn map_db(&self, db: f64) -> f64 {
+        let span = self.map_in_hi - self.map_in_lo;
+        let x = if span.abs() < 1e-6 { if db >= self.map_in_hi { 1.0 } else { 0.0 } } else { (db - self.map_in_lo) / span };
+        self.map_unit(x)
+    }
+
+    /// The MAP from a 0..1 input (a velocity source's velocity) through the curve and the output range.
+    pub fn map_unit(&self, x: f64) -> f64 {
+        let y = map_bend(x, self.map_curve);
+        (self.map_out_lo + (self.map_out_hi - self.map_out_lo) * y).clamp(0.0, 100.0) * 0.01
+    }
+}
+
