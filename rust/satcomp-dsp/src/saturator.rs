@@ -424,6 +424,13 @@ impl Saturator {
     /// tracking, so engaging starts settled.
     #[inline]
     fn balance(&mut self, ys: &mut [f64; 2]) {
+        if self.dc_warm {
+            // a rewarm starts the blocker settled on this sample too (it may hold audio from before a stretch idle)
+            for c in 0..2 {
+                self.bal_x[c] = ys[c];
+                self.bal_y[c] = 0.0;
+            }
+        }
         self.bal += (self.bal_t - self.bal) * self.sm_c;
         let hi = ys[0].max(ys[1]).max(0.0);
         let lo = (-ys[0].min(ys[1])).max(0.0);
@@ -559,6 +566,12 @@ impl Saturator {
             self.e1_on = e1_want;
             for c in 0..2 {
                 let xin = bp[c] * self.pre + self.bias;
+                if self.dc_warm {
+                    // the tracked DC offsets belong to the stretch before the idle: the settled filters start from here instead
+                    self.dc_adj[c] = 0.0;
+                    self.ev_adj[c] = 0.0;
+                    self.ev1_adj[c] = 0.0;
+                }
                 let sh = if let (Some(k), true) = (self.asym_k, e1_want) {
                     // out = f - LP(e0) - (1 - k) HP(e1): f - e0 + HP(e0) is the legacy ASYM 100 %, and with no bias e1 = e0, so
                     // this is the legacy f - e0 + k HP(e0); at 0 % it is the odd part about the operating point
@@ -640,6 +653,35 @@ impl Saturator {
 mod tests {
     use super::*;
     use crate::shapers::CUSTOM;
+
+    /// A saturator left idle mid-signal (SatGate rests its targets) and rewarmed on silence comes back silent: no DC hump from
+    /// the offsets it tracked before (DIODE and SINE FOLD, x1 and x4, ASYM 100 % and 40 %).
+    #[test]
+    fn rewarm_after_a_loud_stretch_comes_back_silent() {
+        for (shape, os, asym) in [(13, 0, 100.0), (13, 2, 100.0), (6, 2, 100.0), (13, 2, 40.0)] {
+            let p = SatParams { shape, drive: 40.0, os, mix: 100.0, asym: Some(asym), ..SatParams::default() };
+            let mut s = Saturator::new();
+            s.set_dc_comp(true);
+            s.set_morph_steps(10);
+            s.derive(&p, 48000.0, true, true);
+            for i in 0..9600 {
+                if i % 512 == 0 {
+                    s.begin_block();
+                }
+                let x = 0.8 * (i as f64 * std::f64::consts::TAU * 300.0 / 48000.0).sin();
+                s.tick([x, x], true);
+            }
+            s.rewarm();
+            let mut pk = 0.0f64;
+            for i in 0..9600 {
+                if i % 512 == 0 {
+                    s.begin_block();
+                }
+                pk = pk.max(s.tick([0.0, 0.0], true)[0].abs());
+            }
+            assert!(pk < 1e-6, "shape {shape} os {os} asym {asym}: {pk}");
+        }
+    }
 
     /// Kick-like loop through the user's zig-zag custom curve: (min of the 20 Hz low-passed output, peak) per ASYM setting.
     fn run(asym: Option<f64>, os: i32) -> (f64, f64, f64) {
