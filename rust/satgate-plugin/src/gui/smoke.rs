@@ -389,3 +389,33 @@ fn the_mode_list_has_a_divider_before_the_odd_modes() {
     let log = r.log();
     assert_eq!(log, vec!["Sat Mode 0.571".to_string()], "{log:?}");
 }
+
+/// The MIDI MAP page: MAPPED, then the graph's LO handle dragged writes IN LO and OUT LO together.
+#[test]
+fn the_map_page_sets_mapped_and_drags_a_handle() {
+    let mut r = Rig::new();
+    r.feed = false;
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(478.0, 40.0); // MIDI MAP
+    r.click(556.0, 260.0); // OUT: the list
+    r.click(556.0, 271.0 + 14.0 * 2.0 + 7.0); // BOTH
+    r.click(192.0, 280.0); // MAPPED
+    r.host.log.lock().clear();
+    // the graph: x 114..502 for -60..0 dB, y 74..224 for 0..100 %; LO starts at (-40 dB, 0 %)
+    let (gx, gy) = (114.0 + 388.0 * 20.0 / 60.0, 74.0 + 149.0);
+    r.drag(gx, gy, gx + 40.0, gy - 30.0);
+    let log = r.log();
+    assert!(log.iter().any(|l| l.starts_with("Map In Low")), "{log:?}");
+    assert!(log.iter().any(|l| l.starts_with("Map Out Low")), "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("Map In High")), "{log:?}");
+}
+
+/// LEN's label cycles the length between the division and ms under SYNC.
+#[test]
+fn len_cycles_to_ms() {
+    let mut r = env_rig();
+    r.click(460.0, 305.0);
+    assert_eq!(r.log(), vec!["Env Length in ms 1.000".to_string()]);
+}

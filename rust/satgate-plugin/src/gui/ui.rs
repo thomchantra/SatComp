@@ -71,6 +71,18 @@ const S_MODE: usize = 59;
 const S_DEPTH: usize = 60;
 const S_COMP: usize = 61;
 const S_COMP_SPEED: usize = 64;
+const S_LEN_MS: usize = 65;
+const S_MAP_MODE: usize = 66;
+const S_MAP_TARGET: usize = 67;
+const S_MAP_CC: usize = 68;
+const S_MAP_VEL: usize = 69;
+const S_MAP_IN_LO: usize = 70;
+const S_MAP_IN_HI: usize = 71;
+const S_MAP_OUT_LO: usize = 72;
+const S_MAP_OUT_HI: usize = 73;
+const S_MAP_CURVE: usize = 74;
+const S_MAP_SMOOTH: usize = 75;
+const S_NOTE_LEN: usize = 76;
 
 // layout (logical units, W x H = 600 x 388)
 const COL_IN: f32 = 10.0;
@@ -285,6 +297,8 @@ impl State {
         sp(S_HOLD, 2, 1, 1.0);
         sp(S_RED, 0, 1, 0.1);
         sp(S_LA, 2, 1, 0.1);
+        sp(S_NOTE_LEN, 2, 1, 1.0);
+        sp(S_MAP_SMOOTH, 2, 0, 1.0);
         let mut st = Self {
             kit,
             pal,
@@ -406,12 +420,6 @@ impl State {
         self.menu.is_some()
     }
 
-    /// Tests: open the About page.
-    #[cfg(test)]
-    pub(crate) fn open_about(&mut self) {
-        let pal = self.pal;
-        self.app.toggle_about(pal);
-    }
 
     /// The parameter snapshot the viewports are drawn from (with the editor's pending writes on top, so they follow the mouse).
     pub fn live_dsp(&self, pr: &SatGateParams) -> GateParams {
@@ -645,6 +653,16 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_ENV_MODE => choice(&ENV_MODES, v),
         S_SYNC => choice(&SYNC_MODES, v),
         S_OUT_MODE => choice(&OUT_MODES, v),
+        S_MAP_MODE => choice(&MAP_MODES, v),
+        S_MAP_TARGET => choice(&MAP_TARGETS, v),
+        S_MAP_CC => format!("CC{:.0}", v),
+        S_MAP_VEL => format!("{:.0}", v),
+        S_MAP_IN_LO | S_MAP_IN_HI => format!("{:.1}dB", v),
+        S_MAP_CURVE => format!("{:+.0}%", v),
+        S_MAP_SMOOTH => ms(v),
+        S_NOTE_LEN => {
+            if v < 0.5 { "GATE".into() } else { ms(v) }
+        }
         S_ENV_DIV | S_RATE_DIV => choice(&DIV_NAMES, v),
         S_THRESH | S_HYST => format!("{:.1}dB", v),
         S_IN_GAIN | S_OUT_GAIN => format!("{:+.1}dB", v),
@@ -1687,18 +1705,229 @@ impl<'a> Gui<'a> {
         self.help_area("MIDI MAP", x, y, w, h);
     }
 
-    /// The MIDI out map: the finishing feature (spec 14.7 step 5).
-    fn map_placeholder(&mut self, x: f32, y: f32, w: f32, h: f32) {
+    /// LEN: in SYNC the label is a button that cycles the length between the division and ms (LEN / MS); in FREE it is ms.
+    fn len_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let d = self.env.dsp;
+        let sync = d.sync > 0;
+        let lw = 26.0;
+        if sync {
+            let hv = self.hit(x, y, lw, h) && self.menu.is_none();
+            if hv && self.press && self.act == 0 {
+                self.click_set(S_LEN_MS, if d.len_ms { 0.0 } else { 1.0 });
+                self.press = false;
+            }
+        }
+        let ms_on = !sync || d.len_ms;
+        if ms_on {
+            self.cell1(S_ENV_LEN, x, y, w, h, "");
+        } else {
+            self.choice_row(S_ENV_DIV, x, y, w, h, "", &DIV_NAMES);
+        }
+        if sync {
+            let hv = self.hit(x, y, lw, h) && self.menu.is_none();
+            self.setc(false);
+            if hv {
+                self.cv.fill(x, y, lw, h);
+                self.cv.setbg();
+            } else {
+                self.cv.boxr(x, y, lw, h);
+            }
+            self.cv.set_font(1);
+            self.cv.textc(x, y + ((h - 8.0) * 0.5).floor(), lw, if d.len_ms { "MS" } else { "LEN" });
+            self.setc(false);
+            self.help_slot(S_LEN_MS, x, y, lw, h);
+        } else {
+            self.cv.set_font(1);
+            self.setc(false);
+            self.cv.text(x + 3.0, y + ((h - 8.0) * 0.5).floor(), "LEN");
+        }
+    }
+
+    /// VOL> / VEL>'s live level behind the cell: v, the volume or velocity it scales by, as a faint accent bar.
+    fn vol_fill(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let v = self.mval(4).clamp(0.0, 1.0);
+        if v > 0.002 {
+            let keep = self.dk;
+            self.set_dk(keep * 0.3);
+            self.setc(true);
+            self.cv.fill(x, y, (v * w).round().max(1.0), h);
+            self.set_dk(keep);
+            self.setc(false);
+        }
+    }
+
+    /// FIXED | MAPPED, two stacked buttons in one cell.
+    fn map_mode_switch(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let hh = (h * 0.5).floor();
+        let cur = (self.sget(S_MAP_MODE) + 0.5).floor() as usize;
+        self.help_slot(S_MAP_MODE, x, y, w, h);
+        for (i, lbl) in MAP_MODES.iter().enumerate() {
+            let (by, bh) = (y + hh * i as f32, if i == 0 { hh + 1.0 } else { h - hh });
+            let lit = cur == i;
+            let hv = self.hit(x, by, w, bh) && self.menu.is_none();
+            self.setc(false);
+            if lit || hv {
+                self.cv.fill(x, by, w, bh);
+                self.cv.setbg();
+            } else {
+                self.cv.boxr(x, by, w, bh);
+            }
+            self.cv.set_font(1);
+            self.cv.textc(x, by + ((bh - 8.0) * 0.5).floor(), w, lbl);
+            self.setc(false);
+            if hv && self.press && self.act == 0 && !lit {
+                self.click_set(S_MAP_MODE, i as f32);
+                self.press = false;
+            }
+        }
+    }
+
+    /// The MIDI MAP page's cells: FIXED | MAPPED, TARGET, CC#, VELOCITY, NOTE LEN over IN LO / HI, OUT LO / HI, CURVE, SMOOTH.
+    fn map_cells(&mut self, bd: f32) {
+        let d = self.env.dsp;
+        let hx = |i: usize| COL_HUB + HS * i as f32;
+        let hh = (CH * 0.5).floor();
+        let off = d.out_mode == OUT_AUDIO;
+        let mapped = d.map_mode == MAP_MAPPED;
+        let ctl = mapped && d.map_target != TGT_VEL;
+        self.set_dk(bd);
+        self.dim_if(off, bd);
+        self.map_mode_switch(hx(0), R1, CW, CH);
+        self.dim_if(off || !mapped, bd);
+        self.drop(S_MAP_TARGET, hx(1), R1, CW, CH, "TARGET", &MAP_TARGETS, true);
+        self.dim_if(off || !(mapped && d.map_target == TGT_CC), bd);
+        self.wheel_int(S_MAP_CC, hx(2), R1, CW, CH);
+        self.cell(S_MAP_CC, hx(2), R1, CW, CH, "CC#");
+        self.dim_if(off || (mapped && d.map_target == TGT_VEL), bd);
+        self.cell(S_MAP_VEL, hx(3), R1, CW, CH, "VELOCITY");
+        self.dim_if(off, bd);
+        self.cell(S_NOTE_LEN, hx(4), R1, CW, CH, "NOTE LEN");
+        self.dim_if(off || !mapped, bd);
+        self.cell1(S_MAP_IN_LO, hx(0), R2, CW, hh + 1.0, "IN LO");
+        self.cell1(S_MAP_IN_HI, hx(0), R2 + hh, CW, CH - hh, "IN HI");
+        self.cell1(S_MAP_OUT_LO, hx(1), R2, CW, hh + 1.0, "OUT LO");
+        self.cell1(S_MAP_OUT_HI, hx(1), R2 + hh, CW, CH - hh, "OUT HI");
+        self.cell(S_MAP_CURVE, hx(2), R2, CW, CH, "CURVE");
+        self.dim_if(off || !ctl, bd);
+        self.cell(S_MAP_SMOOTH, hx(3), R2, CW, CH, "SMOOTH");
+        self.blank(hx(4), R2, CW, CH, bd);
+        self.set_dk(bd);
+    }
+
+    /// The MAP graph: the detector level (dB, -60..0; a velocity source: its velocity 0..1 across) to the output (0..127 or
+    /// the target's span) through the input range, the curve and the output range. The two handles are (IN LO, OUT LO) and
+    /// (IN HI, OUT HI); the live input is the accent line and the dot on the curve. FIXED shows the fixed velocity.
+    fn map_graph(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let d = self.env.dsp;
+        let mapped = d.map_mode == MAP_MAPPED;
+        let vel_src = d.vel_source();
         self.setc(false);
         self.cv.boxr(x, y, w, h);
-        self.cv.set_font(2);
-        self.cv.textc(x, y + h * 0.5 - 12.0, w, "MIDI OUT MAP");
         self.cv.set_font(1);
+        let title = if !mapped {
+            format!("MIDI OUT  FIXED  NOTE {}  VEL {}", note_name(d.out_note), d.map_vel)
+        } else {
+            let t = match d.map_target {
+                TGT_CC => format!("CC{}", d.map_cc),
+                TGT_AT => "AFTERTOUCH".to_string(),
+                TGT_PB => "PITCH BEND".to_string(),
+                _ => "VELOCITY".to_string(),
+            };
+            format!("MIDI OUT  MAPPED  {}  {}", t, if vel_src { "FROM VELOCITY" } else { "FROM THE KEY" })
+        };
+        self.cv.text(x + 6.0, y + 5.0, &title);
+        let (ix, iy, iw, ih) = (x + 30.0, y + 20.0, w - 40.0, h - 34.0);
+        let fx = |db: f32| ix + iw * ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+        let fy = |u: f32| iy + ih - 1.0 - (ih - 1.0) * u.clamp(0.0, 1.0);
+        // the grid: 12 dB columns, quarter rows
         let keep = self.dk;
-        self.set_dk(keep * 0.5);
+        self.set_dk(keep * 0.25);
         self.setc(false);
-        self.cv.textc(x, y + h * 0.5 + 4.0, w, "NOT BUILT YET: THE FINISHING PASS");
+        for k in 0..=5 {
+            let gx = fx(-60.0 + 12.0 * k as f32).floor();
+            self.cv.fill(gx, iy, 1.0, ih);
+        }
+        for k in 0..=4 {
+            let gy = fy(k as f32 * 0.25).floor();
+            self.cv.fill(ix, gy, iw, 1.0);
+        }
         self.set_dk(keep);
+        self.setc(false);
+        for k in 0..=5 {
+            let db = -60 + 12 * k;
+            let gx = fx(db as f32).floor();
+            let s = if vel_src { format!("{}", (k * 127 + 2) / 5) } else { format!("{}", db) };
+            self.cv.textc(gx - 15.0, iy + ih + 3.0, 30.0, &s);
+        }
+        let top = if d.map_target == TGT_PB && mapped { "16383" } else { "127" };
+        self.cv.textr(x, iy - 1.0, 27.0, top);
+        self.cv.textr(x, iy + ih - 8.0, 27.0, "0");
+        // the handles' drag (act 1210 = LO, 1211 = HI): x = IN, y = OUT
+        let lo = (fx(d.map_in_lo as f32), fy(d.map_out_lo as f32 * 0.01));
+        let hi = (fx(d.map_in_hi as f32), fy(d.map_out_hi as f32 * 0.01));
+        if mapped && self.hit(ix - 4.0, iy - 4.0, iw + 8.0, ih + 8.0) && self.press && self.act == 0 && self.menu.is_none() {
+            let dl = (self.mx - lo.0).hypot(self.my - lo.1);
+            let dh = (self.mx - hi.0).hypot(self.my - hi.1);
+            if dl.min(dh) < 14.0 {
+                let (a, s_in, s_out) = if dl <= dh { (1210, S_MAP_IN_LO, S_MAP_OUT_LO) } else { (1211, S_MAP_IN_HI, S_MAP_OUT_HI) };
+                self.act = a;
+                self.vt1 = s_in;
+                self.vt2 = s_out;
+            }
+            self.press = false;
+        }
+        if mapped && self.hit(ix, iy, iw, ih) && self.wheel != 0 && self.menu.is_none() {
+            self.wheel_adj(S_MAP_CURVE);
+        }
+        let drag = self.act == 1210 || self.act == 1211;
+        if drag && self.down {
+            let db = ((self.mx - ix) / iw * 60.0 - 60.0).clamp(-60.0, 0.0);
+            let u = ((iy + ih - 1.0 - self.my) / (ih - 1.0) * 100.0).clamp(0.0, 100.0);
+            let (si, so) = (self.vt1, self.vt2);
+            self.setv(si, db);
+            self.setv(so, u);
+        }
+        let d = self.env.dsp;
+        // the curve (FIXED: a flat line at the velocity)
+        self.setc(false);
+        let n = iw as i32;
+        let mut prev: Option<f32> = None;
+        for c in 0..n {
+            let db = -60.0 + 60.0 * c as f64 / (n - 1).max(1) as f64;
+            let u = if !mapped {
+                d.map_vel as f64 / 127.0
+            } else if vel_src {
+                d.map_unit((db + 60.0) / 60.0)
+            } else {
+                d.map_db(db)
+            };
+            let yy = fy(u as f32).round();
+            let p = prev.unwrap_or(yy);
+            let (a, b) = (yy.min(p), yy.max(p));
+            self.cv.fill(ix + c as f32, a, 1.0, b - a + 1.0);
+            prev = Some(yy);
+        }
+        if mapped {
+            for (k, (px, py)) in [lo, hi].into_iter().enumerate() {
+                let hot = drag && self.act == 1210 + k as i32;
+                self.setc(hot);
+                self.cv.fill(px.round() - 3.0, py.round() - 3.0, 7.0, 7.0);
+            }
+        }
+        // the live input
+        let lv = self.mval(2).max(1e-9);
+        let xin = if vel_src { -60.0 + 60.0 * self.mval(4).clamp(0.0, 1.0) } else { 20.0 * lv.log10() };
+        if xin > -60.0 {
+            let lx = fx(xin).round();
+            self.set_dk(keep * 0.6);
+            self.setc(true);
+            self.cv.fill(lx, iy, 1.0, ih);
+            self.set_dk(keep);
+            let u = if !mapped { d.map_vel as f64 / 127.0 } else if vel_src { d.map_unit(((xin + 60.0) / 60.0) as f64) } else { d.map_db(xin as f64) };
+            self.setc(true);
+            self.cv.fill(lx - 2.0, fy(u as f32).round() - 2.0, 5.0, 5.0);
+        }
+        self.setc(false);
         self.help_area("map", x, y, w, h);
     }
 
@@ -1808,7 +2037,7 @@ impl<'a> Gui<'a> {
         let key = self.env.dsp.source == SRC_DRY || self.env.dsp.source == SRC_EXT;
         // IN
         let pk = self.ipk_hold;
-        self.peak_readout(x, y, iw, rh, "IN", pk, false);
+        self.peak_readout(x, y, iw, rh, "I", pk, false);
         self.meter_click(x, by, iw, bh);
         let (lv, hl) = ([self.ivl, self.ivr], [self.ihl_l, self.ihl_r]);
         self.stereo_bars(x, by, iw, bh, lv, hl, true);
@@ -1887,7 +2116,7 @@ impl<'a> Gui<'a> {
             self.press = false;
         }
         let (pk, lit) = (self.opk_hold, self.clip_lat);
-        self.peak_readout(ox, y, ow, rh, "OUT", pk, lit);
+        self.peak_readout(ox, y, ow, rh, "O", pk, lit);
         self.meter_click(ox, by, ow, bh);
         let (lv, hl) = ([self.ovl, self.ovr], [self.hl_l, self.hl_r]);
         self.stereo_bars(ox, by, ow, bh, lv, hl, false);
@@ -2035,10 +2264,11 @@ impl<'a> Gui<'a> {
         self.cell1(S_COMP_SPEED, x, y + hh, w, h - hh, "SPEED");
     }
 
-    /// MIDI OUT: the mode (list) over NOTE | CH (not built yet: the finishing pass).
-    fn midi_out(&mut self, x: f32, y: f32, w: f32, h: f32) {
+    /// MIDI OUT: the mode (list: AUDIO, MIDI with the audio passing through, BOTH) over NOTE | CH (dim under AUDIO).
+    fn midi_out(&mut self, x: f32, y: f32, w: f32, h: f32, bd: f32) {
         let hh = (h * 0.5).floor();
         self.drop(S_OUT_MODE, x, y, w, hh + 1.0, "OUT", &OUT_MODES, false);
+        self.dim_if(self.env.dsp.out_mode == OUT_AUDIO, bd);
         let half = (w * 0.5).floor();
         self.rclick_list(S_OUT_NOTE, x, y + hh, half + 1.0, h - hh, None);
         self.wheel_int(S_OUT_NOTE, x, y + hh, half + 1.0, h - hh);
@@ -2122,7 +2352,10 @@ impl<'a> Gui<'a> {
         if about {
             // the About page covers the viewport and the rows (drawn by the caller)
         } else if self.env.params.hub_tab.load(Ordering::Relaxed) == 1 {
-            self.map_placeholder(vx, DISP_Y, vw, DISP_H);
+            self.set_dk(bd);
+            self.dim_if(d.out_mode == OUT_AUDIO, bd);
+            self.map_graph(vx, DISP_Y, vw, DISP_H);
+            self.set_dk(bd);
         } else {
             if envop {
                 self.set_dk(bd * 0.4);
@@ -2157,7 +2390,12 @@ impl<'a> Gui<'a> {
         self.set_dk(bd);
         self.setc(false);
         self.cv.fill(DIV_X, R1, 1.0, R3 + CH - R1);
-        // ---------- the hub
+        // ---------- the hub (the MIDI MAP page puts its cells in rows 1 and 2)
+        let map = self.env.params.hub_tab.load(Ordering::Relaxed) == 1;
+        if map {
+            self.map_cells(bd);
+        }
+        if !map {
         self.op_switch(hx(0), R1, CW, CH, envop);
         let vol = if midi { "VEL" } else { "VOL" };
         if envop {
@@ -2175,11 +2413,7 @@ impl<'a> Gui<'a> {
             self.cell(S_SMOOTH, hx(2), R2, CW, CH, "SMOOTH");
             self.cell(S_DUTY, hx(3), R2, CW, CH, "DUTY");
             self.dim_if(looped, bd);
-            if d.sync > 0 {
-                self.choice_row(S_ENV_DIV, hx(4), R2, CW, hh + 1.0, "LEN", &DIV_NAMES);
-            } else {
-                self.cell1(S_ENV_LEN, hx(4), R2, CW, hh + 1.0, "LEN");
-            }
+            self.len_cell(hx(4), R2, CW, hh + 1.0);
             self.set_dk(bd);
             self.cell1(S_ENV_OFFSET, hx(4), R2 + hh, CW, CH - hh, "DLY");
         } else {
@@ -2200,9 +2434,12 @@ impl<'a> Gui<'a> {
             self.dim_if(!key, bd);
             self.cell1(S_HYST, hx(0), R2 + hh, 2.0 * CW + (HS - CW), CH - hh, "HYSTERESIS");
             self.dim_if(arp, bd);
+            self.vol_fill(hx(2), R2, CW, CH);
             self.cell(S_VOL_GATE, hx(2), R2, CW, CH, &format!("{vol}>GATE"));
+            self.vol_fill(hx(3), R2, CW, CH);
             self.cell(S_VOL_SAT, hx(3), R2, CW, CH, &format!("{vol}>SAT"));
             self.blank(hx(4), R2, CW, CH, bd);
+        }
         }
         // ---------- the sat row
         self.set_dk(bd);
@@ -2217,8 +2454,8 @@ impl<'a> Gui<'a> {
         self.set_dk(bd);
         self.comp_cell(hx(4), R3, CW, CH);
         // ---------- OUTPUT
-        self.set_dk(bd * 0.5);
-        self.midi_out(COL_OUT, R1, OUT_W, CH);
+        self.set_dk(bd);
+        self.midi_out(COL_OUT, R1, OUT_W, CH, bd);
         self.set_dk(bd);
         let inv = d.invert;
         if self.hbtn(COL_OUT, R2, OUT_W, hh + 1.0, "INV GATE", inv as u8) {

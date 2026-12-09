@@ -153,6 +153,8 @@ impl Plugin for SatGate {
     ];
     /// SOURCE MIDI: held notes open the gate; ARP RETRIG: a note restarts the square.
     const MIDI_INPUT: MidiConfig = MidiConfig::Basic;
+    /// MIDI out (OUTPUT MIDI / BOTH): a note per gate opening; MAPPED CC / AT / PB need the controller messages.
+    const MIDI_OUTPUT: MidiConfig = MidiConfig::MidiCCs;
 
     type SysExMessage = ();
     type BackgroundTask = ();
@@ -248,6 +250,18 @@ impl Plugin for SatGate {
                 }
             }
             self.engine.process(l, r, sc_pair, &self.events);
+        }
+        for m in self.engine.midi.out.iter() {
+            use satgate_dsp::MidiMsg;
+            let timing = m.at as u32;
+            let ev = match m.msg {
+                MidiMsg::On { note, ch, vel } => NoteEvent::NoteOn { timing, voice_id: None, channel: ch - 1, note, velocity: vel as f32 / 127.0 },
+                MidiMsg::Off { note, ch } => NoteEvent::NoteOff { timing, voice_id: None, channel: ch - 1, note, velocity: 0.0 },
+                MidiMsg::Cc { ch, cc, val } => NoteEvent::MidiCC { timing, channel: ch - 1, cc, value: val as f32 / 127.0 },
+                MidiMsg::At { ch, val } => NoteEvent::MidiChannelPressure { timing, channel: ch - 1, pressure: val as f32 / 127.0 },
+                MidiMsg::Pb { ch, val } => NoteEvent::MidiPitchBend { timing, channel: ch - 1, value: val as f32 / 16383.0 },
+            };
+            context.send_event(ev);
         }
         let e = &mut self.engine;
         for c in 0..2 {

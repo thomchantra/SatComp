@@ -13,13 +13,13 @@ const NOTE: Help = h("NOTE", "MIDI (and ARP RETRIG): only this note opens the ga
 const CH: Help = h("CH", "MIDI: the channel the gate listens on ([ANY] = every channel). While a note is down the faint bar shows its velocity.\n[Right-click] The list");
 const MIDI_MON: Help = h("MIDI", "The last note the plug-in received, and its channel; the tag flashes on each one (dim = NOTE / CH turn it away). A quick check that the host sends MIDI here: most synths do not pass MIDI on, use a MIDI send from the synth's track.");
 const SC: Help = h("EXT SC", "The host's sidechain bus, left and right (it reads NO SC while the host sends none). SOURCE EXT keys the gate from it.");
-const MIDI_MAP: Help = h("MIDI MAP", "Shows the MIDI out map in place of the scope. Not built yet: it comes with the finishing pass.");
-const MAP: Help = h("MIDI OUT MAP", "The MIDI out mapping. Not built yet: it comes with the finishing pass.");
+const MIDI_MAP: Help = h("MIDI MAP", "Shows the MIDI out page: the map graph in place of the scope, its settings in the hub. Click again for the gate page.");
+const MAP: Help = h("MIDI MAP", "The detector level (across; velocity sources: the velocity) to what MIDI OUT sends (up). The accent line is the live input, the dot what it sends.\n[Drag a handle] (IN LO, OUT LO) / (IN HI, OUT HI)\n[Wheel] CURVE");
 const IN_OUT: Help = h("I>O", "The output level against the input level over the last moment, in dB: how much the gate, the sat and COMP changed the loudness.");
-const IN_METER: Help = h("IN", "The input level, left and right, with THRESHOLD (accent) and the close level (faint) marked. The readout is the highest peak of the last moment.\n[Click bars] Cycles the meter range");
+const IN_METER: Help = h("I", "The input level, left and right, with THRESHOLD (accent) and the close level (faint) marked. The readout is the highest peak of the last moment.\n[Click bars] Cycles the meter range");
 const KEY_METER: Help = h("K", "The key as the detector reads it, after HPF / LPF and RMS SIZE, against the threshold (MIDI and ARP show the gate itself). The square lights while the gate is open.\n[Click bars] Cycles the meter range");
 const GATE_METER: Help = h("G", "The gain the gate takes off, hanging from the top (nothing taken = empty). The square lights while it takes more than 1 dB.\n[Click bars] Cycles the meter range");
-const OUT_METER: Help = h("OUT", "The output level, left and right. The readout is the highest peak of the last moment; it turns accent after an over and holds until clicked.\n[Click readout] Resets the clip hold\n[Click bars] Cycles the meter range");
+const OUT_METER: Help = h("O", "The output level, left and right. The readout is the highest peak of the last moment; it turns accent after an over and holds until clicked.\n[Click readout] Resets the clip hold\n[Click bars] Cycles the meter range");
 const THRESH: Help = h("THRESHOLD", "The key level that opens the gate. It is marked on the IN and K meters and on the scope; drag the scope up / down to set it.");
 const RMS: Help = h("RMS SIZE", "How the key's level is read: [PEAK] follows every peak, longer windows read the body of the sound and ignore short spikes.");
 const IN_GAIN: Help = h("IN GAIN", "The level into the plug-in, dB, before the gate and the sat (and the key, for DRY).");
@@ -32,13 +32,26 @@ const HOLD: Help = h("HOLD", "How long the gate stays open after the key falls u
 const RELEASE: Help = h("RELEASE", "How fast the gate closes, down to REDUCTION.");
 const REDUCTION: Help = h("REDUCTION", "How far a closed gate turns the signal down. [-INF] closes it fully; a few dB only lowers the spill between hits.");
 const HYST: Help = h("HYSTERESIS", "The gate closes this far under THRESHOLD, so a signal hovering around it does not chatter.");
-const VOL_GATE: Help = h("VOL>GATE", "How much the hit's loudness (MIDI: its velocity) sets how far the gate opens. 0 = every hit opens fully; 100 = a soft hit opens it only a little.");
-const VOL_SAT: Help = h("VOL>SAT", "How much the hit's loudness (MIDI: its velocity) scales the push of DEPTH: hard hits get dirtier.");
+const VOL_GATE: Help = h("VOL>GATE", "How much the hit's loudness (MIDI: its velocity) sets how far the gate opens. 0 = every hit opens fully; 100 = a soft hit opens it only a little. The faint accent bar is that loudness live: set VOL SPEED by watching it.");
+const VOL_SAT: Help = h("VOL>SAT", "How much the hit's loudness (MIDI: its velocity) scales the push of DEPTH: hard hits get dirtier. The faint accent bar is that loudness live.");
 const VOL_SPEED: Help = h("VOL SPEED", "How quickly the loudness behind VOL>GATE / VOL>SAT is read: slow follows the body of a hit, fast grabs every transient.");
 const INVERT: Help = h("INV GATE", "Turns the gate into a ducker: the signal drops while the key is over the threshold.");
 const MIX: Help = h("MIX", "Blends the processed signal with the dry input (latency-aligned). The faint bar is the share.");
 const OUT_GAIN: Help = h("OUT GAIN", "The final output level, dB.");
-const OUT_MIDI: Help = h("MIDI OUT", "Sends a note when the gate opens ([MIDI] or [BOTH]). Not built yet: coming with the finishing pass.");
+const OUT_MIDI: Help = h(
+    "MIDI OUT",
+    "Sends a note each time the gate opens, on NOTE / CH: [AUDIO] no MIDI; [MIDI] MIDI only, the audio passes through untouched; [BOTH] the processed audio and the MIDI. The note comes with the hit as heard (L.AHEAD included) and ends when the gate closes, or after NOTE LEN. The MIDI MAP page sets its velocity or a controller.\nREAPER and Bitwig take MIDI from an audio effect; Live and Logic do not.",
+);
+const LEN_MS: Help = h("LEN / MS", "SYNC: click to switch LEN between a note division and ms (MS). In FREE it is always ms.");
+const MAP_MODE: Help = h("FIXED / MAPPED", "[FIXED] every note at VELOCITY. [MAPPED] the hit's level (MIDI / ARP RETRIG: the incoming velocity) through the graph: as the note's velocity ([TARGET] VEL), or as a controller sent while the gate is open (CC, AT, PB).");
+const MAP_TARGET: Help = h("TARGET", "What MAPPED sends: [VEL] the note's velocity (the hit's peak over its first moment), [CC] a controller (CC#), [AT] channel aftertouch, [PB] pitch bend. The controllers return to OUT LO when the gate closes.");
+const MAP_CC: Help = h("CC#", "The controller number TARGET CC sends (74 = cutoff on many synths).");
+const MAP_VEL: Help = h("VELOCITY", "The notes' velocity in FIXED (and with MAPPED controllers).");
+const NOTE_LEN: Help = h("NOTE LEN", "How long each note lasts. [GATE] until the gate closes.");
+const MAP_IN: Help = h("IN LO / IN HI", "The detector levels (dB) that map to the bottom and the top of the output: a hit at IN LO sends OUT LO, at IN HI OUT HI. Also the graph's handles, across.");
+const MAP_OUT: Help = h("OUT LO / OUT HI", "The output range, % of the target's span (velocity 1..127, CC / AT 0..127, PB the full bend). Also the graph's handles, up and down. HI under LO turns it upside down.");
+const MAP_CURVE: Help = h("CURVE", "Bends the map: positive lifts the soft hits, negative saves the top for the hard ones.\n[Wheel on the graph] Sets it");
+const MAP_SMOOTH: Help = h("SMOOTH", "Slews the controller (CC / AT / PB), against zipper steps.");
 const ENV_MODE: Help = h("ENV MODE", "[Top row] opens the list, [bottom row] drag up / down steps. [ONE-SHOT] plays once over LEN per trigger; [RETRIG] loops while the gate is open and restarts on each trigger; [LOOP] loops on the RATE clock while open; [CYCLE] loops on the RATE clock whatever the gate does.");
 const RATE: Help = h("FREE / SYNC RATE", "The clock of ARP and of the LOOP / CYCLE envelopes: in Hz ([FREE]) or a note division at the host tempo ([SYNC]; SYNC also sets LEN in divisions).");
 const DUTY: Help = h("DUTY", "ARP: how much of each step the gate is open. ENVELOPE: leans the drawing earlier or later in its loop.");
@@ -109,6 +122,16 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             60 => DEPTH,
             61 => COMP,
             64 => COMP_SPEED,
+            65 => LEN_MS,
+            66 => MAP_MODE,
+            67 => MAP_TARGET,
+            68 => MAP_CC,
+            69 => MAP_VEL,
+            70 | 71 => MAP_IN,
+            72 | 73 => MAP_OUT,
+            74 => MAP_CURVE,
+            75 => MAP_SMOOTH,
+            76 => NOTE_LEN,
             _ => return None,
         },
         HelpKey::Id(id) => match id.as_str() {
