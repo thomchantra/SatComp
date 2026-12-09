@@ -135,7 +135,7 @@ const NOTE: Help = h("NOTE", "MIDI: only this note opens the gate ([ANY] = every
 const CH: Help = h("CH", "MIDI: the channel the gate and RESONATOR TRACK listen on ([ANY] = every channel).");
 const SC: Help = h("EXT SC", "The host's sidechain bus, left and right (it reads NO SC while the host sends none). SOURCE EXT keys the gate from it.");
 const GATE_OP: Help = h("GATE | ENVELOPE", "What the gate stage does when its key fires. [GATE] opens and closes with ATTACK / HOLD / RELEASE; [ENVELOPE] plays the drawn envelope instead: the same key (or note, or ARP clock) triggers it, REDUCTION is its floor.");
-const ENV_MODE: Help = h("ENV MODE", "How the envelope runs. [ONE-SHOT] plays once over LENGTH per trigger; [RETRIG] loops while the gate is open and restarts on each trigger; [LOOP] loops on the RATE clock (the beat in SYNC) while the gate is open; [CYCLE] loops on the RATE clock whatever the gate does.");
+const ENV_MODE: Help = h("ENV MODE", "[Top row] opens the list, [bottom row] drag up / down steps through the modes. How the envelope runs. [ONE-SHOT] plays once over LENGTH per trigger; [RETRIG] loops while the gate is open and restarts on each trigger; [LOOP] loops on the RATE clock (the beat in SYNC) while the gate is open; [CYCLE] loops on the RATE clock whatever the gate does.");
 const ENV_LEN: Help = h("LENGTH", "How long the drawing takes, in ms, or a note division in [SYNC] (ONE-SHOT, RETRIG). LOOP and CYCLE take their time from RATE.");
 const ENV_OFFSET: Help = h("DELAY", "Waits this long after the trigger before the envelope starts (ONE-SHOT, RETRIG).");
 const ENV_EDIT: Help = h("ENVELOPE", "The envelope over its length, from closed (bottom) to open (top). The scope is the dim picture behind it; the line over the drawing is the result of DUTY and SMOOTH.\n[Click] Adds a point (on the grid per [LOCK] / [SNAP] / [FREE])\n[Drag] Moves a point (the ends move up / down only) or bends a segment by its hollow handle\n[Double-click] Removes a point / straightens a bend\n[Shift] Placing and moving ignore the grid\n[SQR] Click or drag paints the level of each grid cell");
@@ -400,6 +400,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "CUE" => CUE,
             "env_edit" => ENV_EDIT,
             "env_shape" => ENV_SHAPE,
+            "env_mode_cell" => ENV_MODE,
             "env_grid" => ENV_GRID,
             "env_preview" => ENV_PREVIEW,
             "key_viz" => KEY_VIZ,
@@ -472,7 +473,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "DELAY", "REVERB", "TEXTURE", "SAT", "MOD", "FREE", "SYNC", "in_out", "routing",
-            "chip", "CLEAR", "FREEZE", "frz_page", "spectrum", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "CUE", "env_edit", "env_shape", "env_grid", "env_preview", "key_viz", "gm_in", "gm_key", "gm_gate", "gm_out", "DISPLAY", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
+            "chip", "CLEAR", "FREEZE", "frz_page", "spectrum", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "CUE", "env_edit", "env_shape", "env_mode_cell", "env_grid", "env_preview", "key_viz", "gm_in", "gm_key", "gm_gate", "gm_out", "DISPLAY", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
             "corr", "gonio", "in_meter", "out_meter", "route", "member", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE", "MUTE", "solo", "S", "SOLO", "OFF", "MIDI", "AUDIO", "rain",
             "drops", "bounce", "gdly", "FLOOR", "GEN", "WHITE", "PINK", "BROWN",
         ] {

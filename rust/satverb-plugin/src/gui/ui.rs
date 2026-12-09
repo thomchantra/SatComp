@@ -619,6 +619,8 @@ pub struct State {
     cpt: usize,
     /// SQR painting: the last cell and level
     sqr_last: (usize, f32),
+    /// a two-row choice's drag start (y, index)
+    combo_drag: (f32, usize),
     /// the GATE scope as an underlay only (the envelope operation draws over it): no drag
     scope_ro: bool,
     chd: usize,
@@ -790,6 +792,7 @@ impl State {
             even: false,
             cpt: 0,
             sqr_last: (0, 0.0),
+            combo_drag: (0.0, 0),
             scope_ro: false,
             chd: 0,
             chg: false,
@@ -4732,7 +4735,7 @@ impl<'a> Gui<'a> {
             self.env_shape_cell(gx(5), R4, cw, CH);
             self.env_preview(gx(6), R4, gw(6), CH);
             let looped = d.env_mode >= satverb_dsp::chain::ENV_LOOP;
-            self.drop(S_ENV_MODE, gx(2), STRIP_Y, cw, STRIP_H, "ENV MODE", &satverb_dsp::params::ENV_MODES, true);
+            self.env_mode_cell(gx(2), STRIP_Y, cw, STRIP_H);
             self.dim_if(!on || (!looped && !arp), bd);
             self.sync_cell(S_ARP_SYNC, S_ARP_HZ, S_ARP_DIV, gx(3), STRIP_Y, cw, STRIP_H, "RATE");
             self.dim_if(!on || looped, bd);
@@ -4765,6 +4768,18 @@ impl<'a> Gui<'a> {
         self.dim_if(!on, bd);
         self.mix_out(S_GATE_MIX, S_GATE_GAIN, gx(6), STRIP_Y, gw(6), "GAIN");
         self.set_dk(bd);
+    }
+
+    /// ENV MODE as the two-row choice: the top row lists, the bottom row is a drag slider.
+    fn env_mode_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let names: Vec<String> = satverb_dsp::params::ENV_MODES.iter().map(|s| s.to_string()).collect();
+        let cur = ((self.sget(S_ENV_MODE) + 0.5).floor().max(0.0) as usize).min(names.len() - 1);
+        let shown = names[cur].clone();
+        self.help_slot(S_ENV_MODE, x, y, w, h);
+        let mn = self.meta[S_ENV_MODE].min;
+        if let Some(i) = self.combo2(1181, MenuKind::Param(S_ENV_MODE), "env_mode_cell", x, y, w, h, "ENV MODE", &shown, names, cur) {
+            self.click_set(S_ENV_MODE, i as f32 + mn);
+        }
     }
 
     /// GATE | ENVELOPE: the gate page's operation, two stacked buttons in one cell (the lit one is the current).

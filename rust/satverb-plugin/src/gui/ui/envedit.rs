@@ -127,13 +127,63 @@ impl<'a> Gui<'a> {
         res
     }
 
+    /// A two-row choice: the top row (label, triangle) opens the list on a click; the bottom row (the value) is a slider, a
+    /// click-drag up / down steps through the choices (one per 12 px), the wheel steps too. Returns the new index.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn combo2(&mut self, act: i32, kind: MenuKind, help: &str, x: f32, y: f32, w: f32, h: f32, label: &str, shown: &str, items: Vec<String>, cur: usize) -> Option<usize> {
+        self.help_id(help, x, y, w, h);
+        let hh = (h * 0.5).floor();
+        let last = items.len() as i32 - 1;
+        let top = self.hit(x, y, w, hh) && self.menu.is_none();
+        let bot = self.hit(x, y + hh, w, h - hh) && self.menu.is_none();
+        let mut res = None;
+        if top && self.press && self.act == 0 {
+            self.open_menu(kind, x, y + hh, items.clone(), cur);
+            self.press = false;
+        }
+        if bot && self.press && self.act == 0 {
+            self.act = act;
+            self.vt1 = 0;
+            self.vt2 = 0;
+            self.combo_drag = (self.my, cur);
+            self.press = false;
+        }
+        if (top || bot) && self.wheel != 0 {
+            res = Some((cur as i32 + if self.wheel > 0 { 1 } else { -1 }).clamp(0, last) as usize);
+            self.wheel = 0;
+        }
+        let dragging = self.act == act;
+        if dragging && self.down {
+            res = Some((self.combo_drag.1 as i32 + ((self.combo_drag.0 - self.my) / 12.0).round() as i32).clamp(0, last) as usize);
+        }
+        let res = res.filter(|&i| i != cur);
+        self.setc(false);
+        if top {
+            self.cv.fill(x, y, w, hh);
+            self.cv.setbg();
+        } else {
+            self.cv.boxr(x, y, w, hh);
+        }
+        self.cv.set_font(1);
+        let ty = y + ((hh - 8.0) * 0.5).floor() + 1.0;
+        self.cv.text(x + 3.0, ty, label);
+        let (tx, tyy) = (x + w - 8.0, y + ((hh - 4.0) * 0.5).floor() + 1.0);
+        self.cv.tri((tx - 3.0, tyy), (tx + 3.0, tyy), (tx, tyy + 4.0));
+        self.setc(dragging);
+        self.cv.boxr(x, y + hh - 1.0, w, h - hh + 1.0);
+        let shown = res.map(|i| items[i].as_str()).unwrap_or(shown);
+        self.cv.textc(x, y + hh + ((h - hh - 8.0) * 0.5).floor(), w, shown);
+        self.setc(false);
+        res
+    }
+
     /// SHAPE: the ready envelopes.
     pub(super) fn env_shape_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let k = self.env_bank().shape.clamp(0, ENV_COUNT as i32 - 1);
         let cur = ENV_MENU.iter().position(|&m| m == k).unwrap_or(0);
         let names: Vec<String> = ENV_MENU.iter().map(|&m| ENV_SHAPES[m as usize].to_string()).collect();
         let shown = ENV_SHAPES[k as usize];
-        if let Some(i) = self.list_cell(MenuKind::EnvShape, "env_shape", x, y, w, h, "SHAPE", shown, names, cur) {
+        if let Some(i) = self.combo2(1180, MenuKind::EnvShape, "env_shape", x, y, w, h, "SHAPE", shown, names, cur) {
             self.pick_env_shape(ENV_MENU[i]);
         }
     }
@@ -259,7 +309,8 @@ impl<'a> Gui<'a> {
         let k0 = self.dk;
         self.set_dk(k0 * 0.25);
         self.setc(false);
-        if grid > 0 && gmode < 2 || (grid > 0 && sqr) {
+        // the grid stays drawn in FREE as a guide
+        if grid > 0 {
             for i in 1..grid {
                 let gx = px(-1.0 + 2.0 * i as f32 / grid as f32).floor();
                 for k in 0..(eh / 2.0).floor() as i32 {
@@ -425,20 +476,30 @@ impl<'a> Gui<'a> {
                 ly = qy;
             }
         }
-        // the warped, smoothed result as it plays: a dim line over the drawing while DUTY / SMOOTH change it
-        if (g - 1.0).abs() > 0.02 || d.gate_smooth > 0.001 {
+        // the warped, smoothed result as it plays: a line over the drawing while DUTY / SMOOTH change it. SMOOTH is the player's
+        // one-pole slew (up to 50 ms, squared travel; a step drawing keeps 0.5 ms), run here along one pass of the drawing
+        let tau = (d.gate_smooth.clamp(0.0, 1.0).powi(2) * 0.05).max(if c.step { satgate_dsp::env::STEP_SLEW_S } else { 0.0 });
+        if (g - 1.0).abs() > 0.02 || tau > 0.0005 {
             self.set_dk(k0 * 0.55);
             self.setc(true);
-            let n = 160;
-            let lv = |t: f64| -> f32 {
+            let n = (ew as usize).clamp(60, 400);
+            let lv = |t: f64| -> f64 {
                 let pos = (t * 0.5 + 0.5).clamp(0.0, 1.0);
                 let w = if g == 1.0 { pos } else { pos.powf(g) };
-                (c.eval(2.0 * w - 1.0) as f32).clamp(-1.0, 1.0)
+                (c.eval(2.0 * w - 1.0)).clamp(-1.0, 1.0)
             };
-            let (mut lx, mut ly) = (px(-1.0), py(lv(-1.0)));
+            let secs = self.env_seconds().max(0.001) as f64;
+            let sub = 4;
+            let a = if tau > 0.0 { 1.0 - (-(secs / (n * sub) as f64) / tau).exp() } else { 1.0 };
+            // starts from where the player rests (the end value) before a trigger
+            let mut o = lv(1.0);
+            let (mut lx, mut ly) = (px(-1.0), py(lv(-1.0) as f32));
             for i in 1..=n {
-                let t = -1.0 + 2.0 * i as f64 / n as f64;
-                let (qx, qy) = (px(t as f32), py(lv(t)));
+                for s in 0..sub {
+                    let t = -1.0 + 2.0 * ((i - 1) * sub + s) as f64 / (n * sub) as f64;
+                    o += (lv(t) - o) * a;
+                }
+                let (qx, qy) = (px(-1.0 + 2.0 * i as f32 / n as f32), py(o as f32));
                 self.cv.line(lx, ly, qx, qy);
                 lx = qx;
                 ly = qy;
