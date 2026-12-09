@@ -1,15 +1,15 @@
-//! The six plug-ins as chain units. Each one keeps its shared parameter values (`<dsp>::spec::Values`) and drawn curves,
+//! The plug-ins as chain units. Each one keeps its shared parameter values (`<dsp>::spec::Values`) and drawn curves,
 //! builds its engine the way the plug-in's `initialize` does and drives it the way its `process` does: the settings applied
 //! every block, the sidechain port fed (silence when no key is given, as a host feeds an unrouted port), SatFilt given the
-//! transport.
+//! transport (SatFilt, SatGate).
 
 use crate::value;
 use satcomp_dsp::paramspec::ParamSpec;
 use satcomp_dsp::shapers::Curve;
 use std::path::Path;
 
-pub const NAMES: [&str; 6] = [
-    "satcomp", "satxcomp", "satlim", "satdiff", "sateq", "satfilt",
+pub const NAMES: [&str; 7] = [
+    "satcomp", "satxcomp", "satlim", "satdiff", "sateq", "satfilt", "satgate",
 ];
 
 /// The host transport a render provides: playing from the start of the file at `tempo`.
@@ -435,6 +435,41 @@ impl Unit for SatFilt {
     }
 }
 
+pub struct SatGate {
+    v: satgate_dsp::spec::Values,
+    /// the drawn envelope (ENVELOPE)
+    curves: Curve,
+    e: Option<satgate_dsp::GateEngine>,
+}
+impl Unit for SatGate {
+    common!(satgate_dsp, "satgate");
+    fn take_meters(&mut self, m: &mut Meters) {
+        let e = self.e.as_mut().expect("started");
+        m.max("gate_reduction_db", (-20.0 * e.g_min.max(1e-9).log10()).min(80.0)); // 80 = REDUCTION -INF
+        m.max("comp_gr_db", e.take_comp_gr());
+        e.g_min = 1.0;
+    }
+    /// the key of SOURCE EXT
+    fn has_sidechain(&self) -> bool {
+        true
+    }
+    fn start(&mut self, sr: f64) {
+        let mut e = satgate_dsp::GateEngine::new(sr);
+        e.set_params(&satgate_dsp::spec::to_dsp(&self.v, self.curves));
+        self.e = Some(e);
+    }
+    fn latency(&self) -> u32 {
+        self.e.as_ref().map(|e| e.latency()).unwrap_or(0)
+    }
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], sc: Option<(&[f32], &[f32])>, t: Transport) {
+        let e = self.e.as_mut().expect("started");
+        e.set_params(&satgate_dsp::spec::to_dsp(&self.v, self.curves));
+        e.set_tempo(t.tempo);
+        e.set_transport(true, Some(t.beats));
+        e.process(l, r, sc, &[]);
+    }
+}
+
 /// A fresh unit of plug-in `name` at its defaults (its INIT).
 pub fn make(name: &str) -> Option<Box<dyn Unit>> {
     Some(match name {
@@ -467,6 +502,11 @@ pub fn make(name: &str) -> Option<Box<dyn Unit>> {
         "satfilt" => Box::new(SatFilt {
             v: Default::default(),
             curves: satfilt_dsp::Drawn::plain(),
+            e: None,
+        }),
+        "satgate" => Box::new(SatGate {
+            v: Default::default(),
+            curves: satgate_dsp::params::default_env_curve(),
             e: None,
         }),
         _ => return None,

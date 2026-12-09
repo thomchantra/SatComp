@@ -47,7 +47,7 @@ const USAGE: &str = "usage:
   satcomp --version
 
 options: --block N (512)  --tail SECONDS (0)  --start T  --duration T  --format wav|flac  --bits 16|24|32f  --no-dither  --tempo BPM (120)  --check  --json  --log FILE  --save-preset DIR  -y  -v
-plug-ins: satcomp satxcomp satlim satdiff sateq satfilt   (values in real units: -1dB 2k 80ms 30% 4:1 x8 on off)
+plug-ins: satcomp satxcomp satlim satdiff sateq satfilt satgate   (values in real units: -1dB 2k 80ms 30% 4:1 x8 on off)
 see docs/CLI.md";
 
 /// One `-fx` of the chain as given: the plug-in, its preset, its settings in order, its key.
