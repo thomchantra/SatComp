@@ -179,6 +179,9 @@ const H_MOD_RATE: usize = 154;
 const O_MOD: usize = 155;
 const O_MOD_RATE: usize = 156;
 const O_TAME: usize = 157;
+const O_WIDTH: usize = 169;
+const O_PAN: usize = 170;
+const O_PAN_RATE: usize = 171;
 const O_TRACK: usize = 430;
 /// the strips' BIAS, ASYM, TILE: `SAT_X + 3 * module` (DLY, RVB, TXT)
 const SAT_X: usize = 160;
@@ -1281,6 +1284,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
             if d >= 10.0 { format!("{:.0}/s", d) } else { format!("{:.1}/s", d) }
         }
         RN_FREQ | DP_FREQ | BN_FREQ | GD_FREQ => hz(v),
+        O_PAN_RATE => format!("{:.2}Hz", v),
         RN_MOD_RATE => {
             if v >= 0.1 { format!("{:.1}Hz", v) } else { format!("{:.2}Hz", v) }
         }
@@ -4019,8 +4023,8 @@ impl<'a> Gui<'a> {
                 self.cell(O_BRI, c(1), R2, CW, CH, "BRIGHT");
                 self.cell(O_DAMP, c(2), R2, CW, CH, "DAMP");
                 self.cell(O_TAME, c(0), R3, CW, CH, "TAME");
-                self.empty_cell(c(1), R3);
-                self.empty_cell(c(2), R3);
+                self.cell(O_WIDTH, c(1), R3, CW, CH, "WIDTH");
+                self.cell2(O_PAN, O_PAN_RATE, c(2), R3, CW, CH, "PAN", "RATE");
             }
         }
     }

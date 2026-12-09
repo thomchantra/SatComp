@@ -124,6 +124,8 @@ const TRACK: Help = h(
     "TRACK",
     "Tunes the RESONATOR to what plays. [MIDI] the last note played (on the GATE page's CH; it holds after release), [AUDIO] the pitch of the input (one note at a time: best on samples and single lines, unsure on chords; it holds when unsure). While tracking, TUNE is a transpose. Until a first note the bank stays at TUNE.\nMost synth plug-ins do not pass MIDI on: in REAPER, send MIDI only from the keyboard's track to SatVerb's.\n[Drag / wheel] Steps\n[Right-click] The list",
 );
+const RSO_WIDTH: Help = h("WIDTH", "How wide the ring is: 100 % as rung (each mode's pair split across the sides), lower folds it toward mono, 0 = mono.");
+const RSO_PAN: Help = h("PAN / RATE", "An autopan: the ring sweeps left and right, PAN how far each way (0 = still), RATE how fast. Movement for the price of a pan, and it breaks the steady image of a long ring.");
 const TAME: Help = h("TAME", "Holds down the lowest mode (the accent) and its neighbour while they ring loud, so a tone that lands on them cannot blast. A single strike rings as before.");
 const BIAS: Help = h("BIAS", "Shifts the signal along the curve: an uneven, tube-like colour (even harmonics).");
 const ASYM: Help = h("ASYM", "How much of the curve's lopsided part is kept: 100 % = the curve as drawn, 0 = only its even half (no thump from BIAS).");
@@ -330,6 +332,8 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             153 | 154 => SHM_MOD,
             155 | 156 => RSO_MOD,
             157 => TAME,
+            169 => RSO_WIDTH,
+            170 | 171 => RSO_PAN,
             430 => TRACK,
             33 => IN_GAIN,
             34 => MUTE,

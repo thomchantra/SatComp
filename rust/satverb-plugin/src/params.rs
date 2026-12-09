@@ -724,6 +724,12 @@ pub struct SatVerbParams {
     pub rso_mod: FloatParam,
     #[id = "rso_mod_rate"]
     pub rso_mod_rate: FloatParam,
+    #[id = "rso_width"]
+    pub rso_width: FloatParam,
+    #[id = "rso_pan"]
+    pub rso_pan: FloatParam,
+    #[id = "rso_pan_rate"]
+    pub rso_pan_rate: FloatParam,
     #[id = "rso_tame"]
     pub rso_tame: FloatParam,
     #[id = "rso_on"]
@@ -1323,6 +1329,9 @@ impl SatVerbParams {
             rso_bright: FloatParam::new("Resonator Bright", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_mod: FloatParam::new("Resonator Mod", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_mod_rate: FloatParam::new("Resonator Mod Rate", 5.0, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            rso_width: FloatParam::new("Resonator Width", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_pan: FloatParam::new("Resonator Pan", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_pan_rate: FloatParam::new("Resonator Pan Rate", 0.5, FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
             rso_tame: FloatParam::new("Resonator Tame", 25.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_on: BoolParam::new("Resonator", true),
             rso_mix: FloatParam::new("Resonator Mix", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1809,6 +1818,9 @@ impl SatVerbParams {
             rso_bright: FloatParam::new("Resonator Bright", over(124).unwrap_or(self.rso_bright.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_mod: FloatParam::new("Resonator Mod", over(155).unwrap_or(self.rso_mod.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_mod_rate: FloatParam::new("Resonator Mod Rate", over(156).unwrap_or(self.rso_mod_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
+            rso_width: FloatParam::new("Resonator Width", over(169).unwrap_or(self.rso_width.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_pan: FloatParam::new("Resonator Pan", over(170).unwrap_or(self.rso_pan.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            rso_pan_rate: FloatParam::new("Resonator Pan Rate", over(171).unwrap_or(self.rso_pan_rate.value()), FloatRange::Linear { min: 0.05, max: 10.0 }).with_unit(" Hz").with_step_size(0.01),
             rso_tame: FloatParam::new("Resonator Tame", over(157).unwrap_or(self.rso_tame.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
             rso_on: BoolParam::new("Resonator", over(420).map(|v| v > 0.5).unwrap_or(self.rso_on.value())),
             rso_mix: FloatParam::new("Resonator Mix", over(421).unwrap_or(self.rso_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -2286,6 +2298,9 @@ impl SatVerbParams {
             rso_bright: self.rso_bright.value(),
             rso_mod: self.rso_mod.value(),
             rso_mod_rate: self.rso_mod_rate.value(),
+            rso_width: self.rso_width.value(),
+            rso_pan: self.rso_pan.value(),
+            rso_pan_rate: self.rso_pan_rate.value(),
             rso_tame: self.rso_tame.value(),
             rso_on: self.rso_on.value(),
             rso_mix: self.rso_mix.value(),
@@ -2743,6 +2758,9 @@ impl SatVerbParams {
             124 => self.rso_bright.as_ptr(),
             155 => self.rso_mod.as_ptr(),
             156 => self.rso_mod_rate.as_ptr(),
+            169 => self.rso_width.as_ptr(),
+            170 => self.rso_pan.as_ptr(),
+            171 => self.rso_pan_rate.as_ptr(),
             157 => self.rso_tame.as_ptr(),
             420 => self.rso_on.as_ptr(),
             421 => self.rso_mix.as_ptr(),

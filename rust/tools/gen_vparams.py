@@ -207,6 +207,9 @@ pct(123, "rso_detune", "Resonator Detune", 35)
 pct(124, "rso_bright", "Resonator Bright", 50)
 pct(155, "rso_mod", "Resonator Mod", 0)                          # vibrato, 0 .. 50 cents
 add(156, "rso_mod_rate", "Resonator Mod Rate", "f", 0.05, 10, 5, 0.01, " Hz")
+pct(169, "rso_width", "Resonator Width", 100)                       # side level, 100 = as rung
+pct(170, "rso_pan", "Resonator Pan", 0)                           # autopan depth
+add(171, "rso_pan_rate", "Resonator Pan Rate", "f", 0.05, 10, 0.5, 0.01, " Hz")
 pct(157, "rso_tame", "Resonator Tame", 25)                       # limits the accent mode and its neighbour
 
 add(420, "rso_on", "Resonator", "bool", 0, 1, 1)
@@ -361,6 +364,7 @@ MAP = [
     f"                    detune: {p100('rso_detune')}, bright: {p100('rso_bright')}, mod_depth: {p100('rso_mod')}, mod_rate: self.rso_mod_rate.value() as f64,",
     f"                    tame: {p100('rso_tame')}, track: self.rso_track.value() as u8,",
     f"                    damp: {p100('rso_damp')}, glide_ms: self.rso_glide.value() as f64,",
+    f"                    width: {p100('rso_width')}, pan_depth: {p100('rso_pan')}, pan_rate: self.rso_pan_rate.value() as f64,",
     "                    ..ResoParams::default()",
     "                },",
     f"                mod_mode: crate::modfx::mode_of(crate::modfx::FAM_RSO, self.rso_mod_mode.value() as f64), mod_macro: {p100('rso_depth')},",

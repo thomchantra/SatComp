@@ -43,6 +43,10 @@ pub struct ResoParams {
     /// GLIDE (ms) between tracked notes (was a fixed 30 ms)
     pub damp: f64,
     pub glide_ms: f64,
+    /// WIDTH 0..1 (the side level; 1 = as rung), AUTOPAN depth 0..1 and rate (Hz)
+    pub width: f64,
+    pub pan_depth: f64,
+    pub pan_rate: f64,
     /// the MOD department (spec 24): MODE (modfx: VIBRATO, WANDER, STRIKE; the post modes silence the vibrato) and DEPTH
     pub mode: u8,
     pub macro_depth: f64,
@@ -50,7 +54,7 @@ pub struct ResoParams {
 
 impl Default for ResoParams {
     fn default() -> Self {
-        Self { tune: 48.0, inharm: 0.0, decay: 0.7, detune: 0.35, bright: 0.5, mod_depth: 0.0, mod_rate: 5.0, tame: 0.25, track: TRACK_OFF, damp: 0.0, glide_ms: 30.0, mode: crate::modfx::VIBRATO, macro_depth: 0.5 }
+        Self { tune: 48.0, inharm: 0.0, decay: 0.7, detune: 0.35, bright: 0.5, mod_depth: 0.0, mod_rate: 5.0, tame: 0.25, track: TRACK_OFF, damp: 0.0, glide_ms: 30.0, width: 1.0, pan_depth: 0.0, pan_rate: 0.5, mode: crate::modfx::VIBRATO, macro_depth: 0.5 }
     }
 }
 
@@ -251,6 +255,8 @@ pub struct Resonator {
     /// vibrato: the delay lines, phase, increment and swing (samples)
     vib: [crate::blocks::Line; 2],
     ph: f64,
+    /// the autopan's phase
+    pan_ph: f64,
     vinc: f64,
     vamp: f64,
     /// what the mode frequencies are built from (kept for retuning while tracking)
@@ -299,6 +305,7 @@ impl Resonator {
             rel: 1.0 - (-1.0 / (0.15 * sr)).exp(),
             vib: [crate::blocks::Line::new(n), crate::blocks::Line::new(n)],
             ph: 0.0,
+            pan_ph: 0.0,
             vinc: 0.0,
             vamp: 0.0,
             p: ResoParams::default(),
@@ -515,6 +522,19 @@ impl Resonator {
                 let t = self.vamp * (1.0 + (TAU * (self.ph + self.voff * c as f64)).sin()) + 2.0;
                 out[c] = self.vib[c].read(t);
             }
+        }
+        // WIDTH scales the side signal; the AUTOPAN sweeps an equal-power pan (depth = how far each way)
+        if self.p.width != 1.0 {
+            let (m, s) = (0.5 * (out[0] + out[1]), 0.5 * (out[0] - out[1]) * self.p.width.clamp(0.0, 1.0));
+            out = [m + s, m - s];
+        }
+        if self.p.pan_depth > 0.0 {
+            self.pan_ph += self.p.pan_rate.clamp(0.05, 10.0) / self.sr;
+            if self.pan_ph >= 1.0 {
+                self.pan_ph -= 1.0;
+            }
+            let th = (1.0 + self.p.pan_depth.clamp(0.0, 1.0) * (TAU * self.pan_ph).sin()) * std::f64::consts::FRAC_PI_4;
+            out = [out[0] * th.cos() * std::f64::consts::SQRT_2, out[1] * th.sin() * std::f64::consts::SQRT_2];
         }
         // soft ceiling: a tone landing on a long mode rings loud, as a struck bowl does, but stays bounded
         out.map(|v| {
