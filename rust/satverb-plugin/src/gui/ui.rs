@@ -1123,9 +1123,10 @@ fn hz(v: f32) -> String {
 fn ms(v: f32) -> String {
     if v >= 1000.0 {
         format!("{:.2}s", v * 0.001)
-    } else if v >= 100.0 {
+    } else if v >= 10.0 {
         format!("{:.0}ms", v)
     } else {
+        // under 10 ms the tenths matter (ATTACK 0.3 ms); from 10 ms whole ms (no ".0" to clip)
         format!("{:.1}ms", v)
     }
 }
@@ -5175,7 +5176,7 @@ impl<'a> Gui<'a> {
         self.setc(false);
         self.cv.fill(COL_MTR, STRIP_Y - 7.0, COL_OUT + OUT_W - COL_MTR, 1.0);
         let ox = COL_MTR + sq + 8.0;
-        self.cell(S_OUT_GAIN, ox, STRIP_Y, COL_OUT + OUT_W - ox, STRIP_H, "OUT GAIN");
+        self.cell_o(S_OUT_GAIN, ox, STRIP_Y, COL_OUT + OUT_W - ox, STRIP_H, "OUT GAIN");
         self.route_drop(order, modules_shown);
     }
 

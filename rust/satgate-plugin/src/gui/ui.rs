@@ -83,6 +83,7 @@ const S_MAP_OUT_HI: usize = 73;
 const S_MAP_CURVE: usize = 74;
 const S_MAP_SMOOTH: usize = 75;
 const S_NOTE_LEN: usize = 76;
+const S_MUTE: usize = 77;
 
 // layout (logical units, W x H = 600 x 388)
 const COL_IN: f32 = 10.0;
@@ -633,9 +634,10 @@ fn hz(v: f32) -> String {
 fn ms(v: f32) -> String {
     if v >= 1000.0 {
         format!("{:.2}s", v * 0.001)
-    } else if v >= 100.0 {
+    } else if v >= 10.0 {
         format!("{:.0}ms", v)
     } else {
+        // under 10 ms the tenths matter (ATTACK 0.3 ms); from 10 ms whole ms (no ".0" to clip)
         format!("{:.1}ms", v)
     }
 }
@@ -1817,8 +1819,8 @@ impl<'a> Gui<'a> {
         self.dim_if(off, bd);
         self.cell(S_NOTE_LEN, hx(4), R1, CW, CH, "NOTE LEN");
         self.dim_if(off || !mapped, bd);
-        self.cell1(S_MAP_IN_LO, hx(0), R2, CW, hh + 1.0, "IN LO");
-        self.cell1(S_MAP_IN_HI, hx(0), R2 + hh, CW, CH - hh, "IN HI");
+        self.cell1(S_MAP_IN_LO, hx(0), R2, CW, hh + 1.0, "LO");
+        self.cell1(S_MAP_IN_HI, hx(0), R2 + hh, CW, CH - hh, "HI");
         self.cell1(S_MAP_OUT_LO, hx(1), R2, CW, hh + 1.0, "OUT LO");
         self.cell1(S_MAP_OUT_HI, hx(1), R2 + hh, CW, CH - hh, "OUT HI");
         self.cell(S_MAP_CURVE, hx(2), R2, CW, CH, "CURVE");
@@ -2400,7 +2402,14 @@ impl<'a> Gui<'a> {
         self.in_out(COL_OUT, ROW2, OUT_W, 16.0);
         // ---------- the meters either side of the viewport
         self.input_meters(COL_IN, DISP_Y, R1 - 8.0 - DISP_Y);
-        self.output_meters(COL_OUT, DISP_Y, R1 - 8.0 - DISP_Y);
+        // the O meter makes room for MUTE under it (above the MIDI OUT list)
+        let mute_y = R1 - 8.0 - 16.0;
+        self.output_meters(COL_OUT, DISP_Y, mute_y - 3.0 - DISP_Y);
+        let muted = self.sget(S_MUTE) > 0.5;
+        if self.hbtn(COL_OUT, mute_y, OUT_W, 16.0, "MUTE", if muted { 2 } else { 0 }) {
+            self.click_set(S_MUTE, if muted { 0.0 } else { 1.0 });
+            self.press = false;
+        }
         // ---------- the viewport: the scope (+ footer), the drawing over it in ENVELOPE, or the MIDI map
         let (vx, vw) = (COL_KEY, HUB_R - COL_KEY);
         let sh = DISP_H - 19.0;
@@ -2519,7 +2528,7 @@ impl<'a> Gui<'a> {
         self.help_slot(S_INVERT, COL_OUT, R2, OUT_W, hh);
         self.mix_fill(S_MIX, COL_OUT, R2 + hh, OUT_W, CH - hh);
         self.cell1(S_MIX, COL_OUT, R2 + hh, OUT_W, CH - hh, "MIX");
-        self.cell(S_OUT_GAIN, COL_OUT, R3, OUT_W, CH, "OUT GAIN");
+        self.cell_o(S_OUT_GAIN, COL_OUT, R3, OUT_W, CH, "OUT GAIN");
     }
 
     pub fn frame(&mut self) {

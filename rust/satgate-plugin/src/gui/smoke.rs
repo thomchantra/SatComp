@@ -438,3 +438,14 @@ fn dragging_the_input_meters_sets_the_threshold_and_right_click_cycles_the_range
     r.drag(61.0, 150.0, 61.0, 100.0); // the K bar
     assert!(r.log().iter().any(|l| l.starts_with("Threshold")), "{:?}", r.log());
 }
+
+/// MUTE sits under the O meter, above the MIDI OUT list.
+#[test]
+fn mute_sits_under_the_output_meter() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.click(556.0, 236.0);
+    assert_eq!(r.log(), vec!["Mute 1.000".to_string()]);
+}

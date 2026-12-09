@@ -28,7 +28,7 @@ Three things happen to every hit:
 | Key column | L.AHEAD, the key filter view, HPF / LPF |
 | Viewport | the scope (gated signal, what the gate removed in the accent colour, the key as a faint line) with its display row; the drawn envelope in ENVELOPE; the map graph in MIDI MAP |
 | Hub | the gate or envelope controls (two rows), then the sat row: curve thumbnail, SAT / PRE-GTE, shape / DRIVE, MODE / DEPTH, COMP / SPEED |
-| Right column | G square and O peak readout over the gate and output meters; MIDI out, INV GATE, MIX, OUT GAIN |
+| Right column | G square and O peak readout over the gate and output meters, MUTE; MIDI out, INV GATE, MIX, OUT GAIN |
 
 Turn on help mode with the `?` in the preset field: hovering any control then shows what it does.
 
@@ -93,13 +93,15 @@ The thumbnail shows the curve as it is pushed; the faint bar in DEPTH shows the 
 
 The OUT list in the right column: **AUDIO** sends no MIDI, **MIDI** sends MIDI only and passes the audio through untouched, **BOTH** sends both. Each opening sends a note on **NOTE / CH**, timed with the hit as heard (L.AHEAD included); it ends when the gate closes or after **NOTE LEN**.
 
+**MUTE** (under the O meter) silences the audio while the MIDI keeps going: drums on a track triggering a sampler on the same track. BYPASS overrides it.
+
 **MIDI MAP** shows the MIDI page: the map graph in the viewport, its settings in the hub.
 
 | Control | What it does |
 |---|---|
 | **FIXED / MAPPED** | every note at VELOCITY, or the hit's level through the graph |
 | **TARGET** | MAPPED: the note's velocity (**VEL**), a controller (**CC**, with **CC#**), channel aftertouch (**AT**) or pitch bend (**PB**) |
-| **IN LO / IN HI** | the levels (dB) that map to the bottom and top of the output; the graph's handles across |
+| **LO / HI** (IN) | the levels (dB) that map to the bottom and top of the output; the graph's handles across |
 | **OUT LO / OUT HI** | the output range; the handles up and down |
 | **CURVE** | bends the map (wheel on the graph) |
 | **SMOOTH** | slews the controllers |

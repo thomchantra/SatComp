@@ -47,8 +47,9 @@ const MAP_MODE: Help = h("FIXED / MAPPED", "[FIXED] every note at VELOCITY. [MAP
 const MAP_TARGET: Help = h("TARGET", "What MAPPED sends: [VEL] the note's velocity (the hit's peak over its first moment), [CC] a controller (CC#), [AT] channel aftertouch, [PB] pitch bend. The controllers return to OUT LO when the gate closes.");
 const MAP_CC: Help = h("CC#", "The controller number TARGET CC sends (74 = cutoff on many synths).");
 const MAP_VEL: Help = h("VELOCITY", "The notes' velocity in FIXED (and with MAPPED controllers).");
+const MUTE: Help = h("MUTE", "Silences the audio out while the gate, the MAP and MIDI OUT keep working: drums on a track triggering a sampler on the same track. BYPASS overrides it.");
 const NOTE_LEN: Help = h("NOTE LEN", "How long each note lasts. [GATE] until the gate closes.");
-const MAP_IN: Help = h("IN LO / IN HI", "The detector levels (dB) that map to the bottom and the top of the output: a hit at IN LO sends OUT LO, at IN HI OUT HI. Also the graph's handles, across.");
+const MAP_IN: Help = h("LO / HI (IN)", "The detector levels (dB) that map to the bottom and the top of the output: a hit at IN LO sends OUT LO, at IN HI OUT HI. Also the graph's handles, across.");
 const MAP_OUT: Help = h("OUT LO / OUT HI", "The output range, % of the target's span (velocity 1..127, CC / AT 0..127, PB the full bend). Also the graph's handles, up and down. HI under LO turns it upside down.");
 const MAP_CURVE: Help = h("CURVE", "Bends the map: positive lifts the soft hits, negative saves the top for the hard ones.\n[Wheel on the graph] Sets it");
 const MAP_SMOOTH: Help = h("SMOOTH", "Slews the controller (CC / AT / PB), against zipper steps.");
@@ -132,6 +133,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             74 => MAP_CURVE,
             75 => MAP_SMOOTH,
             76 => NOTE_LEN,
+            77 => MUTE,
             _ => return None,
         },
         HelpKey::Id(id) => match id.as_str() {
@@ -149,6 +151,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "SAT" => SAT_ON,
             "PRE-GTE" | "POST-GTE" => STAGE,
             "INV GATE" => INVERT,
+            "MUTE" => MUTE,
             "FREE" | "SYNC" => RATE,
             "MIDI MAP" => MIDI_MAP,
             "map" => MAP,

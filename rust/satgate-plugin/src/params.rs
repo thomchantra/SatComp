@@ -166,6 +166,8 @@ pub struct SatGateParams {
     pub mix: FloatParam,
     #[id = "out_gain"]
     pub out_gain: FloatParam,
+    #[id = "mute"]
+    pub mute: BoolParam,
     #[id = "bypass"]
     pub bypass: BoolParam,
 }
@@ -253,6 +255,7 @@ impl SatGateParams {
             note_len: FloatParam::new("Note Length", 0.0, FloatRange::Linear { min: 0.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             mix: FloatParam::new("Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             out_gain: FloatParam::new("Out Gain", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            mute: BoolParam::new("Mute", false),
             bypass: BoolParam::new("Bypass", false),
         }
     }
@@ -353,6 +356,7 @@ impl SatGateParams {
             note_len: FloatParam::new("Note Length", over(76).unwrap_or(self.note_len.value()), FloatRange::Linear { min: 0.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             mix: FloatParam::new("Mix", over(47).unwrap_or(self.mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             out_gain: FloatParam::new("Out Gain", over(22).unwrap_or(self.out_gain.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            mute: BoolParam::new("Mute", over(77).map(|v| v > 0.5).unwrap_or(self.mute.value())),
             bypass: BoolParam::new("Bypass", over(26).map(|v| v > 0.5).unwrap_or(self.bypass.value())),
         }
     }
@@ -432,6 +436,7 @@ impl SatGateParams {
             note_len: self.note_len.value(),
             mix: self.mix.value(),
             out_gain: self.out_gain.value(),
+            mute: self.mute.value(),
             bypass: self.bypass.value(),
         }
     }
@@ -499,6 +504,7 @@ impl SatGateParams {
             76 => self.note_len.as_ptr(),
             47 => self.mix.as_ptr(),
             22 => self.out_gain.as_ptr(),
+            77 => self.mute.as_ptr(),
             26 => self.bypass.as_ptr(),
             _ => return None,
         })
