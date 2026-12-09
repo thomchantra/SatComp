@@ -13,3 +13,7 @@ wavtest/
 screencaps/
 vst/
 dist-alpha/
+
+# staging fonts (the plug-ins embed their own copies; docs/manual/tools/build.py reads Fonts/Fira_Sans locally). Files
+# already tracked here (the licences, Fira Code) stay tracked.
+Fonts/
