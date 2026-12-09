@@ -152,29 +152,33 @@ fn script() -> (u64, Vec<String>) {
     for _ in 0..4 {
         r.frame(vec![]);
     }
-    r.drag(190.0, 220.0, 190.0, 200.0); // DRIVE
-    r.click(116.0, 322.0); // POST-GTE
-    r.click(145.0, 40.0); // scene B
-    r.click(99.0, 40.0); // SAT off
-    r.click(99.0, 40.0); // and on
-    r.click(387.0, 40.0); // SOURCE: next
-    r.drag(300.0, 322.0, 300.0, 305.0); // MORPH A>B
-    r.drag(408.0, 311.0, 408.0, 296.0); // DEPTH
-    r.click(250.0, 322.0); // the MORPH label: polarity B>A
-    r.drag(460.0, 324.0, 460.0, 310.0); // DRIFT
-    r.rclick(300.0, 300.0); // SAT MODE: right-click = modes + polarity
-    r.click(300.0, 330.0); // (inside the menu, pushed up to the canvas bottom: any row)
-    r.click(556.0, 255.0); // INV GATE
-    r.drag(556.0, 312.0, 556.0, 300.0); // OUT GAIN
+    r.drag(42.0, 270.0, 42.0, 260.0); // THRESHOLD
+    r.drag(300.0, 372.0, 300.0, 362.0); // DRIVE
+    r.click(228.0, 372.0); // POST-GTE
+    r.click(228.0, 352.0); // SAT off
+    r.click(228.0, 352.0); // and on
+    r.click(394.0, 352.0); // MODE: the list (pushed up to y 260)
+    r.click(394.0, 261.0 + 14.0 * 2.0 + 7.0); // CLIP
+    r.drag(394.0, 372.0, 394.0, 362.0); // DEPTH
+    r.drag(480.0, 355.0, 480.0, 345.0); // COMP
+    r.drag(480.0, 374.0, 480.0, 366.0); // SPEED
+    r.drag(480.0, 270.0, 480.0, 262.0); // VOL SPEED
+    r.drag(336.0, 316.0, 336.0, 308.0); // VOL>GATE
+    r.click(556.0, 304.0); // INV GATE
+    r.drag(556.0, 318.0, 556.0, 326.0); // MIX (down: it starts at 100)
+    r.drag(556.0, 365.0, 556.0, 355.0); // OUT GAIN
+    r.click(130.0, 40.0); // SOURCE list
+    r.click(130.0, 49.0 + 14.0 * 3.0 + 7.0); // ARP
     r.click(200.0, 16.0); // oversampling list
-    r.click(205.0, 75.0); // 8x
-    r.click(458.0, 40.0); // ENV tab
-    r.rclick(300.0, 208.0); // ENV MODE: right-click = the list
-    r.click(260.0, 242.0); // ONE-SHOT
-    r.click(430.0, 100.0); // a point in the envelope
-    r.click(494.0, 40.0); // MAP tab
-    r.click(422.0, 40.0); // GTE tab
-    r.drag(400.0, 100.0, 440.0, 80.0); // scope viewport
+    r.click(205.0, 26.0 + 14.0 + 7.0); // 2x
+    r.click(192.0, 280.0); // ENVELOPE
+    r.click(260.0, 260.0); // ENV MODE: the list
+    r.click(260.0, 272.0 + 14.0 + 7.0); // RETRIG
+    r.click(400.0, 120.0); // a point in the envelope
+    r.click(478.0, 40.0); // MIDI MAP
+    r.click(478.0, 40.0); // and back
+    r.click(192.0, 262.0); // GATE
+    r.drag(400.0, 120.0, 440.0, 100.0); // scope viewport
     r.click(556.0, 16.0); // BYPASS on
     r.click(556.0, 16.0); // and off
     r.click(320.0, 16.0); // preset dropdown
@@ -184,8 +188,9 @@ fn script() -> (u64, Vec<String>) {
         r.frame(vec![]);
     }
     r.click(60.0, 16.0); // and off
-    r.rclick(592.0, 332.0); // grip: size menu
-    r.rclick(592.0, 332.0);
+    r.click(556.0, 62.0); // the OUT readout: clears the clip hold
+    r.rclick(592.0, 380.0); // grip: size menu
+    r.rclick(592.0, 380.0);
     r.reopen_editor();
     r.frame(vec![]);
     (r.hash, r.log())
@@ -196,38 +201,47 @@ fn the_editor_runs_scripted_input_and_is_deterministic() {
     let (h1, _) = script();
     let (h2, log) = script();
     assert_eq!(h1, h2, "frames differ between two identical runs");
-    for want in ["Drive", "Stage", "Scene A/B", "Saturate", "Morph Flip", "Morph Drift", "Source", "Morph A>B", "Morph Depth", "Invert Gate", "Out Gain", "Oversampling", "Envelope Mode", "Bypass"] {
+    for want in [
+        "Threshold", "Drive", "Stage", "Saturate", "Sat Mode", "Depth", "Comp ", "Comp Speed", "Vol Speed", "Vol > Gate", "Invert Gate", "Mix", "Out Gain", "Source", "Oversampling", "Gate Operation", "Envelope Mode", "Bypass",
+    ] {
         assert!(log.iter().any(|l| l.starts_with(want)), "no write to {want}: {log:?}");
     }
 }
 
 #[test]
-fn the_tabs_switch_the_hub_without_writing_parameters() {
+fn midi_map_switches_the_viewport_without_writing_parameters() {
     let mut r = Rig::new();
     for _ in 0..3 {
         r.frame(vec![]);
     }
     let tab = |r: &Rig| r.params.hub_tab.load(std::sync::atomic::Ordering::Relaxed);
-    r.click(458.0, 40.0);
+    r.click(478.0, 40.0);
     assert_eq!(tab(&r), 1);
-    r.click(494.0, 40.0);
-    assert_eq!(tab(&r), 2);
-    r.click(422.0, 40.0);
+    r.click(478.0, 40.0);
     assert_eq!(tab(&r), 0);
     assert!(r.log().is_empty(), "{:?}", r.log());
 }
 
-/// A click in empty envelope space adds a point on the GRID (8 steps by default); shift places it freely.
-#[test]
-fn the_envelope_editor_adds_points_on_the_grid() {
+/// A rig in the ENVELOPE operation (the fake host does not echo writes back: the editor's pending write holds while no
+/// audio runs).
+fn env_rig() -> Rig {
     let mut r = Rig::new();
-    r.params.hub_tab.store(1, std::sync::atomic::Ordering::Relaxed);
+    r.feed = false;
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    let n0 = r.params.curve_k(2).n;
-    r.click(431.0, 100.0);
-    let c = r.params.curve_k(2);
+    r.click(192.0, 280.0);
+    r.host.log.lock().clear();
+    r
+}
+
+/// A click in empty envelope space adds a point on the GRID (8 steps by default).
+#[test]
+fn the_envelope_editor_adds_points_on_the_grid() {
+    let mut r = env_rig();
+    let n0 = r.params.env().n;
+    r.click(400.0, 120.0);
+    let c = r.params.env();
     assert_eq!(c.n, n0 + 1, "one point more");
     let added: Vec<_> = c.pts().iter().filter(|p| p.0 > -0.9 && p.0 < 0.99).collect();
     assert!(added.iter().any(|p| ((p.0 + 1.0) * 4.0 - ((p.0 + 1.0) * 4.0).round()).abs() < 1e-4), "on the 8-step grid: {added:?}");
@@ -241,64 +255,51 @@ fn the_env_shapes_load_hand_over_to_custom_and_reset() {
     use satgate_dsp::env_shapes::{template, ENV_CUSTOM};
     use satgate_dsp::params::default_env_curve;
     let ord = std::sync::atomic::Ordering::Relaxed;
-    let mut r = Rig::new();
-    r.params.hub_tab.store(1, ord);
-    for _ in 0..3 {
-        r.frame(vec![]);
-    }
+    let mut r = env_rig();
     let shape = |r: &Rig| r.params.env_shape.load(ord);
     assert_eq!(shape(&r), ENV_CUSTOM);
-    // SHAPE's top row opens the list (11 rows of 14 do not fit under it: pushed up to start at y 185): SAW DOWN is the second
-    r.click(400.0, 205.0);
-    r.click(400.0, 206.0);
+    // SHAPE's top row opens the list (11 rows of 14, pushed up to start at y 232): SAW DOWN is the second
+    r.click(400.0, 260.0);
+    r.click(400.0, 233.0 + 14.0 + 7.0);
     assert_eq!(shape(&r), 1);
-    assert_eq!(r.params.curve_k(2), template(1));
-    // a point added in the display: CUSTOM now holds the three-point drawing
-    r.click(431.0, 100.0);
-    assert_eq!((shape(&r), r.params.curve_k(2).n), (ENV_CUSTOM, 3));
-    // back to SAW DOWN (right-click = the list, under the cell): its form from before the add
-    r.rclick(400.0, 225.0);
-    r.click(400.0, 206.0);
-    assert_eq!((shape(&r), r.params.curve_k(2)), (1, template(1)));
-    // CUSTOM again, then a double-click on the preview: CUSTOM's factory form, the default envelope
-    // CUSTOM is the last row
-    r.rclick(400.0, 225.0);
-    r.click(400.0, 332.0);
+    assert_eq!(r.params.env(), template(1));
+    r.click(400.0, 120.0);
+    assert_eq!((shape(&r), r.params.env().n), (ENV_CUSTOM, 3));
+    r.click(400.0, 260.0);
+    r.click(400.0, 233.0 + 14.0 + 7.0);
+    assert_eq!((shape(&r), r.params.env()), (1, template(1)));
+    // CUSTOM (the last row), then a double-click on the preview: CUSTOM's factory form, the default envelope
+    r.click(400.0, 260.0);
+    r.click(400.0, 233.0 + 14.0 * 10.0 + 7.0);
     assert_eq!(shape(&r), ENV_CUSTOM);
-    assert_eq!(r.params.curve_k(2).n, 3);
-    r.click(470.0, 220.0);
-    r.click(470.0, 220.0);
-    assert_eq!(r.params.curve_k(2), default_env_curve());
+    assert_eq!(r.params.env().n, 3);
+    r.click(480.0, 270.0);
+    r.click(480.0, 270.0);
+    assert_eq!(r.params.env(), default_env_curve());
     assert!(r.log().is_empty(), "the shapes are saved state, not host parameters: {:?}", r.log());
 }
 
-/// SQR: the drawing becomes steps on the GRID cells; a drag paints every cell it crosses (the skipped ones too), a click
-/// sets one; LIN leaves the steps as points.
+/// SQR: the drawing becomes steps on the GRID cells; a drag paints every cell it crosses, a click sets one; LIN leaves the
+/// steps as points.
 #[test]
 fn sqr_paints_the_grid_cells() {
-    let ord = std::sync::atomic::Ordering::Relaxed;
-    let mut r = Rig::new();
-    r.params.hub_tab.store(1, ord);
-    for _ in 0..3 {
-        r.frame(vec![]);
-    }
-    // LIN | CRV | SQR at the display's top left (84 wide from x 235)
-    r.click(305.0, 64.0);
-    let c = r.params.curve_k(2);
+    let mut r = env_rig();
+    // LIN | CRV | SQR at the viewport's top left (105 wide from x 88)
+    r.click(175.0, 66.0);
+    let c = r.params.env();
     assert!(c.step && c.n <= 9, "the drawing sampled onto 8 cells: {c:?}");
-    // the display's plot runs x 240..503, y 76 (open) ..175 (closed); one drag low across all of it
-    r.drag(250.0, 165.0, 495.0, 165.0);
-    let c = r.params.curve_k(2);
+    // the plot runs x 92..504, y 80 (open) ..203 (closed); one drag low across all of it
+    r.drag(100.0, 190.0, 495.0, 190.0);
+    let c = r.params.env();
     assert_eq!(c.n, 2, "one level: {c:?}");
-    assert!((c.eval(-0.9) + 0.8).abs() < 0.03 && (c.eval(0.9) + 0.8).abs() < 0.03);
+    assert!((c.eval(-0.9) + 0.8).abs() < 0.03 && (c.eval(0.9) + 0.8).abs() < 0.03, "{c:?}");
     // a click high in the second cell: low, high, low again
-    r.click(290.0, 80.0);
-    let c = r.params.curve_k(2);
+    r.click(170.0, 84.0);
+    let c = r.params.env();
     assert_eq!(c.n, 4);
     assert!(c.eval(-0.6) > 0.85 && c.eval(-0.9) < -0.7 && c.eval(0.0) < -0.7);
-    // back to LIN: the steps stay as points, now ramps
-    r.click(249.0, 64.0);
-    let c = r.params.curve_k(2);
+    r.click(100.0, 66.0);
+    let c = r.params.env();
     assert!(!c.step && c.linear && c.n == 4);
     assert!(r.log().is_empty(), "the drawing is saved state: {:?}", r.log());
 }
@@ -318,22 +319,32 @@ fn help_mode_reports_what_is_under_the_pointer() {
         assert_eq!(r.st.kit.help_hit.as_ref(), Some(&want), "at ({x}, {y})");
         assert!(super::ui::help_copy(&want).is_some(), "{want:?} has no copy");
     };
-    hover(&mut r, 42.0, 220.0, HelpKey::Slot(10)); // THRESHOLD
-    hover(&mut r, 190.0, 220.0, HelpKey::Slot(2)); // DRIVE, scene A
-    hover(&mut r, 260.0, 220.0, HelpKey::Slot(16)); // L.AHEAD
-    hover(&mut r, 300.0, 300.0, HelpKey::Slot(32)); // SAT MODE
-    hover(&mut r, 116.0, 300.0, HelpKey::Id("PRE-GTE".into()));
-    hover(&mut r, 150.0, 120.0, HelpKey::Id("plot".into()));
-    hover(&mut r, 400.0, 100.0, HelpKey::Id("scope".into()));
+    hover(&mut r, 42.0, 270.0, HelpKey::Slot(10)); // THRESHOLD
+    hover(&mut r, 300.0, 372.0, HelpKey::Slot(2)); // DRIVE
+    hover(&mut r, 300.0, 352.0, HelpKey::Slot(1)); // SHAPE
+    hover(&mut r, 116.0, 270.0, HelpKey::Slot(16)); // L.AHEAD
+    hover(&mut r, 394.0, 352.0, HelpKey::Slot(59)); // MODE
+    hover(&mut r, 394.0, 372.0, HelpKey::Slot(60)); // DEPTH
+    hover(&mut r, 480.0, 352.0, HelpKey::Slot(61)); // COMP
+    hover(&mut r, 228.0, 372.0, HelpKey::Slot(31)); // PRE-GTE
+    hover(&mut r, 228.0, 352.0, HelpKey::Slot(23)); // SAT
+    hover(&mut r, 178.0, 360.0, HelpKey::Id("plot".into()));
+    hover(&mut r, 300.0, 120.0, HelpKey::Id("scope".into()));
     hover(&mut r, 30.0, 120.0, HelpKey::Id("in_meter".into()));
+    hover(&mut r, 61.0, 120.0, HelpKey::Id("key_meter".into()));
+    hover(&mut r, 530.0, 120.0, HelpKey::Id("gate_meter".into()));
+    hover(&mut r, 560.0, 120.0, HelpKey::Id("out_meter".into()));
+    hover(&mut r, 116.0, 316.0, HelpKey::Id("key_viz".into()));
     hover(&mut r, 556.0, 16.0, HelpKey::Id("BYPASS".into()));
-    hover(&mut r, 300.0, 40.0, HelpKey::Slot(8)); // SOURCE
-    r.click(145.0, 40.0); // edit scene B: the scene cells report B's slots
-    hover(&mut r, 190.0, 220.0, HelpKey::Slot(51));
-    r.click(240.0, 40.0); // SOURCE: previous = MIDI (shown at once from the pending write)
-    hover(&mut r, 42.0, 210.0, HelpKey::Slot(14)); // NOTE
-    hover(&mut r, 99.0, 40.0, HelpKey::Id("SAT".into()));
+    hover(&mut r, 130.0, 40.0, HelpKey::Slot(8)); // SOURCE
+    hover(&mut r, 220.0, 40.0, HelpKey::Slot(14)); // NOTE
+    hover(&mut r, 290.0, 40.0, HelpKey::Slot(15)); // CH
+    hover(&mut r, 380.0, 40.0, HelpKey::Id("sc".into()));
+    hover(&mut r, 478.0, 40.0, HelpKey::Id("MIDI MAP".into()));
     hover(&mut r, 556.0, 40.0, HelpKey::Id("in_out".into()));
+    hover(&mut r, 192.0, 262.0, HelpKey::Slot(50)); // GATE | ENVELOPE
+    hover(&mut r, 480.0, 270.0, HelpKey::Slot(58)); // VOL SPEED
+    hover(&mut r, 556.0, 365.0, HelpKey::Slot(22)); // OUT GAIN
     r.click(439.0, 16.0);
     assert!(!r.st.kit.help_on);
 }
@@ -346,39 +357,35 @@ fn editor_frame_cost() {
     satcomp_ui::bench::frame_cost("satgate", Rig::new, |r| r.frame(vec![]));
 }
 
-/// Right-click on NOTE (SOURCE MIDI) opens the octave list; an octave opens its notes; a note sets the parameter.
+/// Right-click on NOTE opens the octave list; an octave opens its notes; a note sets the parameter.
 #[test]
 fn the_note_list_goes_through_the_octaves() {
     let mut r = Rig::new();
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    r.click(240.0, 40.0); // SOURCE: previous = MIDI
-    r.frame(vec![]);
-    r.rclick(42.0, 208.0); // NOTE
-    // 13 rows of 14 (ANY, separator, 11 octaves) do not fit under the cell: the menu is pushed up to end at the canvas bottom
-    // (y = 340 - 184 = 156); row 6 = C3 .. B3
-    r.click(40.0, 157.0 + 14.0 * 6.0 + 7.0);
-    // the octave's 12 notes open at the same anchor (y = 340 - 170 = 170); row 0 = C3 = 48
-    r.click(40.0, 171.0 + 7.0);
+    r.rclick(220.0, 40.0); // NOTE
+    // 13 rows of 14 (ANY, separator, 11 octaves) under the cell from y 48; row 6 = C3 .. B3
+    r.click(220.0, 49.0 + 14.0 * 6.0 + 7.0);
+    // the octave's 12 notes open at the same anchor; row 0 = C3 = 48
+    r.click(220.0, 49.0 + 7.0);
     let log = r.log();
     // the rig logs host writes (normalised): C3 = 48 on -1..127 = 49 / 128
     assert!(log.iter().any(|l| l == "MIDI Note 0.383"), "{log:?}");
 }
 
-/// Right-click on SAT MODE / MORPH: the modes and the polarity; the MORPH label flips the polarity too.
+/// MODE's list: the everyday four, a divider, the odd four; the divider is not a pick.
 #[test]
-fn the_sat_options_menu_sets_mode_and_polarity() {
+fn the_mode_list_has_a_divider_before_the_odd_modes() {
     let mut r = Rig::new();
     for _ in 0..3 {
         r.frame(vec![]);
     }
-    // 8 rows (SAT MODE header, GATE, LEVEL, PHASE, separator, POLARITY header, A>B, B>A) = 114 high, pushed up to y = 226
-    r.rclick(300.0, 300.0);
-    r.click(300.0, 227.0 + 14.0 * 7.0 + 7.0); // B>A
-    r.rclick(300.0, 300.0);
-    r.click(300.0, 227.0 + 14.0 * 2.0 + 7.0); // LEVEL
-    r.click(250.0, 322.0); // the MORPH label: back to A>B
+    // 9 rows (8 modes + the divider) = 128 high, pushed up to y 260
+    r.click(394.0, 352.0);
+    r.click(394.0, 261.0 + 14.0 * 4.0 + 7.0); // the divider: nothing, the list stays open
+    assert!(r.st.menu_open());
+    r.click(394.0, 261.0 + 14.0 * 5.0 + 7.0); // PHASE (index 4)
     let log = r.log();
-    assert_eq!(log, vec!["Morph Flip 1.000", "Saturate Mode 0.500", "Morph Flip 0.000"].iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(log, vec!["Sat Mode 0.571".to_string()], "{log:?}");
 }

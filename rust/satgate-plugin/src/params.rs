@@ -35,7 +35,7 @@ pub struct SatGateParams {
     /// Packed scope view settings (see gui/ui/scope.rs); UI-only, saved with the project.
     #[persist = "scope-v3"]
     pub scope: Arc<AtomicI32>,
-    /// Hub tab on view (0 GTE, 1 ENV, 2 MAP); UI-only, never changes the sound.
+    /// Display on view (0 the gate page, 1 MIDI MAP); UI-only, never changes the sound.
     #[persist = "hub-tab"]
     pub hub_tab: Arc<AtomicI32>,
     /// ENV editor snap grid (divisions of LENGTH, 0 = off); UI-only, saved with the project.
@@ -44,16 +44,6 @@ pub struct SatGateParams {
     /// Name of the last loaded/saved preset (display only).
     #[persist = "preset-name"]
     pub preset_name: Arc<parking_lot::Mutex<String>>,
-    /// Scene A's drawn waveshaper curve (points on [-1,1]^2, shaper 14 "Custom") and its handles (`Curve::ext`).
-    #[persist = "custom-curve"]
-    pub custom_curve: Pts,
-    #[persist = "custom-curve-ext"]
-    pub custom_curve_ext: Ext,
-    /// Scene B's.
-    #[persist = "custom-curve-b"]
-    pub custom_curve_b: Pts,
-    #[persist = "custom-curve-ext-b"]
-    pub custom_curve_ext_b: Ext,
     /// The drawn envelope (x = 0..LENGTH, y = closed..open) and its handles.
     #[persist = "env-curve"]
     pub env_curve: Pts,
@@ -64,8 +54,12 @@ pub struct SatGateParams {
     pub env_shape: Arc<AtomicI32>,
     #[persist = "env-bank"]
     pub env_bank: Arc<parking_lot::Mutex<Vec<satgate_dsp::env_shapes::EnvEdit>>>,
+    #[id = "in_gain"]
+    pub in_gain: FloatParam,
     #[id = "source"]
     pub source: IntParam,
+    #[id = "arp_retrig"]
+    pub arp_retrig: BoolParam,
     #[id = "cue"]
     pub cue: BoolParam,
     #[id = "thresh"]
@@ -84,40 +78,22 @@ pub struct SatGateParams {
     pub sat_on: BoolParam,
     #[id = "stage"]
     pub stage: IntParam,
-    #[id = "ab"]
-    pub ab: IntParam,
     #[id = "shape"]
     pub shape: IntParam,
     #[id = "drive"]
     pub drive: FloatParam,
-    #[id = "bias"]
-    pub bias: FloatParam,
-    #[id = "asym"]
-    pub asym: FloatParam,
-    #[id = "shape_b"]
-    pub shape_b: IntParam,
-    #[id = "drive_b"]
-    pub drive_b: FloatParam,
-    #[id = "bias_b"]
-    pub bias_b: FloatParam,
-    #[id = "asym_b"]
-    pub asym_b: FloatParam,
-    #[id = "sat_mix"]
-    pub sat_mix: FloatParam,
+    #[id = "mode"]
+    pub mode: IntParam,
+    #[id = "depth"]
+    pub depth: FloatParam,
     #[id = "os"]
     pub os: IntParam,
-    #[id = "sat_mode"]
-    pub sat_mode: IntParam,
-    #[id = "morph"]
-    pub morph: FloatParam,
-    #[id = "morph_depth"]
-    pub morph_depth: FloatParam,
-    #[id = "morph_speed"]
-    pub morph_speed: FloatParam,
-    #[id = "morph_flip"]
-    pub morph_flip: BoolParam,
-    #[id = "morph_drift"]
-    pub morph_drift: FloatParam,
+    #[id = "comp"]
+    pub comp: FloatParam,
+    #[id = "comp_speed"]
+    pub comp_speed: FloatParam,
+    #[id = "gate_op"]
+    pub gate_op: IntParam,
     #[id = "lookahead"]
     pub lookahead: FloatParam,
     #[id = "attack"]
@@ -130,22 +106,30 @@ pub struct SatGateParams {
     pub reduction: FloatParam,
     #[id = "hyst"]
     pub hyst: FloatParam,
-    #[id = "vel_gate"]
-    pub vel_gate: FloatParam,
-    #[id = "vel_sat"]
-    pub vel_sat: FloatParam,
+    #[id = "vol_gate"]
+    pub vol_gate: FloatParam,
+    #[id = "vol_sat"]
+    pub vol_sat: FloatParam,
+    #[id = "vol_speed"]
+    pub vol_speed: FloatParam,
     #[id = "invert"]
     pub invert: BoolParam,
     #[id = "env_mode"]
     pub env_mode: IntParam,
-    #[id = "env_cycle"]
-    pub env_cycle: IntParam,
+    #[id = "sync"]
+    pub sync: IntParam,
+    #[id = "rate_hz"]
+    pub rate_hz: FloatParam,
+    #[id = "rate_div"]
+    pub rate_div: IntParam,
+    #[id = "duty"]
+    pub duty: FloatParam,
+    #[id = "smooth"]
+    pub smooth: FloatParam,
     #[id = "env_len"]
     pub env_len: FloatParam,
     #[id = "env_div"]
     pub env_div: IntParam,
-    #[id = "env_smooth"]
-    pub env_smooth: FloatParam,
     #[id = "env_offset"]
     pub env_offset: FloatParam,
     #[id = "out_mode"]
@@ -173,7 +157,7 @@ impl SatGateParams {
     pub fn from_defaults(d: Option<satcomp_ui::appearance::Defaults>) -> Self {
         Self {
             editor_state: {
-                let (w, h) = satcomp_ui::appearance::start_size((600.0, 340.0), 1.0);
+                let (w, h) = satcomp_ui::appearance::start_size((600.0, 388.0), 1.0);
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(-1))),
@@ -185,15 +169,13 @@ impl SatGateParams {
             env_grid: Arc::new(AtomicI32::new(8)),
             custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
-            custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            custom_curve_ext: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            custom_curve_b: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
             env_curve: Arc::new(parking_lot::Mutex::new(satgate_dsp::params::default_env_curve().pts().to_vec())),
             env_curve_ext: Arc::new(parking_lot::Mutex::new(satgate_dsp::params::default_env_curve().ext())),
             env_shape: Arc::new(AtomicI32::new(satgate_dsp::env_shapes::ENV_CUSTOM)),
             env_bank: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            source: IntParam::new("Source", 0, IntRange::Linear { min: 0, max: 2 }),
+            in_gain: FloatParam::new("In Gain", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            source: IntParam::new("Source", 0, IntRange::Linear { min: 0, max: 3 }),
+            arp_retrig: BoolParam::new("Arp Retrig", false),
             cue: BoolParam::new("Cue", false),
             thresh: FloatParam::new("Threshold", -40.0, FloatRange::Linear { min: -80.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             rms_ms: FloatParam::new("RMS Size", 0.0, FloatRange::Linear { min: 0.0, max: 50.0 }).with_unit(" ms").with_step_size(0.1),
@@ -203,38 +185,33 @@ impl SatGateParams {
             midi_ch: IntParam::new("MIDI Channel", 0, IntRange::Linear { min: 0, max: 16 }),
             sat_on: BoolParam::new("Saturate", true),
             stage: IntParam::new("Stage", 0, IntRange::Linear { min: 0, max: 1 }),
-            ab: IntParam::new("Scene A/B", 0, IntRange::Linear { min: 0, max: 1 }),
             shape: IntParam::new("Shape", 0, IntRange::Linear { min: 0, max: 16 }),
             drive: FloatParam::new("Drive", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            bias: FloatParam::new("Bias", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            asym: FloatParam::new("Asym", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            shape_b: IntParam::new("Shape B", 0, IntRange::Linear { min: 0, max: 16 }),
-            drive_b: FloatParam::new("Drive B", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            bias_b: FloatParam::new("Bias B", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            asym_b: FloatParam::new("Asym B", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            sat_mix: FloatParam::new("Sat Mix", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            os: IntParam::new("Oversampling", 1, IntRange::Linear { min: 0, max: 3 }),
-            sat_mode: IntParam::new("Saturate Mode", 0, IntRange::Linear { min: 0, max: 2 }),
-            morph: FloatParam::new("Morph A>B", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_depth: FloatParam::new("Morph Depth", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_speed: FloatParam::new("Morph Speed", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_flip: BoolParam::new("Morph Flip", false),
-            morph_drift: FloatParam::new("Morph Drift", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            mode: IntParam::new("Sat Mode", 0, IntRange::Linear { min: 0, max: 7 }),
+            depth: FloatParam::new("Depth", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            os: IntParam::new("Oversampling", 0, IntRange::Linear { min: 0, max: 2 }),
+            comp: FloatParam::new("Comp", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            comp_speed: FloatParam::new("Comp Speed", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            gate_op: IntParam::new("Gate Operation", 0, IntRange::Linear { min: 0, max: 1 }),
             lookahead: FloatParam::new("Lookahead", 0.0, FloatRange::Linear { min: 0.0, max: 10.0 }).with_unit(" ms").with_step_size(0.1),
             attack: FloatParam::new("Attack", 0.5, FloatRange::Linear { min: 0.01, max: 100.0 }).with_unit(" ms").with_step_size(0.01),
             hold: FloatParam::new("Hold", 20.0, FloatRange::Linear { min: 0.0, max: 1000.0 }).with_unit(" ms").with_step_size(1.0),
             release: FloatParam::new("Release", 100.0, FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             reduction: FloatParam::new("Reduction", -80.0, FloatRange::Linear { min: -80.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             hyst: FloatParam::new("Hysteresis", 3.0, FloatRange::Linear { min: 0.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            vel_gate: FloatParam::new("Velocity > Gate", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            vel_sat: FloatParam::new("Velocity > Sat", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            vol_gate: FloatParam::new("Vol > Gate", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            vol_sat: FloatParam::new("Vol > Sat", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            vol_speed: FloatParam::new("Vol Speed", 50.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             invert: BoolParam::new("Invert Gate", false),
-            env_mode: IntParam::new("Envelope Mode", 0, IntRange::Linear { min: 0, max: 2 }),
-            env_cycle: IntParam::new("Envelope Cycle", 0, IntRange::Linear { min: 0, max: 1 }),
-            env_len: FloatParam::new("Env Length", 250.0, FloatRange::Linear { min: 1.0, max: 4000.0 }).with_unit(" ms").with_step_size(1.0),
+            env_mode: IntParam::new("Envelope Mode", 0, IntRange::Linear { min: 0, max: 3 }),
+            sync: IntParam::new("Sync", 1, IntRange::Linear { min: 0, max: 1 }),
+            rate_hz: FloatParam::new("Rate", 4.0, FloatRange::Linear { min: 0.1, max: 30.0 }).with_unit(" Hz").with_step_size(0.01),
+            rate_div: IntParam::new("Rate Division", 3, IntRange::Linear { min: 0, max: 19 }),
+            duty: FloatParam::new("Duty", 50.0, FloatRange::Linear { min: 5.0, max: 95.0 }).with_unit(" %").with_step_size(1.0),
+            smooth: FloatParam::new("Smooth", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            env_len: FloatParam::new("Env Length", 250.0, FloatRange::Linear { min: 10.0, max: 4000.0 }).with_unit(" ms").with_step_size(1.0),
             env_div: IntParam::new("Env Division", 9, IntRange::Linear { min: 0, max: 19 }),
-            env_smooth: FloatParam::new("Env Smooth", 0.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            env_offset: FloatParam::new("Env Offset", 0.0, FloatRange::Linear { min: -10.0, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
+            env_offset: FloatParam::new("Env Delay", 0.0, FloatRange::Linear { min: -10.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             out_mode: IntParam::new("Output Mode", 0, IntRange::Linear { min: 0, max: 2 }),
             out_note: IntParam::new("Out Note", 60, IntRange::Linear { min: 0, max: 127 }),
             out_ch: IntParam::new("Out Channel", 1, IntRange::Linear { min: 1, max: 16 }),
@@ -246,47 +223,20 @@ impl SatGateParams {
 }
 
 impl SatGateParams {
-    /// The persisted (points, handles) of curve `k`: 0 scene A, 1 scene B, 2 the envelope.
-    fn cells(&self, k: usize) -> (&Pts, &Ext) {
-        match k {
-            1 => (&self.custom_curve_b, &self.custom_curve_ext_b),
-            2 => (&self.env_curve, &self.env_curve_ext),
-            _ => (&self.custom_curve, &self.custom_curve_ext),
-        }
+    /// Sanitised copy of the drawn envelope; the UI holds the lock only for a point edit.
+    pub fn env(&self) -> Curve {
+        Curve::from_parts(&self.env_curve.lock(), &self.env_curve_ext.lock())
     }
 
-    /// Sanitised copy of drawn curve `k` (0 scene A, 1 scene B, 2 the envelope); the UI holds the lock only for a point edit.
-    pub fn curve_k(&self, k: usize) -> Curve {
-        let (p, e) = self.cells(k);
-        Curve::from_parts(&p.lock(), &e.lock())
+    /// Store the drawn envelope (points and handles).
+    pub fn store_env(&self, c: &Curve) {
+        *self.env_curve.lock() = c.pts().to_vec();
+        *self.env_curve_ext.lock() = c.ext();
     }
 
-    /// Store drawn curve `k` (points and handles).
-    pub fn store_curve_k(&self, k: usize, c: &Curve) {
-        let (p, e) = self.cells(k);
-        *p.lock() = c.pts().to_vec();
-        *e.lock() = c.ext();
-    }
-
-
-    /// The drawn waveshaper curve of scene `ab` (0 = A, 1 = B).
-    pub fn curve_of(&self, ab: i32) -> Curve {
-        self.curve_k(if ab == 1 { 1 } else { 0 })
-    }
-
-    /// Store the drawn waveshaper curve of scene `ab`.
-    pub fn store_curve(&self, ab: i32, c: &Curve) {
-        self.store_curve_k(if ab == 1 { 1 } else { 0 }, c)
-    }
-
-    /// The three drawn curves.
-    pub fn curves(&self) -> [Curve; 3] {
-        [self.curve_k(0), self.curve_k(1), self.curve_k(2)]
-    }
-
-    /// Snapshot for the DSP engine (UI side: may wait briefly for the curve locks).
+    /// Snapshot for the DSP engine (UI side: may wait briefly for the curve lock).
     pub fn to_dsp(&self) -> GateParams {
-        self.to_dsp_with(self.curves())
+        self.to_dsp_with(self.env())
     }
 
     // --- shadow (generated by tools/gen_shadow.py, do not edit) ---
@@ -295,7 +245,7 @@ impl SatGateParams {
         let d: Option<satcomp_ui::appearance::Defaults> = None;
         Self {
             editor_state: {
-                let (w, h) = satcomp_ui::appearance::start_size((600.0, 340.0), 1.0);
+                let (w, h) = satcomp_ui::appearance::start_size((600.0, 388.0), 1.0);
                 EguiState::from_size(w, h)
             },
             palette_v2: Arc::new(AtomicI32::new(d.as_ref().map(|d| d.pal_index()).unwrap_or(-1))),
@@ -307,15 +257,13 @@ impl SatGateParams {
             env_grid: Arc::new(AtomicI32::new(8)),
             custom_theme: Arc::new(parking_lot::Mutex::new(d.as_ref().map(|d| d.theme.clone()).unwrap_or_default())),
             preset_name: Arc::new(parking_lot::Mutex::new(String::new())),
-            custom_curve: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            custom_curve_ext: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            custom_curve_b: Arc::new(parking_lot::Mutex::new(vec![(-1.0, -1.0), (1.0, 1.0)])),
-            custom_curve_ext_b: Arc::new(parking_lot::Mutex::new(Vec::new())),
             env_curve: Arc::new(parking_lot::Mutex::new(satgate_dsp::params::default_env_curve().pts().to_vec())),
             env_curve_ext: Arc::new(parking_lot::Mutex::new(satgate_dsp::params::default_env_curve().ext())),
             env_shape: Arc::new(AtomicI32::new(satgate_dsp::env_shapes::ENV_CUSTOM)),
             env_bank: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            source: IntParam::new("Source", over(8).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.source.value()), IntRange::Linear { min: 0, max: 2 }),
+            in_gain: FloatParam::new("In Gain", over(48).unwrap_or(self.in_gain.value()), FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
+            source: IntParam::new("Source", over(8).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.source.value()), IntRange::Linear { min: 0, max: 3 }),
+            arp_retrig: BoolParam::new("Arp Retrig", over(49).map(|v| v > 0.5).unwrap_or(self.arp_retrig.value())),
             cue: BoolParam::new("Cue", over(9).map(|v| v > 0.5).unwrap_or(self.cue.value())),
             thresh: FloatParam::new("Threshold", over(10).unwrap_or(self.thresh.value()), FloatRange::Linear { min: -80.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             rms_ms: FloatParam::new("RMS Size", over(11).unwrap_or(self.rms_ms.value()), FloatRange::Linear { min: 0.0, max: 50.0 }).with_unit(" ms").with_step_size(0.1),
@@ -325,38 +273,33 @@ impl SatGateParams {
             midi_ch: IntParam::new("MIDI Channel", over(15).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.midi_ch.value()), IntRange::Linear { min: 0, max: 16 }),
             sat_on: BoolParam::new("Saturate", over(23).map(|v| v > 0.5).unwrap_or(self.sat_on.value())),
             stage: IntParam::new("Stage", over(31).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.stage.value()), IntRange::Linear { min: 0, max: 1 }),
-            ab: IntParam::new("Scene A/B", over(42).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.ab.value()), IntRange::Linear { min: 0, max: 1 }),
             shape: IntParam::new("Shape", over(1).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape.value()), IntRange::Linear { min: 0, max: 16 }),
             drive: FloatParam::new("Drive", over(2).unwrap_or(self.drive.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            bias: FloatParam::new("Bias", over(3).unwrap_or(self.bias.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            asym: FloatParam::new("Asym", over(62).unwrap_or(self.asym.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            shape_b: IntParam::new("Shape B", over(44).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.shape_b.value()), IntRange::Linear { min: 0, max: 16 }),
-            drive_b: FloatParam::new("Drive B", over(51).unwrap_or(self.drive_b.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            bias_b: FloatParam::new("Bias B", over(52).unwrap_or(self.bias_b.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
-            asym_b: FloatParam::new("Asym B", over(63).unwrap_or(self.asym_b.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            sat_mix: FloatParam::new("Sat Mix", over(25).unwrap_or(self.sat_mix.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            os: IntParam::new("Oversampling", over(7).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.os.value()), IntRange::Linear { min: 0, max: 3 }),
-            sat_mode: IntParam::new("Saturate Mode", over(32).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.sat_mode.value()), IntRange::Linear { min: 0, max: 2 }),
-            morph: FloatParam::new("Morph A>B", over(33).unwrap_or(self.morph.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_depth: FloatParam::new("Morph Depth", over(40).unwrap_or(self.morph_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_speed: FloatParam::new("Morph Speed", over(41).unwrap_or(self.morph_speed.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            morph_flip: BoolParam::new("Morph Flip", over(24).map(|v| v > 0.5).unwrap_or(self.morph_flip.value())),
-            morph_drift: FloatParam::new("Morph Drift", over(27).unwrap_or(self.morph_drift.value()), FloatRange::Linear { min: -100.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            mode: IntParam::new("Sat Mode", over(59).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.mode.value()), IntRange::Linear { min: 0, max: 7 }),
+            depth: FloatParam::new("Depth", over(60).unwrap_or(self.depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            os: IntParam::new("Oversampling", over(7).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.os.value()), IntRange::Linear { min: 0, max: 2 }),
+            comp: FloatParam::new("Comp", over(61).unwrap_or(self.comp.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            comp_speed: FloatParam::new("Comp Speed", over(64).unwrap_or(self.comp_speed.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            gate_op: IntParam::new("Gate Operation", over(50).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.gate_op.value()), IntRange::Linear { min: 0, max: 1 }),
             lookahead: FloatParam::new("Lookahead", over(16).unwrap_or(self.lookahead.value()), FloatRange::Linear { min: 0.0, max: 10.0 }).with_unit(" ms").with_step_size(0.1),
             attack: FloatParam::new("Attack", over(17).unwrap_or(self.attack.value()), FloatRange::Linear { min: 0.01, max: 100.0 }).with_unit(" ms").with_step_size(0.01),
             hold: FloatParam::new("Hold", over(18).unwrap_or(self.hold.value()), FloatRange::Linear { min: 0.0, max: 1000.0 }).with_unit(" ms").with_step_size(1.0),
             release: FloatParam::new("Release", over(19).unwrap_or(self.release.value()), FloatRange::Linear { min: 1.0, max: 2000.0 }).with_unit(" ms").with_step_size(1.0),
             reduction: FloatParam::new("Reduction", over(20).unwrap_or(self.reduction.value()), FloatRange::Linear { min: -80.0, max: 0.0 }).with_unit(" dB").with_step_size(0.1),
             hyst: FloatParam::new("Hysteresis", over(21).unwrap_or(self.hyst.value()), FloatRange::Linear { min: 0.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            vel_gate: FloatParam::new("Velocity > Gate", over(28).unwrap_or(self.vel_gate.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            vel_sat: FloatParam::new("Velocity > Sat", over(29).unwrap_or(self.vel_sat.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            vol_gate: FloatParam::new("Vol > Gate", over(28).unwrap_or(self.vol_gate.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            vol_sat: FloatParam::new("Vol > Sat", over(29).unwrap_or(self.vol_sat.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            vol_speed: FloatParam::new("Vol Speed", over(58).unwrap_or(self.vol_speed.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
             invert: BoolParam::new("Invert Gate", over(30).map(|v| v > 0.5).unwrap_or(self.invert.value())),
-            env_mode: IntParam::new("Envelope Mode", over(34).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.env_mode.value()), IntRange::Linear { min: 0, max: 2 }),
-            env_cycle: IntParam::new("Envelope Cycle", over(35).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.env_cycle.value()), IntRange::Linear { min: 0, max: 1 }),
-            env_len: FloatParam::new("Env Length", over(36).unwrap_or(self.env_len.value()), FloatRange::Linear { min: 1.0, max: 4000.0 }).with_unit(" ms").with_step_size(1.0),
+            env_mode: IntParam::new("Envelope Mode", over(34).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.env_mode.value()), IntRange::Linear { min: 0, max: 3 }),
+            sync: IntParam::new("Sync", over(53).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.sync.value()), IntRange::Linear { min: 0, max: 1 }),
+            rate_hz: FloatParam::new("Rate", over(54).unwrap_or(self.rate_hz.value()), FloatRange::Linear { min: 0.1, max: 30.0 }).with_unit(" Hz").with_step_size(0.01),
+            rate_div: IntParam::new("Rate Division", over(55).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.rate_div.value()), IntRange::Linear { min: 0, max: 19 }),
+            duty: FloatParam::new("Duty", over(56).unwrap_or(self.duty.value()), FloatRange::Linear { min: 5.0, max: 95.0 }).with_unit(" %").with_step_size(1.0),
+            smooth: FloatParam::new("Smooth", over(57).unwrap_or(self.smooth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
+            env_len: FloatParam::new("Env Length", over(36).unwrap_or(self.env_len.value()), FloatRange::Linear { min: 10.0, max: 4000.0 }).with_unit(" ms").with_step_size(1.0),
             env_div: IntParam::new("Env Division", over(37).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.env_div.value()), IntRange::Linear { min: 0, max: 19 }),
-            env_smooth: FloatParam::new("Env Smooth", over(38).unwrap_or(self.env_smooth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(1.0),
-            env_offset: FloatParam::new("Env Offset", over(39).unwrap_or(self.env_offset.value()), FloatRange::Linear { min: -10.0, max: 200.0 }).with_unit(" ms").with_step_size(0.1),
+            env_offset: FloatParam::new("Env Delay", over(39).unwrap_or(self.env_offset.value()), FloatRange::Linear { min: -10.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             out_mode: IntParam::new("Output Mode", over(43).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.out_mode.value()), IntRange::Linear { min: 0, max: 2 }),
             out_note: IntParam::new("Out Note", over(45).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.out_note.value()), IntRange::Linear { min: 0, max: 127 }),
             out_ch: IntParam::new("Out Channel", over(46).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.out_ch.value()), IntRange::Linear { min: 1, max: 16 }),
@@ -370,17 +313,14 @@ impl SatGateParams {
     /// follow the mouse and not the host's later answer. Costs a rebuilt parameter set, so use it only while a write is pending.
     pub fn to_dsp_over(&self, over: &dyn Fn(usize) -> Option<f32>) -> GateParams {
         let shadow = self.from_values(over);
-        shadow.to_dsp_with(self.curves())
+        shadow.to_dsp_with(self.env())
     }
     // --- end shadow ---
 
-    /// Audio-thread snapshot: never blocks on a curve lock. While the UI holds one the previous curve is reused.
-    pub fn to_dsp_rt(&self, last: &mut [Curve; 3]) -> GateParams {
-        for (k, l) in last.iter_mut().enumerate() {
-            let (p, e) = self.cells(k);
-            if let (Some(g), Some(x)) = (p.try_lock(), e.try_lock()) {
-                *l = Curve::from_parts(&g, &x);
-            }
+    /// Audio-thread snapshot: never blocks on the curve lock. While the UI holds it the previous curve is reused.
+    pub fn to_dsp_rt(&self, last: &mut Curve) -> GateParams {
+        if let (Some(g), Some(x)) = (self.env_curve.try_lock(), self.env_curve_ext.try_lock()) {
+            *last = Curve::from_parts(&g, &x);
         }
         self.to_dsp_with(*last)
     }
@@ -388,7 +328,9 @@ impl SatGateParams {
     /// The parameters' current values in the shared parameter layer's plain form.
     pub fn values(&self) -> satgate_dsp::spec::Values {
         satgate_dsp::spec::Values {
+            in_gain: self.in_gain.value(),
             source: self.source.value(),
+            arp_retrig: self.arp_retrig.value(),
             cue: self.cue.value(),
             thresh: self.thresh.value(),
             rms_ms: self.rms_ms.value(),
@@ -398,37 +340,32 @@ impl SatGateParams {
             midi_ch: self.midi_ch.value(),
             sat_on: self.sat_on.value(),
             stage: self.stage.value(),
-            ab: self.ab.value(),
             shape: self.shape.value(),
             drive: self.drive.value(),
-            bias: self.bias.value(),
-            asym: self.asym.value(),
-            shape_b: self.shape_b.value(),
-            drive_b: self.drive_b.value(),
-            bias_b: self.bias_b.value(),
-            asym_b: self.asym_b.value(),
-            sat_mix: self.sat_mix.value(),
+            mode: self.mode.value(),
+            depth: self.depth.value(),
             os: self.os.value(),
-            sat_mode: self.sat_mode.value(),
-            morph: self.morph.value(),
-            morph_depth: self.morph_depth.value(),
-            morph_speed: self.morph_speed.value(),
-            morph_flip: self.morph_flip.value(),
-            morph_drift: self.morph_drift.value(),
+            comp: self.comp.value(),
+            comp_speed: self.comp_speed.value(),
+            gate_op: self.gate_op.value(),
             lookahead: self.lookahead.value(),
             attack: self.attack.value(),
             hold: self.hold.value(),
             release: self.release.value(),
             reduction: self.reduction.value(),
             hyst: self.hyst.value(),
-            vel_gate: self.vel_gate.value(),
-            vel_sat: self.vel_sat.value(),
+            vol_gate: self.vol_gate.value(),
+            vol_sat: self.vol_sat.value(),
+            vol_speed: self.vol_speed.value(),
             invert: self.invert.value(),
             env_mode: self.env_mode.value(),
-            env_cycle: self.env_cycle.value(),
+            sync: self.sync.value(),
+            rate_hz: self.rate_hz.value(),
+            rate_div: self.rate_div.value(),
+            duty: self.duty.value(),
+            smooth: self.smooth.value(),
             env_len: self.env_len.value(),
             env_div: self.env_div.value(),
-            env_smooth: self.env_smooth.value(),
             env_offset: self.env_offset.value(),
             out_mode: self.out_mode.value(),
             out_note: self.out_note.value(),
@@ -439,14 +376,16 @@ impl SatGateParams {
         }
     }
 
-    fn to_dsp_with(&self, curves: [Curve; 3]) -> GateParams {
-        satgate_dsp::spec::to_dsp(&self.values(), curves)
+    fn to_dsp_with(&self, env_curve: Curve) -> GateParams {
+        satgate_dsp::spec::to_dsp(&self.values(), env_curve)
     }
 
     /// Parameter by slot number (UI addressing).
     pub fn ptr(&self, n: usize) -> Option<ParamPtr> {
         Some(match n {
+            48 => self.in_gain.as_ptr(),
             8 => self.source.as_ptr(),
+            49 => self.arp_retrig.as_ptr(),
             9 => self.cue.as_ptr(),
             10 => self.thresh.as_ptr(),
             11 => self.rms_ms.as_ptr(),
@@ -456,37 +395,32 @@ impl SatGateParams {
             15 => self.midi_ch.as_ptr(),
             23 => self.sat_on.as_ptr(),
             31 => self.stage.as_ptr(),
-            42 => self.ab.as_ptr(),
             1 => self.shape.as_ptr(),
             2 => self.drive.as_ptr(),
-            3 => self.bias.as_ptr(),
-            62 => self.asym.as_ptr(),
-            44 => self.shape_b.as_ptr(),
-            51 => self.drive_b.as_ptr(),
-            52 => self.bias_b.as_ptr(),
-            63 => self.asym_b.as_ptr(),
-            25 => self.sat_mix.as_ptr(),
+            59 => self.mode.as_ptr(),
+            60 => self.depth.as_ptr(),
             7 => self.os.as_ptr(),
-            32 => self.sat_mode.as_ptr(),
-            33 => self.morph.as_ptr(),
-            40 => self.morph_depth.as_ptr(),
-            41 => self.morph_speed.as_ptr(),
-            24 => self.morph_flip.as_ptr(),
-            27 => self.morph_drift.as_ptr(),
+            61 => self.comp.as_ptr(),
+            64 => self.comp_speed.as_ptr(),
+            50 => self.gate_op.as_ptr(),
             16 => self.lookahead.as_ptr(),
             17 => self.attack.as_ptr(),
             18 => self.hold.as_ptr(),
             19 => self.release.as_ptr(),
             20 => self.reduction.as_ptr(),
             21 => self.hyst.as_ptr(),
-            28 => self.vel_gate.as_ptr(),
-            29 => self.vel_sat.as_ptr(),
+            28 => self.vol_gate.as_ptr(),
+            29 => self.vol_sat.as_ptr(),
+            58 => self.vol_speed.as_ptr(),
             30 => self.invert.as_ptr(),
             34 => self.env_mode.as_ptr(),
-            35 => self.env_cycle.as_ptr(),
+            53 => self.sync.as_ptr(),
+            54 => self.rate_hz.as_ptr(),
+            55 => self.rate_div.as_ptr(),
+            56 => self.duty.as_ptr(),
+            57 => self.smooth.as_ptr(),
             36 => self.env_len.as_ptr(),
             37 => self.env_div.as_ptr(),
-            38 => self.env_smooth.as_ptr(),
             39 => self.env_offset.as_ptr(),
             43 => self.out_mode.as_ptr(),
             45 => self.out_note.as_ptr(),

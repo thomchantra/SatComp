@@ -1,5 +1,6 @@
-//! SatGate: a gate with a saturator before or after it, two saturation scenes the gate (or the key level) blends between, and
-//! a drawn envelope. nih-plug shell around `satgate_dsp::GateEngine`. Design: docs/internal/SatGate_spec.md.
+//! SatGate: a gate / envelope shaper (keyed by the input, a sidechain, MIDI notes or its own ARP square) with a saturator
+//! the envelope pushes, a one-knob compressor and a drawn envelope. nih-plug shell around `satgate_dsp::GateEngine`.
+//! Design: docs/internal/SatGate_spec.md (section 14, draft 4).
 
 mod gui;
 mod params;
@@ -9,10 +10,10 @@ mod presets;
 use nih_plug::prelude::*;
 use params::SatGateParams;
 use satcomp_dsp::shapers::Curve;
-use satcomp_dsp::ScopeRing;
+use satcomp_dsp::{MeterRing, ScopeRing, TapRing};
 use satgate_dsp::GateEngine;
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -23,9 +24,11 @@ const MAX_EVENTS: usize = 1024;
 pub struct Shared {
     /// per 2 ms bucket: the gated peak and the peak before the gate (pre - out = what the gate removed)
     pub scope: Arc<ScopeRing>,
-    /// animation values per 2 ms bucket: 0 gate gain, 1 A / B blend, 2 key peak, 3 gate open, 4 threshold (linear), 5 drawn
-    /// envelope position (-1 at rest)
-    pub meter: Arc<satcomp_dsp::MeterRing>,
+    /// per 2 ms bucket: the key level as the detector reads it (the scope's key underlay)
+    pub kscope: Arc<ScopeRing>,
+    /// animation values per 2 ms bucket: 0 gate gain, 1 the push, 2 key peak, 3 gate open, 4 threshold (linear), 5 the drawn
+    /// envelope's playhead (-1 at rest)
+    pub meter: Arc<MeterRing>,
     pub epoch: Instant,
     pub sample_rate: AtomicF32,
     // audio -> UI. Peaks accumulate with fetch_max and are consumed with swap(0).
@@ -43,13 +46,25 @@ pub struct Shared {
     pub env_len_s: AtomicF32,
     /// I>O: the output level against the input level, 0.3 s mean square, dB (held while the input is silent)
     pub io_db: AtomicF32,
+    /// COMP's most gain reduction (dB) since the editor last read it
+    pub comp_gr: AtomicF32,
+    /// the last MIDI note event (the MIDI monitor, the CH cell's velocity bar): bit 30 on, bits 24-28 channel (1-16), 8-14
+    /// note, 0-6 velocity; and a counter
+    pub midi_last: AtomicU32,
+    pub midi_seq: AtomicU32,
+    /// the key (DRY / EXT) as mono samples for the key filter view's spectrum; fed only while it is drawn
+    pub key_tap: Arc<TapRing>,
+    pub key_vis_ms: AtomicU64,
+    /// the sidechain bus's peak per side (the EXT level)
+    pub scpk: [AtomicF32; 2],
 }
 
 impl Shared {
     pub fn new() -> Self {
         Self {
             scope: Arc::new(ScopeRing::new()),
-            meter: Arc::new(satcomp_dsp::MeterRing::new()),
+            kscope: Arc::new(ScopeRing::new()),
+            meter: Arc::new(MeterRing::new()),
             epoch: Instant::now(),
             sample_rate: AtomicF32::new(48000.0),
             ipk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
@@ -61,7 +76,17 @@ impl Shared {
             tempo: AtomicF32::new(120.0),
             env_len_s: AtomicF32::new(0.25),
             io_db: AtomicF32::new(0.0),
+            comp_gr: AtomicF32::new(0.0),
+            midi_last: AtomicU32::new(0),
+            midi_seq: AtomicU32::new(0),
+            key_tap: Arc::new(TapRing::new()),
+            key_vis_ms: AtomicU64::new(0),
+            scpk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
         }
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64 + 1000
     }
 }
 
@@ -76,7 +101,7 @@ pub struct SatGate {
     shared: Arc<Shared>,
     engine: GateEngine,
     last_latency: u32,
-    last_curves: [Curve; 3],
+    last_env: Curve,
     events: Vec<satgate_dsp::NoteEvent>,
     was_playing: bool,
 }
@@ -85,6 +110,7 @@ impl SatGate {
     fn new_engine(&self, sr: f64) -> GateEngine {
         let mut e = GateEngine::new(sr);
         e.scope = self.shared.scope.clone();
+        e.kscope = self.shared.kscope.clone();
         e.meter = self.shared.meter.clone();
         e
     }
@@ -95,10 +121,11 @@ impl Default for SatGate {
         let shared = Arc::new(Shared::new());
         let mut engine = GateEngine::new(48000.0);
         engine.scope = shared.scope.clone();
+        engine.kscope = shared.kscope.clone();
         engine.meter = shared.meter.clone();
         let params = Arc::new(SatGateParams::default());
-        let last_curves = params.curves();
-        Self { params, shared, engine, last_latency: u32::MAX, last_curves, events: Vec::with_capacity(MAX_EVENTS), was_playing: false }
+        let last_env = params.env();
+        Self { params, shared, engine, last_latency: u32::MAX, last_env, events: Vec::with_capacity(MAX_EVENTS), was_playing: false }
     }
 }
 
@@ -109,7 +136,7 @@ impl Plugin for SatGate {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    // First layout = stereo + stereo sidechain (SOURCE SC EXT); hosts without sidechain support fall back to the second.
+    // First layout = stereo + stereo sidechain (SOURCE EXT); hosts without sidechain support fall back to the second.
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
         AudioIOLayout {
             main_input_channels: NonZeroU32::new(2),
@@ -124,7 +151,7 @@ impl Plugin for SatGate {
             ..AudioIOLayout::const_default()
         },
     ];
-    /// SOURCE MIDI: held notes open the gate.
+    /// SOURCE MIDI: held notes open the gate; ARP RETRIG: a note restarts the square.
     const MIDI_INPUT: MidiConfig = MidiConfig::Basic;
 
     type SysExMessage = ();
@@ -152,17 +179,19 @@ impl Plugin for SatGate {
     fn reset(&mut self) {
         let sr = self.engine.sample_rate();
         let mut engine = self.new_engine(sr);
-        engine.set_params(&self.params.to_dsp_rt(&mut self.last_curves));
+        engine.set_params(&self.params.to_dsp_rt(&mut self.last_env));
         self.engine = engine;
     }
 
     fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let sh = &self.shared;
-        self.engine.set_params(&self.params.to_dsp_rt(&mut self.last_curves));
+        let p = self.params.to_dsp_rt(&mut self.last_env);
+        self.engine.set_params(&p);
         let t = context.transport();
         if let Some(bpm) = t.tempo {
             self.engine.set_tempo(bpm);
         }
+        self.engine.set_transport(t.playing, t.pos_beats());
         if self.was_playing && !t.playing {
             self.engine.all_notes_off(); // a stopped transport never leaves the gate held open
         }
@@ -174,16 +203,21 @@ impl Plugin for SatGate {
         }
         self.events.clear();
         while let Some(ev) = context.next_event() {
-            if self.events.len() >= MAX_EVENTS {
-                continue;
-            }
             match ev {
                 NoteEvent::NoteOn { timing, channel, note, velocity, .. } => {
                     let vel = (velocity * 127.0).round().clamp(1.0, 127.0) as u8;
-                    self.events.push(satgate_dsp::NoteEvent::On { at: timing as usize, note, ch: channel + 1, vel });
+                    sh.midi_last.store((1 << 30) | ((channel as u32 + 1) << 24) | ((note as u32) << 8) | vel as u32, Ordering::Relaxed);
+                    sh.midi_seq.fetch_add(1, Ordering::Relaxed);
+                    if self.events.len() < MAX_EVENTS {
+                        self.events.push(satgate_dsp::NoteEvent::On { at: timing as usize, note, ch: channel + 1, vel });
+                    }
                 }
                 NoteEvent::NoteOff { timing, channel, note, .. } => {
-                    self.events.push(satgate_dsp::NoteEvent::Off { at: timing as usize, note, ch: channel + 1 });
+                    sh.midi_last.store(((channel as u32 + 1) << 24) | ((note as u32) << 8), Ordering::Relaxed);
+                    sh.midi_seq.fetch_add(1, Ordering::Relaxed);
+                    if self.events.len() < MAX_EVENTS {
+                        self.events.push(satgate_dsp::NoteEvent::Off { at: timing as usize, note, ch: channel + 1 });
+                    }
                 }
                 _ => {}
             }
@@ -194,7 +228,25 @@ impl Plugin for SatGate {
             _ => None,
         };
         sh.sc_present.store(sc_pair.is_some(), Ordering::Relaxed);
+        if let Some((a, b)) = sc_pair {
+            for c in 0..2 {
+                let k = if c == 0 { a } else { b };
+                sh.scpk[c].fetch_max(k.iter().fold(0.0f32, |m, v| m.max(v.abs())), Ordering::Relaxed);
+            }
+        }
         if let [l, r] = buffer.as_slice() {
+            // the key filter view's spectrum: the raw key (before IN GAIN and the filters), only while the view is drawn
+            let key_on = sh.now_ms().saturating_sub(sh.key_vis_ms.load(Ordering::Relaxed)) < 300;
+            if key_on && (p.source == satgate_dsp::params::SRC_DRY || p.source == satgate_dsp::params::SRC_EXT) {
+                for i in 0..l.len().min(r.len()) {
+                    let m = match (p.source == satgate_dsp::params::SRC_EXT, sc_pair) {
+                        (true, Some((a, b))) => 0.5 * (a.get(i).copied().unwrap_or(0.0) + b.get(i).copied().unwrap_or(0.0)),
+                        (true, None) => 0.0,
+                        _ => 0.5 * (l[i] + r[i]),
+                    };
+                    sh.key_tap.push(m);
+                }
+            }
             self.engine.process(l, r, sc_pair, &self.events);
         }
         let e = &mut self.engine;
@@ -212,6 +264,7 @@ impl Plugin for SatGate {
         sh.g_min.fetch_min(e.g_min as f32, Ordering::Relaxed);
         e.g_min = 1.0;
         e.trig = false;
+        sh.comp_gr.fetch_max(e.take_comp_gr() as f32, Ordering::Relaxed);
         sh.tempo.store(e.tempo as f32, Ordering::Relaxed);
         sh.env_len_s.store(e.env_len_s() as f32, Ordering::Relaxed);
         if let Some(io) = e.io_db() {
@@ -229,7 +282,7 @@ impl Vst3Plugin for SatGate {
 
 impl ClapPlugin for SatGate {
     const CLAP_ID: &'static str = "com.thomchantra.satgate";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("Gate with a two-scene saturator and a drawn envelope");
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("Gate / envelope shaper with a saturator the envelope pushes");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Gate, ClapFeature::Distortion, ClapFeature::Stereo];
