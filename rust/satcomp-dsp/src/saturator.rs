@@ -2,7 +2,7 @@
 //! waveshaper LUT (optionally 2x/4x oversampled), DC blocker, tone low-pass, dry/wet mix, then SAT OUT gain.
 //! Reports its latency and a smoothed output mean-square level (for the level match). Stereo, f64.
 
-use crate::biquad::{self, bq, Coef};
+use crate::biquad::{self, bq, bq_settle, Coef};
 use crate::delay::StereoDelay;
 use crate::halfband::{Oversampler, Taps};
 use crate::level::{ms_step, one_pole, LN10_20};
@@ -154,6 +154,9 @@ pub struct Saturator {
 
 /// samples of recent shaper input kept to estimate a shaper's DC on the live signal
 const HIST_LEN: usize = 512;
+/// Samples a re-warm feeds the oversampler on a constant input. The stages are FIRs: once every history holds the settled values
+/// (x8 needs ~60 base samples: 24 + 24 for stage a, a few for b / c) more samples change nothing, bit for bit.
+const OS_WARM: usize = 96;
 /// samples between two looks at whether the shaper's DC moved (a multiple of `DC_STRIDE`, so the decimated points are the same ones
 /// at every look)
 const DC_EVERY: u32 = 32;
@@ -560,7 +563,7 @@ impl Saturator {
                     // out = f - LP(e0) - (1 - k) HP(e1): f - e0 + HP(e0) is the legacy ASYM 100 %, and with no bias e1 = e0, so
                     // this is the legacy f - e0 + k HP(e0); at 0 % it is the odd part about the operating point
                     if self.dc_warm {
-                        for _ in 0..256 {
+                        for _ in 0..OS_WARM {
                             self.ov[c].process_fe2(&self.taps, &self.lut, self.os, xin, self.bias, &mut self.ove[c], &mut self.ove1[c]);
                         }
                     } else if e1_start {
@@ -568,19 +571,15 @@ impl Saturator {
                     }
                     let (f, e, e1) = self.ov[c].process_fe2(&self.taps, &self.lut, self.os, xin, self.bias, &mut self.ove[c], &mut self.ove1[c]);
                     if self.dc_warm {
-                        for _ in 0..16384 {
-                            bq(&mut self.evs[c], &self.evc, e);
-                        }
+                        bq_settle(&mut self.evs[c], &self.evc, e);
                     }
                     if self.dc_warm || e1_start {
-                        for _ in 0..16384 {
-                            bq(&mut self.evs1[c], &self.evc, e1 - self.ev1_adj[c]);
-                        }
+                        bq_settle(&mut self.evs1[c], &self.evc, e1 - self.ev1_adj[c]);
                     }
                     f - e + bq(&mut self.evs[c], &self.evc, e - self.ev_adj[c]) - (1.0 - k) * bq(&mut self.evs1[c], &self.evc, e1 - self.ev1_adj[c])
                 } else if let Some(k) = self.asym_k {
                     if self.dc_warm {
-                        for _ in 0..256 {
+                        for _ in 0..OS_WARM {
                             self.ov[c].process_fe(&self.taps, &self.lut, self.os, xin, &mut self.ove[c]);
                         }
                     }
@@ -591,14 +590,12 @@ impl Saturator {
                     };
                     if self.dc_warm {
                         // settle the even-part high-pass on its constant input (output 0)
-                        for _ in 0..16384 {
-                            bq(&mut self.evs[c], &self.evc, e);
-                        }
+                        bq_settle(&mut self.evs[c], &self.evc, e);
                     }
                     f - e + k * bq(&mut self.evs[c], &self.evc, e - self.ev_adj[c])
                 } else {
                     if self.dc_warm {
-                        for _ in 0..256 {
+                        for _ in 0..OS_WARM {
                             self.ov[c].process(&self.taps, &self.lut, self.os, xin);
                         }
                     }
