@@ -530,6 +530,7 @@ pub struct State {
     dscope_t: f64,
     /// animation values from the audio thread, replayed in audio time (see satcomp-ui/src/meter.rs)
     meter: satcomp_ui::meter::MeterReader,
+    meter2: satcomp_ui::meter::MeterReader,
     meter_t: f64,
     scope_t: f64,
     /// the IR preview per column (a reverb member's): its worker and its last render
@@ -721,6 +722,7 @@ impl State {
                 satcomp_ui::meter::Kind::State,
                 satcomp_ui::meter::Kind::State,
             ]),
+            meter2: satcomp_ui::meter::MeterReader::new(vec![satcomp_ui::meter::Kind::State; 6]),
             meter_t: 0.0,
             scope_t: 0.0,
             ir: std::array::from_fn(|_| ir::IrView::new()),
@@ -1891,6 +1893,7 @@ impl<'a> Gui<'a> {
             self.click_set(n, v);
         }
         self.set_curves(&p.strip_curves());
+        *self.env.params.gate_env.lock() = p.env_state();
         self.set_preset_name(&p.name);
         self.base = None;
         self.hold_until = self.now + 0.6;
@@ -1912,7 +1915,7 @@ impl<'a> Gui<'a> {
             self.base = p.map(|p| (key, p));
         }
         let Some((_, b)) = &self.base else { return false };
-        if b.strip_curves() != self.curves() {
+        if b.strip_curves() != self.curves() || b.env_state() != *self.env.params.gate_env.lock() {
             return true;
         }
         for &(n, id, mn, mx, df) in TABLE {
@@ -1929,7 +1932,7 @@ impl<'a> Gui<'a> {
     }
 
     fn capture(&self, name: &str) -> Preset {
-        Preset::capture_with(name, |n| self.sget(n), &self.curves())
+        Preset::capture_with(name, |n| self.sget(n), &self.curves()).with_env(&self.env.params.gate_env.lock())
     }
 
     /// The strips' drawn curves, one per member.
@@ -5247,6 +5250,8 @@ impl<'a> Gui<'a> {
         // audio-time counter for the pending writes (kit.rs `audio`: stands still while the host bypasses us)
         self.kit.audio = Some(ring.head());
         self.meter.update(ring.head(), dt, 1.0 / satcomp_dsp::ScopeRing::BUCKET_S, |i, c| ring.get(i)[c]);
+        let r2 = self.env.shared.meter2.clone();
+        self.meter2.update(r2.head(), dt, 1.0 / satcomp_dsp::ScopeRing::BUCKET_S, |i, c| r2.get(i)[c]);
     }
 
     /// Animation value `c` (see `Shared::meter`), continuous in audio time.

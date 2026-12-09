@@ -73,6 +73,8 @@ pub struct Shared {
     /// animation values per 2 ms bucket: 0 output correlation (-1..1), 1 gate envelope (1 = open), 2 key peak, 3 wet peak,
     /// 4 LOOP freeze position (-1 while it does not play), 5 the freeze level (TAIL or LOOP, 0..1)
     pub meter: Arc<MeterRing>,
+    /// a second animation ring, the same cadence: [0] the envelope's playhead along its drawing (-1 = at rest)
+    pub meter2: Arc<MeterRing>,
     pub epoch: Instant,
     pub sample_rate: AtomicF32,
     // audio -> UI. Peaks accumulate with fetch_max and are consumed with swap(0).
@@ -124,6 +126,7 @@ impl Shared {
             scope: Arc::new(ScopeRing::new()),
             kscope: Arc::new(ScopeRing::new()),
             meter: Arc::new(MeterRing::new()),
+            meter2: Arc::new(MeterRing::new()),
             epoch: Instant::now(),
             sample_rate: AtomicF32::new(48000.0),
             ipk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
@@ -206,12 +209,13 @@ pub struct SatVerb {
     was_clear: bool,
     /// the drawn curves last read (the audio thread keeps them when the editor holds the lock)
     last_curves: [satcomp_dsp::shapers::Curve; satverb_dsp::chain::MEMBERS],
+    last_env: satcomp_dsp::shapers::Curve,
 }
 
 impl Default for SatVerb {
     fn default() -> Self {
         let params = Arc::new(SatVerbParams::default());
-        Self { params, shared: Arc::new(Shared::new()), chain: Box::new(Chain::new(48000.0)), taps: Taps::new(48000.0), was_playing: false, was_clear: false, last_curves: [satcomp_dsp::shapers::Curve::linear(); satverb_dsp::chain::MEMBERS] }
+        Self { params, shared: Arc::new(Shared::new()), chain: Box::new(Chain::new(48000.0)), taps: Taps::new(48000.0), was_playing: false, was_clear: false, last_curves: [satcomp_dsp::shapers::Curve::linear(); satverb_dsp::chain::MEMBERS], last_env: satverb_dsp::chain::default_env_curve() }
     }
 }
 
@@ -273,7 +277,7 @@ impl Plugin for SatVerb {
             self.chain.set_tempo(bpm);
         }
         let playing = t.playing;
-        let mut cp = self.params.to_dsp_rt(&mut self.last_curves);
+        let mut cp = self.params.to_dsp_rt(&mut self.last_curves, &mut self.last_env);
         // SOLO is saved with the project, not a parameter (spec 22.3)
         cp.solo = (self.params.solo.load(Ordering::Relaxed) & 7) as u8;
         self.chain.set(&cp);
@@ -385,6 +389,7 @@ impl Plugin for SatVerb {
                 let lp = e.loop_pos().map(|p| p as f32).unwrap_or(-1.0);
                 let gate = if e.params().gate_on { e.gate_env() as f32 } else { 1.0 };
                 sh.meter.push([e.correlation() as f32, gate, pk[3] as f32, pk[2] as f32, lp, frz as f32]);
+                sh.meter2.push([e.env_playhead().map(|p| p as f32).unwrap_or(-1.0), 0.0, 0.0, 0.0, 0.0, 0.0]);
             }
         }
         // drain events past the block end

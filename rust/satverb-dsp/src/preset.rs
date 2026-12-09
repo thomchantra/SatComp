@@ -29,6 +29,18 @@ pub struct Preset {
     /// The strips' drawn curves, one per member (version 2: DLY, RVB, TXT), as (points, `Curve::ext`); absent = all plain.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<(Vec<(f32, f32)>, Vec<f32>)>,
+    /// The GATE page's drawn envelope (shape, points, `Curve::ext`, the other shapes' edits); absent = the default drawing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<EnvState>,
+}
+
+/// The drawn envelope as persisted: (shape, points, `Curve::ext`, the other shapes' edits).
+pub type EnvState = (i32, Vec<(f32, f32)>, Vec<f32>, Vec<satgate_dsp::env_shapes::EnvEdit>);
+
+/// The default drawing (CUSTOM holding SatGate's default envelope).
+pub fn default_env() -> EnvState {
+    let c = crate::chain::default_env_curve();
+    (satgate_dsp::env_shapes::ENV_CUSTOM, c.pts().to_vec(), c.ext(), Vec::new())
 }
 
 impl Preset {
@@ -59,6 +71,17 @@ impl Preset {
         })
     }
 
+    /// The envelope drawing a load stores (absent = the default one: a load never keeps the previous preset's).
+    pub fn env_state(&self) -> EnvState {
+        self.env.clone().unwrap_or_else(default_env)
+    }
+
+    /// Keep `e` in the preset (only when it is not the default drawing).
+    pub fn with_env(mut self, e: &EnvState) -> Self {
+        self.env = if *e == default_env() { None } else { Some(e.clone()) };
+        self
+    }
+
     /// What loading this preset writes, as (slot, plain value) per parameter (clamped to the range; missing = default).
     pub fn writes(&self) -> Vec<(usize, f32)> {
         TABLE
@@ -75,6 +98,7 @@ impl Preset {
             name: name.into(),
             params,
             curves: Vec::new(),
+            env: None,
         }
     }
 

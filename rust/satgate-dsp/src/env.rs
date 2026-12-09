@@ -27,11 +27,13 @@ pub struct EnvPlayer {
     sm_c: f64,
     out: f64,
     rest: f64,
+    /// time warp: the curve is read at pos^warp (1 = as drawn; < 1 leans it forward, > 1 backward)
+    pub warp: f64,
 }
 
 impl Default for EnvPlayer {
     fn default() -> Self {
-        Self { pos: 0.0, running: false, wait: None, inc: 0.0, delay: 0, sm_c: 1.0, out: 0.0, rest: 0.0 }
+        Self { pos: 0.0, running: false, wait: None, inc: 0.0, delay: 0, sm_c: 1.0, out: 0.0, rest: 0.0, warp: 1.0 }
     }
 }
 
@@ -85,7 +87,7 @@ impl EnvPlayer {
             }
         }
         let target = if self.running {
-            let v = level(curve, self.pos);
+            let v = level(curve, if self.warp == 1.0 { self.pos } else { self.pos.powf(self.warp) });
             self.pos += self.inc;
             if self.pos >= 1.0 {
                 if cycle {

@@ -30,6 +30,9 @@ use crate::module::Ctx;
 use crate::reverb::{ReverbModule, ReverbParams};
 use crate::texture::{TextureModule, TextureParams};
 use satcomp_dsp::keyinput::KeyInput;
+use satcomp_dsp::level::one_pole;
+use satcomp_dsp::shapers::Curve;
+use satgate_dsp::env::{level as env_level, EnvPlayer};
 use satgate_dsp::gate::{Detector, Gate};
 use satgate_dsp::params::DIV_BEATS;
 
@@ -167,6 +170,21 @@ pub fn arp_shape(ph: f64, duty: f64, w: f64) -> f64 {
     }
 }
 
+/// The gate page's operation: the gate (ATTACK / HOLD / RELEASE) or a drawn envelope that the gate's trigger plays.
+pub const OP_GATE: u8 = 0;
+pub const OP_ENV: u8 = 1;
+/// ENV MODE: ONE-SHOT plays once per trigger; RETRIG loops while the gate is open, restarting on each trigger; LOOP loops on the
+/// RATE clock (the beat in SYNC) while the gate is open; CYCLE loops on the RATE clock whatever the gate does.
+pub const ENV_ONESHOT: u8 = 0;
+pub const ENV_RETRIG: u8 = 1;
+pub const ENV_LOOP: u8 = 2;
+pub const ENV_CYCLE: u8 = 3;
+
+/// The drawn envelope when none was saved: a quick rise and a slow fall (SatGate's default).
+pub fn default_env_curve() -> Curve {
+    satgate_dsp::params::default_env_curve()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChainParams {
     /// the members in slots 1..3 (M_*)
@@ -211,6 +229,14 @@ pub struct ChainParams {
     pub gate_smooth: f64,
     /// CUE: the gate stage outputs the key after its filters (DRY / EXT), to set the key by ear
     pub gate_cue: bool,
+    /// OP_GATE / OP_ENV and the envelope: ENV_* mode, LENGTH (ms, or a division in SYNC), OFFSET (ms, a start delay), the drawing
+    /// (x -1..1 = the length, y -1..1 = closed..open). DUTY warps its time, SMOOTH slews it, RATE (the ARP cells) clocks LOOP / CYCLE.
+    pub gate_op: u8,
+    pub env_mode: u8,
+    pub env_len_ms: f64,
+    pub env_len_div: usize,
+    pub env_offset_ms: f64,
+    pub env_curve: Curve,
     /// the stage's MIX (gated against the signal going in) and GAIN (dB, after the mix)
     pub gate_mix: f64,
     pub gate_gain_db: f64,
@@ -273,6 +299,12 @@ impl Default for ChainParams {
             gate_duty: 0.5,
             gate_smooth: 0.0,
             gate_cue: false,
+            gate_op: OP_GATE,
+            env_mode: ENV_ONESHOT,
+            env_len_ms: 250.0,
+            env_len_div: 9,
+            env_offset_ms: 0.0,
+            env_curve: default_env_curve(),
             gate_mix: 1.0,
             gate_gain_db: 0.0,
             mix: 1.0,
@@ -370,6 +402,12 @@ pub struct Chain {
     key: KeyInput,
     /// the gate envelope as applied (any source), ARP's phase and its step per sample, its edge width (share of a period)
     genv: f64,
+    /// the envelope: its player, the loop's smoothing, the previous open state (ARP's trigger edge), the playhead
+    envp: EnvPlayer,
+    env_out: f64,
+    env_c: f64,
+    env_prev_open: bool,
+    env_ph: f64,
     /// the gate stage's MIX and linear GAIN: targets and the smoothed values in use
     gmix_t: f64,
     ggain_t: f64,
@@ -427,6 +465,11 @@ impl Chain {
             gate: Gate::default(),
             key: KeyInput::new(),
             genv: 0.0,
+            envp: EnvPlayer::default(),
+            env_out: 0.0,
+            env_c: 1.0,
+            env_prev_open: false,
+            env_ph: -1.0,
             gmix_t: 1.0,
             ggain_t: 1.0,
             gmix: 1.0,
@@ -517,6 +560,17 @@ impl Chain {
         q.gate_duty = duty;
         self.arp_w = (q.gate_smooth.clamp(0.0, 1.0) * 0.5 * duty.min(1.0 - duty)).max(0.0005 / period_s).min(0.5 * duty.min(1.0 - duty));
         self.gate.set(q.gate_thresh_db, q.gate_hyst_db, q.gate_attack_ms, q.gate_hold_ms, q.gate_release_ms, sr);
+        // the envelope: LENGTH (a division in SYNC), the delay, SMOOTH (as SatGate's ENV: up to 50 ms) and the DUTY warp
+        let len_s = if q.gate_arp_sync {
+            DIV_BEATS[q.env_len_div.min(DIV_BEATS.len() - 1)] * 60.0 / self.ctx.bpm
+        } else {
+            q.env_len_ms.clamp(1.0, 8000.0) * 1e-3
+        };
+        let delay = (q.env_offset_ms.clamp(0.0, 1000.0) * 1e-3 * sr).round() as u32;
+        self.envp.set(len_s, delay, q.gate_smooth, &q.env_curve, sr);
+        self.envp.warp = 2f64.powf((duty - 0.5) * 4.0);
+        let sm = (q.gate_smooth.clamp(0.0, 1.0).powi(2) * 0.05).max(if q.env_curve.step { satgate_dsp::env::STEP_SLEW_S } else { 0.0 });
+        self.env_c = if sm <= 0.0 { 1.0 } else { one_pole(sr, sm) };
         self.gmix_t = q.gate_mix.clamp(0.0, 1.0);
         self.ggain_t = 10f64.powf(q.gate_gain_db.clamp(-24.0, 12.0) / 20.0);
         self.range = if q.gate_range_db <= -89.0 { 0.0 } else { 10f64.powf(q.gate_range_db.min(0.0) / 20.0) };
@@ -686,6 +740,42 @@ impl Chain {
         }
     }
 
+    /// The drawn envelope for this sample. `gate_env` = the gate's own envelope from this sample's source step; the trigger
+    /// comes from the gate (`Gate::opened` / `open`; ARP: the first half of each RATE period; MIDI: a held note).
+    #[inline]
+    fn env_step(&mut self, _gate_env: f64) -> f64 {
+        let (opened, open) = if self.p.gate_src == SRC_ARP {
+            let open = self.arp_ph < 0.5;
+            let o = (open && !self.env_prev_open, open);
+            self.env_prev_open = open;
+            o
+        } else {
+            (self.gate.opened, self.gate.open)
+        };
+        let curve = self.p.env_curve;
+        match self.p.env_mode {
+            ENV_ONESHOT | ENV_RETRIG => {
+                let v = self.envp.step(&curve, opened, open, self.p.env_mode == ENV_RETRIG);
+                self.env_ph = self.envp.playing().unwrap_or(-1.0);
+                v
+            }
+            m => {
+                // LOOP / CYCLE: the curve over one RATE period, its phase the ARP clock
+                let g = self.envp.warp;
+                let ph = self.arp_ph;
+                let target = if m == ENV_CYCLE || open { env_level(&curve, if g == 1.0 { ph } else { ph.powf(g) }) } else { 0.0 };
+                self.env_out += (target - self.env_out) * self.env_c;
+                self.env_ph = if m == ENV_CYCLE || open { ph } else { -1.0 };
+                self.env_out
+            }
+        }
+    }
+
+    /// The envelope's playhead 0..1 along the drawing, or None at rest (the editor draws it).
+    pub fn env_playhead(&self) -> Option<f64> {
+        if self.p.gate_on && self.p.gate_op == OP_ENV && self.env_ph >= 0.0 { Some(self.env_ph) } else { None }
+    }
+
     /// The gate envelope 0..1 (1 = open; any source, ARP included), for the GATE page's scope.
     pub fn gate_env(&self) -> f64 {
         self.genv
@@ -812,6 +902,7 @@ impl Chain {
                     self.gate.step_level(lvl)
                 }
             };
+            let env = if self.p.gate_op == OP_ENV { self.env_step(env) } else { env };
             self.genv = env;
             let gg = if self.p.gate_mode == GATE_DUCK { 1.0 - (1.0 - self.range) * env } else { self.range + (1.0 - self.range) * env };
             w = [v[0] * gg, v[1] * gg];

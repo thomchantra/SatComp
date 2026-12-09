@@ -310,3 +310,39 @@ fn cue_plays_the_key_after_its_filters() {
     let filtered = level(&ChainParams { gate_cue: true, gate_sc_hp: 2000.0, gate_thresh_db: -80.0, ..p });
     assert!(filtered < 0.01, "HP 2 kHz removes it: {filtered}");
 }
+
+/// ENVELOPE operation: a MIDI note triggers the drawn curve over LENGTH (ONE-SHOT), DUTY warps its time, CYCLE runs it on the
+/// RATE clock whatever the key does.
+#[test]
+fn the_gate_stage_plays_a_drawn_envelope() {
+    use satcomp_dsp::shapers::Curve;
+    use satverb_dsp::chain::{Chain, ChainParams, ENV_CYCLE, ENV_ONESHOT, OP_ENV, SRC_MIDI};
+    let sr = 48000.0;
+    let ramp_down = Curve::from_points_bends(&[(-1.0, 1.0), (1.0, -1.0)], &[], true);
+    let mut p = ChainParams { gate_on: true, gate_op: OP_ENV, gate_src: SRC_MIDI, env_mode: ENV_ONESHOT, env_len_ms: 100.0, env_curve: ramp_down, mix: 1.0, gate_arp_sync: false, ..ChainParams::default() };
+    p.delay.on = false;
+    p.reverbs.iter_mut().for_each(|r| r.on = false);
+    p.textures.iter_mut().for_each(|t| t.on = false);
+    let run = |p: &ChainParams, n: usize| {
+        let mut c = Chain::new(sr);
+        c.set(p);
+        c.note(true, 60, 1);
+        (0..n).map(|_| c.tick([0.5, 0.5])[0]).collect::<Vec<f64>>()
+    };
+    let y = run(&p, 6000);
+    // a down ramp over 100 ms: half way at 50 ms, empty at the end
+    assert!(y[10] > 0.3, "{}", y[10]);
+    assert!((y[2400] - 0.25).abs() < 0.03, "{}", y[2400]);
+    assert!(y[5500].abs() < 0.01, "{}", y[5500]);
+    // DUTY 80 % warps its time (pos^2.3): the ramp holds high longer, at 50 ms it still reads well above half
+    let w = run(&ChainParams { gate_duty: 0.8, ..p }, 3000);
+    assert!(w[2400] > y[2400] + 0.05, "{} {}", w[2400], y[2400]);
+    // CYCLE at 10 Hz on the clock: the output swings between high and low with no note at all
+    p.env_mode = ENV_CYCLE;
+    p.gate_arp_hz = 10.0;
+    let mut c = Chain::new(sr);
+    c.set(&p);
+    let z: Vec<f64> = (0..24000).map(|_| c.tick([0.5, 0.5])[0]).collect();
+    let (hi, lo) = (z[4800..].iter().cloned().fold(0.0, f64::max), z[4800..].iter().cloned().fold(1.0, f64::min));
+    assert!(hi > 0.4 && lo < 0.05, "{hi} {lo}");
+}

@@ -2594,6 +2594,7 @@ dependencies = [
  "rfd",
  "satcomp-dsp",
  "satcomp-ui",
+ "satgate-dsp",
  "satverb-dsp",
 ]
 
