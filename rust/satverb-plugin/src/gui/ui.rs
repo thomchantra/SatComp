@@ -598,6 +598,8 @@ pub struct State {
     spec_side: [Spectrum; 3],
     /// the output column's spectrum view: output mid, output side, input mid, input side
     spec_io: [Spectrum; 4],
+    /// the key filter view's spectrum
+    spec_key: Spectrum,
     /// the column whose drawn curve is being edited (-1 none); the shape was seen on CUSTOM since (another pick closes it)
     cedit: i32,
     edit_seen: bool,
@@ -766,6 +768,7 @@ impl State {
             spec_mid: std::array::from_fn(|_| Spectrum::new()),
             spec_side: std::array::from_fn(|_| Spectrum::new()),
             spec_io: std::array::from_fn(|_| Spectrum::new()),
+            spec_key: Spectrum::new(),
             cedit: -1,
             edit_seen: false,
             sym_mode: true,
@@ -4825,10 +4828,10 @@ impl<'a> Gui<'a> {
                 self.setc(false);
             }
             let (lbl, lit, accent) = match k {
-                0 => ("IN", self.now - self.gclip_t < 1.0, true),
+                0 => ("I", self.now - self.gclip_t < 1.0, true),
                 1 => ("K", open, false),
                 2 => ("G", false, false),
-                _ => ("OUT", self.env.shared.opk[0].load(Ordering::Relaxed).max(self.env.shared.opk[1].load(Ordering::Relaxed)) > 1.0, true),
+                _ => ("O", self.env.shared.opk[0].load(Ordering::Relaxed).max(self.env.shared.opk[1].load(Ordering::Relaxed)) > 1.0, true),
             };
             self.lamp(mx, y, mw, lamp, lbl, lit, accent);
             self.help_area(["gm_in", "gm_key", "gm_gate", "gm_out"][k], mx, y, mw, h);
@@ -4885,6 +4888,28 @@ impl<'a> Gui<'a> {
         let _ = (hp, lp);
         self.setc(dragging);
         self.cv.boxr(x, y, w, h);
+        // the key's spectrum behind the curve (accent bars, dim), on the same log axis
+        {
+            let sh = self.env.shared;
+            sh.key_vis_ms.store(sh.now_ms(), Ordering::Relaxed);
+            let sr = sh.sample_rate.load(Ordering::Relaxed).max(8000.0);
+            let ring = sh.key_tap.clone();
+            let now = self.now;
+            let sp = &mut self.s.spec_key;
+            sp.speed = satcomp_ui::spectrum::SPEED_MED;
+            sp.update(now, ring.w.load(Ordering::Acquire), |k| ring.get(k));
+            let cols = sp.columns(iw as usize, sr);
+            let keep = self.dk;
+            self.set_dk(keep * 0.55);
+            self.setc(true);
+            for (i, &db) in cols.iter().enumerate() {
+                let hh = (((db + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 4.0)).floor();
+                if hh > 0.0 {
+                    self.cv.fill(ix + i as f32, y + h - 2.0 - hh, 1.0, hh);
+                }
+            }
+            self.set_dk(keep);
+        }
         // the curve: one column per pixel, joined to its neighbour
         self.setc(false);
         let mut prev: Option<f32> = None;

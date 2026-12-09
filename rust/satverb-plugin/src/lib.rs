@@ -108,6 +108,9 @@ pub struct Shared {
     pub comp_gr: AtomicF32,
     /// the GATE page's meters: the peak going into the gate (fetch_max / swap(0)) and the external sidechain's per side
     pub gate_in: AtomicF32,
+    /// the gate's key (DRY / EXT) as mono samples for the key filter view's spectrum; fed only while it is drawn
+    pub key_tap: Arc<TapRing>,
+    pub key_vis_ms: AtomicU64,
     pub scpk: [AtomicF32; 2],
 }
 
@@ -142,6 +145,8 @@ impl Shared {
             spec_vis_ms: AtomicU64::new(0),
             comp_gr: AtomicF32::new(0.0),
             gate_in: AtomicF32::new(0.0),
+            key_tap: Arc::new(TapRing::new()),
+            key_vis_ms: AtomicU64::new(0),
             scpk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
         }
     }
@@ -280,6 +285,8 @@ impl Plugin for SatVerb {
         }
         self.was_clear = clear;
         let bypass = self.params.bypass.value();
+        let key_on = sh.now_ms().saturating_sub(sh.key_vis_ms.load(Ordering::Relaxed)) < 300 && cp.gate_on;
+        let ext_key = cp.gate_src == satverb_dsp::chain::SRC_EXT;
         let spec_on = sh.now_ms().saturating_sub(sh.spec_vis_ms.load(Ordering::Relaxed)) < 300;
         let sc = aux.inputs.first_mut().map(|b| b.as_slice_immutable());
         let sc_pair: Option<(&[f32], &[f32])> = match sc {
@@ -317,6 +324,14 @@ impl Plugin for SatVerb {
             }
             let x = [l[i] as f64, r[i] as f64];
             let key = sc_pair.map(|(a, b)| [a[i] as f64, b[i] as f64]);
+            if key_on && cp.gate_src != satverb_dsp::chain::SRC_MIDI && cp.gate_src != satverb_dsp::chain::SRC_ARP {
+                let m = match (ext_key, key) {
+                    (true, Some(k)) => 0.5 * (k[0] + k[1]),
+                    (true, None) => 0.0,
+                    _ => 0.5 * (x[0] + x[1]),
+                };
+                sh.key_tap.push(m as f32);
+            }
             if let Some(k) = key {
                 tp.scpk[0] = tp.scpk[0].max(k[0].abs() as f32);
                 tp.scpk[1] = tp.scpk[1].max(k[1].abs() as f32);
