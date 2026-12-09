@@ -144,6 +144,18 @@ fn main() {
     }
     let blocks = ((secs * SR) as usize / BLOCK).max(1);
     let beat8 = (0.25 * SR) as usize;
+    {
+        // warm-up (caches, clocks), so the first config reads like the rest
+        let mut e = GateEngine::new(SR);
+        let (mut l, mut r) = (vec![0.0f32; BLOCK], vec![0.0f32; BLOCK]);
+        for b in 0..2000 {
+            for i in 0..BLOCK {
+                l[i] = il[(b * BLOCK + i) % il.len()];
+                r[i] = ir[(b * BLOCK + i) % ir.len()];
+            }
+            e.process(&mut l, &mut r, None, &[]);
+        }
+    }
     println!("{:<34} {:>9} {:>9} {:>9} {:>8}", "config", "median us", "p99 us", "max us", "% core");
     for (ci, (name, p)) in configs().into_iter().enumerate() {
         if !name.contains(&filter) {
