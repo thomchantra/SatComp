@@ -6,6 +6,7 @@ use super::*;
 
 const SRC: [&str; 3] = ["OUT+GR", "OUT", "GR"];
 const WAVE: [&str; 2] = ["HALF", "FULL"];
+const DISPLAY: [&str; 3] = ["FILL", "LINE", "OFF"];
 /// time window steps (seconds) and their labels
 const WIN_S: [f32; 10] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
 const WIN_L: [&str; 10] = ["250ms", "0.5s", "0.75s", "1s", "1.5s", "2s", "3s", "4s", "6s", "8s"];
@@ -49,7 +50,7 @@ fn fmt_db(db: i32) -> String {
 }
 
 // Packed settings (params.scope, default (5 << 4) | (8 << 8) = 2 s window, +2 dB ceiling): bit 0 on, bits 1-2 source,
-// bit 3 full wave, bits 4-7 window step, bits 8-12 ceiling step (ceil_db).
+// bit 3 full wave, bits 4-7 window step, bits 8-12 ceiling step (ceil_db), bits 13-14 DISPLAY (0 FILL, 1 LINE, 2 OFF).
 
 impl<'a> Gui<'a> {
     fn sc_get(&self, shift: u32, bits: i32) -> usize {
@@ -113,7 +114,8 @@ impl<'a> Gui<'a> {
         }
         let hpx = |v: f32| ((v * zoom).min(1.0) * span).floor();
         let base = if full { y + (h * 0.5).floor() } else { y + h - 1.0 };
-        let solid = self.env.params.fft_solid.load(Ordering::Relaxed);
+        let disp = self.sc_get(13, 3).min(2);
+        let solid = disp == 0;
         // the key underlay (DRY / EXT, gate on): the level the detector reads, a faint line behind the wet, so it can be
         // set against THR (there is no key CUE to listen to)
         if key && d.gate_on {
@@ -148,7 +150,9 @@ impl<'a> Gui<'a> {
                 (0.0, l1, (l1 + hpx(p - m)).min(span))
             }
         };
-        if solid {
+        if disp == 2 {
+            // DISPLAY OFF: no waveform, the key underlay and the guides stay
+        } else if solid {
             if src < 2 {
                 self.setc(false);
                 for (c, &(o, _, _)) in cols.iter().enumerate() {
@@ -290,13 +294,14 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
-    /// Settings under the scope: source and wave type cycle on click; window and ceiling are drag sliders (stepped).
+    /// Settings under the scope, five equal sliders: DISPLAY, SRC and WAVE cycle on click (wheel steps); WIN and CEIL are drag
+    /// sliders (stepped).
     pub(super) fn scope_row(&mut self, x: f32, y: f32, w_all: f32) {
         let h = 17.0;
-        let ceil_w = w_all - 74.0 - 64.0 - 62.0 + 3.0;
+        let sw = ((w_all + 4.0) / 5.0).floor();
         let mut cx = x;
-        // SRC and WAVE: click / wheel cycles
-        for (lbl, names, shift, bits, w) in [("SRC", &SRC[..], 1u32, 3i32, 74.0f32), ("WAVE", &WAVE[..], 3, 1, 64.0)] {
+        for (lbl, names, shift, bits) in [("DISPLAY", &DISPLAY[..], 13u32, 3i32), ("SRC", &SRC[..], 1, 3), ("WAVE", &WAVE[..], 3, 1)] {
+            let w = sw;
             let n = names.len();
             let cur = self.sc_get(shift, bits).min(n - 1);
             self.help_id(lbl, cx, y, w, h);
@@ -309,6 +314,7 @@ impl<'a> Gui<'a> {
                     self.sc_set(shift, bits, nx);
                 }
             }
+            let cur = self.sc_get(shift, bits).min(n - 1);
             // a click-to-cycle switch: the pointer over it fills the cell
             let hv = self.hit(cx, y, w, h);
             self.setc(false);
@@ -325,7 +331,8 @@ impl<'a> Gui<'a> {
             cx += w - 1.0;
         }
         // WIN and CEIL: horizontal drag sliders over their cell, stepped
-        for (k, lbl, shift, bits, n, w) in [(0usize, "WIN", 4u32, 15i32, WIN_S.len(), 62.0f32), (1, "CEIL", 8, 31, CEIL_N, ceil_w)] {
+        for (k, lbl, shift, bits, n) in [(0usize, "WIN", 4u32, 15i32, WIN_S.len()), (1, "CEIL", 8, 31, CEIL_N)] {
+            let w = if k == 1 { x + w_all - cx } else { sw };
             let act = 1142 + k as i32;
             let cur = self.sc_get(shift, bits).min(n - 1);
             self.help_id(lbl, cx, y, w, h);

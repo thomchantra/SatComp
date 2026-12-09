@@ -133,10 +133,19 @@ const GATE_MODE: Help = h("GATE / DUCK", "[GATE] cuts the tail when the source s
 const GATE_SRC: Help = h("SOURCE", "What opens the gate: the dry input ([DRY]), the sidechain bus ([EXT]), held [MIDI] notes, or [ARP]: an internal square at RATE, open for DUTY of each step.");
 const NOTE: Help = h("NOTE", "MIDI: only this note opens the gate ([ANY] = every note).");
 const CH: Help = h("CH", "MIDI: the channel the gate and RESONATOR TRACK listen on ([ANY] = every channel).");
-const SC: Help = h("SIDECHAIN", "Whether the host sends a sidechain (SOURCE EXT keys the gate from it).");
+const SC: Help = h("EXT SC", "The host's sidechain bus, left and right (it reads NO SC while the host sends none). SOURCE EXT keys the gate from it.");
+const CUE: Help = h("CUE", "Listen to the key: the gate stage outputs what the detector hears, after KEY HPF / LPF (DRY / EXT), so the filters can be set by ear. Switch it off again to hear the gate.");
+const GATE_MIX: Help = h("MIX", "The gate stage's blend: the gated signal against the signal going in (100 % = all gated).");
+const GATE_GAIN: Help = h("GAIN", "The gate stage's output level, after the mix, dB.");
+const KEY_VIZ: Help = h("KEY FILTERS", "The response of KEY HPF and KEY LPF; a dot marks each cutoff.\n[Drag a dot sideways] The cutoff (the ends are OFF)");
+const GM_IN: Help = h("IN", "The level going into the gate (the wet), with the threshold (accent) and the close level marked. The lamp lights after an over.\n[Click] Cycles the meter range");
+const GM_KEY: Help = h("K", "The key as the detector reads it, after KEY HPF / LPF and RMS SIZE, against the threshold. The lamp lights while the gate is open (MIDI and ARP show the gate itself).\n[Click] Cycles the meter range");
+const GM_GATE: Help = h("G", "The gain the gate takes off, hanging from the top (nothing taken = empty).\n[Click] Cycles the meter range");
+const GM_OUT: Help = h("OUT", "The level out of the gate. The lamp lights after an over.\n[Click] Cycles the meter range");
+const DISPLAY: Help = h("DISPLAY", "How the scope draws the wave: [FILL], [LINE] or [OFF] (the key line and the guides stay).");
 const THRESH: Help = h("THRESHOLD", "The level that opens the gate (DUCK: that ducks the wet). It is marked on the scope; drag the scope up / down to set it.");
 const HYST: Help = h("HYSTERESIS", "The gate closes this far under [THRESHOLD], so a signal hovering around it does not chatter.");
-const RANGE: Help = h("RANGE", "How far the wet goes down: the closed gate's level, or how deep DUCK ducks. [-INF] = silent.");
+const RANGE: Help = h("REDUCTION", "How far the wet goes down: the closed gate's level, or how deep DUCK ducks. [-INF] = silent.");
 const ATTACK: Help = h("ATTACK", "How fast the gate opens (DUCK: how fast the wet ducks).");
 const HOLD: Help = h("HOLD", "How long the gate stays open after the source falls under the close level: the length of a gated reverb.");
 const RELEASE: Help = h("RELEASE", "How fast the gate closes (DUCK: how fast the wet comes back).");
@@ -234,6 +243,9 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             38 | 39 | 59 => ARP_RATE,
             60 => DUTY,
             61 => ARP_SMOOTH,
+            139 => CUE,
+            148 => GATE_MIX,
+            149 => GATE_GAIN,
             632 => DROP_DENS,
             633 => STRIKE,
             47 => MIX,
@@ -373,6 +385,13 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "GATE ON" => GATE_ON,
             "DUCK" => GATE_MODE,
             "sc" => SC,
+            "CUE" => CUE,
+            "key_viz" => KEY_VIZ,
+            "gm_in" => GM_IN,
+            "gm_key" => GM_KEY,
+            "gm_gate" => GM_GATE,
+            "gm_out" => GM_OUT,
+            "DISPLAY" => DISPLAY,
             "scope" => SCOPE,
             "SRC" => c::SRC,
             "WAVE" => c::WAVE,
@@ -437,7 +456,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "BYPASS", "os", "DELAY", "REVERB", "TEXTURE", "SAT", "MOD", "FREE", "SYNC", "in_out", "routing",
-            "chip", "CLEAR", "FREEZE", "frz_page", "spectrum", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
+            "chip", "CLEAR", "FREEZE", "frz_page", "spectrum", "GATE", "gate_sq", "GATE ON", "DUCK", "sc", "CUE", "key_viz", "gm_in", "gm_key", "gm_gate", "gm_out", "DISPLAY", "scope", "SRC", "WAVE", "WIN", "CEIL", "ir", "dscope", "grains", "shimmer", "reso", "band",
             "corr", "gonio", "in_meter", "out_meter", "route", "member", "mvu", "ext", "plot", "pencil", "curve", "LINEAR", "CURVE", "MUTE", "solo", "S", "SOLO", "OFF", "MIDI", "AUDIO", "rain",
             "drops", "bounce", "gdly", "FLOOR", "GEN", "WHITE", "PINK", "BROWN",
         ] {

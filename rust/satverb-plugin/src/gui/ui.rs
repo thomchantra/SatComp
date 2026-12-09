@@ -79,6 +79,10 @@ const S_ARP_HZ: usize = 39;
 const S_ARP_DIV: usize = 59;
 const S_DUTY: usize = 60;
 const S_SMOOTH: usize = 61;
+// GATE page pass 7
+const S_GATE_CUE: usize = 139;
+const S_GATE_MIX: usize = 148;
+const S_GATE_GAIN: usize = 149;
 const S_MIX: usize = 47;
 // DELAY
 const D_ON: usize = 40;
@@ -542,6 +546,10 @@ pub struct State {
     menu: Option<Menu>,
     // meters
     ivl: f32,
+    /// the GATE page's meters: IN (into the gate), the EXT SC level per side, the last over
+    gin: f32,
+    scv: [f32; 2],
+    gclip_t: f64,
     ivr: f32,
     ihl_l: f32,
     ihl_r: f32,
@@ -722,6 +730,9 @@ impl State {
             vt2: 0,
             menu: None,
             ivl: 0.0,
+            gin: 0.0,
+            scv: [0.0; 2],
+            gclip_t: -10.0,
             ivr: 0.0,
             ihl_l: 0.0,
             ihl_r: 0.0,
@@ -1091,7 +1102,7 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_OS => format!("{}x", 1 << ((v + 0.5).floor().clamp(0.0, 2.0) as i32)),
         // the 44-unit squares: the unit is in their labels
         S_IN_GAIN => format!("{:+.1}", v),
-        S_OUT_GAIN => format!("{:+.1}dB", v),
+        S_OUT_GAIN | S_GATE_GAIN => format!("{:+.1}dB", v),
         V_OCT => choice(&satverb_dsp::grains::OCT_NAMES, v),
         S_FLT_MODE => choice(&satverb_dsp::chain::FLT_NAMES, v),
         S_FRZ_MODE => choice(&FRZ_MODES, v),
@@ -3601,12 +3612,12 @@ impl<'a> Gui<'a> {
             ENG_RVB => (real(m, R_MIX), real(m, R_OUT)),
             _ => (real(m, T_MIX), real(m, T_OUT)),
         };
-        self.mix_out(mx, ox, c(2), R4);
+        self.mix_out(mx, ox, c(2), R4, CW, "OUT");
     }
 
     /// MIX over OUT with OUT as a lit block (the gain-stage cells' inverted fill, as OUT GAIN).
-    fn mix_out(&mut self, na: usize, nb: usize, x: f32, y: f32) {
-        let (w, h) = (CW, CH);
+    fn mix_out(&mut self, na: usize, nb: usize, x: f32, y: f32, w: f32, lb: &str) {
+        let h = CH;
         let hh = (h * 0.5).floor();
         self.help_slot(na, x, y, w, hh);
         self.help_slot(nb, x, y + hh, w, h - hh);
@@ -3629,7 +3640,7 @@ impl<'a> Gui<'a> {
         let (ta, tb) = (self.n2t(na, va), self.n2t(nb, vb));
         // MIX, the hot spot: a faint fill marks it out
         let keep = self.dk;
-        self.set_dk(keep * 0.16);
+        self.set_dk(keep * 0.26);
         self.setc(false);
         let ta0 = self.n2t(na, self.sget(na));
         self.cv.fill(x, y, (ta0 * w).round().max(1.0), hh + 1.0);
@@ -3643,7 +3654,7 @@ impl<'a> Gui<'a> {
         self.setc(act == nb as i32);
         self.cv.fill(x, y + hh, w, h - hh);
         self.cv.setbg();
-        self.cv.text(x + 3.0, y + hh + 3.0, "OUT");
+        self.cv.text(x + 3.0, y + hh + 3.0, lb);
         self.cv.textr_n(x, y + hh + 3.0, w - 3.0, &sb);
         self.cv.fill(x + 2.0, y + h - 4.0, ((tb * (w - 4.0)).floor()).max(1.0), 2.0);
         self.setc(false);
@@ -4607,67 +4618,294 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ pages
-    /// The GATE page (a mini SatGate on the wet): the switches and source over the scope (drag up / down = THRESHOLD), the
-    /// key and ARP cells under it (RMS, KEY HP / LP; ARP RATE, DUTY, SMOOTH), the six timing / level cells at the foot.
+    /// The GATE page (a mini SatGate on the wet; spec 23.2, pass 7 layout): GATE ON / CUE and the IN | K | G | OUT meters
+    /// down the left, the switches, source and EXT SC over the scope (drag up / down = THRESHOLD), the scope's five display
+    /// sliders, then two rows of seven cells on one grid: THRESHOLD, the key filter view, (the operation switch, to come),
+    /// REDUCTION, HYSTERESIS | RMS SIZE, KEY HPF / LPF, ATTACK, HOLD, RELEASE | ARP's RATE, DUTY, SMOOTH where they belong
+    /// (blank cells dim), and MIX / GAIN last.
     fn gate_page(&mut self, bd: f32) {
         let d = self.env.dsp;
         let src = d.gate_src;
         let on = d.gate_on;
         let (midi, arp) = (src == SRC_MIDI, src == SRC_ARP);
         let key = !midi && !arp;
+        let ext = src == satverb_dsp::chain::SRC_EXT;
         let (x, w) = (COL_X[0], COL_X[2] + MOD_W - COL_X[0]);
+        let cw = ((w - 6.0 * 8.0) / 7.0).floor();
+        let gx = |i: usize| x + (cw + 8.0) * i as f32;
+        let gw = |i: usize| if i == 6 { x + w - gx(6) } else { cw };
+        let vx = gx(1);
+        let vw = x + w - vx;
+        // ---------- top row: GATE ON | GATE / DUCK, SOURCE, NOTE, CH, EXT SC + its level
         self.set_dk(bd);
-        if self.hbtn(x, TAG_Y, 72.0, 20.0, "GATE ON", on as u8) {
+        if self.hbtn(x, TAG_Y, cw, 20.0, "GATE ON", on as u8) {
             self.click_set(S_GATE_ON, if on { 0.0 } else { 1.0 });
         }
         self.dim_if(!on, bd);
         let duck = (d.gate_mode == GATE_DUCK) as usize;
-        if let Some(i) = self.seg(x + 76.0, TAG_Y, 104.0, 20.0, &GATE_MODES, duck) {
+        if let Some(i) = self.seg(vx, TAG_Y, 104.0, 20.0, &GATE_MODES, duck) {
             self.click_set(S_GATE_MODE, i as f32);
             self.press = false;
         }
-        self.drop(S_GATE_SRC, x + 184.0, TAG_Y, 120.0, 20.0, "SOURCE", &GATE_SOURCES, false);
+        self.drop(S_GATE_SRC, vx + 108.0, TAG_Y, 140.0, 20.0, "SOURCE", &GATE_SOURCES, false);
         self.dim_if(!on || !midi, bd);
-        self.wheel_int(S_NOTE, x + 308.0, TAG_Y, 104.0, 20.0);
-        self.cell1(S_NOTE, x + 308.0, TAG_Y, 104.0, 20.0, "NOTE");
+        self.wheel_int(S_NOTE, vx + 252.0, TAG_Y, 104.0, 20.0);
+        self.cell1(S_NOTE, vx + 252.0, TAG_Y, 104.0, 20.0, "NOTE");
         // CH is RESONATOR TRACK MIDI's channel too (spec 23.2a): lit while either listens
         let track_midi = valid_slots(d.slots).contains(&M_RSO) && d.textures[RESONATOR as usize].reso.track == satverb_dsp::resonator::TRACK_MIDI;
         self.dim_if(!((on && midi) || track_midi), bd);
-        self.rclick_list(S_CH, x + 416.0, TAG_Y, 92.0, 20.0, Some(&MIDI_CHANNELS));
-        self.wheel_int(S_CH, x + 416.0, TAG_Y, 92.0, 20.0);
-        self.cell1(S_CH, x + 416.0, TAG_Y, 92.0, 20.0, "CH");
-        // the sidechain bus, as the host has it
-        self.dim_if(!on || src != satverb_dsp::chain::SRC_EXT, bd);
-        let sc = self.env.shared.sc_present.load(Ordering::Relaxed);
-        self.lamp(x + 512.0, TAG_Y, w - 512.0, 20.0, if sc { "SC IN" } else { "NO SC" }, sc, false);
-        self.help_area("sc", x + 512.0, TAG_Y, w - 512.0, 20.0);
-        self.dim_if(!on, bd);
+        self.rclick_list(S_CH, vx + 360.0, TAG_Y, 92.0, 20.0, Some(&MIDI_CHANNELS));
+        self.wheel_int(S_CH, vx + 360.0, TAG_Y, 92.0, 20.0);
+        self.cell1(S_CH, vx + 360.0, TAG_Y, 92.0, 20.0, "CH");
+        self.dim_if(!on || !ext, bd);
+        self.ext_sc(vx + 456.0, TAG_Y, x + w - (vx + 456.0), 20.0);
+        // ---------- left column: CUE over the four meters
+        self.dim_if(!on || !key, bd);
+        let cue = self.sget(S_GATE_CUE) > 0.5;
+        if self.hbtn(x, DISP_Y, cw, 18.0, "CUE", if cue && key { 2 } else { 0 }) && key && on {
+            self.click_set(S_GATE_CUE, if cue { 0.0 } else { 1.0 });
+        }
+        self.help_slot(S_GATE_CUE, x, DISP_Y, cw, 18.0);
         let sh = R4 - 8.0 - 17.0 - 2.0 - DISP_Y;
-        self.draw_scope(x, DISP_Y, w, sh);
-        self.help_area("scope", x, DISP_Y, w, sh);
-        self.scope_row(x, DISP_Y + sh + 2.0, w);
-        let cw = ((w - 5.0 * 8.0) / 6.0).floor();
-        let gx = |i: usize| x + (cw + 8.0) * i as f32;
-        // the key (DRY / EXT): detector window, filters
-        self.dim_if(!on || !key, bd);
-        self.cell(S_RMS, gx(0), R4, cw, CH, "RMS");
-        self.cell(S_SC_HP, gx(1), R4, cw, CH, "KEY HP");
-        self.cell(S_SC_LP, gx(2), R4, cw, CH, "KEY LP");
-        // ARP: the internal square
-        self.dim_if(!on || !arp, bd);
-        self.sync_cell(S_ARP_SYNC, S_ARP_HZ, S_ARP_DIV, gx(3), R4, cw, CH, "RATE");
-        self.cell(S_DUTY, gx(4), R4, cw, CH, "DUTY");
-        self.cell(S_SMOOTH, gx(5), R4, x + w - gx(5), CH, "SMOOTH");
-        self.dim_if(!on || !key, bd);
-        self.cell(S_THRESH, gx(0), STRIP_Y, cw, STRIP_H, "THRESHOLD");
-        self.cell(S_HYST, gx(1), STRIP_Y, cw, STRIP_H, "HYSTERESIS");
-        self.dim_if(!on, bd);
-        self.cell(S_RANGE, gx(2), STRIP_Y, cw, STRIP_H, "RANGE");
-        self.dim_if(!on || arp, bd);
-        self.cell(S_ATTACK, gx(3), STRIP_Y, cw, STRIP_H, "ATTACK");
-        self.cell(S_HOLD, gx(4), STRIP_Y, cw, STRIP_H, "HOLD");
-        self.cell(S_RELEASE, gx(5), STRIP_Y, x + w - gx(5), STRIP_H, "RELEASE");
         self.set_dk(bd);
+        self.gate_meters(x, DISP_Y + 22.0, cw, R4 - 8.0 - (DISP_Y + 22.0), on, key);
+        // ---------- the scope and its five sliders
+        self.dim_if(!on, bd);
+        self.draw_scope(vx, DISP_Y, vw, sh);
+        self.help_area("scope", vx, DISP_Y, vw, sh);
+        self.scope_row(vx, DISP_Y + sh + 2.0, vw);
+        // ---------- row A
+        self.dim_if(!on || !key, bd);
+        self.cell(S_THRESH, gx(0), R4, cw, CH, "THRESHOLD");
+        self.key_viz(gx(1), R4, cw, CH);
+        self.blank(gx(2), R4, cw, CH, bd);
+        self.dim_if(!on, bd);
+        self.cell(S_RANGE, gx(3), R4, cw, CH, "REDUCTION");
+        self.dim_if(!on || !key, bd);
+        self.cell(S_HYST, gx(4), R4, cw, CH, "HYSTERESIS");
+        // ---------- row B
+        self.cell(S_RMS, gx(0), STRIP_Y, cw, STRIP_H, "RMS SIZE");
+        let hh = (STRIP_H * 0.5).floor();
+        self.cell1(S_SC_HP, gx(1), STRIP_Y, cw, hh + 1.0, "KEY HPF");
+        self.cell1(S_SC_LP, gx(1), STRIP_Y + hh, cw, STRIP_H - hh, "KEY LPF");
+        self.dim_if(!on || arp, bd);
+        self.cell(S_ATTACK, gx(2), STRIP_Y, cw, STRIP_H, "ATTACK");
+        self.cell(S_HOLD, gx(3), STRIP_Y, cw, STRIP_H, "HOLD");
+        self.cell(S_RELEASE, gx(4), STRIP_Y, cw, STRIP_H, "RELEASE");
+        // ARP's square: RATE, DUTY, SMOOTH sit in the cells the envelope page will take; blank dim cells otherwise
+        if arp {
+            self.dim_if(!on, bd);
+            self.sync_cell(S_ARP_SYNC, S_ARP_HZ, S_ARP_DIV, gx(5), R4, cw, CH, "RATE");
+            self.cell(S_DUTY, gx(6), R4, gw(6), CH, "DUTY");
+            self.cell(S_SMOOTH, gx(5), STRIP_Y, cw, STRIP_H, "SMOOTH");
+        } else {
+            self.blank(gx(5), R4, cw, CH, bd);
+            self.blank(gx(6), R4, gw(6), CH, bd);
+            self.blank(gx(5), STRIP_Y, cw, STRIP_H, bd);
+        }
+        self.dim_if(!on, bd);
+        self.mix_out(S_GATE_MIX, S_GATE_GAIN, gx(6), STRIP_Y, gw(6), "GAIN");
+        self.set_dk(bd);
+    }
+
+    /// A blank cell of the grid: a dim outline, nothing to set.
+    fn blank(&mut self, x: f32, y: f32, w: f32, h: f32, bd: f32) {
+        self.set_dk(bd * 0.25);
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.set_dk(bd);
+    }
+
+    /// EXT SC: the label (NO SC while the host sends no sidechain) and the bus level, left and right, in segments.
+    fn ext_sc(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let sh = self.env.shared;
+        let sc = sh.sc_present.load(Ordering::Relaxed);
+        for c in 0..2 {
+            let p = sh.scpk[c].swap(0.0, Ordering::Relaxed);
+            self.scv[c] = p.max(self.scv[c] * 0.85);
+        }
+        self.setc(false);
+        self.cv.boxr(x, y, w, h);
+        self.cv.set_font(1);
+        self.cv.text(x + 4.0, y + ((h - 8.0) * 0.5).floor(), if sc { "EXT SC" } else { "NO SC" });
+        let bx = x + 52.0;
+        let bw = x + w - 4.0 - bx;
+        for c in 0..2 {
+            let by = y + 4.0 + c as f32 * 7.0;
+            let n = (bw * self.lvf(self.scv[c])).floor();
+            let mut sx = 0.0;
+            while sx < n {
+                let seg = 2.0f32.min(n - sx);
+                // over 0 dBFS: the last segment of the bar in the accent
+                self.setc(self.scv[c] >= 1.0 && sx + seg >= n - 1.0);
+                self.cv.fill(bx + sx, by, seg, 5.0);
+                sx += 3.0;
+            }
+        }
+        self.setc(false);
+        self.help_area("sc", x, y, w, h);
+    }
+
+    /// The four gate meters side by side (each a 14-unit lamp over a bar): IN into the gate, K the key after its filters (the
+    /// threshold and the close level marked), G the gain taken off (hanging from the top), OUT after the gate. Click a bar
+    /// to cycle the range. K / G are dim while the gate is off or the source has no level.
+    fn gate_meters(&mut self, x: f32, y: f32, w: f32, h: f32, on: bool, key: bool) {
+        let bd = self.dk;
+        let d = self.env.dsp;
+        let mw = ((w - 9.0) / 4.0).floor();
+        let lamp = 14.0;
+        let (by, bh) = (y + lamp + 2.0, h - lamp - 2.0);
+        // IN: the peak into the gate, as the I meter (hatched), over = the lamp
+        let p = self.env.shared.gate_in.swap(0.0, Ordering::Relaxed);
+        if p >= 1.0 {
+            self.gclip_t = self.now;
+        }
+        self.gin = p.max(self.gin * 0.85);
+        let env = self.mval(1).clamp(0.0, 1.0);
+        let open = on && env > 0.5;
+        let range = if d.gate_range_db <= -89.0 { 0.0 } else { 10f32.powf(d.gate_range_db.min(0.0) as f32 / 20.0) };
+        let gg = if d.gate_mode == GATE_DUCK { 1.0 - (1.0 - range) * env } else { range + (1.0 - range) * env };
+        for k in 0..4 {
+            let mx = x + (mw + 3.0) * k as f32;
+            let live = k == 0 || k == 3 || on;
+            self.set_dk(if live { bd } else { bd * 0.35 });
+            if self.hit(mx, by, mw, bh) && self.press && self.act == 0 && self.menu.is_none() {
+                self.vu_ri = (self.vu_ri + 1) % VU_RANGES.len();
+                self.press = false;
+            }
+            self.setc(false);
+            self.cv.boxr(mx, by, mw, bh);
+            let base = by + bh - 1.0;
+            match k {
+                0 => {
+                    let fh = ((bh - 2.0) * self.lvf(self.gin)).floor();
+                    let mut ry = by + bh - 2.0;
+                    while ry >= base - fh {
+                        self.cv.fill(mx + 1.0, ry, mw - 2.0, 1.0);
+                        ry -= 2.0;
+                    }
+                }
+                1 => {
+                    let t = if key { self.lvf(self.mval(2)) } else if open { 1.0 } else { 0.0 };
+                    let fh = ((bh - 2.0) * t).floor();
+                    if on && fh > 0.0 {
+                        self.cv.fill(mx + 1.0, base - fh, mw - 2.0, fh);
+                    }
+                }
+                2 => {
+                    let t = if on { 1.0 - self.lvf(gg.clamp(1e-7, 1.0)) } else { 0.0 };
+                    let fh = ((bh - 2.0) * t).floor();
+                    if fh > 0.0 {
+                        self.cv.fill(mx + 1.0, by + 1.0, mw - 2.0, fh);
+                    }
+                }
+                _ => {
+                    let fh = ((bh - 2.0) * self.lvf(self.mval(3))).floor();
+                    if fh > 0.0 {
+                        self.cv.fill(mx + 1.0, base - fh, mw - 2.0, fh);
+                    }
+                }
+            }
+            // the threshold (accent) and the close level (dim) across IN and K
+            if (k == 0 || k == 1) && key && on {
+                let thr = 10f32.powf(d.gate_thresh_db as f32 / 20.0);
+                let cls = 10f32.powf((d.gate_thresh_db - d.gate_hyst_db) as f32 / 20.0);
+                let ty = |s: &Self, v: f32| by + bh - 2.0 - ((bh - 3.0) * s.lvf(v)).floor();
+                let keep = self.dk;
+                if d.gate_hyst_db > 0.05 {
+                    self.set_dk(keep * 0.5);
+                    self.setc(true);
+                    let yy = ty(self, cls);
+                    self.cv.fill(mx + 1.0, yy, mw - 2.0, 1.0);
+                    self.set_dk(keep);
+                }
+                self.setc(true);
+                let yy = ty(self, thr);
+                self.cv.fill(mx - 1.0, yy, mw + 2.0, 1.0);
+                self.setc(false);
+            }
+            let (lbl, lit, accent) = match k {
+                0 => ("IN", self.now - self.gclip_t < 1.0, true),
+                1 => ("K", open, false),
+                2 => ("G", false, false),
+                _ => ("OUT", self.env.shared.opk[0].load(Ordering::Relaxed).max(self.env.shared.opk[1].load(Ordering::Relaxed)) > 1.0, true),
+            };
+            self.lamp(mx, y, mw, lamp, lbl, lit, accent);
+            self.help_area(["gm_in", "gm_key", "gm_gate", "gm_out"][k], mx, y, mw, h);
+        }
+        self.set_dk(bd);
+        self.setc(false);
+    }
+
+    /// The key filters as a view: the response of KEY HPF + KEY LPF over a log frequency axis (20 Hz .. 20 kHz, 24 dB tall)
+    /// with a dot on each cutoff. Drag a dot sideways (the nearer one to the pointer) = that cutoff; the ends are OFF.
+    fn key_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let (hp, lp) = (self.sget(S_SC_HP), self.sget(S_SC_LP));
+        let ln_span = (20000.0f32 / 20.0).ln();
+        let (ix, iw) = (x + 3.0, w - 6.0);
+        let fx = |f: f32| ix + iw * ((f.max(20.0) / 20.0).ln() / ln_span).clamp(0.0, 1.0);
+        let (top, bot) = (y + 5.0, y + h - 5.0);
+        // response at f, dB (2nd order Butterworth each: the key's filters)
+        let resp = |f: f32| -> f32 {
+            let mut p = 1.0f32;
+            if hp > 20.5 {
+                let r = (f / hp).powi(4);
+                p *= r / (1.0 + r);
+            }
+            if lp < 19900.0 {
+                let r = (f / lp).powi(4);
+                p *= 1.0 / (1.0 + r);
+            }
+            10.0 * p.max(1e-12).log10()
+        };
+        let ty = |db: f32| bot - (bot - top) * ((db + 24.0) / 24.0).clamp(0.0, 1.0);
+        self.help_area("key_viz", x, y, w, h);
+        // press: the nearer dot takes the drag
+        if self.hit(x, y, w, h) && self.press && self.act == 0 && self.menu.is_none() {
+            let which = if (self.mx - fx(hp)).abs() <= (self.mx - fx(lp)).abs() { S_SC_HP } else { S_SC_LP };
+            self.act = 1146;
+            self.vt1 = which;
+            self.vt2 = 0;
+            self.press = false;
+        }
+        let dragging = self.act == 1146;
+        if dragging && self.down {
+            let f = 20.0 * (((self.mx - ix) / iw).clamp(0.0, 1.0) * ln_span).exp();
+            let f = if self.vt1 == S_SC_HP {
+                if f < 24.0 { 20.0 } else { f.min(lp * 0.95).max(20.0) }
+            } else if f > 18500.0 {
+                20000.0
+            } else {
+                f.max(hp * 1.05).min(20000.0)
+            };
+            let n = self.vt1;
+            self.setv(n, f);
+        }
+        let (hp, lp) = (self.sget(S_SC_HP), self.sget(S_SC_LP));
+        let _ = (hp, lp);
+        self.setc(dragging);
+        self.cv.boxr(x, y, w, h);
+        // the curve: one column per pixel, joined to its neighbour
+        self.setc(false);
+        let mut prev: Option<f32> = None;
+        for c in 0..iw as i32 {
+            let f = 20.0 * ((c as f32 / iw) * ln_span).exp();
+            let yy = ty(resp(f)).round();
+            let p = prev.unwrap_or(yy);
+            let (lo, hi) = (yy.min(p), yy.max(p));
+            self.cv.fill(ix + c as f32, lo, 1.0, hi - lo + 1.0);
+            prev = Some(yy);
+        }
+        // the dots on the -3 dB points (OFF = the end of the axis)
+        let (hp, lp) = (self.sget(S_SC_HP), self.sget(S_SC_LP));
+        for (n, f) in [(S_SC_HP, hp), (S_SC_LP, lp)] {
+            let hot = dragging && self.vt1 == n;
+            self.setc(hot);
+            let dx = fx(f).round();
+            let dy = ty(resp(f.clamp(20.0, 20000.0))).round();
+            self.cv.fill(dx - 2.0, dy - 2.0, 5.0, 5.0);
+        }
+        self.setc(false);
     }
 
     /// The slot columns' members and the ROUTING as route tokens.
@@ -4703,7 +4941,7 @@ impl<'a> Gui<'a> {
         let sq = STRIP_H;
         // the output MIX gets the faint fill too: its width is the share
         let keep = self.dk;
-        self.set_dk(keep * 0.16);
+        self.set_dk(keep * 0.26);
         self.setc(false);
         let tm = self.n2t(S_MIX, self.sget(S_MIX));
         self.cv.fill(COL_MTR, STRIP_Y, (tm * sq).round().max(1.0), STRIP_H);
