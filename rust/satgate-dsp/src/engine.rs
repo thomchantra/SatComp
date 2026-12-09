@@ -92,15 +92,29 @@ pub fn targets(mode: i32, a: i32, drive: f64) -> ([(i32, f64, f64); MAX_T], usiz
     };
     let n = match mode {
         MODE_MORPH => {
-            let chain: Vec<i32> = match MORPH_CHAIN.iter().position(|&s| s == a) {
-                Some(3) => MORPH_CHAIN[..3].iter().rev().copied().collect(),
-                Some(i) => MORPH_CHAIN[i + 1..].to_vec(),
-                None => MORPH_CHAIN[1..].to_vec(),
+            // no allocation: this runs on the audio thread whenever a parameter moves
+            let mut chain = [0i32; MAX_T];
+            let len = match MORPH_CHAIN.iter().position(|&s| s == a) {
+                Some(3) => {
+                    for (k, &s) in MORPH_CHAIN[..3].iter().rev().enumerate() {
+                        chain[k] = s;
+                    }
+                    3
+                }
+                Some(i) => {
+                    let rest = &MORPH_CHAIN[i + 1..];
+                    chain[..rest.len()].copy_from_slice(rest);
+                    rest.len()
+                }
+                None => {
+                    chain.copy_from_slice(&MORPH_CHAIN[1..]);
+                    3
+                }
             };
-            for (k, &s) in chain.iter().enumerate() {
+            for (k, &s) in chain[..len].iter().enumerate() {
                 t[k] = (s, td, 0.0);
             }
-            chain.len()
+            len
         }
         MODE_DRIVE => one(&mut t, (a, drive + (100.0 - drive), 0.0)),
         MODE_CLIP => one(&mut t, (SH_HARD, hot, 0.0)),
