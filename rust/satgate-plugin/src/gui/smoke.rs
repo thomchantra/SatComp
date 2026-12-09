@@ -419,3 +419,22 @@ fn len_cycles_to_ms() {
     r.click(460.0, 305.0);
     assert_eq!(r.log(), vec!["Env Length in ms 1.000".to_string()]);
 }
+
+/// The I / K meters are THRESHOLD's big handle: a drag writes Threshold; a right-click cycles the range and writes nothing.
+#[test]
+fn dragging_the_input_meters_sets_the_threshold_and_right_click_cycles_the_range() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    let ri = r.st.vu_range();
+    r.rclick(30.0, 150.0); // the I bars
+    assert_eq!(r.st.vu_range(), (ri + 1) % 4);
+    assert!(r.log().is_empty(), "{:?}", r.log());
+    r.drag(30.0, 200.0, 30.0, 120.0); // the I bars
+    let log = r.log();
+    assert!(!log.is_empty() && log.iter().all(|l| l.starts_with("Threshold")), "{log:?}");
+    r.host.log.lock().clear();
+    r.drag(61.0, 150.0, 61.0, 100.0); // the K bar
+    assert!(r.log().iter().any(|l| l.starts_with("Threshold")), "{:?}", r.log());
+}

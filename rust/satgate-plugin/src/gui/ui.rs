@@ -233,6 +233,8 @@ pub struct State {
     sqr_last: (usize, f32),
     /// a two-row choice's drag start (y, index)
     combo_drag: (f32, usize),
+    /// THRESHOLD's meter drag: the pointer's y last frame (shift = fine)
+    thr_my: f32,
     /// the scope as an underlay only (the envelope operation draws over it): no drag
     scope_ro: bool,
     // window resize grip
@@ -353,6 +355,7 @@ impl State {
             sqr_last: (0, 0.0),
             combo_drag: (0.0, 0),
             scope_ro: false,
+            thr_my: 0.0,
             resizing: false,
             resize_off: (0.0, 0.0),
             ptr_pt: (0.0, 0.0),
@@ -412,6 +415,12 @@ impl State {
         for _ in 0..16 {
             d.meter.push([0.3, 0.4, 0.4, 1.0, 0.01, -1.0]);
         }
+    }
+
+    /// Tests: the meter range index.
+    #[cfg(test)]
+    pub(crate) fn vu_range(&self) -> usize {
+        self.vu_ri
     }
 
     /// Tests: whether a menu is open.
@@ -578,7 +587,7 @@ const ABOUT_TEXT: &[&[&str]] = &[
     &["Oversampling is off by default (no latency without L.AHEAD); x2 / x4 in the header if the folds alias."],
     &["== Meters ==", "[I] / [O] peak readouts over the bars; [K] the key, [G] what the gate takes"],
 ];
-const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Click] the O readout to clear the clip hold", "[Drag] the scope up / down: THRESHOLD; sideways: its time window"];
+const ABOUT_MISC: &[&str] = &["[Drag] the I or K meter: THRESHOLD", "[Right-click] a meter to cycle its range", "[Click] the O readout to clear the clip hold", "[Drag] the scope up / down: THRESHOLD; sideways: its time window"];
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
@@ -1960,10 +1969,45 @@ impl<'a> Gui<'a> {
 
     /// Click a meter's bars: cycle the range.
     fn meter_click(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        if self.hit(x, y, w, h) && self.press && self.act == 0 && self.menu.is_none() {
+        if self.hit(x, y, w, h) && self.rpress && self.act == 0 && self.menu.is_none() {
             self.vu_ri = (self.vu_ri + 1) % VU_RANGES.len();
-            self.press = false;
+            self.rpress = false;
         }
+    }
+
+    /// The I / K meters as THRESHOLD's big handle (DRY / EXT): press anywhere on the bars and the threshold jumps to the
+    /// pointer, drag up / down moves it (shift = fine, from where the drag is), double-click resets it.
+    fn thresh_drag(&mut self, x: f32, by: f32, w: f32, bh: f32) {
+        const ACT: i32 = 1220;
+        let rng = VU_RANGES[self.vu_ri].0;
+        let db_at = |my: f32| (((by + bh - 2.0 - my) / (bh - 3.0)).clamp(0.0, 1.0) * rng - rng).clamp(-80.0, 0.0);
+        if self.hit(x, by, w, bh) && self.press && self.act == 0 && self.menu.is_none() {
+            self.press = false;
+            if self.dbl(ACT) {
+                let df = self.meta[S_THRESH].def;
+                self.click_set(S_THRESH, df);
+                return;
+            }
+            self.act = ACT;
+            self.vt1 = S_THRESH;
+            self.vt2 = 0;
+            if !self.shift {
+                let v = db_at(self.my);
+                self.setv(S_THRESH, v);
+            }
+        }
+        if self.act == ACT && self.down {
+            let v = if self.shift {
+                // fine: 0.05 dB per unit from the current value
+                (self.sget(S_THRESH) + (self.s.thr_my - self.my) * 0.05).clamp(-80.0, 0.0)
+            } else {
+                db_at(self.my)
+            };
+            if (v - self.sget(S_THRESH)).abs() > 1e-4 {
+                self.setv(S_THRESH, v);
+            }
+        }
+        self.s.thr_my = self.my;
     }
 
     /// Hatched (or solid) stereo bars with peak holds.
@@ -2044,6 +2088,9 @@ impl<'a> Gui<'a> {
         let pk = self.ipk_hold;
         self.peak_readout(x, y, iw, rh, "I", pk, false);
         self.meter_click(x, by, iw, bh);
+        if key {
+            self.thresh_drag(x, by, iw, bh);
+        }
         let (lv, hl) = ([self.ivl, self.ivr], [self.ihl_l, self.ihl_r]);
         self.stereo_bars(x, by, iw, bh, lv, hl, true);
         if key {
@@ -2054,6 +2101,9 @@ impl<'a> Gui<'a> {
         let open = self.mval(3) > 0.5;
         self.lamp(kx, y, SQ, rh, "K", open, false);
         self.meter_click(kx, by, SQ, bh);
+        if key {
+            self.thresh_drag(kx, by, SQ, bh);
+        }
         let t = if key { self.lvf(self.mval(2)) } else if open { 1.0 } else { 0.0 };
         self.setc(false);
         self.cv.boxr(kx, by, SQ, bh);
