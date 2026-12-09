@@ -277,8 +277,8 @@ add(670, "gdl_ratio", "Grain Delay Ratio", "int", 0, 8, 5)       # graindelay::R
 add(671, "gdl_freq", "Grain Delay Freq", "f", 20, 20000, 1500, 1, " Hz")
 pct(672, "gdl_bw", "Grain Delay BW", 85)
 # the textures' MOD department at 700 + 4 * algo: MODE, DEPTH, and MOD / RATE for the members without their own
-TXMOD = [("vap", "Vaporize", 3), ("shm", "Shimmer", 4), ("rso", "Resonator", 5), ("rain", "Rain", 3), ("drp", "Waterdrop", 3),
-         ("bnc", "Bounce", 3), ("gdl", "Grain Delay", 3)]
+TXMOD = [("vap", "Vaporize", 4), ("shm", "Shimmer", 5), ("rso", "Resonator", 6), ("rain", "Rain", 4), ("drp", "Waterdrop", 4),
+         ("bnc", "Bounce", 4), ("gdl", "Grain Delay", 4)]
 for t, (pre, name, mx) in enumerate(TXMOD):
     add(700 + 4 * t, f"{pre}_mod_mode", f"{name} Mod Mode", "int", 0, mx, 0)
     pct(701 + 4 * t, f"{pre}_depth", f"{name} Depth", 50 if pre == "rso" else 100)

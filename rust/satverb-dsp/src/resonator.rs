@@ -405,9 +405,9 @@ impl Resonator {
         self.retune();
     }
 
-    /// WANDER / STRIKE per sample. WANDER: every RETUNE_EVERY samples each mode's pitch (MOD: up to +-1 %) and ring (DEPTH: up
-    /// to +-50 %) move along their own slow random drift (RATE). STRIKE: an onset (a fast follower jumping over a slow one)
-    /// re-rolls each mode's gain (DEPTH: up to +-6 dB) and pitch (MOD: up to +-0.4 %); RATE = how often it may re-roll.
+    /// WANDER / STRIKE per sample. WANDER: every RETUNE_EVERY samples each mode's pitch (MOD: up to +-3 %) and ring (DEPTH: up
+    /// to +-70 %, with the level up to +-9 dB) move along their own slow random drift (RATE). STRIKE: an onset (a fast follower jumping over a slow one)
+    /// re-rolls each mode's gain (DEPTH: up to +-12 dB) and pitch (MOD: up to +-1.5 %); RATE = how often it may re-roll.
     #[inline]
     fn modulate(&mut self, s: f64) {
         use crate::modfx::{STRIKE, WANDER};
@@ -420,8 +420,10 @@ impl Resonator {
                     let (amt, dep) = (self.p.mod_depth.clamp(0.0, 1.0), self.p.macro_depth.clamp(0.0, 1.0));
                     for i in 0..MODES {
                         let [a, b] = &mut self.wan[i];
-                        self.det_off[i] = 0.01 * amt * a.tick(inc * (0.7 + 0.06 * i as f64), false);
-                        self.t_mul[i] = 1.0 + 0.5 * dep * b.tick(inc * (0.5 + 0.05 * i as f64), false);
+                        self.det_off[i] = 0.03 * amt * a.tick(inc * (0.7 + 0.06 * i as f64), false);
+                        let w = b.tick(inc * (0.5 + 0.05 * i as f64), false);
+                        self.t_mul[i] = 1.0 + 0.7 * dep * w;
+                        self.g_off[i] = 10f64.powf(9.0 * dep * w / 20.0);
                     }
                     self.retune();
                 }
@@ -436,8 +438,8 @@ impl Resonator {
                     self.hold = (self.sr / self.p.mod_rate.clamp(0.05, 20.0)) as u32;
                     let (amt, dep) = (self.p.mod_depth.clamp(0.0, 1.0), self.p.macro_depth.clamp(0.0, 1.0));
                     for i in 0..MODES {
-                        self.g_off[i] = 10f64.powf(6.0 * dep * self.rng.next() / 20.0);
-                        self.det_off[i] = 0.004 * amt * self.rng.next();
+                        self.g_off[i] = 10f64.powf(12.0 * dep * self.rng.next() / 20.0);
+                        self.det_off[i] = 0.015 * amt * self.rng.next();
                     }
                     self.retune();
                 }

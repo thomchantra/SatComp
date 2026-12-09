@@ -1096,6 +1096,17 @@ fn choice(names: &[&str], v: f32) -> String {
     names[((v + 0.5).floor().max(0.0) as usize).min(names.len() - 1)].to_string()
 }
 
+/// A frequency in at most 4 characters (the narrow OUT filter cells): 880, 7.4k, 12k.
+fn hz4(v: f32) -> String {
+    if v >= 9950.0 {
+        format!("{:.0}k", v * 0.001)
+    } else if v >= 995.0 {
+        format!("{:.1}k", v * 0.001)
+    } else {
+        format!("{:.0}", v)
+    }
+}
+
 fn hz(v: f32) -> String {
     if v >= 10000.0 {
         format!("{:.1}k", v * 0.001)
@@ -1168,10 +1179,16 @@ fn fmt_slot(n: usize, v: f32) -> String {
         S_RMS => {
             if v < 0.05 { "PEAK".into() } else { ms(v) }
         }
-        S_SC_HP | S_OUT_HP | S_MONO_SUB => {
+        S_OUT_HP => {
+            if v <= 20.5 { "OFF".into() } else { hz4(v) }
+        }
+        S_OUT_LP => {
+            if v >= 19900.0 { "OFF".into() } else { hz4(v) }
+        }
+        S_SC_HP | S_MONO_SUB => {
             if v <= 20.5 { "OFF".into() } else { hz(v) }
         }
-        S_SC_LP | S_OUT_LP => {
+        S_SC_LP => {
             if v >= 19900.0 { "OFF".into() } else { hz(v) }
         }
         S_ARP_SYNC => choice(&SYNC_MODES, v),
@@ -1526,22 +1543,8 @@ impl<'a> Gui<'a> {
             self.frz_page = true;
         }
         self.help_area("frz_page", px, y, hh, hh);
-        // the readout: MODE, then the loop length (LOOP modes)
-        let mode = (self.sget(S_FRZ_MODE) + 0.5).floor().clamp(0.0, 2.0) as usize;
-        let len = if mode == 0 {
-            String::new()
-        } else if self.sget(S_FRZ_SYNC) > 0.5 {
-            DIV_NAMES[(self.sget(S_FRZ_DIV) + 0.5).floor().clamp(0.0, 19.0) as usize].to_string()
-        } else {
-            format!("{:.0}ms", self.sget(S_FRZ_MS))
-        };
-        self.setc(false);
-        self.cv.boxr(x, y + hh - 1.0, w, h - hh + 1.0);
-        self.cv.set_font(1);
-        let ty = y + hh - 1.0 + ((h - hh + 1.0 - 8.0) * 0.5).floor();
-        self.cv.text(x + 4.0, ty, FRZ_MODES[mode]);
-        self.cv.textr_n(x, ty, w - 4.0, &len);
-        self.help_area("FREEZE", x, y + hh - 1.0, w, h - hh + 1.0);
+        // the MODE list, usable here as on the page
+        self.drop(S_FRZ_MODE, x, y + hh - 1.0, w, h - hh + 1.0, "MODE", &FRZ_MODES, false);
     }
 
     /// Square page button with the menu glyph (SatEQ's): true on click.
@@ -4858,7 +4861,7 @@ impl<'a> Gui<'a> {
         }
         let v = sh.midi_last.load(Ordering::Relaxed);
         let heard = seq > 0;
-        let (on, ch, note, vel) = (v & (1 << 30) != 0, ((v >> 24) & 31) as u8, ((v >> 8) & 127) as i32, v & 127);
+        let (on, ch, note) = (v & (1 << 30) != 0, ((v >> 24) & 31) as u8, ((v >> 8) & 127) as i32);
         let d = self.env.dsp;
         let passes = (d.gate_channel == 0 || d.gate_channel == ch) && (d.gate_note < 0 || d.gate_note == note);
         // three fields: a static MIDI tag that flashes while a note is down (or for a moment after), the note, the channel
@@ -4884,8 +4887,7 @@ impl<'a> Gui<'a> {
             if !passes {
                 self.set_dk(keep * 0.5);
             }
-            let nt = if on { format!("{} v{}", note_name(note), vel) } else { note_name(note) };
-            self.cv.text(x + w0 + 4.0, ty, &nt);
+            self.cv.text(x + w0 + 4.0, ty, &note_name(note));
             self.cv.text(x + w0 + w1 + 4.0, ty, &format!("CH{}", ch));
             self.set_dk(keep);
         }
