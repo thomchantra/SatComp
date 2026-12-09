@@ -469,6 +469,39 @@ impl Saturator {
         self.even_skip = self.asym_k.is_some() && self.lut.is_odd() && self.ove[0].down_quiet(1e-12) && self.ove[1].down_quiet(1e-12);
     }
 
+    /// Off (no drive, no bias), no oversampler latency, and the smoothers and the shape crossfade at rest: `tick` would hand the
+    /// input back times the SAT OUT gain, and `idle_tick` may stand in for it.
+    pub fn idle_settled(&self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs().max(1.0);
+        !self.on && self.lat == 0 && self.lut.morph_left() == 0 && near(self.pre, self.pre_t) && near(self.bias, self.bias_t) && near(self.mix, self.mix_t) && self.gain == self.gain_t
+    }
+
+    /// `tick` for an `idle_settled` saturator, keeping only the state a later `tick` reads (the DC tracker's history, the
+    /// rings, the crossfade clock): what is skipped is the settled smoothers, SAT OUT's glide, the offsets' release and the
+    /// output level meter (`ms`, left where it was). With DC compensation on, the output is `tick`'s bit for bit while idle, and
+    /// within rounding after the drive comes back (`idle_settled` allows the smoothers to sit a few ulps off).
+    #[inline]
+    pub fn idle_tick(&mut self, inp: [f64; 2]) -> [f64; 2] {
+        self.lut_cnt += 1;
+        if self.lut_cnt >= crate::shapers::FADE_EVERY {
+            self.lut_cnt = 0;
+            self.lut.step();
+        }
+        if self.dc_comp {
+            // (the offsets' slow release is skipped: switching on from here rewarms, which resets them)
+            self.was_on = false;
+            self.hist[0][self.hist_i] = inp[0];
+            self.hist[1][self.hist_i] = inp[1];
+            self.hist_i = (self.hist_i + 1) % HIST_LEN;
+        }
+        self.dry.advance();
+        self.res.advance();
+        self.band.advance();
+        self.dry.put(inp);
+        self.res.put([0.0, 0.0]);
+        [inp[0] * self.gain, inp[1] * self.gain]
+    }
+
     /// One stereo sample in -> shaped stereo sample out (after SAT OUT), delayed by `latency()`.
     #[inline]
     pub fn tick(&mut self, inp: [f64; 2], smoothing: bool) -> [f64; 2] {
@@ -653,6 +686,48 @@ impl Saturator {
 mod tests {
     use super::*;
     use crate::shapers::CUSTOM;
+
+    /// `idle_tick` stands in for `tick` while `idle_settled`: bit for bit while idle, within rounding once the drive is back
+    /// (through drive switching on and off and a shape change while idle).
+    #[test]
+    fn idle_tick_is_tick_while_settled() {
+        let mk = || {
+            let mut s = Saturator::new();
+            s.set_dc_comp(true);
+            s.set_morph_steps(20);
+            s
+        };
+        let (mut a, mut b) = (mk(), mk());
+        let mut skipped = 0;
+        let mut skipped_late = 0;
+        for blk in 0..240 {
+            let p = SatParams { shape: if blk < 120 { 13 } else { 6 }, drive: if (30..60).contains(&blk) || (200..210).contains(&blk) { 50.0 } else { 0.0 }, mix: 100.0, asym: Some(100.0), ..SatParams::default() };
+            a.derive(&p, 48000.0, blk == 0, true);
+            b.derive(&p, 48000.0, blk == 0, true);
+            a.begin_block();
+            b.begin_block();
+            for i in 0..256 {
+                let x = 0.6 * ((blk * 256 + i) as f64 * std::f64::consts::TAU * 110.0 / 48000.0).sin();
+                let ya = a.tick([x, -x], true);
+                let yb = if b.idle_settled() {
+                    skipped += 1;
+                    if blk > 60 {
+                        skipped_late += 1;
+                    }
+                    b.idle_tick([x, -x])
+                } else {
+                    b.tick([x, -x], true)
+                };
+                // exact while idle; once the drive comes back, the smoothers the skip left a few ulps off make rounding-size
+                // differences
+                assert!((ya[0] - yb[0]).abs() < 1e-12 && (ya[1] - yb[1]).abs() < 1e-12, "block {blk} sample {i}: {ya:?} {yb:?}");
+                if b.idle_settled() {
+                    assert_eq!(ya, yb, "idle: block {blk} sample {i}");
+                }
+            }
+        }
+        assert!(skipped > 12000 && skipped_late > 6000, "{skipped} {skipped_late}");
+    }
 
     /// A saturator left idle mid-signal (SatGate rests its targets) and rewarmed on silence comes back silent: no DC hump from
     /// the offsets it tracked before (DIODE and SINE FOLD, x1 and x4, ASYM 100 % and 40 %).
