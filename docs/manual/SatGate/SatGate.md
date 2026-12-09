@@ -24,7 +24,7 @@ Three things happen to every hit:
 |---|---|
 | Header | logo (themes), title (About, preferences, changelog), oversampling (OFF by default), save icon, preset name with previous / next, `?` help mode, window scale, BYPASS |
 | Second row | CUE, SOURCE, NOTE, CH (with the incoming velocity as a faint bar), EXT SC level or the MIDI monitor (ARP: RETRIG), MIDI MAP, I>O |
-| Left column | I peak readout and K square over the input and key meters; THRESHOLD, RMS SIZE, IN GAIN |
+| Left column | I peak readout and K square over the input and key meters (drag them for THRESHOLD; right-click any meter for its range); THRESHOLD, RMS SIZE, IN GAIN |
 | Key column | L.AHEAD, the key filter view, HPF / LPF |
 | Viewport | the scope (gated signal, what the gate removed in the accent colour, the key as a faint line) with its display row; the drawn envelope in ENVELOPE; the map graph in MIDI MAP |
 | Hub | the gate or envelope controls (two rows), then the sat row: curve thumbnail, SAT / PRE-GTE, shape / DRIVE, MODE / DEPTH, COMP / SPEED |
@@ -34,7 +34,7 @@ Turn on help mode with the `?` in the preset field: hovering any control then sh
 
 ## 3. The gate
 
-Set **THRESHOLD** by dragging the scope up and down, or with its cell; the threshold and the close level (**HYSTERESIS** under it) are marked on the I and K meters and on the scope. **ATTACK**, **HOLD** and **RELEASE** shape the opening and closing; **REDUCTION** is how far a closed gate turns the sound down (**-INF** = silence). **L.AHEAD** delays the audio so the gate is already open when the hit arrives (it adds latency).
+Set **THRESHOLD** by dragging the I or K meter (the line jumps to the pointer; shift for fine steps, double-click resets), the scope up and down, or its cell; the threshold and the close level (**HYSTERESIS** under it) are marked on the I and K meters and on the scope. **ATTACK**, **HOLD** and **RELEASE** shape the opening and closing; **REDUCTION** is how far a closed gate turns the sound down (**-INF** = silence). **L.AHEAD** delays the audio so the gate is already open when the hit arrives (it adds latency).
 
 The key can be filtered: **HPF** keeps a bass line from opening a hi-hat gate, **LPF** keeps cymbals off a kick. Drag the dots in the key filter view, or listen to the key with **CUE**. **RMS SIZE** reads the key's body instead of its peaks.
 
