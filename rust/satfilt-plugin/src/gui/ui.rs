@@ -485,13 +485,50 @@ pub struct Gui<'a> {
 }
 
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A creative filter with a saturator in the loop.", "Squelch responsibly ;)"],
-    &["[LADDER], [K35], [SVF] and [WARP] cores, plus [DUAL] and [TRIPLE] spreads, [ALLPASS], [COMB], [RINGMOD], [FSHIFT], [CRUSH], [FORMANT] and a [TANK] reverb."],
-    &["Two scenes, [A] and [B], each with its own filter, drawn waveshaper, color effect and four modulators. Run them alone ([SINGLE]), in series either way ([SERIES]) or side by side ([PARALLEL]); each scene has its own filter wet. A three-band [EQ] wraps both, before and after the filter."],
-    &["Put the saturator in the [LOOP] for a resonance that growls and compresses, or before ([PRE]) or after ([POST]) the filter. The modulators move nine targets from an [LFO], [MIDI] notes or a sidechain ([SC INT], [SC EXT]): [FREE], locked to the host ([SYNC]) or once per hit ([ENVELOPE]), with cycles you can draw.", "[Drag] the node for cutoff and resonance", "[Drag] the side brackets for slope (closed = steep, open = broad)", "[Drag] the top bracket for gain", "[Click] the pencil on the saturator curve to open the draw view for a custom waveshape"],
+    &[
+        "A dual-scene creative filter with a saturator in the loop.",
+        "Run each filter in series, or both in parallel.",
+        "Fry it to filth with waveshapers, then modulate up to 4 parameters per scene.",
+        "Squelch responsibly ;)",
+    ],
+    &[
+        "Filter types:",
+        "- [LADDER], [K35], [SVF] and [WARP] cores",
+        "- [DUAL] and [TRIPLE] spreads",
+        "- [ALLPASS], [COMB], [RINGMOD], [FSHIFT], [CRUSH] and [FORMANT]",
+        "- a [TANK] reverb",
+    ],
+    &[
+        "Two scenes, [A] and [B], each have their own filter, drawn waveshaper, color effect and four modulators.",
+        "Routing:",
+        "- [SINGLE]: one scene alone",
+        "- [SERIES]: one into the other, either way",
+        "- [PARALLEL]: side by side",
+        "Each scene has its own filter wet.",
+        "The three-band [EQ Tab] wraps both, before and after the filter.",
+    ],
+    &[
+        "The saturator sits in one of three places:",
+        "- [LOOP]: a resonance that growls and compresses",
+        "- [PRE]: before the filter",
+        "- [POST]: after the filter",
+        "The modulators move nine targets.",
+        "Sources are [LFO], [MIDI] notes, or the [SC INT] and [SC EXT] sidechains.",
+        "Cycles can be drawn, and run in one of three ways:",
+        "- [FREE]: at their own rate",
+        "- [SYNC]: locked to the host",
+        "- [ENVELOPE]: once per hit",
+        "[Drag] the node for cutoff and resonance",
+        "[Drag] the side brackets for slope; closed is steep, open is broad",
+        "[Drag] the top bracket for gain",
+        "[Click] the pencil on the saturator curve to draw a custom waveshape",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range"];
+const ABOUT_MISC: &[&str] = &[
+    "[Click] a meter to cycle its range",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 const CHANGELOG: &[(&str, &[&str])] = &[
     ("v0.1.1", &["UI SCALE goes down to 75%.", "LIMIT and its readout sit right under I>O, and the meters are taller.", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),

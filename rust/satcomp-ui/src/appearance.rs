@@ -432,7 +432,7 @@ pub const MISC_CONTROLS: &[&str] = &[
     "[Click] the logo to cycle the color scheme",
     "[Right-click] the logo for the color scheme list",
     "[Double-click] the logo to switch between dark and light mode",
-    "[Shift+Click] the logo to roll a random color scheme and font",
+    "[Shift-click] the logo to roll a random color scheme and font",
     "[Click] the title to open or close this page",
 ];
 
@@ -938,8 +938,16 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                     rows.push(Row::Pad);
                     continue;
                 }
-                for t in self.wrap(l, r.w - 30.0) {
-                    rows.push(Row::Text(0.0, t));
+                if l.is_empty() {
+                    rows.push(Row::Pad);
+                    continue;
+                }
+                // leading spaces indent the line; a "- " item hangs its wrapped rows under its text
+                let body = l.trim_start_matches(' ');
+                let ind = (l.len() - body.len()) as f32 * 5.0;
+                let hang = if body.starts_with("- ") { 10.0 } else { 0.0 };
+                for (i, t) in self.wrap(body, r.w - 30.0 - ind - hang).into_iter().enumerate() {
+                    rows.push(Row::Text(if i == 0 { ind } else { ind + hang }, t));
                 }
             }
             rows.push(Row::Pad);

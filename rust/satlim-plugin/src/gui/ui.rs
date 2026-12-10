@@ -457,16 +457,57 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A 2-stage clipper/limiter with waveshaping saturator.", "When you need to nuke it from orbit B)"],
-    &["Use [Tube] with low [DRIVE] for warm saturation, opt for destruction with [Tri Fold], or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
-    &["[CLIP] and [LIMIT] switch each stage: the clipper alone, the limiter alone, or the clipper ahead of the limiter."],
-    &["With both on, the [CLIP] row sets the clip point against the ceiling: below 0 the clipper bricks more transients, above 0 the limiter takes them. [CLIP TYPE] picks the bite ([HARD CLIP], [SOFT CLIP], [2:1], [4:1]) and [KNEE] rounds the bend."],
-    &["Turn on [LOOKAHEAD] for brickwall, true peak limiting. Lowering [THRESH] chews the input signal deeper."],
-    &["A shorter [RELEASE] gives a denser, punchier result while introducing distortion artifacts, a longer one is smoother with lower distortion. [AUTO] lets the material decide."],
-    &["== Meters ==", "[SAT] / [GR] / [OUT]: saturator output, gain reduction, final output", "On [GR]: solid = limiter gain reduction, hatched = clipper gain reduction"],
+    &[
+        "A 2-stage clipper/limiter with waveshaping saturator.",
+        "Listen once, brick thrice.",
+        "The only way to be sure is to nuke it from orbit B)",
+    ],
+    &[
+        "Shaper starting points:",
+        "- [Tube] with low [DRIVE Slider]: warm saturation",
+        "- [Tri Fold]: destruction",
+        "- a custom asymmetric waveshape: annihilation",
+        "[Click] the top-right pencil icon to enter custom draw mode",
+        "[Click] the lower-right [SAT Value] to auto-match the gain",
+    ],
+    &[
+        "[CLIP Button] and [LIMIT Button] switch each stage:",
+        "- the clipper alone",
+        "- the limiter alone",
+        "- the clipper ahead of the limiter",
+    ],
+    &[
+        "With both stages on, the [CLIP Slider] sets the clip point against the ceiling:",
+        "- below 0: the clipper bricks more transients",
+        "- above 0: the limiter takes them",
+        "[CLIP TYPE Selector] picks the bite: [HARD CLIP], [SOFT CLIP], [2:1] or [4:1].",
+        "[KNEE Slider] rounds the bend.",
+    ],
+    &[
+        "[LOOKAHEAD Button] enables brickwall, true peak limiting.",
+        "Lowering [THRESH Slider] chews the input signal deeper.",
+    ],
+    &[
+        "A shorter [RELEASE Slider] gives a denser, punchier result while introducing distortion artifacts.",
+        "A longer one is smoother with lower distortion.",
+        "[AUTO Button] lets the material decide.",
+    ],
+    &[
+        "[EL MATCH Button] turns the output down to the dry signal's loudness.",
+        "[BYPASS Button] then compares the sound, not the level.",
+        "It only turns down, and it is never saved: a listening aid like [DELTA Button].",
+    ],
+    &[
+        "== Meters ==",
+        "[SAT] / [GR] / [OUT]: saturator output, gain reduction, final output",
+        "On [GR]: solid = limiter gain reduction, hatched = clipper gain reduction",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range"];
+const ABOUT_MISC: &[&str] = &[
+    "[Click] a meter to cycle its range",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[

@@ -418,18 +418,66 @@ pub struct Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A 7-band EQ, each with a saturator and dynamics module.", "For mixing, mastering, or mashing to mush B)"],
-    &["Pick a band along the bottom row or in the viewport.", "[Drag] a node for frequency and gain, an HPF / LPF node up and down to step its slope", "[Drag] the brackets for Q", "[Double-click] a node to reset it"],
-    &["[Right-click] on [SUM]/[MID] to switch EQ operating mode between summed stereo signal or isolated mid signal."],
-    &["[SATURATE] adds harmonics made from the band.", "[DELTA-H], [DELTA] and [RESID] keep the EQ clean and add only what the shaper makes of it.", "[EXCITE] keeps harmonics above twice the band's frequency."],
-    &["[Click] the hamburger icon for extended saturation/dynamics parameters: [ASYM], a custom drawn curve (pencil) and the stage"],
-    &["[DYNAMIC] lets a bell or shelf follow the key level, [DOWNWARD], [UPWARD] or [UP+DOWN]. Key it from the signal ([INT]) or the host's sidechain ([EXT]). [GR DELTA] lets you hear the difference between compressed and dry signal."],
-    &["[TILT] shifts high or low frequencies balance. [PIVOT] sets the tilting point. [GAIN MATCH] compensates output loudness depending on the EQ curve. [B.SOLO] lets you isolate and preview a particular band."],
-    &["[A | B] holds two complete settings: [A>B] copies the one you edit over the other, [RESET A] goes back to the loaded preset."],
-    &["== Viewport ==", "The spectrum of the output.", "Accent: gain reduction", "Inverted accent: gain lift", "Hatched: the other set", "[RMS] is a slow, smooth master view; [SLOW], [MED] and [FAST] set how fast the picture moves"],
+    &[
+        "A 7-band per Mid/Side EQ, each with a saturator and dynamics module.",
+        "Switch between Sum/Mid or Side.",
+        "For mixing, mastering, or mangling to mush :]",
+    ],
+    &[
+        "[Click] a band in the bottom row or the viewport to select it",
+        "[Drag] a node for frequency and gain",
+        "[Drag] an [HPF] or [LPF] node up and down to step its slope",
+        "[Drag] the brackets for Q",
+        "[Double-click] a node to reset it",
+    ],
+    &[
+        "[Right-click] the [SUM Tab] to switch the EQ between the summed stereo signal [SUM] and the isolated mid signal [MID].",
+    ],
+    &[
+        "Saturation stages:",
+        "- [SATURATE]: adds harmonics made from the band",
+        "- [DELTA-H], [DELTA] and [RESID]: keep the EQ clean and add only what the shaper makes of it",
+        "- [EXCITE]: keeps harmonics above twice the band's frequency",
+    ],
+    &[
+        "[Click] the hamburger icon for extended saturation and dynamics parameters:",
+        "- [ASYM Slider]",
+        "- a custom drawn curve, from the pencil",
+        "- the saturation stage",
+    ],
+    &[
+        "[DYNAMIC Button] lets a bell or shelf follow the key level:",
+        "- [DOWNWARD], [UPWARD] or [UP+DOWN]",
+        "The key comes from the signal in [INT], or the host's sidechain in [EXT].",
+        "[GR DELTA Button] plays the difference between compressed and dry signal.",
+    ],
+    &[
+        "[TILT Slider] shifts the balance of high and low frequencies.",
+        "[PIVOT Slider] sets the tilting point.",
+        "[GAIN MATCH Button] compensates output loudness depending on the EQ curve.",
+        "[B.SOLO Button] isolates a band for preview.",
+    ],
+    &[
+        "[A | B Selector] holds two complete settings.",
+        "[A>B Button] copies the one being edited over the other.",
+        "[RESET A Button] goes back to the loaded preset.",
+    ],
+    &[
+        "== Viewport ==",
+        "The spectrum of the output.",
+        "Accent: gain reduction",
+        "Inverted accent: gain lift",
+        "Hatched: the other set",
+        "[RMS] is a slow, smooth master view.",
+        "[SLOW], [MED] and [FAST] set how fast the picture moves.",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Right-click] the first set tab to flip [SUM] / [MID]", "[Click] the output meter to reset its peak and clip readout"];
+const ABOUT_MISC: &[&str] = &[
+    "[Right-click] the first set tab to flip [SUM] / [MID]",
+    "[Click] the output meter to reset its peak and clip readout",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[

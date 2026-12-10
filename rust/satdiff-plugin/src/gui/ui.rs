@@ -565,17 +565,62 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A waveshaper saturator with phase coloration effects.", "Dedicated to sweet saturated sounds :>"],
-    &["Use [Tube] with low [DRIVE] for warm saturation, opt for destruction with [Tri Fold], or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
-    &["Draw up to 30 points and drag the hollow handles to bend a segment. Pick [LINEAR] or [CURVE], and mirror the curve with [ODD] or [EVEN] at the top right of the plot. [TILE] folds or repeats the curve so [BIAS] walks through copies of it."],
-    &["[A | B] holds two complete saturators, each with its own shape, drive, bias, filters and tone. [A>B] ([B>A]) copies the scene you are editing over the other one, [INIT A] ([INIT B]) resets it."],
-    &["[MORPH] blends them: [XFADE] is a static crossfade, the detect modes let the input level move it, and [SPEED] sets how fast it follows."],
-    &["[PHASE] rotates the signal before the saturator. The color slot adds a [DIFFUSOR], [PHASER], [FLANGER], [RINGMOD] or [FREQ SHIFT] before ([PRE-SAT]) or after ([POST-SAT]) the saturator, and [COLOR MIX] sets how much of it you hear."],
-    &["[LIMIT] is a true-peak output limiter, the box under it shows its gain reduction. The output [HPF] cleans up the low end, on the mid, the side or both."],
-    &["== Meters ==", "[IN] hatched, [OUT] solid"],
+    &[
+        "A dual-scene waveshaper saturator with phase coloration effects.",
+        "Morph between 2 waveshapers gives transients an extra kicker",
+        "Smear to taste with a diffusor",
+        "Dedicated to salty saturated sounds :S",
+    ],
+    &[
+        "Shaper starting points:",
+        "- [Tube] with low [DRIVE Slider]: warm saturation",
+        "- [Tri Fold]: destruction",
+        "- a custom asymmetric waveshape: annihilation",
+        "[Click] the top-right pencil icon to enter custom draw mode",
+        "[Click] the lower-right [SAT Value] to auto-match the gain",
+    ],
+    &[
+        "A custom curve holds up to 30 points.",
+        "[Drag] the hollow handles to bend a segment",
+        "[LINEAR] or [CURVE] sets the segment style.",
+        "[ODD] or [EVEN], at the top right of the plot, mirrors the curve.",
+        "[TILE Slider] folds or repeats the curve.",
+        "[BIAS Slider] then walks through copies of it.",
+    ],
+    &[
+        "[A | B Selector] holds two complete saturators, each with its own shape, drive, bias, filters and tone.",
+        "[A>B Button] or [B>A Button] copies the scene being edited over the other one.",
+        "[INIT A Button] or [INIT B Button] resets it.",
+    ],
+    &[
+        "[MORPH Selector] blends the two scenes:",
+        "- [XFADE]: a static crossfade",
+        "- detect modes: the input level moves the blend",
+        "[SPEED Slider] sets how fast it follows.",
+    ],
+    &[
+        "[PHASE Slider] rotates the signal before the saturator.",
+        "The color slot adds one effect:",
+        "- [DIFFUSOR], [PHASER] or [FLANGER]",
+        "- [RINGMOD] or [FREQ SHIFT]",
+        "It sits before the saturator in [PRE-SAT], after it in [POST-SAT].",
+        "[COLOR MIX Slider] sets how much of it is heard.",
+    ],
+    &[
+        "[LIMIT Button] switches on a true-peak output limiter; the box under it shows its gain reduction.",
+        "The output [HPF Slider] cleans up the low end, on the mid, the side or both.",
+    ],
+    &[
+        "== Meters ==",
+        "[IN] hatched, [OUT] solid",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Right-click] the view under [MORPH] to switch between spectrum and scope"];
+const ABOUT_MISC: &[&str] = &[
+    "[Click] a meter to cycle its range",
+    "[Right-click] the view under [MORPH Selector] to switch between spectrum and scope",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[

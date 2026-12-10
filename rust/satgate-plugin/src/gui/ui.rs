@@ -579,17 +579,67 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy. Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A gate and envelope shaper with a saturator the hits push.", "The drum cooker :>"],
-    &["[SOURCE] opens the gate: the input ([DRY]), the sidechain bus ([EXT]), held [MIDI] notes, or [ARP], its own square on RATE (DUTY open each step; [RETRIG]: a note restarts it)."],
-    &["[GATE] opens and closes with ATTACK / HOLD / RELEASE. [ENVELOPE] plays your drawing instead: once per hit ([ONE-SHOT]), again while open ([RETRIG]), on the RATE clock while open ([LOOP]) or always ([CYCLE])."],
-    &["[VOL>GATE] / [VOL>SAT]: how much the hit's loudness (MIDI: its velocity) sets how far the gate opens and how hard the sat is pushed. [VOL SPEED] how quickly that loudness is read."],
-    &["The sat row: [SAT] on / off, [PRE-GTE] / [POST-GTE], a family shape at [DRIVE]. [MODE] is where the hits push it, [DEPTH] how far: [MORPH] walks TUBE > DIODE > SINE FOLD > TRI FOLD, [DRIVE], [CLIP], [FOLD], and the odd ones [PHASE], [BIAS], [CRUSH], [RECT]."],
-    &["[COMP] one-knob compressor after it all; [SPEED] slow = glue, fast = flatten."],
-    &["[MIDI OUT] sends a note per hit (or [MIDI] only, the audio passing through); [MIDI MAP] maps the hit's level to the velocity or to a CC, aftertouch or pitch bend."],
-    &["Oversampling is off by default (no latency without L.AHEAD); x2 / x4 in the header if the folds alias."],
-    &["== Meters ==", "[I] / [O] peak readouts over the bars; [K] the key, [G] what the gate takes"],
+    &[
+        "A gate and envelope shaper with a comp-saturator.",
+        "Slice and sear with saturation 3=:D",
+    ],
+    &[
+        "[SOURCE Selector] picks what opens the gate:",
+        "- [DRY]: the input",
+        "- [EXT]: the sidechain bus",
+        "- [MIDI]: held notes",
+        "- [ARP]: its own square on [RATE Slider]",
+        "[DUTY Slider] sets how much of each [ARP] step is open.",
+        "[RETRIG]: a note restarts it.",
+    ],
+    &[
+        "[GATE] opens and closes with [ATTACK Slider], [HOLD Slider] and [RELEASE Slider].",
+        "[ENVELOPE] plays the drawn curve instead:",
+        "- [ONE-SHOT]: once per hit",
+        "- [RETRIG]: again while open",
+        "- [LOOP]: on the [RATE Slider] clock while open",
+        "- [CYCLE]: always",
+    ],
+    &[
+        "The hit's loudness, or MIDI velocity, shapes the response:",
+        "- [VOL>GATE Slider]: how far the gate opens",
+        "- [VOL>SAT Slider]: how hard the sat is pushed",
+        "[VOL SPEED Slider] sets how quickly that loudness is read.",
+    ],
+    &[
+        "The sat row has a [SAT Button], a [PRE-GTE] / [POST-GTE] placement and a family shape at [DRIVE Slider].",
+        "[MODE Selector] picks where the hits push it:",
+        "- [MORPH]: walks [TUBE] > [DIODE] > [SINE FOLD] > [TRI FOLD]",
+        "- [DRIVE], [CLIP] or [FOLD]",
+        "- the odd ones: [PHASE], [BIAS], [CRUSH] and [RECT]",
+        "[DEPTH Slider] sets how far.",
+    ],
+    &[
+        "[COMP Slider] is a one-knob compressor after it all.",
+        "Its [SPEED Slider] goes from slow glue to fast flattening.",
+    ],
+    &[
+        "[MIDI OUT Selector] sends a note per hit; [MIDI] sends notes only, with the audio passing through.",
+        "[MIDI MAP Button] maps the hit's level to the velocity, a CC, aftertouch or pitch bend.",
+    ],
+    &[
+        "Oversampling is off by default; there is no latency without [L.AHEAD Slider].",
+        "[x2] and [x4] in the header help if the folds alias.",
+    ],
+    &[
+        "== Meters ==",
+        "[I] / [O] peak readouts over the bars; [K] the key, [G] what the gate takes",
+    ],
 ];
-const ABOUT_MISC: &[&str] = &["[Drag] the I or K meter: THRESHOLD", "[Right-click] a meter to cycle its range", "[Click] the O readout to clear the clip hold", "[Drag] the scope up / down: THRESHOLD; sideways: its time window"];
+const ABOUT_MISC: &[&str] = &[
+    "[Drag] the [I Meter] or [K Meter] to set the threshold",
+    "[Right-click] a meter to cycle its range",
+    "[Click] the [O] readout to clear the clip hold",
+    "[Drag] the scope up or down to set the threshold, sideways for its time window",
+    "[Drag] the [O Meter] to set the output gain",
+    "[Double-click] a key filter dot to reset it",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[

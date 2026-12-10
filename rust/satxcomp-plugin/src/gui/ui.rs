@@ -560,16 +560,49 @@ impl<'a> Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A 4-band compressor with waveshaping saturator and 5-band EQ.", "For surgical baking intentions :3"],
-    &["Set the crossover ranges with [XOV1] to [XOV3] (12, 24, 48 and 96 dB slopes), then drive each band to taste."],
-    &["Use [SIDECHAIN] for dynamic EQ style ducking, then cook hard with waveshaping distortion.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
-    &["Slower [ATTACK] and [RELEASE] suit low frequencies, faster ones suit high frequencies. Each band can squash [DWNWARD], lift [UPWARD] or do both with [UP/DWN]."],
-    &["Refine tone with the post-compressor 5-band [EQ], or sculpt with notch, bandpass and allpass blended against the dry signal with [EQ MIX]."],
-    &["== Spectrum Viewport ==", "Accent: gain reduction vs dry", "Inverted accent: gain increase vs dry"],
-    &["== Band Handles ==", "Top horizontal bar: in/out gain difference", "Vertical bar above it: gain increase (upward compression)", "Vertical bar below it: gain reduction"],
+    &[
+        "A 4-band compressor with waveshaping saturator and 5-band EQ.",
+        "For surgical baking intentions :3",
+    ],
+    &[
+        "[XOV1 Slider] to [XOV3 Slider] set the crossover ranges, with 12, 24, 48 and 96 dB slopes.",
+        "Each band has its own drive.",
+    ],
+    &[
+        "[SIDECHAIN Button] gives dynamic EQ style ducking.",
+        "Waveshaping distortion cooks hard.",
+        "[Click] the top-right pencil icon to enter custom draw mode",
+        "[Click] the lower-right [SAT Value] to auto-match the gain",
+    ],
+    &[
+        "Slower [ATTACK Slider] and [RELEASE Slider] settings suit low frequencies, faster ones suit high frequencies.",
+        "Each band has its own compressor mode:",
+        "- [DWNWARD]: squashes",
+        "- [UPWARD]: lifts",
+        "- [UP/DWN]: does both",
+    ],
+    &[
+        "The [EQ Button] opens the post-compressor 5-band EQ, for refining the tone or sculpting with notch, bandpass and allpass.",
+        "[EQ MIX Slider] blends it against the dry signal.",
+    ],
+    &[
+        "== Spectrum Viewport ==",
+        "Accent: gain reduction vs dry",
+        "Inverted accent: gain increase vs dry",
+    ],
+    &[
+        "== Band Handles ==",
+        "Top horizontal bar: in/out gain difference",
+        "Vertical bar above it: gain increase (upward compression)",
+        "Vertical bar below it: gain reduction",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Click] a band's GR meter to cycle its range", "[Click] the output meter to reset its peak and clip readout"];
+const ABOUT_MISC: &[&str] = &[
+    "[Click] a band's [GR Meter] to cycle its range",
+    "[Click] the output meter to reset its peak and clip readout",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[

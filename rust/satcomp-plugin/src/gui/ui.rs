@@ -533,13 +533,41 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A waveshaping saturator with compressor and 2-stage 3-band EQ.", "Made with bricking intentions (:"],
-    &["Use the saturator module to give the compressor more spice to squash.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
-    &["Squash it [DWNWARD], lift the quiet bits [UPWARD], or have it both ways with [UP/DWN]. [RNGE] caps how far the lift goes."],
-    &["Refine tone with the [PRE-COMP] / [POST-COMP] 3-band EQ, then dial in the desired gain in the output module.", "[Drag] a node in the EQ view for frequency and gain, the brackets of the node clicked last for Q"],
+    &[
+        "A waveshaping saturator with compressor and 2-stage 3-band EQ.",
+        "Made with bricking intentions (:",
+    ],
+    &[
+        "The saturator module gives the compressor more spice to squash.",
+        "[Click] the top-right pencil icon to enter custom draw mode",
+        "[Click] the lower-right [SAT Value] to auto-match the gain",
+    ],
+    &[
+        "The [SAT Button] in the header switches the saturator off.",
+        "The compressor then works on the clean signal, with the same latency.",
+    ],
+    &[
+        "Compressor modes:",
+        "- [DWNWARD]: squashes",
+        "- [UPWARD]: lifts the quiet bits",
+        "- [UP/DWN]: does both",
+        "[RNGE Slider] caps how far the lift goes.",
+    ],
+    &[
+        "The [PRE-COMP Tab] and [POST-COMP Tab] 3-band EQs refine the tone.",
+        "The output module sets the final gain.",
+        "[Drag] a node in the EQ view for frequency and gain",
+        "[Drag] the brackets of the last clicked node for Q",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Click] the GR meter to cycle its range", "[Click] the output meter to reset its peak and clip readout"];
+const ABOUT_MISC: &[&str] = &[
+    "[Click] the [GR Meter] to cycle its range",
+    "[Click] the output meter to reset its peak and clip readout",
+    "[Drag] the level meter beside [THRESH Slider] to set the threshold",
+    "[Shift-drag] it for fine steps",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[
