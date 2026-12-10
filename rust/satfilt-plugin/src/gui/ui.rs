@@ -38,6 +38,8 @@ const R2Y: f32 = 30.0;
 const VY: f32 = 56.0;
 const VH: f32 = 173.0;
 const KY: f32 = 237.0;
+/// the strip's LIMIT button: right under I>O (3 below it, the row gap), not on the knob row (UI sweep 06)
+const LIM_Y: f32 = VY + 2.0 * ROW_P + 6.0 + 43.0 + 3.0 * ROW_P;
 const KH: f32 = 40.0;
 const R3Y: f32 = 283.0;
 const R3H: f32 = ROW_H + ROW_P;
@@ -2703,18 +2705,18 @@ impl<'a> Gui<'a> {
         let taken = sh.gr.swap(0.0, Ordering::Relaxed);
         self.gr_hold = taken.max(self.gr_hold * 0.96);
         let on = self.sget(S_LIMIT_ON) > 0.5;
-        if self.btn(SX, KY, SW, ROW_H, "LIMIT", on as u8) {
+        if self.btn(SX, LIM_Y, SW, ROW_H, "LIMIT", on as u8) {
             self.click_set(S_LIMIT_ON, if on { 0.0 } else { 1.0 });
         }
         self.setc(false);
-        self.cv.boxr(SX, KY + ROW_P, SW, ROW_H);
+        self.cv.boxr(SX, LIM_Y + ROW_P, SW, ROW_H);
         self.cv.set_font(1);
         let t = if on { format!("-{:.1}", self.gr_hold) } else { "---".into() };
-        self.cv.textc_n(SX, KY + ROW_P + 6.0, SW, &t);
-        self.help_area("gr_box", SX, KY + ROW_P, SW, ROW_H);
+        self.cv.textc_n(SX, LIM_Y + ROW_P + 6.0, SW, &t);
+        self.help_area("gr_box", SX, LIM_Y + ROW_P, SW, ROW_H);
         let out_y = BOT - 38.0;
         let mix_y = out_y - 42.0;
-        let my = KY + 2.0 * ROW_P + 2.0;
+        let my = LIM_Y + 2.0 * ROW_P + 2.0;
         let mh = mix_y - 4.0 - my;
         self.in_vu(SX, my, 29.0, mh);
         self.out_vu(SX + 33.0, my, 29.0, mh);

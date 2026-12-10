@@ -145,7 +145,7 @@ fn script() -> (u64, Vec<String>) {
     r.click(20.0, 345.0); // SATURATE tab square: off
     r.click(20.0, 345.0); // and on
     r.drag(380.0, 520.0, 380.0, 500.0); // OUT GAIN
-    r.click(380.0, 247.0); // LIMIT on
+    r.click(380.0, 230.0); // LIMIT on
     r.click(175.0, 345.0); // MODULATE tab
     r.click(50.0, 460.0); // MOD DEST: the list
     r.click(40.0, 422.0); // CUTOFF (switches slot A on)
@@ -665,7 +665,7 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 20.0, 40.0, HelpKey::Id("A".into()));
     hover(&mut r, 30.0, 293.0, HelpKey::Id("mode:0".into())); // LADDER's shape group
     hover(&mut r, 60.0, 373.0, HelpKey::Id("plot".into()));
-    hover(&mut r, 379.0, 247.0, HelpKey::Id("LIMIT".into()));
+    hover(&mut r, 379.0, 230.0, HelpKey::Id("LIMIT".into()));
     hover(&mut r, 379.0, 207.0, HelpKey::Id("in_out".into()));
     hover(&mut r, 379.0, 79.0, HelpKey::Id("os".into()));
     hover(&mut r, 322.0, 40.0, HelpKey::Id("eq_tab".into()));

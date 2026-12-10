@@ -2491,6 +2491,8 @@ impl<'a> Gui<'a> {
                 } else if *off == FF_FB && self.sget(SC_ON) > 0.5 {
                     // KEY MIX stands in for FF>FB while the sidechain is on (one global value for all bands)
                     self.cell(SC_MIX, cx, rows[r], CELL_W, CELL_H, "KEY MIX");
+                } else if *off == COMP_MIX {
+                    self.cell_mix(o + off, cx, rows[r], CELL_W, CELL_H, lbl);
                 } else {
                     self.cell(o + off, cx, rows[r], CELL_W, CELL_H, lbl);
                 }
