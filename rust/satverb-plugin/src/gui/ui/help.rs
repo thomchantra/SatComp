@@ -138,6 +138,7 @@ const CH: Help = h("CH", "MIDI: the channel the gate and RESONATOR TRACK listen 
 const SC: Help = h("EXT SC", "The host's sidechain bus, left and right (it reads NO SC while the host sends none). SOURCE EXT keys the gate from it.");
 const GATE_OP: Help = h("GATE | ENVELOPE", "What the gate stage does when its key fires. [GATE] opens and closes with ATTACK / HOLD / RELEASE; [ENVELOPE] plays the drawn envelope instead: the same key (or note, or ARP clock) triggers it, REDUCTION is its floor.");
 const ENV_MODE: Help = h("ENV MODE", "[Top row] opens the list, [bottom row] drag up / down steps through the modes. How the envelope runs. [ONE-SHOT] plays once over LENGTH per trigger; [RETRIG] loops while the gate is open and restarts on each trigger; [LOOP] loops on the RATE clock (the beat in SYNC) while the gate is open; [CYCLE] loops on the RATE clock whatever the gate does.");
+const ENV_LEN_MS: Help = h("LEN / MS", "SYNC: click to switch LENGTH between a note division and ms (MS). In FREE it is always ms.");
 const ENV_LEN: Help = h("LENGTH", "How long the drawing takes, in ms, or a note division in [SYNC] (ONE-SHOT, RETRIG). LOOP and CYCLE take their time from RATE.");
 const ENV_OFFSET: Help = h("DELAY", "Waits this long after the trigger before the envelope starts (ONE-SHOT, RETRIG).");
 const ENV_EDIT: Help = h("ENVELOPE", "The envelope over its length, from closed (bottom) to open (top). The scope is the dim picture behind it; the line over the drawing is the result of DUTY and SMOOTH.\n[Click] Adds a point (on the grid per [LOCK] / [SNAP] / [FREE])\n[Drag] Moves a point (the ends move up / down only) or bends a segment by its hollow handle\n[Double-click] Removes a point / straightens a bend\n[Shift] Placing and moving ignore the grid\n[SQR] Click or drag paints the level of each grid cell");
@@ -149,11 +150,11 @@ const MIDI_MON: Help = h("MIDI", "The last note event the plug-in received, with
 const CUE: Help = h("CUE", "Listen to the key: the gate stage outputs what the detector hears, after KEY HPF / LPF (DRY / EXT), so the filters can be set by ear. Switch it off again to hear the gate.");
 const GATE_MIX: Help = h("MIX", "The gate stage's blend: the gated signal against the signal going in (100 % = all gated).");
 const GATE_GAIN: Help = h("GAIN", "The gate stage's output level, after the mix, dB.");
-const KEY_VIZ: Help = h("KEY FILTERS", "The response of KEY HPF and KEY LPF; a dot marks each cutoff.\n[Drag a dot sideways] The cutoff (the ends are OFF)");
-const GM_IN: Help = h("IN", "The level going into the gate (the wet), with the threshold (accent) and the close level marked. The lamp lights after an over.\n[Click] Cycles the meter range");
-const GM_KEY: Help = h("K", "The key as the detector reads it, after KEY HPF / LPF and RMS SIZE, against the threshold. The lamp lights while the gate is open (MIDI and ARP show the gate itself).\n[Click] Cycles the meter range");
-const GM_GATE: Help = h("G", "The gain the gate takes off, hanging from the top (nothing taken = empty).\n[Click] Cycles the meter range");
-const GM_OUT: Help = h("OUT", "The level out of the gate. The lamp lights after an over.\n[Click] Cycles the meter range");
+const KEY_VIZ: Help = h("KEY FILTERS", "The response of KEY HPF and KEY LPF; a dot marks each cutoff.\n[Drag a dot sideways] The cutoff (the ends are OFF)\n[Double-click a dot] Resets that cutoff");
+const GM_IN: Help = h("IN", "The level going into the gate (the wet), with the threshold (accent) and the close level marked. The lamp lights after an over.\n[Click] / [Drag] Sets the threshold (Shift = fine)\n[Double-click] Resets the threshold\n[Right-click] Cycles the meter range");
+const GM_KEY: Help = h("K", "The key as the detector reads it, after KEY HPF / LPF and RMS SIZE, against the threshold. The lamp lights while the gate is open (MIDI and ARP show the gate itself).\n[Click] / [Drag] Sets the threshold (Shift = fine)\n[Double-click] Resets the threshold\n[Right-click] Cycles the meter range");
+const GM_GATE: Help = h("G", "The gain the gate takes off, hanging from the top (nothing taken = empty).\n[Right-click] Cycles the meter range");
+const GM_OUT: Help = h("OUT", "The level out of the gate. The lamp lights after an over.\n[Right-click] Cycles the meter range");
 const DISPLAY: Help = h("DISPLAY", "How the scope draws the wave: [FILL], [LINE] or [OFF] (the key line and the guides stay).");
 const THRESH: Help = h("THRESHOLD", "The level that opens the gate (DUCK: that ducks the wet). It is marked on the scope; drag the scope up / down to set it.");
 const HYST: Help = h("HYSTERESIS", "The gate closes this far under [THRESHOLD], so a signal hovering around it does not chatter.");
@@ -260,6 +261,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             163 => GATE_OP,
             164 => ENV_MODE,
             165 | 166 => ENV_LEN,
+            158 => ENV_LEN_MS,
             167 => ENV_OFFSET,
             148 => GATE_MIX,
             149 => GATE_GAIN,

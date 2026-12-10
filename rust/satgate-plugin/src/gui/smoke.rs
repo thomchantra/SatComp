@@ -470,3 +470,15 @@ fn the_theme_editor_has_its_cells_and_the_keyboard_types() {
     assert!(!r.st.app.osk_open(), "Enter closes the keyboard");
     assert_eq!(r.st.app.edit.as_ref().map(|e| e.name().to_string()), Some("TAPE".to_string()));
 }
+
+/// The O meter's bars are OUT GAIN's fader (SatVerb's meters): a drag writes Out Gain, a double-click resets it.
+#[test]
+fn the_output_meter_is_the_out_gain_fader() {
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.drag(565.0, 200.0, 565.0, 150.0);
+    let log = r.log();
+    assert!(!log.is_empty() && log.iter().all(|l| l.starts_with("Out Gain")), "{log:?}");
+}

@@ -237,6 +237,8 @@ pub struct ChainParams {
     pub env_mode: u8,
     pub env_len_ms: f64,
     pub env_len_div: usize,
+    /// SYNC: the length in ms (`env_len_ms`) instead of the division (LEN / MS)
+    pub env_len_in_ms: bool,
     pub env_offset_ms: f64,
     pub env_curve: Curve,
     /// the stage's MIX (gated against the signal going in) and GAIN (dB, after the mix)
@@ -306,6 +308,7 @@ impl Default for ChainParams {
             env_mode: ENV_ONESHOT,
             env_len_ms: 250.0,
             env_len_div: 9,
+            env_len_in_ms: false,
             env_offset_ms: 0.0,
             env_curve: default_env_curve(),
             gate_mix: 1.0,
@@ -564,7 +567,7 @@ impl Chain {
         self.arp_w = (q.gate_smooth.clamp(0.0, 1.0) * 0.5 * duty.min(1.0 - duty)).max(0.0005 / period_s).min(0.5 * duty.min(1.0 - duty));
         self.gate.set(q.gate_thresh_db, q.gate_hyst_db, q.gate_attack_ms, q.gate_hold_ms, q.gate_release_ms, sr);
         // the envelope: LENGTH (a division in SYNC), the delay, SMOOTH (as SatGate's ENV: up to 50 ms) and the DUTY warp
-        let len_s = if q.gate_arp_sync {
+        let len_s = if q.gate_arp_sync && !q.env_len_in_ms {
             DIV_BEATS[q.env_len_div.min(DIV_BEATS.len() - 1)] * 60.0 / self.ctx.bpm
         } else {
             q.env_len_ms.clamp(1.0, 8000.0) * 1e-3

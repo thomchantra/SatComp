@@ -88,6 +88,7 @@ const S_GATE_OP: usize = 163;
 const S_ENV_MODE: usize = 164;
 const S_ENV_LEN: usize = 165;
 const S_ENV_LEN_DIV: usize = 166;
+const S_ENV_LEN_MS: usize = 158;
 const S_ENV_OFFSET: usize = 167;
 const S_MIX: usize = 47;
 // DELAY
@@ -478,6 +479,7 @@ enum MenuKind {
     Param(usize),
     Palette,
     Size,
+    Panel,
     Preset,
     /// VAPORIZE's MOD row: id 1..3 = a filter, 100 + menu index = SAT with that shape
     VapFx,
@@ -588,6 +590,8 @@ pub struct State {
     vu_ri: usize,
     /// the output column shows the FREEZE page (its settings) instead of FREEZE + the OUT filters (SatEQ's DYNAMIC page flow)
     frz_page: bool,
+    /// the gate meters' THRESHOLD drag: the pointer's y last frame (shift = fine moves from there)
+    thr_my: f32,
     /// the output column's viewport shows the spectrum instead of the goniometer (click it to switch)
     spec_view: bool,
     /// a MODE picker held: (slot, press y, index at the press, dragged) -- a drag steps the modes, a click opens the list
@@ -781,6 +785,7 @@ impl State {
             clip_lat: false,
             vu_ri: 0,
             frz_page: false,
+            thr_my: 0.0,
             spec_view: false,
             mpick: None,
             comp_gr: 0.0,
@@ -1755,6 +1760,13 @@ impl<'a> Gui<'a> {
         self.set_dk(prev);
     }
 
+    /// RESET SCALE (right-click on the bare panel): ask the host for the current size again, even unchanged, so the window
+    /// and its pixel buffer are rebuilt at the screen's current backing scale (after a Mac wakes, or a move between screens).
+    fn reset_scale(&mut self) {
+        let sz = self.env.params.editor_state.size();
+        self.env.params.editor_state.set_requested_size(sz);
+    }
+
     fn cur_scale(&self) -> f32 {
         self.env.params.editor_state.size().0 as f32 / W
     }
@@ -1862,6 +1874,7 @@ impl<'a> Gui<'a> {
                     MenuKind::Palette if id >= 1000 => self.set_light(!self.light),
                     MenuKind::Palette => self.set_pal(id as usize),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
+                    MenuKind::Panel => self.reset_scale(),
                     MenuKind::Preset => self.preset_action(id),
                     MenuKind::Member(k) if id == MENU_INIT => self.init_member(k),
                     MenuKind::Member(k) if id >= MENU_DLY_MODE => {
@@ -4781,11 +4794,7 @@ impl<'a> Gui<'a> {
             self.dim_if(!on || (!looped && !arp), bd);
             self.sync_cell(S_ARP_SYNC, S_ARP_HZ, S_ARP_DIV, gx(3), STRIP_Y, cw, STRIP_H, "RATE");
             self.dim_if(!on || looped, bd);
-            if d.gate_arp_sync {
-                self.choice_row(S_ENV_LEN_DIV, gx(4), STRIP_Y, cw, hh + 1.0, "LENGTH", &DIV_NAMES);
-            } else {
-                self.cell1(S_ENV_LEN, gx(4), STRIP_Y, cw, hh + 1.0, "LENGTH");
-            }
+            self.len_cell(gx(4), STRIP_Y, cw, hh + 1.0);
             self.dim_if(!on, bd);
             self.cell1(S_ENV_OFFSET, gx(4), STRIP_Y + hh, cw, STRIP_H - hh, "DELAY");
             self.cell1(S_SMOOTH, gx(5), STRIP_Y, cw, hh + 1.0, "SMOOTH");
@@ -4810,6 +4819,45 @@ impl<'a> Gui<'a> {
         self.dim_if(!on, bd);
         self.mix_out(S_GATE_MIX, S_GATE_GAIN, gx(6), STRIP_Y, gw(6), "GAIN");
         self.set_dk(bd);
+    }
+
+    /// LENGTH (SatGate's LEN): in SYNC the label is a button that switches the length between the division and ms (LEN / MS);
+    /// in FREE it is ms.
+    fn len_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let d = self.env.dsp;
+        let sync = d.gate_arp_sync;
+        let in_ms = d.env_len_in_ms;
+        let lw = 26.0;
+        if sync {
+            let hv = self.hit(x, y, lw, h) && self.menu.is_none();
+            if hv && self.press && self.act == 0 {
+                self.click_set(S_ENV_LEN_MS, if in_ms { 0.0 } else { 1.0 });
+                self.press = false;
+            }
+        }
+        if !sync || in_ms {
+            self.cell1(S_ENV_LEN, x, y, w, h, "");
+        } else {
+            self.choice_row(S_ENV_LEN_DIV, x, y, w, h, "", &DIV_NAMES);
+        }
+        self.cv.set_font(1);
+        let ty = y + ((h - 8.0) * 0.5).floor();
+        if sync {
+            let hv = self.hit(x, y, lw, h) && self.menu.is_none();
+            self.setc(false);
+            if hv {
+                self.cv.fill(x, y, lw, h);
+                self.cv.setbg();
+            } else {
+                self.cv.boxr(x, y, lw, h);
+            }
+            self.cv.textc(x, ty, lw, if in_ms { "MS" } else { "LEN" });
+            self.setc(false);
+            self.help_slot(S_ENV_LEN_MS, x, y, lw, h);
+        } else {
+            self.setc(false);
+            self.cv.text(x + 3.0, ty, "LEN");
+        }
     }
 
     /// ENV MODE as the two-row choice: the top row lists, the bottom row is a drag slider.
@@ -4954,9 +5002,13 @@ impl<'a> Gui<'a> {
             let mx = x + (mw + 3.0) * k as f32;
             let live = k == 0 || k == 3 || on;
             self.set_dk(if live { bd } else { bd * 0.35 });
-            if self.hit(mx, by, mw, bh) && self.press && self.act == 0 && self.menu.is_none() {
+            // right-click = the range (as the I | O meters); IN and K are THRESHOLD's big handle (SatGate's)
+            if self.hit(mx, by, mw, bh) && self.rpress && self.act == 0 && self.menu.is_none() {
                 self.vu_ri = (self.vu_ri + 1) % VU_RANGES.len();
-                self.press = false;
+                self.rpress = false;
+            }
+            if (k == 0 || k == 1) && key && on {
+                self.thresh_drag(mx, by, mw, bh);
             }
             self.setc(false);
             self.cv.boxr(mx, by, mw, bh);
@@ -5022,6 +5074,42 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
+    /// The IN / K gate meters as THRESHOLD's big handle (SatGate's): press anywhere on the bars and the threshold jumps to the
+    /// pointer, drag up / down moves it (shift = fine, from where the drag is), double-click resets it.
+    fn thresh_drag(&mut self, x: f32, by: f32, w: f32, bh: f32) {
+        const ACT: i32 = 1220;
+        let rng = VU_RANGES[self.vu_ri].0;
+        let (lo, hi) = (self.meta[S_THRESH].min, self.meta[S_THRESH].max);
+        let db_at = |my: f32| (((by + bh - 2.0 - my) / (bh - 3.0)).clamp(0.0, 1.0) * rng - rng).clamp(lo, hi);
+        if self.hit(x, by, w, bh) && self.press && self.act == 0 && self.menu.is_none() {
+            self.press = false;
+            if self.dbl(ACT) {
+                let df = self.meta[S_THRESH].def;
+                self.click_set(S_THRESH, df);
+                return;
+            }
+            self.act = ACT;
+            self.vt1 = S_THRESH;
+            self.vt2 = 0;
+            if !self.shift {
+                let v = db_at(self.my);
+                self.setv(S_THRESH, v);
+            }
+        }
+        if self.act == ACT && self.down {
+            let v = if self.shift {
+                // fine: 0.05 dB per unit from the current value
+                (self.sget(S_THRESH) + (self.s.thr_my - self.my) * 0.05).clamp(lo, hi)
+            } else {
+                db_at(self.my)
+            };
+            if (v - self.sget(S_THRESH)).abs() > 1e-4 {
+                self.setv(S_THRESH, v);
+            }
+        }
+        self.s.thr_my = self.my;
+    }
+
     /// The key filters as a view: the response of KEY HPF + KEY LPF over a log frequency axis (20 Hz .. 20 kHz, 24 dB tall)
     /// with a dot on each cutoff. Drag a dot sideways (the nearer one to the pointer) = that cutoff; the ends are OFF.
     fn key_viz(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -5048,9 +5136,25 @@ impl<'a> Gui<'a> {
         // press: the nearer dot takes the drag
         if self.hit(x, y, w, h) && self.press && self.act == 0 && self.menu.is_none() {
             let which = if (self.mx - fx(hp)).abs() <= (self.mx - fx(lp)).abs() { S_SC_HP } else { S_SC_LP };
-            self.act = 1146;
-            self.vt1 = which;
-            self.vt2 = 0;
+
+            // double-click on a dot resets that cutoff (as its cell, and as SatVerb's band graphs)
+
+            if self.dbl(which as i32) {
+
+                let df = self.meta[which].def;
+
+                self.click_set(which, df);
+
+            } else {
+
+                self.act = 1146;
+
+                self.vt1 = which;
+
+                self.vt2 = 0;
+
+            }
+
             self.press = false;
         }
         let dragging = self.act == 1146;
@@ -5395,6 +5499,12 @@ impl<'a> Gui<'a> {
         }
         self.resize_grip();
         self.help_area("ui_scale", W - 16.0, H - 16.0, 16.0, 16.0);
+        // a right-click on the bare panel: the panel menu (RESET SCALE; more items in later releases)
+        if self.bg_rpress() && self.menu.is_none() && !self.app.editing() {
+            let (mx, my) = (self.mx, self.my);
+            let items = vec![MItem { label: "RESET SCALE".into(), kind: 0, id: 0 }];
+            self.menu = Some(Menu { kind: MenuKind::Panel, x: mx, y: my, items, checked: -1, scroll: 0 });
+        }
         self.menu_draw();
         self.help_draw();
         self.poll_dialog();

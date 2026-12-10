@@ -180,6 +180,8 @@ pub struct SatVerbParams {
     pub gate_arp_retrig: BoolParam,
     #[id = "env_offset"]
     pub env_offset: FloatParam,
+    #[id = "env_len_ms"]
+    pub env_len_ms: BoolParam,
     #[id = "dly_on"]
     pub dly_on: BoolParam,
     #[id = "dly_mode"]
@@ -1057,6 +1059,7 @@ impl SatVerbParams {
             env_len_div: IntParam::new("Env Length Division", 9, IntRange::Linear { min: 0, max: 19 }),
             gate_arp_retrig: BoolParam::new("Gate Arp Retrig", false),
             env_offset: FloatParam::new("Env Offset", 0.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(1.0),
+            env_len_ms: BoolParam::new("Env Length in ms", false),
             dly_on: BoolParam::new("Delay", false),
             dly_mode: IntParam::new("Delay Mode", 0, IntRange::Linear { min: 0, max: 3 }),
             dly_sync: IntParam::new("Delay Sync", 1, IntRange::Linear { min: 0, max: 1 }),
@@ -1546,6 +1549,7 @@ impl SatVerbParams {
             env_len_div: IntParam::new("Env Length Division", over(166).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.env_len_div.value()), IntRange::Linear { min: 0, max: 19 }),
             gate_arp_retrig: BoolParam::new("Gate Arp Retrig", over(168).map(|v| v > 0.5).unwrap_or(self.gate_arp_retrig.value())),
             env_offset: FloatParam::new("Env Offset", over(167).unwrap_or(self.env_offset.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(1.0),
+            env_len_ms: BoolParam::new("Env Length in ms", over(158).map(|v| v > 0.5).unwrap_or(self.env_len_ms.value())),
             dly_on: BoolParam::new("Delay", over(40).map(|v| v > 0.5).unwrap_or(self.dly_on.value())),
             dly_mode: IntParam::new("Delay Mode", over(41).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_mode.value()), IntRange::Linear { min: 0, max: 3 }),
             dly_sync: IntParam::new("Delay Sync", over(42).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_sync.value()), IntRange::Linear { min: 0, max: 1 }),
@@ -2026,6 +2030,7 @@ impl SatVerbParams {
             env_len_div: self.env_len_div.value(),
             gate_arp_retrig: self.gate_arp_retrig.value(),
             env_offset: self.env_offset.value(),
+            env_len_ms: self.env_len_ms.value(),
             dly_on: self.dly_on.value(),
             dly_mode: self.dly_mode.value(),
             dly_sync: self.dly_sync.value(),
@@ -2486,6 +2491,7 @@ impl SatVerbParams {
             166 => self.env_len_div.as_ptr(),
             168 => self.gate_arp_retrig.as_ptr(),
             167 => self.env_offset.as_ptr(),
+            158 => self.env_len_ms.as_ptr(),
             40 => self.dly_on.as_ptr(),
             41 => self.dly_mode.as_ptr(),
             42 => self.dly_sync.as_ptr(),

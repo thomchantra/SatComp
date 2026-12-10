@@ -19,13 +19,13 @@ const IN_OUT: Help = h("I>O", "The output level against the input level over the
 const IN_METER: Help = h("I", "The input level, left and right, with THRESHOLD (accent) and the close level (faint) marked. The readout is the highest peak of the last moment.\n[Drag] THRESHOLD (DRY / EXT): it jumps to the pointer\n[Shift+drag] Fine\n[Double-click] THRESHOLD back to its default\n[Right-click] Cycles the meter range");
 const KEY_METER: Help = h("K", "The key as the detector reads it, after HPF / LPF and RMS SIZE, against the threshold (MIDI and ARP show the gate itself). The square lights while the gate is open.\n[Drag] THRESHOLD (DRY / EXT)\n[Right-click] Cycles the meter range");
 const GATE_METER: Help = h("G", "The gain the gate takes off, hanging from the top (nothing taken = empty). The square lights while it takes more than 1 dB.\n[Right-click] Cycles the meter range");
-const OUT_METER: Help = h("O", "The output level, left and right. The readout is the highest peak of the last moment; it turns accent after an over and holds until clicked.\n[Click readout] Resets the clip hold\n[Right-click] Cycles the meter range");
+const OUT_METER: Help = h("O", "The output level, left and right. The readout is the highest peak of the last moment; it turns accent after an over and holds until clicked.\n[Drag bars] OUT GAIN (the notches mark it)\n[Double-click bars] Resets OUT GAIN\n[Click readout] Resets the clip hold\n[Right-click] Cycles the meter range");
 const THRESH: Help = h("THRESHOLD", "The key level that opens the gate. It is marked on the I and K meters and on the scope; drag either meter, or the scope, up / down to set it.");
 const RMS: Help = h("RMS SIZE", "How the key's level is read: [PEAK] follows every peak, longer windows read the body of the sound and ignore short spikes.");
 const IN_GAIN: Help = h("IN GAIN", "The level into the plug-in, dB, before the gate and the sat (and the key, for DRY).");
 const LOOKAHEAD: Help = h("L.AHEAD", "Delays the audio (not the key) so the gate is already open when a hit arrives: no clipped attacks. Adds latency.");
 const KEY_FILTERS: Help = h("HPF / LPF", "Filters the key, not the audio: raise [HPF] so a bass line does not open a hi-hat gate, lower [LPF] to ignore cymbals on a kick.");
-const KEY_VIZ: Help = h("KEY FILTERS", "The response of HPF and LPF over the key's spectrum; a dot marks each cutoff.\n[Drag a dot sideways] The cutoff (the ends are OFF)");
+const KEY_VIZ: Help = h("KEY FILTERS", "The response of HPF and LPF over the key's spectrum; a dot marks each cutoff.\n[Drag a dot sideways] The cutoff (the ends are OFF)\n[Double-click a dot] Resets that cutoff");
 const GATE_OP: Help = h("GATE | ENVELOPE", "What happens when the key fires. [GATE] opens and closes with ATTACK / HOLD / RELEASE; [ENVELOPE] plays the drawn envelope instead: the same key (or note, or ARP clock) triggers it, REDUCTION is its floor.");
 const ATTACK: Help = h("ATTACK", "How fast the gate opens.");
 const HOLD: Help = h("HOLD", "How long the gate stays open after the key falls under the close level, before it releases.");
