@@ -20,7 +20,7 @@ done
 rm -f "$dist/INSTALL.txt" "$dist/install.sh" "$dist/install.ps1" "$dist/install.cmd" "$dist/uninstall.cmd"
 # joint manual: the per-plug-in manuals (each zip carries its own) joined in suite order, replacing them in the suite zip
 manuals=()
-for d in SatComp SatXComp SatLim SatDiff SatEQ SatFilt; do
+for d in SatComp SatXComp SatLim SatDiff SatEQ SatFilt SatGate SatVerb; do
   m=("$dist/$d"-Manual-v*.pdf)
   [ -f "${m[0]}" ] && manuals+=("${m[0]}")
 done

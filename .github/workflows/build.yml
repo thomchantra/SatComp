@@ -48,6 +48,7 @@ jobs:
               [ -d rust/sateq-plugin ] && list="$list,\"sateq\""
               [ -d rust/satfilt-plugin ] && list="$list,\"satfilt\""
               [ -d rust/satgate-plugin ] && list="$list,\"satgate\""
+              [ -d rust/satverb-plugin ] && list="$list,\"satverb\""
               list="$list]"
               ;;
           esac
@@ -92,7 +93,7 @@ jobs:
         run: |
           # zip name = <Display>-<plug-in version from its Cargo.toml>-<platform>; the plug-in's own version, not the tag
           plugin="${{ matrix.plugin }}"
-          case "$plugin" in satcomp) disp=SatComp ;; satxcomp) disp=SatXComp ;; satlim) disp=SatLim ;; satdiff) disp=SatDiff ;; sateq) disp=SatEQ ;; satfilt) disp=SatFilt ;; satgate) disp=SatGate ;; esac
+          case "$plugin" in satcomp) disp=SatComp ;; satxcomp) disp=SatXComp ;; satlim) disp=SatLim ;; satdiff) disp=SatDiff ;; sateq) disp=SatEQ ;; satfilt) disp=SatFilt ;; satgate) disp=SatGate ;; satverb) disp=SatVerb ;; esac
           ver=$(grep -m1 '^version' "rust/${plugin}-plugin/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')
           # zip layout mirrors the install folders: VST3/<plugin>.vst3, CLAP/<plugin>.clap, INSTALL.txt, LICENSE (+ the manual on the macOS job)
           mkdir -p dist/VST3 dist/CLAP
