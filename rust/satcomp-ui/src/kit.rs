@@ -387,6 +387,39 @@ pub trait Widgets<'c> {
         self.cv().dk = d;
     }
 
+    // ------------------------------------------------------------------ family output-stage style (UI sweep 06)
+    /// The output-stage MIX look: a faint bar behind the cell, its width the share (SatVerb's MIX). Draw before the cell.
+    /// Only for a module's output MIX (SAT MIX, EQ MIX, the plug-in's MIX); a module's output gain is `cell_o` instead.
+    fn mix_fill(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
+        let keep = self.kit().dk;
+        self.set_dk(keep * 0.26);
+        self.setc(false);
+        let t = self.n2t(n, self.sget(n));
+        self.cv().fill(x, y, (t * w).round().max(1.0), h);
+        self.set_dk(keep);
+    }
+
+    /// `cell` with the output-stage MIX fill behind it.
+    fn cell_mix(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
+        self.mix_fill(n, x, y, w, h);
+        self.cell(n, x, y, w, h, lbl);
+    }
+
+    /// `cell1` with the output-stage MIX fill behind it.
+    fn cell1_mix(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
+        self.mix_fill(n, x, y, w, h);
+        self.cell1(n, x, y, w, h, lbl);
+    }
+
+    /// A cell with nothing to set (fewer controls than the grid has cells): a dim outline, no cross (SatVerb's empty cell).
+    fn blank_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let keep = self.kit().dk;
+        self.set_dk(keep * 0.35);
+        self.setc(false);
+        self.cv().boxr(x, y, w, h);
+        self.set_dk(keep);
+    }
+
     // ------------------------------------------------------------------ widgets
     fn cell(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
         self.help_slot(n, x, y, w, h);

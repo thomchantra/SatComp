@@ -2955,9 +2955,9 @@ impl<'a> Gui<'a> {
                 self.setc(false);
                 self.cv.fill(10.0, 521.0, 226.0, 1.0);
                 self.set_dk(if fx_on { bd } else { bd * 0.5 });
-                self.cell(37, 10.0, 527.0, 72.0, 38.0, "COLOR MIX");
+                self.cell_mix(37, 10.0, 527.0, 72.0, 38.0, "COLOR MIX");
                 self.set_dk(bd);
-                self.cell(25, 87.0, 527.0, 72.0, 38.0, "SAT MIX");
+                self.cell_mix(25, 87.0, 527.0, 72.0, 38.0, "SAT MIX");
                 self.out_hp_cell(164.0, 527.0, 72.0, 38.0);
                 self.cell(27, 244.0, 478.0, 62.0, 38.0, "IN GAIN");
                 self.cell_o(22, 244.0, 527.0, 62.0, 38.0, "OUT GAIN");

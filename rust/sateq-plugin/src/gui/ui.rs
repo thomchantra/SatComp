@@ -2255,7 +2255,7 @@ impl<'a> Gui<'a> {
         self.set_dk(1.0);
         // output stage under the column
         self.set_dk(if byp { 0.5 } else { 1.0 });
-        self.cell1(OUT_MIX, RX, BAND_Y, RW, 18.0, "OUT MIX");
+        self.cell1_mix(OUT_MIX, RX, BAND_Y, RW, 18.0, "OUT MIX");
         self.cell_o(OUT_GAIN, RX, GRID_Y, RW, GRID_H, "OUT GAIN");
         self.set_dk(1.0);
     }

@@ -2453,7 +2453,7 @@ impl<'a> Gui<'a> {
             self.cell1(o + TONE, sat_x, rows[0] + 18.0, CELL_W, 20.0, "TONE");
             self.cell1(o + HP, sat_x, rows[1], CELL_W, 19.0, "HP");
             self.cell1(o + LP, sat_x, rows[1] + 18.0, CELL_W, 20.0, "LP");
-            self.cell(o + SAT_MIX, sat_x, rows[2], CELL_W, CELL_H, "SAT MIX");
+            self.cell_mix(o + SAT_MIX, sat_x, rows[2], CELL_W, CELL_H, "SAT MIX");
             self.cell_o(o + SAT_GAIN, sat_x, rows[3], CELL_W, CELL_H, "SAT GAIN");
             // band level after the saturator, in the gap between the saturator and compressor sections
             self.draw_vu(sat_x + CELL_W + 8.0, y0, 24.0, ph);
@@ -2551,7 +2551,7 @@ impl<'a> Gui<'a> {
         }
         self.diff_box(RX, y0 + CELL_P, RW, CELL_H);
         self.help_area("in_out", RX, y0 + CELL_P, RW, CELL_H);
-        self.cell(5, RX, y0 + 2.0 * CELL_P, RW, CELL_H, "MIX");
+        self.cell_mix(5, RX, y0 + 2.0 * CELL_P, RW, CELL_H, "MIX");
         self.cell_o(6, RX, y0 + 3.0 * CELL_P, RW, CELL_H, "OUT GAIN");
     }
 
@@ -2846,7 +2846,7 @@ impl<'a> Gui<'a> {
         let x = VX + EQ_P * 5.0;
         self.cell(EQ_PIVOT, x, y0, EQ_PW, CELL_H, "PIVOT");
         self.cell(EQ_TILT, x, y0 + CELL_P, EQ_PW, CELL_H, "TILT");
-        self.cell(EQ_MIX, x, y0 + 2.0 * CELL_P, EQ_PW, CELL_H, "EQ MIX");
+        self.cell_mix(EQ_MIX, x, y0 + 2.0 * CELL_P, EQ_PW, CELL_H, "EQ MIX");
         self.cell_o(EQ_GAIN, x, y0 + 3.0 * CELL_P, EQ_PW, CELL_H, "EQ GAIN");
     }
 

@@ -2522,11 +2522,7 @@ impl<'a> Gui<'a> {
 
     /// A box with nothing in it (a module with fewer controls than cells), dimmed.
     fn empty_cell(&mut self, x: f32, y: f32) {
-        let keep = self.dk;
-        self.set_dk(keep * 0.35);
-        self.setc(false);
-        self.cv.boxr(x, y, CW, CH);
-        self.set_dk(keep);
+        self.blank_cell(x, y, CW, CH);
     }
 
     /// RATE: ms when FREE, the division (drag / wheel steps, right-click = the list) when SYNC.
@@ -3690,13 +3686,8 @@ impl<'a> Gui<'a> {
         let (va, vb) = (self.sget(na), self.sget(nb));
         let (sa, sb) = (self.fmt(na, va), self.fmt(nb, vb));
         let (ta, tb) = (self.n2t(na, va), self.n2t(nb, vb));
-        // MIX, the hot spot: a faint fill marks it out
-        let keep = self.dk;
-        self.set_dk(keep * 0.26);
-        self.setc(false);
-        let ta0 = self.n2t(na, self.sget(na));
-        self.cv.fill(x, y, (ta0 * w).round().max(1.0), hh + 1.0);
-        self.set_dk(keep);
+        // MIX, the hot spot: the output-stage fill marks it out
+        self.mix_fill(na, x, y, w, hh + 1.0);
         self.setc(act == na as i32);
         self.cv.boxr(x, y, w, hh + 1.0);
         self.cv.set_font(1);
@@ -4849,10 +4840,8 @@ impl<'a> Gui<'a> {
 
     /// A blank cell of the grid: a dim outline, nothing to set.
     fn blank(&mut self, x: f32, y: f32, w: f32, h: f32, bd: f32) {
-        self.set_dk(bd * 0.25);
-        self.setc(false);
-        self.cv.boxr(x, y, w, h);
         self.set_dk(bd);
+        self.blank_cell(x, y, w, h);
     }
 
     /// The MIDI monitor (SOURCE MIDI): the last note event as it arrives, "ON C3 v100 ch1" / "OFF C3", flashing for a moment on each
@@ -5145,14 +5134,8 @@ impl<'a> Gui<'a> {
         self.in_meter(COL_MTR, my, 20.0, mh);
         self.out_meter(COL_MTR + 22.0, my, 20.0, mh);
         let sq = STRIP_H;
-        // the output MIX gets the faint fill too: its width is the share
-        let keep = self.dk;
-        self.set_dk(keep * 0.26);
-        self.setc(false);
-        let tm = self.n2t(S_MIX, self.sget(S_MIX));
-        self.cv.fill(COL_MTR, STRIP_Y, (tm * sq).round().max(1.0), STRIP_H);
-        self.set_dk(keep);
-        self.cell(S_MIX, COL_MTR, STRIP_Y, sq, STRIP_H, "MIX");
+        // the output MIX gets the output-stage fill too: its width is the share
+        self.cell_mix(S_MIX, COL_MTR, STRIP_Y, sq, STRIP_H, "MIX");
 
         // ---------- OUTPUT: [#][GATE], correlation + goniometer, FREEZE + MODE, FREE | SYNC RATE, FILTER / DECAY, OUT GAIN
         self.route_num(GTE, COL_OUT, TAG_Y, order);

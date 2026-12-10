@@ -2576,7 +2576,7 @@ impl<'a> Gui<'a> {
         self.cell2(3, 69, 78.0, 196.0, 62.0, 38.0, "BIAS", "ASYM");
         self.cell2(4, 5, 10.0, 240.0, 62.0, 38.0, "HP", "LP");
         self.cell(6, 78.0, 240.0, 62.0, 38.0, "TONE");
-        self.cell(25, 10.0, 284.0, 62.0, 38.0, "SAT MIX");
+        self.cell_mix(25, 10.0, 284.0, 62.0, 38.0, "SAT MIX");
         self.cell_o(27, 78.0, 284.0, 62.0, 38.0, "SAT GAIN");
         self.sat_vu(144.0, 196.0, 5.0, 126.0);
         self.help_area("sat_vu", 142.0, 196.0, 9.0, 126.0);
@@ -2659,7 +2659,7 @@ impl<'a> Gui<'a> {
         self.diff_box(464.0, 146.0, 86.0, 38.0);
         self.help_area("in_out", 464.0, 146.0, 86.0, 38.0);
         self.cell(20, 464.0, 196.0, 86.0, 38.0, "MAKEUP");
-        self.cell(21, 464.0, 240.0, 86.0, 38.0, "MIX");
+        self.cell_mix(21, 464.0, 240.0, 86.0, 38.0, "MIX");
         self.cell_o(22, 464.0, 284.0, 86.0, 38.0, "OUT GAIN");
 
         self.resize_grip();

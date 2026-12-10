@@ -1473,16 +1473,6 @@ impl<'a> Gui<'a> {
         }
     }
 
-    /// The family's mix fill: a faint bar behind a MIX cell, its width the share (SatVerb's MIX look, family-wide).
-    fn mix_fill(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
-        let keep = self.dk;
-        self.set_dk(keep * 0.26);
-        self.setc(false);
-        let t = self.n2t(n, self.sget(n));
-        self.cv.fill(x, y, (t * w).round().max(1.0), h);
-        self.set_dk(keep);
-    }
-
     /// GATE | ENVELOPE: the operation, two stacked buttons in one cell (the lit one is the current).
     fn op_switch(&mut self, x: f32, y: f32, w: f32, h: f32, envop: bool) {
         let hh = (h * 0.5).floor();
@@ -1510,10 +1500,8 @@ impl<'a> Gui<'a> {
 
     /// A blank cell of the grid: a dim outline, nothing to set.
     fn blank(&mut self, x: f32, y: f32, w: f32, h: f32, bd: f32) {
-        self.set_dk(bd * 0.25);
-        self.setc(false);
-        self.cv.boxr(x, y, w, h);
         self.set_dk(bd);
+        self.blank_cell(x, y, w, h);
     }
 
     /// ENV MODE as the two-row choice: the top row lists, the bottom row is a drag slider.
@@ -2526,8 +2514,7 @@ impl<'a> Gui<'a> {
             self.click_set(S_INVERT, if inv { 0.0 } else { 1.0 });
         }
         self.help_slot(S_INVERT, COL_OUT, R2, OUT_W, hh);
-        self.mix_fill(S_MIX, COL_OUT, R2 + hh, OUT_W, CH - hh);
-        self.cell1(S_MIX, COL_OUT, R2 + hh, OUT_W, CH - hh, "MIX");
+        self.cell1_mix(S_MIX, COL_OUT, R2 + hh, OUT_W, CH - hh, "MIX");
         self.cell_o(S_OUT_GAIN, COL_OUT, R3, OUT_W, CH, "OUT GAIN");
     }
 

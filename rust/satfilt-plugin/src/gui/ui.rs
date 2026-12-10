@@ -1832,17 +1832,6 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ small components (pass 3)
-    /// A dimmed blank cell with a cross: the control does not apply here.
-    fn x_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let prev = self.kit.dk;
-        self.set_dk(prev * 0.4);
-        self.setc(false);
-        self.cv.boxr(x, y, w, h);
-        self.cv.line(x, y, x + w - 1.0, y + h - 1.0);
-        self.cv.line(x, y + h - 1.0, x + w - 1.0, y);
-        self.set_dk(prev);
-    }
-
     /// Dropdown / stepped-slider combo for a choice slot: the top button shows the label and opens the list, the bottom is a
     /// stepped slider (drag or wheel steps, a line below shows the position like any slider) that reads the current value.
     fn combo(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, label: &str, names: &[&str]) {
@@ -2074,7 +2063,7 @@ impl<'a> Gui<'a> {
         self.set_dk(dk_a);
         self.cell1(self.sl(S_SAT_HP), rx, row(6.0), cw, ROW_H, "HP");
         self.cell1(self.sl(S_SAT_LP), rx, row(7.0), cw, ROW_H, "LP");
-        self.cell(self.sl(S_SAT_MIX), c2, row(6.0), cw, ROW_P + ROW_H, "SAT MIX");
+        self.cell_mix(self.sl(S_SAT_MIX), c2, row(6.0), cw, ROW_P + ROW_H, "SAT MIX");
         self.set_dk(prev);
     }
 
@@ -2144,14 +2133,14 @@ impl<'a> Gui<'a> {
                     self.help_area(&format!("fx:{ty}:{l}"), x, y, KW, tall);
                 }
                 // an unused slot; a column with both slots unused is one tall X
-                None if k % 2 == 0 && cells.get(k + 1).is_none() => self.x_cell(x, y, KW, row(8.0) - 3.0 - y),
+                None if k % 2 == 0 && cells.get(k + 1).is_none() => self.blank_cell(x, y, KW, row(8.0) - 3.0 - y),
                 None if k % 2 == 1 && cells.get(k - 1).is_none() => {}
-                None => self.x_cell(x, y, KW, tall),
+                None => self.blank_cell(x, y, KW, tall),
             }
         }
         self.cell1(self.sl(S_FX_HP), colx(3), row(4.0), KW, ROW_H, "HP");
         self.cell1(self.sl(S_FX_LP), colx(3), row(5.0), KW, ROW_H, "LP");
-        self.cell(self.sl(S_FX_MIX), colx(3), row(6.0), KW, tall, "COLOR MIX");
+        self.cell_mix(self.sl(S_FX_MIX), colx(3), row(6.0), KW, tall, "COLOR MIX");
         self.set_dk(prev);
     }
 
@@ -2626,7 +2615,7 @@ impl<'a> Gui<'a> {
         let mut slot4_p: Option<usize> = None;
         if fam <= 5 {
             if famf == Family::K35 {
-                self.x_cell(colx(3), KY, kw, KH);
+                self.blank_cell(colx(3), KY, kw, KH);
             } else {
                 let n = max_slope(famf) + 1;
                 self.combo(self.sl(S_SLOPE), colx(3), KY, kw, KH, "SLOPE", &SLOPE_NAMES[..n]);
@@ -2636,7 +2625,7 @@ impl<'a> Gui<'a> {
             self.help_fam(fam, plabels[i], colx(3), KY, kw, KH);
             slot4_p = Some(i);
         } else {
-            self.x_cell(colx(3), KY, kw, KH);
+            self.blank_cell(colx(3), KY, kw, KH);
         }
         // row 3: the shape group (the mode slider with its shortcuts) fills the width the family cells leave; the mode class
         // dropdown is gone (NOTCH is not reachable from the editor)
@@ -2687,7 +2676,7 @@ impl<'a> Gui<'a> {
                 self.help_fam(fam, "mode", X0, R3Y, shw, ROW_P + ROW_H);
             }
         } else {
-            self.x_cell(X0, R3Y, kw, R3H);
+            self.blank_cell(X0, R3Y, kw, R3H);
         }
         // the cells right of the shape group; whatever is left is padded with a crossed cell
         let mut col = if has_mode && btns.is_empty() { 1 } else { 4 - extras.len() };
@@ -2704,7 +2693,7 @@ impl<'a> Gui<'a> {
         }
         if col < 4 {
             let ex = colx(col);
-            self.x_cell(ex, R3Y, X0 + LW - ex, R3H);
+            self.blank_cell(ex, R3Y, X0 + LW - ex, R3H);
         }
     }
 
@@ -2730,8 +2719,8 @@ impl<'a> Gui<'a> {
         self.in_vu(SX, my, 29.0, mh);
         self.out_vu(SX + 33.0, my, 29.0, mh);
         self.help_area("meters", SX, my, SW, mh);
-        self.cell(S_MIX, SX, mix_y, SW, 38.0, "MIX");
-        self.cell(S_OUT_GAIN, SX, out_y, SW, 38.0, "OUT GAIN");
+        self.cell_mix(S_MIX, SX, mix_y, SW, 38.0, "MIX");
+        self.cell_o(S_OUT_GAIN, SX, out_y, SW, 38.0, "OUT GAIN");
     }
 
     /// Dry input level, vertical, hatched (every other row); click the bars to cycle the range, the IN lamp lights for 1 s after
@@ -3104,7 +3093,7 @@ impl<'a> Gui<'a> {
             self.cell1(id(self, MF_ATK), colx(3), row(6.0), KW, ROW_H, "ATK");
             self.cell1(id(self, MF_REL), colx(3), row(7.0), KW, ROW_H, "REL");
         } else {
-            self.x_cell(colx(3), row(4.0), KW, row(8.0) - 3.0 - row(4.0));
+            self.blank_cell(colx(3), row(4.0), KW, row(8.0) - 3.0 - row(4.0));
         }
         self.cell1(id(self, MF_DEPTH), colx(0), row(6.0), KW, ROW_H, "DEPTH");
         let dir = self.ival(id(self, MF_DIR)).clamp(0, 2) as usize;

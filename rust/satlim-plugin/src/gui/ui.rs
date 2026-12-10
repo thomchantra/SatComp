@@ -1810,7 +1810,7 @@ impl<'a> Gui<'a> {
                 self.cell2(3, 33, 78.0, 368.0, 62.0, 38.0, "BIAS", "ASYM");
                 self.cell2(4, 5, 10.0, 410.0, 62.0, 38.0, "HP", "LP");
                 self.cell(6, 78.0, 410.0, 62.0, 38.0, "TONE");
-                self.cell(25, 10.0, 452.0, 62.0, 38.0, "SAT MIX");
+                self.cell_mix(25, 10.0, 452.0, 62.0, 38.0, "SAT MIX");
                 self.cell_o(27, 78.0, 452.0, 62.0, 38.0, "SAT GAIN");
             }
             // sat out, GR and output meters
