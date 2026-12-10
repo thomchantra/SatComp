@@ -46,6 +46,14 @@ pub(crate) fn run_frame(ctx: &egui::Context, setter: &nih_plug::prelude::ParamSe
     let painter = ctx.layer_painter(LayerId::background());
     let cv = Canvas::new(&painter, ppp, ox, oy, s, st.colors(), st.face);
     painter.rect_filled(screen, 0.0, cv.bg_color());
+    // theme editor: the viewport and meters read the preview data (the real shared state is not touched)
+    let ds = st.dummy_shared.clone();
+    let shared: &Shared = if st.app.editing() {
+        st.fill_dummy();
+        &ds
+    } else {
+        shared
+    };
     let env = Env { params, setter, shared };
     let mut g = Gui { s: st, cv, env };
     g.frame();

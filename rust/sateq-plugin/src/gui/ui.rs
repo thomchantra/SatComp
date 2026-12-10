@@ -31,6 +31,8 @@ const VX: f32 = 126.0;
 const VY: f32 = 56.0;
 const VW: f32 = 530.0;
 const VH: f32 = 190.0;
+/// the theme editor's plate over the viewport: two thirds of it (the rest shows the spectrum preview)
+const THEME_W: f32 = (VW * 2.0 / 3.0) as i32 as f32;
 /// right column
 const RX: f32 = 664.0;
 const RW: f32 = 116.0;
@@ -182,6 +184,8 @@ const MENU_ROWS: usize = 14;
 
 pub struct State {
     pub kit: Kit,
+    /// the theme editor's preview: steady noise in the taps and still meters, so the viewport's spectrum shows while editing
+    dummy_shared: Arc<Shared>,
     app: AppState,
     pub pal: usize,
     pub light: bool,
@@ -261,6 +265,22 @@ fn version_short() -> String {
 }
 
 impl State {
+    /// While the theme editor is open: its preview data (pink noise through a gentle high cut in the spectrum taps, still
+    /// meters), refreshed for this frame; None otherwise (the frame reads the real shared state).
+    pub fn preview_shared(&self) -> Option<Arc<Shared>> {
+        if !self.app.editing() {
+            return None;
+        }
+        let d = &self.dummy_shared;
+        satcomp_dsp::TapRing::fill_mock(&d.tap_dry, &d.tap_out, 48000.0, 5000.0, 0.9);
+        satcomp_dsp::TapRing::fill_mock(&d.tap_s_dry, &d.tap_s_out, 48000.0, 5000.0, 0.9);
+        d.opk[0].store(0.8, Ordering::Relaxed);
+        d.opk[1].store(0.6, Ordering::Relaxed);
+        d.io_db.store(-1.2, Ordering::Relaxed);
+        d.rms_db.store(-14.0, Ordering::Relaxed);
+        Some(d.clone())
+    }
+
     pub fn new(params: &SatEqParams) -> Self {
         let mut kit = Kit::new(SLOTS);
         for &(n, _, mn, mx, df) in TABLE {
@@ -302,6 +322,7 @@ impl State {
         let pal = app.restore_custom(pal, &params.custom_theme.lock());
         params.palette_v2.store(pal as i32, Ordering::Relaxed);
         Self {
+            dummy_shared: Arc::new(Shared::new()),
             kit,
             app,
             pal,
@@ -2768,15 +2789,22 @@ impl<'a> Gui<'a> {
 
         self.header(ss, os_i, byp);
 
-        // viewport: About / Preferences / Changelog replace it and the band row (the sidebar and right column stay), the theme
-        // editor puts its cells in the viewport
+        // viewport: About / Preferences / Changelog replace it and the band row (the sidebar and right column stay); the theme
+        // editor draws the EQ view over its preview data and covers its left two thirds with a plate for its cells, so the right
+        // third stays as the spectrum preview
         let about = self.app.about > 0;
         self.set_dk(if byp { 0.5 } else { 1.0 });
         if about {
             self.draw_about(Rect::new(VX, VY + 22.0, VW, COL_BOTTOM - VY - 22.0), byp);
         } else if editing {
             self.set_dk(1.0);
-            self.theme_cells(CellGrid { x0: VX + 10.0, y0: VY + 30.0, cw: 120.0, ch: 38.0, px: 130.0, py: 46.0 });
+            self.draw_eq(VX, VY, VW, VH);
+            self.setc(false);
+            self.cv.setbg();
+            self.cv.fill(VX, VY, THEME_W, VH);
+            self.setc(false);
+            self.cv.boxr(VX, VY, THEME_W, VH);
+            self.theme_cells(CellGrid { x0: VX + 8.0, y0: VY + 30.0, cw: 82.0, ch: 38.0, px: 86.0, py: 46.0 });
         } else {
             self.help_area("eq_graph", VX, VY, VW, VH);
             self.draw_eq(VX, VY, VW, VH);
@@ -2795,8 +2823,8 @@ impl<'a> Gui<'a> {
         self.poll_dialog();
         self.run_pending();
         if editing {
-            // the colour picker / on-screen keyboard sit over the viewport, live on top of the masked page
-            let over = Rect::new(VX + ((VW - 266.0) * 0.5).floor(), VY + ((VH - 128.0) * 0.5).floor(), 266.0, 128.0);
+            // the colour picker / on-screen keyboard sit over the cells' plate (the spectrum third stays visible)
+            let over = Rect::new(VX + ((THEME_W - 266.0) * 0.5).floor(), VY + ((VH - 128.0) * 0.5).floor(), 266.0, 128.0);
             self.unmask_in();
             let osk = self.app.osk_open();
             if osk {

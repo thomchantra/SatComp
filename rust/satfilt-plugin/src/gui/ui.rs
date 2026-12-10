@@ -55,6 +55,8 @@ const SATW: f32 = 2.0 * KW + 4.0;
 /// draft 4 (internal spec 18.2): the tab row (SATURATE | MODULATE | COLOR) sits at SY, the tab's content (8 rows) under it
 const TY: f32 = SY + ROW_P;
 const BOT: f32 = TY + 8.0 * ROW_P - 3.0;
+/// the theme editor's 3 rows of cells, centred in the tab panel
+const THEME_Y: f32 = TY + ((BOT - TY - (2.0 * 42.0 + 38.0)) * 0.5).floor();
 /// EQ view drags: a band node (+ band), the pivot, the tilt, the selected band's Q bracket
 const ACT_EQ_NODE: i32 = 1200;
 const ACT_EQ_PIVOT: i32 = 1210;
@@ -177,6 +179,8 @@ struct Vu {
 
 pub struct State {
     pub kit: Kit,
+    /// the theme editor's preview: steady noise in the taps and still meters, so the viewport shows a spectrum while editing
+    pub dummy_shared: Arc<Shared>,
     pub app: AppState,
     pub pal: usize,
     pub light: bool,
@@ -265,6 +269,20 @@ impl DerefMut for State {
 }
 
 impl State {
+    /// The theme editor's preview data: a resonant low-pass on pink noise in the spectrum taps, still meters (call per frame:
+    /// the meters are read by swapping).
+    pub fn fill_dummy(&self) {
+        let d = &self.dummy_shared;
+        satcomp_dsp::TapRing::fill_mock(&d.tap_dry, &d.tap_out, 48000.0, 700.0, 2.5);
+        satcomp_dsp::TapRing::fill_mock(&d.tap_dry_s, &d.tap_out_s, 48000.0, 700.0, 2.5);
+        for (i, v) in [0.7, 0.6].into_iter().enumerate() {
+            d.ipk[i].store(v, Ordering::Relaxed);
+            d.opk[i].store(v * 0.8, Ordering::Relaxed);
+        }
+        d.gr.store(1.5, Ordering::Relaxed);
+        d.io_db.store(-2.9, Ordering::Relaxed);
+    }
+
     /// Tests: the EQ view is up / the tab under the tab row.
     #[cfg(test)]
     pub(crate) fn eq_view_open(&self) -> bool {
@@ -273,6 +291,11 @@ impl State {
     #[cfg(test)]
     pub(crate) fn tab_open(&self) -> usize {
         self.tab
+    }
+    /// Tests: the analysers' columns (output, dry) as the viewport would draw them `n` wide.
+    #[cfg(test)]
+    pub(crate) fn spec_columns(&self, n: usize) -> (Vec<f32>, Vec<f32>) {
+        (self.spec.columns(n, 48000.0), self.spec_dry.columns(n, 48000.0))
     }
 
     /// The cached response of scene `sc` (tests: a new address = it was recomputed).
@@ -351,6 +374,7 @@ impl State {
         let pal = params.palette_v2.load(Ordering::Relaxed).max(0) as usize;
         let pal = app.restore_custom(pal, &params.custom_theme.lock().clone());
         Self {
+            dummy_shared: Arc::new(Shared::new()),
             kit,
             app,
             pal,
@@ -4085,16 +4109,13 @@ impl<'a> Gui<'a> {
         let byp = self.sget(S_BYPASS) > 0.5;
         self.header(byp);
 
-        // About / Preferences / Changelog replace the viewport and everything under it (the right column stays), the theme
-        // editor puts its cells in the viewport
+        // About / Preferences / Changelog replace the viewport and everything under it (the right column stays); the theme
+        // editor keeps the viewport (its preview spectrum) and puts its cells in the tab panel
         let about = self.app.about > 0;
         self.set_dk(if byp { 0.5 } else { 1.0 });
         if about {
             let bottom = BOT;
             self.draw_about(Rect::new(X0, VY + 22.0, LW, bottom - VY - 22.0), byp);
-        } else if editing {
-            self.set_dk(1.0);
-            self.theme_cells(CellGrid { x0: X0, y0: VY + 14.0, cw: 78.0, ch: 38.0, px: 84.0, py: 42.0 });
         } else {
             if self.eq_view {
                 self.help_area("eq_view", X0, VY, LW, VH - 14.0);
@@ -4122,10 +4143,15 @@ impl<'a> Gui<'a> {
             self.cv.fill(X0 + LW + 4.0, KY, 1.0, BOT - KY);
             self.set_dk(prev);
             self.tab_row();
-            match self.tab {
-                0 => self.sat_panel(),
-                1 => self.mod_panel(),
-                _ => self.color_panel(),
+            if editing {
+                self.set_dk(1.0);
+                self.theme_cells(CellGrid { x0: X0, y0: THEME_Y, cw: KW, ch: 38.0, px: KW + 4.0, py: 42.0 });
+            } else {
+                match self.tab {
+                    0 => self.sat_panel(),
+                    1 => self.mod_panel(),
+                    _ => self.color_panel(),
+                }
             }
         }
         self.strip();
@@ -4136,8 +4162,8 @@ impl<'a> Gui<'a> {
         self.help_draw();
         self.run_pending();
         if editing {
-            // the colour picker / on-screen keyboard sit over the viewport, live on top of the masked page
-            let over = Rect::new(X0 + ((LW - 266.0) * 0.5).floor(), VY + ((VH - 128.0) * 0.5).floor(), 266.0, 128.0);
+            // the colour picker / on-screen keyboard sit over the tab panel (the viewport stays visible as the preview)
+            let over = Rect::new(X0 + ((LW - 266.0) * 0.5).floor(), TY + ((BOT - TY - 128.0) * 0.5).floor(), 266.0, 128.0);
             self.unmask_in();
             let osk = self.app.osk_open();
             if osk {

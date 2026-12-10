@@ -45,6 +45,44 @@ impl Default for TapRing {
     }
 }
 
+impl TapRing {
+    /// Theme-editor preview audio for a spectrum view: `dry` gets steady pink noise, `out` the same through a resonant 2-pole
+    /// low-pass at `cut_hz` (`q` 0.5 = plain, higher = a peak at the cut), so the line, the gain-difference shading (cut highs)
+    /// and the resonance all show without any audio playing. Filled once (a dry ring that already moved is left alone); both
+    /// write heads are parked, so an analyser reads one still picture.
+    pub fn fill_mock(dry: &TapRing, out: &TapRing, sr: f32, cut_hz: f32, q: f32) {
+        if dry.w.load(Ordering::Relaxed) != 0 {
+            return;
+        }
+        let mut seed: u32 = 0x1234_5678;
+        let (mut b0, mut b1, mut b2) = (0.0f32, 0.0f32, 0.0f32);
+        // trapezoidal SVF low-pass
+        let g = (std::f32::consts::PI * (cut_hz / sr).min(0.45)).tan();
+        let k = 1.0 / q.max(0.1);
+        let a1 = 1.0 / (1.0 + g * (g + k));
+        let (a2, a3) = (g * a1, g * g * a1);
+        let (mut ic1, mut ic2) = (0.0f32, 0.0f32);
+        for i in 0..Self::LEN {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let wn = (seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
+            // Paul Kellet's economy pink filter
+            b0 = 0.99765 * b0 + wn * 0.099_046;
+            b1 = 0.963 * b1 + wn * 0.296_516_4;
+            b2 = 0.57 * b2 + wn * 1.052_691_3;
+            let x = (b0 + b1 + b2 + wn * 0.1848) * 0.15;
+            let v3 = x - ic2;
+            let v1 = a1 * ic1 + a2 * v3;
+            let v2 = ic2 + a2 * ic1 + a3 * v3;
+            ic1 = 2.0 * v1 - ic1;
+            ic2 = 2.0 * v2 - ic2;
+            dry.buf[i].store(x.to_bits(), Ordering::Relaxed);
+            out.buf[i].store(v2.to_bits(), Ordering::Relaxed);
+        }
+        dry.w.store(Self::LEN * 3, Ordering::Release);
+        out.w.store(Self::LEN * 3, Ordering::Release);
+    }
+}
+
 /// Lock-free ring of animation values per 2 ms bucket (the same cadence as `ScopeRing`), for the editor's moving elements: the
 /// saturator's live dot, the compressor's level dots, the gain-difference bar, the morph position. Each bucket holds `CH` values:
 /// peak channels carry the bucket's maximum (the editor applies the decay), state channels the value at the end of the bucket.
