@@ -11,7 +11,7 @@
 use satcomp_ui::canvas::Canvas;
 use satcomp_ui::spectrum::Spectrum;
 use satcomp_ui::kit::{Kit, Meta, Widgets};
-use satcomp_ui::appearance::{AppState, AppearanceUi, Rect};
+use satcomp_ui::appearance::{AppState, AppearanceUi, CellGrid, Rect};
 use crate::params::{SatGateParams, SLOTS, TABLE};
 use crate::presets::{self, Preset};
 use crate::Shared;
@@ -2361,8 +2361,10 @@ impl<'a> Gui<'a> {
         }
         self.help_slot(S_CUE, COL_IN, ROW2, CW, 16.0);
         self.set_dk(bd);
-        self.drop(S_SOURCE, COL_KEY, ROW2, 98.0, 16.0, "SOURCE", &SOURCES, false);
         let retrig = d.arp_retrig;
+        // a page's tab row takes this row's middle (CUE and I>O stay)
+        if !about {
+        self.drop(S_SOURCE, COL_KEY, ROW2, 98.0, 16.0, "SOURCE", &SOURCES, false);
         let note_on = midi || (arp && retrig);
         self.dim_if(!note_on, bd);
         self.rclick_list(S_NOTE, 186.0, ROW2, 74.0, 16.0, None);
@@ -2387,6 +2389,8 @@ impl<'a> Gui<'a> {
         }
         self.set_dk(bd);
         self.map_button(444.0, ROW2, 68.0, 16.0);
+        }
+        self.set_dk(bd);
         self.in_out(COL_OUT, ROW2, OUT_W, 16.0);
         // ---------- the meters either side of the viewport
         self.input_meters(COL_IN, DISP_Y, R1 - 8.0 - DISP_Y);
@@ -2424,16 +2428,15 @@ impl<'a> Gui<'a> {
             }
             self.scope_row(vx, DISP_Y + sh + 2.0, vw);
         }
-        if about {
-            return;
-        }
-        // ---------- INPUT column and the key column
+        // ---------- INPUT column (stays under a page) and the key column
         self.set_dk(bd);
         self.dim_if(!key, bd);
         self.cell(S_THRESH, COL_IN, R1, CW, CH, "THRESHOLD");
         self.cell(S_RMS, COL_IN, R2, CW, CH, "RMS SIZE");
         self.set_dk(bd);
         self.cell(S_IN_GAIN, COL_IN, R3, CW, CH, "IN GAIN");
+        let editing = self.app.editing();
+        if !about {
         self.cell(S_LA, COL_KEY, R1, CW, CH, "L.AHEAD");
         self.dim_if(!key, bd);
         self.key_viz(COL_KEY, R2, CW, CH);
@@ -2442,8 +2445,11 @@ impl<'a> Gui<'a> {
         self.set_dk(bd);
         self.setc(false);
         self.cv.fill(DIV_X, R1, 1.0, R3 + CH - R1);
-        // ---------- the hub (the MIDI MAP page puts its cells in rows 1 and 2)
+        // ---------- the hub (the MIDI MAP page puts its cells in rows 1 and 2; the theme editor its cells in all three rows)
         let map = self.env.params.hub_tab.load(Ordering::Relaxed) == 1;
+        if editing {
+            self.theme_cells(CellGrid { x0: hx(0), y0: R1, cw: CW, ch: CH, px: HS, py: R2 - R1 });
+        } else {
         if map {
             self.map_cells(bd);
         }
@@ -2505,7 +2511,9 @@ impl<'a> Gui<'a> {
         self.mode_depth(MODE_X, R3, MODE_W, CH);
         self.set_dk(bd);
         self.comp_cell(hx(4), R3, CW, CH);
-        // ---------- OUTPUT
+        }
+        }
+        // ---------- OUTPUT (stays under a page)
         self.set_dk(bd);
         self.midi_out(COL_OUT, R1, OUT_W, CH, bd);
         self.set_dk(bd);

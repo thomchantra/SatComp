@@ -449,3 +449,24 @@ fn mute_sits_under_the_output_meter() {
     r.click(556.0, 236.0);
     assert_eq!(r.log(), vec!["Mute 1.000".to_string()]);
 }
+
+/// NEW THEME used to open an editor with no controls (UI sweep 06): the theme cells sit in the hub rows, THEME NAME opens the
+/// on-screen keyboard, and the physical keyboard types into it (Enter = OK).
+#[test]
+fn the_theme_editor_has_its_cells_and_the_keyboard_types() {
+    use satcomp_ui::appearance::ThemeEdit;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.st.app.edit = Some(ThemeEdit::blank());
+    r.frame(vec![]);
+    // THEME NAME: the name cell spans hub columns 0-1 of row 3 (x 160..296, y 344..382)
+    r.click(228.0, 363.0);
+    assert!(r.st.app.osk_open(), "THEME NAME opens the keyboard");
+    r.frame(vec![Event::Text("tape".into())]);
+    r.frame(vec![Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    r.frame(vec![]);
+    assert!(!r.st.app.osk_open(), "Enter closes the keyboard");
+    assert_eq!(r.st.app.edit.as_ref().map(|e| e.name().to_string()), Some("TAPE".to_string()));
+}

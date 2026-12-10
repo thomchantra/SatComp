@@ -406,6 +406,11 @@ impl ThemeEdit {
     pub fn blank() -> Self {
         Self { name: String::new(), col: [[0.0; 3], [1.0; 3], [1.0, 0.0, 0.0], [1.0; 3], [0.0; 3], [1.0, 0.0, 0.0]], preview_light: false, index: None, picker: None, osk: None }
     }
+
+    /// The name typed so far (empty = "Custom").
+    pub fn name(&self) -> &str {
+        &self.name
+    }
 }
 
 /// One line of the scrolling About / Changelog text. Head = version title (+ rule), takes the next Pad row too.
