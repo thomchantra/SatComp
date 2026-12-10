@@ -54,15 +54,15 @@
     "hi_shape": 2.0,
     "hi_solo": 0.0,
     "hi_speed": 50.0,
-    "hi_thresh": -21.8,
+    "hi_thresh": -21.800001,
     "hi_tone": 20000.0,
     "lim_on": 1.0,
     "lo_attack": 45.05,
     "lo_bias": 0.0,
-    "lo_comp_gain": 7.3,
+    "lo_comp_gain": 7.299999,
     "lo_comp_mix": 100.0,
     "lo_delta": 0.0,
-    "lo_detector": 30.0,
+    "lo_detector": 30.000002,
     "lo_drive": 28.5,
     "lo_ff_fb": 0.0,
     "lo_gr_dist": 0.0,
@@ -83,10 +83,10 @@
     "lookahead": 0.0,
     "mh_attack": 14.71,
     "mh_bias": 12.0,
-    "mh_comp_gain": 4.1,
+    "mh_comp_gain": 4.1000004,
     "mh_comp_mix": 100.0,
     "mh_delta": 0.0,
-    "mh_detector": 30.0,
+    "mh_detector": 30.000002,
     "mh_drive": 30.5,
     "mh_ff_fb": 36.0,
     "mh_gr_dist": 0.0,
@@ -104,12 +104,12 @@
     "mh_speed": 0.0,
     "mh_thresh": -21.2,
     "mh_tone": 20000.0,
-    "mid_attack": 20.69,
+    "mid_attack": 20.689999,
     "mid_bias": 0.0,
-    "mid_comp_gain": 8.3,
+    "mid_comp_gain": 8.299999,
     "mid_comp_mix": 51.0,
     "mid_delta": 0.0,
-    "mid_detector": 30.0,
+    "mid_detector": 30.000002,
     "mid_drive": 0.0,
     "mid_ff_fb": 0.0,
     "mid_gr_dist": 0.0,
@@ -168,20 +168,20 @@
         -1.0
       ],
       [
-        -0.8258,
-        0.8557
+        -0.82581776,
+        0.8556701
       ],
       [
-        -0.3183,
-        -0.0942
+        -0.31834114,
+        -0.09420121
       ],
       [
-        0.3183,
-        0.0942
+        0.31834114,
+        0.09420121
       ],
       [
-        0.8258,
-        -0.8557
+        0.82581776,
+        -0.8556701
       ],
       [
         1.0,

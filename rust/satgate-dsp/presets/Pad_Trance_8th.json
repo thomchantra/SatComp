@@ -1,0 +1,14 @@
+{
+  "format": "satgate-preset",
+  "version": 1,
+  "name": "Pad_Trance_8th",
+  "params": {
+    "source": 3.0,
+    "sync": 1.0,
+    "rate_div": 6.0,
+    "duty": 60.0,
+    "smooth": 25.0,
+    "reduction": -36.0,
+    "sat_on": 0.0
+  }
+}

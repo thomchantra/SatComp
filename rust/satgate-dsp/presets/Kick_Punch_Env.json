@@ -1,0 +1,19 @@
+{
+  "format": "satgate-preset",
+  "version": 1,
+  "name": "Kick_Punch_Env",
+  "params": {
+    "gate_op": 1.0,
+    "env_mode": 0.0,
+    "len_ms": 1.0,
+    "env_len": 120.0,
+    "thresh": -24.0,
+    "sc_lp": 200.0,
+    "lookahead": 1.0,
+    "reduction": -30.0,
+    "drive": 30.0,
+    "vol_sat": 40.0,
+    "comp": 30.0,
+    "comp_speed": 60.0
+  }
+}

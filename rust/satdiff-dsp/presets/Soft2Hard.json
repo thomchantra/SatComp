@@ -6,7 +6,7 @@
     "ab": 0.0,
     "bias": 0.0,
     "bias_b": 0.0,
-    "drive": 15.0,
+    "drive": 15.000001,
     "drive_b": 55.5,
     "fx_delay": 2.0,
     "fx_depth": 50.0,

@@ -1,0 +1,19 @@
+{
+  "format": "satgate-preset",
+  "version": 1,
+  "name": "Snare_Room_Cut",
+  "params": {
+    "thresh": -26.0,
+    "sc_hp": 180.0,
+    "sc_lp": 8000.0,
+    "lookahead": 1.5,
+    "attack": 0.2,
+    "hold": 25.0,
+    "release": 70.0,
+    "reduction": -80.0,
+    "hyst": 5.0,
+    "stage": 1.0,
+    "shape": 0.0,
+    "drive": 15.0
+  }
+}
