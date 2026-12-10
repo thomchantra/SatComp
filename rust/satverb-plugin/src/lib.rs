@@ -215,12 +215,21 @@ pub struct SatVerb {
     /// the drawn curves last read (the audio thread keeps them when the editor holds the lock)
     last_curves: [satcomp_dsp::shapers::Curve; satverb_dsp::chain::MEMBERS],
     last_env: satcomp_dsp::shapers::Curve,
+    /// samples since the output last carried sound (above QUIET_LEVEL): drives the tail reported to the host
+    quiet: u64,
+    sr: f64,
 }
+
+/// Output below this (-140 dBFS) counts as silent for the tail report.
+const QUIET_LEVEL: f32 = 1e-7;
+/// The longest silent stretch a chain can still hold sound through (DELAY 4 s + GRAIN DELAY 3.5 s + pre-delay, in
+/// series), plus a margin: the host is told the tail runs this long past the last sound out.
+const TAIL_HOLD_S: f64 = 10.0;
 
 impl Default for SatVerb {
     fn default() -> Self {
         let params = Arc::new(SatVerbParams::default());
-        Self { params, shared: Arc::new(Shared::new()), chain: Box::new(Chain::new(48000.0)), taps: Taps::new(48000.0), was_playing: false, was_clear: false, last_curves: [satcomp_dsp::shapers::Curve::linear(); satverb_dsp::chain::MEMBERS], last_env: satverb_dsp::chain::default_env_curve() }
+        Self { params, shared: Arc::new(Shared::new()), chain: Box::new(Chain::new(48000.0)), taps: Taps::new(48000.0), was_playing: false, was_clear: false, last_curves: [satcomp_dsp::shapers::Curve::linear(); satverb_dsp::chain::MEMBERS], last_env: satverb_dsp::chain::default_env_curve(), quiet: 0, sr: 48000.0 }
     }
 }
 
@@ -268,11 +277,14 @@ impl Plugin for SatVerb {
         c.reset();
         self.chain = c;
         self.taps = Taps::new(sr);
+        self.sr = sr;
+        self.quiet = 0;
         true
     }
 
     fn reset(&mut self) {
         self.chain.reset();
+        self.quiet = 0;
     }
 
     fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
@@ -413,6 +425,23 @@ impl Plugin for SatVerb {
             sh.ipk[c].fetch_max(tp.ipk[c], Ordering::Relaxed);
             sh.opk[c].fetch_max(tp.opk[c], Ordering::Relaxed);
         }
+        // Tail report: a reverb rings on after its input stops, so the host must keep calling process. With the plain
+        // Normal status the VST3 wrapper answers getTailSamples() = 0 (kNoTail) and REAPER thins out / stops the
+        // calls once the input is silent, which chopped SHIMMER / VAST tails mid-decay. Keep alive while sound comes
+        // out, then count down TAIL_HOLD_S of silence before letting the host sleep the plug-in.
+        if tp.opk[0].max(tp.opk[1]) > QUIET_LEVEL {
+            self.quiet = 0;
+        } else {
+            self.quiet = self.quiet.saturating_add(n as u64);
+        }
+        let hold = (TAIL_HOLD_S * self.sr) as u64;
+        let status = if self.quiet == 0 {
+            ProcessStatus::KeepAlive
+        } else if self.quiet < hold {
+            ProcessStatus::Tail((hold - self.quiet) as u32)
+        } else {
+            ProcessStatus::Normal
+        };
         if tp.opk[0].max(tp.opk[1]) > 1.0 {
             sh.clip.store(true, Ordering::Relaxed);
         }
@@ -438,7 +467,7 @@ impl Plugin for SatVerb {
         if tp.ms_in > 1e-9 {
             sh.io_db.store((10.0 * (tp.ms_out.max(1e-12) / tp.ms_in).log10()) as f32, Ordering::Relaxed);
         }
-        ProcessStatus::Normal
+        status
     }
 }
 
