@@ -18,7 +18,7 @@ const FONT_ROW_H: f32 = 15.0;
 fn font_list_items(sans: bool, list: u8) -> Vec<(Option<usize>, &'static str)> {
     if list == 3 {
         // the STARTUP SCALE list: 0 = off (factory sizes), k = START_SCALES[k - 1]
-        return ["OFF (FACTORY)", "100%", "125%", "150%", "175%", "200%", "250%"].iter().enumerate().map(|(k, l)| (Some(k), *l)).collect();
+        return ["OFF (FACTORY)", "75%", "100%", "125%", "150%", "175%", "200%", "250%"].iter().enumerate().map(|(k, l)| (Some(k), *l)).collect();
     }
     if !sans {
         return (0..SANS_START).map(|f| (Some(f), FONT_NAMES[f])).collect();
@@ -130,7 +130,7 @@ struct Prefs {
 }
 
 /// The choices of the START SCALE row (the same steps as the window scale menus).
-pub const START_SCALES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+pub const START_SCALES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 /// `act` of the About page's and the theme list's scrollbar drags. Every plug-in reads an `act` below its VIEW_ACT (100 or
 /// 1000) as a slot number, and SatEQ / SatXComp / SatFilt have more than 140 slots, so these sit above any slot count.
@@ -143,7 +143,7 @@ fn read_prefs() -> Prefs {
 
 /// The global start-up scale, if one is set.
 pub fn load_start_scale() -> Option<f32> {
-    read_prefs().start_scale.map(|s| s.clamp(1.0, 2.5))
+    read_prefs().start_scale.map(|s| s.clamp(0.75, 2.5))
 }
 
 /// Set (or clear, `None`) the global start-up scale. Takes effect the next time a plug-in instance is created; open instances

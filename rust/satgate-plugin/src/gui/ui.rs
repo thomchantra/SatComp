@@ -150,7 +150,7 @@ const MENU_ROWS: usize = 27;
 const MENU_ROW_H: f32 = 14.0;
 
 /// Window scale steps (percent of the W x H base size).
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 struct Menu {
     kind: MenuKind,
@@ -593,7 +593,7 @@ const ABOUT_MISC: &[&str] = &["[Drag] the I or K meter: THRESHOLD", "[Right-clic
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
-    ("v0.1", &["First release: a gate and envelope shaper with a saturator the hits push, and MIDI out.", "SOURCE opens the gate from the input (DRY), the sidechain (EXT), MIDI notes, or ARP, an internal square on a clock (FREE or SYNC, DUTY, SMOOTH). GATE or ENVELOPE: the envelope is drawn (shapes, SQR, grid) and runs ONE-SHOT, RETRIG, LOOP or CYCLE.", "One shaper with DRIVE, and DEPTH pushes it towards a hotter MODE on each opening. VOL>GATE and VOL>SAT follow how hard each hit is (MIDI: velocity). COMP evens it out after.", "MIDI OUT turns the hits into notes, or through MIDI MAP into velocity, a CC, aftertouch or pitch bend.", "Drag the I / K meters for THRESHOLD, the O meter for OUT GAIN; double-click a key filter dot to reset it. Right-click an empty part of the panel for RESET SCALE."]),
+    ("v0.1", &["UI SCALE goes down to 75%.", "First release: a gate and envelope shaper with a saturator the hits push, and MIDI out.", "SOURCE opens the gate from the input (DRY), the sidechain (EXT), MIDI notes, or ARP, an internal square on a clock (FREE or SYNC, DUTY, SMOOTH). GATE or ENVELOPE: the envelope is drawn (shapes, SQR, grid) and runs ONE-SHOT, RETRIG, LOOP or CYCLE.", "One shaper with DRIVE, and DEPTH pushes it towards a hotter MODE on each opening. VOL>GATE and VOL>SAT follow how hard each hit is (MIDI: velocity). COMP evens it out after.", "MIDI OUT turns the hits into notes, or through MIDI MAP into velocity, a CC, aftertouch or pitch bend.", "Drag the I / K meters for THRESHOLD, the O meter for OUT GAIN; double-click a key filter dot to reset it. Right-click an empty part of the panel for RESET SCALE."]),
 ];
 
 /// Palette index and light flag to start with (`palette-v2`; -1 = not set yet = the first scheme, dark).

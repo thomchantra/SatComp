@@ -100,7 +100,7 @@ const VU_RANGES: [(f32, &[i32]); 4] = [(48.0, &[-6, -12, -24, -36]), (24.0, &[-3
 const RESP_N: usize = 16384;
 /// Points the drawn waveshape may have (15 per half in the odd / even views).
 const DRAW_PTS: usize = PT_CAP;
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 const FAMILY_NAMES: [&str; 13] = ["LADDER", "SVF", "WARP", "K35", "DUAL", "TRIPLE", "ALLPASS", "COMB", "RINGMOD", "FSHIFT", "CRUSH", "FORMANT", "TANK"];
 /// Per family: the label of the MODE slider (empty = unused) and of p1..p3 (empty = unused).
@@ -494,7 +494,7 @@ const ABOUT_TEXT: &[&[&str]] = &[
 const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range"];
 
 const CHANGELOG: &[(&str, &[&str])] = &[
-    ("v0.1.1", &["LIMIT and its readout sit right under I>O, and the meters are taller.", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
+    ("v0.1.1", &["UI SCALE goes down to 75%.", "LIMIT and its readout sit right under I>O, and the meters are taller.", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
     ("v0.1.0", &[
     "First release: thirteen filter families, a saturator with six stages and a drawable waveshape, a color effect and four modulators per scene (LFO, MIDI or sidechain; FREE, SYNC or ENVELOPE; drawable cycles), and a pre / post EQ.",
     "Two scenes with routing (single, A > B, B > A, A || B), per-scene filter wet, MIDI and sidechain inputs, presets, a limiter, a spectrum viewport with the side channel as an underlay, and a manual (OPEN MANUAL on this page).",

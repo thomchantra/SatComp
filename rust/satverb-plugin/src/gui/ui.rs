@@ -510,7 +510,7 @@ const MENU_ROWS: usize = 27;
 const MENU_ROW_H: f32 = 14.0;
 
 /// Window scale steps (percent of the W x H base size).
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 struct Menu {
     kind: MenuKind,
@@ -1084,7 +1084,7 @@ const ABOUT_MISC: &[&str] = &[
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
-    ("v0.1", &["First release: three effect slots in any order (DELAY, reverbs, textures from a roster of sixteen members), each with its own sat strip, OUT and meter, plus a GATE page, FREEZE and an output section.", "Members include TANK, PLATE, HALL, SPRING, CHAMBER, VAST, CLOUD, VAPORIZE, SHIMMER, RESONATOR, TILE, BOUNCE, GRAIN DELAY, RAIN and WATERDROP. Loudness is matched across members.", "The GATE page (SatGate's): SOURCE DRY / EXT / MIDI / ARP, GATE or a drawn ENVELOPE, drag the IN / K meters for THRESHOLD, LENGTH as a division or ms (LEN / MS).", "SOLO per slot, MUTE, IN GAIN; the meters are faders (I / O = IN / OUT GAIN). Right-click an empty part of the panel for RESET SCALE."]),
+    ("v0.1", &["UI SCALE goes down to 75%.", "First release: three effect slots in any order (DELAY, reverbs, textures from a roster of sixteen members), each with its own sat strip, OUT and meter, plus a GATE page, FREEZE and an output section.", "Members include TANK, PLATE, HALL, SPRING, CHAMBER, VAST, CLOUD, VAPORIZE, SHIMMER, RESONATOR, TILE, BOUNCE, GRAIN DELAY, RAIN and WATERDROP. Loudness is matched across members.", "The GATE page (SatGate's): SOURCE DRY / EXT / MIDI / ARP, GATE or a drawn ENVELOPE, drag the IN / K meters for THRESHOLD, LENGTH as a division or ms (LEN / MS).", "SOLO per slot, MUTE, IN GAIN; the meters are faders (I / O = IN / OUT GAIN). Right-click an empty part of the panel for RESET SCALE."]),
 ];
 
 /// Palette index and light flag to start with (`palette-v2`; -1 = not set yet = the first scheme, dark).

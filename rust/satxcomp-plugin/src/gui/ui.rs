@@ -95,7 +95,7 @@ const EQ_W: f32 = 80.0;
 const EQ_P: f32 = 86.0;
 const EQ_PW: f32 = VW - 5.0 * EQ_P;
 /// window scale steps (x the 664 x 400 base)
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 /// `kit.act` values: 1..VIEW_ACT are parameter slots (vertical drag, slots run to 150); VIEW_ACT and up are viewport drags
 const VIEW_ACT: i32 = 1000;
 const ACT_X1: i32 = VIEW_ACT + 1;
@@ -573,7 +573,7 @@ const ABOUT_MISC: &[&str] = &["[Click] a band's GR meter to cycle its range", "[
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[
-    ("v0.1.3", &["Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
+    ("v0.1.3", &["UI SCALE goes down to 75%.", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
     ("v0.1.2", &["Two new shapers, Ratio 2:1 and Ratio 4:1, and an ASYM per band that evens out lopsided saturation.", "Level and frequency guides on the main view.", "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.", "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.", "The draw view shows the stretch of the curve the signal reaches."]),
     ("v0.1.1", &["The draw view takes 20 points (was 10) and gets an EVEN tool next to ODD: it mirrors the drawn half across the Y axis.", "Buttons and switches light up under the pointer, and the header has a redrawn icon with the version next to the name.", "CPU use at the default settings is about a third of before: faster oversampling filters in every band's saturator."]),
     ("v0.1", &[

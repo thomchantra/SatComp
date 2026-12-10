@@ -53,7 +53,7 @@ const MENU_ROWS: usize = 18;
 const MENU_ROW_H: f32 = 14.0;
 
 /// Window scale steps (percent of the W x H base size).
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 struct Menu {
     kind: MenuKind,
@@ -579,7 +579,7 @@ const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Right-clic
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[
-    ("v0.1.2", &["Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
+    ("v0.1.2", &["UI SCALE goes down to 75%.", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
     ("v0.1.1", &["A scene row: A | B, A>B (copies the edited scene over the other), INIT A / B and the oversampling dropdown, with LIMIT beside them.", "Two new shapers, Ratio 2:1 and Ratio 4:1, and an ASYM per scene that evens out lopsided saturation.", "The vertical scope no longer stalls at the bottom on dense material.", "An I>O readout under the meters: the output level against the input.", "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.", "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.", "The draw view shows the stretch of the curve the signal reaches."]),
     ("v0.1", &["First version: a waveshaper saturator with two scenes (A | B) and MORPH, a drawable curve with handles, TILE, a phase rotator and a colour slot (diffusor, phaser, flanger, ring mod, frequency shifter).", "Output HPF, a true-peak limiter and GAIN MATCH come with it."]),
 ];
