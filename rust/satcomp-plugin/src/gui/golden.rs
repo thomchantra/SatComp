@@ -242,9 +242,15 @@ fn script() -> Vec<(String, u64)> {
     r.click("shape_prev", 18.0, 42.0);
 
     // oversampling, sidechain, bypass, delta, gain match
-    r.click("os_x2", 192.0, 42.0);
-    r.click("os_x4", 232.0, 42.0);
-    r.click("os_x1", 172.0, 42.0);
+    r.click("os_x2", 230.0, 42.0);
+    r.click("os_x4", 258.0, 42.0);
+    r.click("os_x1", 202.0, 42.0);
+    // SAT off (the sat module dims) and on again; THRESH dragged on the level meter, then reset by double-click
+    r.click("sat_off", 168.0, 42.0);
+    r.click("sat_on", 168.0, 42.0);
+    r.drag("thresh_meter_drag", 146.0, 250.0, 220.0, 4);
+    r.click("thresh_meter_dbl_a", 146.0, 250.0);
+    r.click("thresh_meter_dbl_b", 146.0, 250.0);
     r.click("sidechain_on", 314.0, 42.0);
     r.idle("sidechain_idle", 3, 0.05);
     r.drag("sc_gain_drag", 190.0, 175.0, 160.0, 3);

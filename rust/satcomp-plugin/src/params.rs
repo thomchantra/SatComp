@@ -179,6 +179,8 @@ pub struct SatCompParams {
     pub up_range: FloatParam,
     #[id = "lim_on"]
     pub lim_on: BoolParam,
+    #[id = "sat_on"]
+    pub sat_on: BoolParam,
 }
 
 impl Default for SatCompParams {
@@ -273,6 +275,7 @@ impl SatCompParams {
             comp_mode: IntParam::new("Comp Mode", 0, IntRange::Linear { min: 0, max: 2 }),
             up_range: FloatParam::new("Range", 12.0, FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             lim_on: BoolParam::new("Limiter", true),
+            sat_on: BoolParam::new("Sat", true),
         }
     }
 }
@@ -375,6 +378,7 @@ impl SatCompParams {
             comp_mode: IntParam::new("Comp Mode", over(70).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.comp_mode.value()), IntRange::Linear { min: 0, max: 2 }),
             up_range: FloatParam::new("Range", over(71).unwrap_or(self.up_range.value()), FloatRange::Linear { min: 0.0, max: 24.0 }).with_unit(" dB").with_step_size(0.1),
             lim_on: BoolParam::new("Limiter", over(68).map(|v| v > 0.5).unwrap_or(self.lim_on.value())),
+            sat_on: BoolParam::new("Sat", over(72).map(|v| v > 0.5).unwrap_or(self.sat_on.value())),
         }
     }
 
@@ -465,6 +469,7 @@ impl SatCompParams {
             comp_mode: self.comp_mode.value(),
             up_range: self.up_range.value(),
             lim_on: self.lim_on.value(),
+            sat_on: self.sat_on.value(),
         }
     }
 
@@ -543,6 +548,7 @@ impl SatCompParams {
             70 => self.comp_mode.as_ptr(),
             71 => self.up_range.as_ptr(),
             68 => self.lim_on.as_ptr(),
+            72 => self.sat_on.as_ptr(),
             _ => return None,
         })
     }

@@ -359,7 +359,7 @@ impl Engine {
             // thump when REAPER rebuilds the engine on every FX enable).
             self.first_set = false;
             self.p = *p;
-            self.sat.set_out_db(p.sat_out);
+            self.sat.set_out_db(p.sat().out_db);
             self.lim.snap_on(p.lim_on);
             self.snap = true;
             let sm = std::mem::replace(&mut self.smoothing, false); // shaper table commits at once, no morph from shape 0
@@ -368,8 +368,8 @@ impl Engine {
             return;
         }
         if *p != self.p {
-            if p.sat_out != self.p.sat_out {
-                self.sat.set_out_db(p.sat_out);
+            if p.sat().out_db != self.p.sat().out_db {
+                self.sat.set_out_db(p.sat().out_db);
             }
             self.p = *p;
             self.derive(); // applied immediately so latency() is valid before the first block
@@ -747,6 +747,26 @@ mod tests {
             let peak = y.iter().enumerate().max_by(|a, b| a.1.abs().partial_cmp(&b.1.abs()).unwrap()).unwrap().0;
             assert_eq!(peak, 10 + lat, "os {os}");
             assert!((y[10 + lat] - 1.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn sat_off_is_a_pure_delay_with_the_same_latency() {
+        for (os, lat) in [(1, 24usize), (2, 28usize)] {
+            let mut p = neutral();
+            p.drive = 80.0;
+            p.sat_out = -6.0;
+            p.os = os;
+            p.sat_on = false;
+            let mut e = Engine::new(SR);
+            e.smoothing = false;
+            e.set_params(&p);
+            let lat = lat + LIM_LAT;
+            assert_eq!(e.latency() as usize, lat, "SAT off keeps the oversampling latency");
+            let mut x = vec![0.0; 400];
+            x[10] = 0.5;
+            let y = run(&mut e, &x, 64);
+            assert!((y[10 + lat] - 0.5).abs() < 1e-9, "os {os}: drive and SAT GAIN are ignored while off");
         }
     }
 

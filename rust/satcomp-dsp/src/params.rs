@@ -80,6 +80,7 @@ pub struct Params {
     pub sc_mix: f64,   // 67  0..100 % key mix (0 = main detector only, 100 = key only)
     // OUTPUT LIMITER (true-peak brickwall at -0.2 dBTP; the delay is always reported, this only engages the gain)
     pub lim_on: bool,  // 68
+    pub sat_on: bool,  // 72  the saturator on / off (off = mix 0, out 0 dB: a pure delay, latency kept)
 }
 
 impl Params {
@@ -94,8 +95,8 @@ impl Params {
             lp: self.sat_lp,
             tone: self.tone,
             os: self.os,
-            mix: self.sat_mix,
-            out_db: self.sat_out,
+            mix: if self.sat_on { self.sat_mix } else { 0.0 },
+            out_db: if self.sat_on { self.sat_out } else { 0.0 },
             asym: Some(self.asym.clamp(0.0, 100.0)),
             steep: false,
         }
@@ -165,6 +166,7 @@ impl Default for Params {
             sc_hp: 20.0,
             sc_lp: 20000.0,
             sc_mix: 100.0,
+            sat_on: true,
             lim_on: false, // the plug-in's own default is on; the engine default stays off so bare-engine renders are untouched
         }
     }

@@ -9,6 +9,10 @@ const SIDECHAIN: Help = h(
     "SIDECHAIN",
     "Keys the compressor from the plugin's sidechain input instead of the signal itself. Lights red when no sidechain is routed to the plugin.\nOpens the sidechain controls under the compressor graph, and [KEY MIX] takes the place of [FF>FB].",
 );
+const SAT_ON: Help = h(
+    "SAT",
+    "Turns the saturator on or off. Off, the signal passes it untouched (its settings stay, dimmed) and the latency stays the same, so switching never shifts the timing.",
+);
 const EQ: Help = h(
     "EQ",
     "Opens the EQ page: a 3-band EQ with tilt before the compressor ([PRE-COMP]) and another after it ([POST-COMP]).\n[Click] Shows / hides the EQ page\n[Click square] Bypasses the whole EQ module (lit = a band is active, X = bypassed)",
@@ -24,7 +28,10 @@ const GR_METER: Help = h(
     "GR METER",
     "Shows how much the compressor is changing the level. In [DWNWARD] the reduction grows from the top, in [UPWARD] the lift rises from the bottom in the gain color, and in [UP/DWN] both grow from the center.\n[Click] Cycles the meter range",
 );
-const SAT_LEVEL: Help = h("SAT LEVEL", "Shows the level after the saturator. Turns to the accent color when it clips.");
+const SAT_LEVEL: Help = h(
+    "SAT LEVEL",
+    "Shows the level after the saturator, which is what the compressor hears. The accent line marks [THRESH]. Turns to the accent color when it clips.\n[Click / drag] Sets [THRESH] at the pointer (shift = fine)\n[Double-click] Resets [THRESH]",
+);
 const THRESH: Help = h("THRESH", "Sets the level where compression starts. Lower values compress more of the signal.");
 const RATIO: Help = h("RATIO", "Sets how strongly the level is reduced above the threshold. 2:1 is gentle, 10:1 and up is close to limiting, [INF] is a limiter.");
 const ATTACK: Help = h("ATTACK", "Sets how quickly the compressor reacts. Short attack tames transients, longer attack lets them punch through.");
@@ -117,6 +124,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "LIM" => c::LIM,
             "out_meter" => c::OUT_METER,
             "x1" | "x2" | "x4" => c::OVERSAMPLING,
+            "SAT" => SAT_ON,
             "SIDECHAIN" => SIDECHAIN,
             "EQ" => EQ,
             "DELTA" => c::DELTA,
@@ -168,7 +176,7 @@ mod tests {
             assert!(copy(&HelpKey::Slot(n)).is_some(), "slot {n}");
         }
         for id in [
-            "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "LIM", "out_meter", "x1", "x2", "x4", "SIDECHAIN", "EQ", "DELTA",
+            "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "LIM", "out_meter", "SAT", "x1", "x2", "x4", "SIDECHAIN", "EQ", "DELTA",
             "BYPASS", "plot", "draw", "ccurve", "scope_icon", "scope", "SRC", "WAVE", "WIN", "CEIL", "SOLO", "gr_meter", "sat_vu", "DWNWARD",
             "UPWARD", "UP/DWN", "PRE-COMP", "POST-COMP", "eq_graph", "readouts", "GAIN MATCH", "gm_readout", "in_out",
         ] {

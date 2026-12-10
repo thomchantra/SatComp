@@ -55,6 +55,7 @@ add(67, "sc_mix", "Key Mix", "f", 0, 100, 100, 1, " %")
 add(70, "comp_mode", "Comp Mode", "int", 0, 2, 0)  # 0 downward, 1 upward, 2 both (as SatXComp)
 add(71, "up_range", "Range", "f", 0, 24, 12, 0.1, " dB")  # the most the upward mode lifts
 add(68, "lim_on", "Limiter", "bool", 0, 1, 1)
+add(72, "sat_on", "Sat", "bool", 0, 1, 1)  # 0.5.5: the saturator on / off (off = SAT MIX 0 and SAT GAIN 0 dB: a pure delay, latency kept)
 
 import specgen
 
@@ -133,7 +134,7 @@ MAP = [
     "        lookahead_ms: self.lookahead.value() as f64, eq_pre_bypass: self.eq_pre_bypass.value(),",
     "        eq_post_bypass: self.eq_post_bypass.value(), eq_module_bypass: self.eq_module_bypass.value(),",
     "        sc_on: self.sc_on.value(), sc_gain: self.sc_gain.value() as f64, sc_hp: self.sc_hp.value() as f64, sc_lp: self.sc_lp.value() as f64, sc_mix: self.sc_mix.value() as f64,",
-    "        lim_on: self.lim_on.value(),",
+    "        lim_on: self.lim_on.value(), sat_on: self.sat_on.value(),",
     "    }",
 ]
 o.extend(specgen.plugin_values_fn(P, "satcomp_dsp"))

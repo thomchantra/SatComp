@@ -123,6 +123,8 @@ pub struct State {
     clip_lat: bool,
     /// post-saturator level meter: decaying level and the last time it clipped (accent, held 1 s)
     sat_lv: f32,
+    /// the pointer's y on the last frame of a THRESH drag on the level meter (shift = fine moves from it)
+    thr_my: f32,
     sat_clip_t: f64,
     /// limiter gain reduction (dB): decaying display value
     lim_disp: f32,
@@ -300,6 +302,7 @@ impl State {
             opk_max: 0.0,
             clip_lat: false,
             sat_lv: 0.0,
+            thr_my: 0.0,
             sat_clip_t: -10.0,
             lim_disp: 0.0,
             rd_last: 0.0,
@@ -1034,7 +1037,42 @@ impl<'a> Gui<'a> {
         if lh > 0.0 {
             self.cv.fill(x + 1.0, y + h - 1.0 - lh, w - 2.0, lh);
         }
+        // THRESH across it (accent, past the edges): the level here is what the compressor hears
+        let thr = self.sget(8);
+        let ty = y + h - 2.0 - ((h - 3.0) * ((thr + 48.0) / 48.0).clamp(0.0, 1.0)).floor();
+        self.setc(true);
+        self.cv.fill(x - 2.0, ty, w + 4.0, 1.0);
         self.setc(false);
+    }
+
+    /// The level meter as THRESH's big handle (SatGate's input meters): press on it and the threshold jumps to the pointer,
+    /// drag up / down moves it (shift = fine, from where the drag is), double-click resets it. Same -48..0 dB scale as the meter.
+    fn thresh_drag(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        const ACT: i32 = 1220;
+        let (mn, mx) = (self.meta[8].min, self.meta[8].max);
+        let db_at = |my: f32| (((y + h - 2.0 - my) / (h - 3.0)).clamp(0.0, 1.0) * 48.0 - 48.0).clamp(mn, mx);
+        if self.hit(x, y, w, h) && self.press && self.act == 0 && self.menu.is_none() {
+            self.press = false;
+            if self.dbl(ACT) {
+                let df = self.meta[8].def;
+                self.click_set(8, df);
+                return;
+            }
+            self.act = ACT;
+            self.vt1 = 8;
+            self.vt2 = 0;
+            if !self.shift {
+                let v = db_at(self.my);
+                self.setv(8, v);
+            }
+        }
+        if self.act == ACT && self.down {
+            let v = if self.shift { (self.sget(8) + (self.thr_my - self.my) * 0.05).clamp(mn, mx) } else { db_at(self.my) };
+            if (v - self.sget(8)).abs() > 1e-4 {
+                self.setv(8, v);
+            }
+        }
+        self.thr_my = self.my;
     }
 
     fn out_meter(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -2499,12 +2537,20 @@ impl<'a> Gui<'a> {
             self.draw_about(Rect::new(10.0, 56.0, 408.0, 266.0), byp);
         }
         if !ab {
+        let sat_off = self.sget(72) < 0.5;
+        let base = self.dk;
+        self.set_dk(base * if sat_off { 0.5 } else { 1.0 });
         self.selector(1, 10.0, 34.0, 130.0, 16.0);
+        self.set_dk(base);
         self.setc(false);
+        // SAT on / off (UI sweep 06), then the oversampling: x1 x2 x4 narrower to make room
+        if self.btn(152.0, 34.0, 32.0, 16.0, "SAT", (!sat_off) as u8) {
+            self.click_set(72, if sat_off { 1.0 } else { 0.0 });
+        }
         let os_i = (self.sget(7) + 0.5).floor() as i32;
         for i in 0..3 {
             let l = ["x1", "x2", "x4"][i as usize];
-            if self.btn_sel(152.0 + i as f32 * 40.0, 34.0, 40.0, 16.0, l, (os_i == i) as u8) {
+            if self.btn_sel(188.0 + i as f32 * 28.0, 34.0, 28.0, 16.0, l, (os_i == i) as u8) {
                 self.click_set(7, i as f32);
             }
         }
@@ -2536,7 +2582,8 @@ impl<'a> Gui<'a> {
 
         // ---------- viz row
         if !ab {
-            self.set_dk(if byp { 0.5 } else { 1.0 });
+            let sat_off = self.sget(72) < 0.5;
+            self.set_dk(if byp { 0.5 } else { 1.0 } * if sat_off { 0.5 } else { 1.0 });
             self.draw_plot(10.0, 56.0, 130.0, 128.0);
             self.help_area(if self.curve_edit { "draw" } else { "plot" }, 10.0, 56.0, 130.0, 128.0);
             self.help_area("draw", 126.0, 58.0, 12.0, 12.0);
@@ -2570,16 +2617,25 @@ impl<'a> Gui<'a> {
         self.help_area("gr_meter", 430.0, 56.0, 28.0, 266.0);
         self.set_dk(if byp { 0.5 } else { 1.0 });
 
-        // ---------- SAT cells
+        // ---------- SAT cells (dimmed while SAT is off)
         if !ab {
+        let sat_dk = self.dk;
+        if self.sget(72) < 0.5 {
+            self.set_dk(sat_dk * 0.5);
+        }
         self.cell(2, 10.0, 196.0, 62.0, 38.0, "DRIVE");
         self.cell2(3, 69, 78.0, 196.0, 62.0, 38.0, "BIAS", "ASYM");
         self.cell2(4, 5, 10.0, 240.0, 62.0, 38.0, "HP", "LP");
         self.cell(6, 78.0, 240.0, 62.0, 38.0, "TONE");
         self.cell_mix(25, 10.0, 284.0, 62.0, 38.0, "SAT MIX");
         self.cell_o(27, 78.0, 284.0, 62.0, 38.0, "SAT GAIN");
+        self.set_dk(sat_dk);
+        // the level after the saturator = the compressor's input: THRESH is marked on it and drags from it (not dimmed with SAT)
         self.sat_vu(144.0, 196.0, 5.0, 126.0);
-        self.help_area("sat_vu", 142.0, 196.0, 9.0, 126.0);
+        if !self.eq_page && !editing {
+            self.thresh_drag(141.0, 196.0, 11.0, 126.0);
+        }
+        self.help_area("sat_vu", 141.0, 196.0, 11.0, 126.0);
 
         // ---------- COMP cells (or the EQ page's cells)
         if self.eq_page {
