@@ -108,6 +108,8 @@ pub struct Shared {
     pub spec_vis_ms: AtomicU64,
     /// OUT COMP's most gain reduction (dB) since the editor last read it
     pub comp_gr: AtomicF32,
+    /// the delay's PUNCH GR (dB, max since the editor last read it): its button turns accent while it works
+    pub punch_gr: AtomicF32,
     /// the GATE page's meters: the peak going into the gate (fetch_max / swap(0)) and the external sidechain's per side
     pub gate_in: AtomicF32,
     /// the last MIDI note event (the GATE page's monitor): bit 30 on, bits 24-28 channel (1-16), 8-14 note, 0-6 velocity; and a counter
@@ -150,6 +152,7 @@ impl Shared {
             dry_side: Arc::new(TapRing::new()),
             spec_vis_ms: AtomicU64::new(0),
             comp_gr: AtomicF32::new(0.0),
+            punch_gr: AtomicF32::new(0.0),
             gate_in: AtomicF32::new(0.0),
             midi_last: AtomicU32::new(0),
             midi_seq: AtomicU32::new(0),
@@ -461,6 +464,7 @@ impl Plugin for SatVerb {
             dst[1].fetch_max(src[1] as f32, Ordering::Relaxed);
         }
         sh.comp_gr.fetch_max(e.take_comp_gr() as f32, Ordering::Relaxed);
+        sh.punch_gr.fetch_max(e.take_punch_gr() as f32, Ordering::Relaxed);
         for (dst, src) in sh.spk.iter().zip(e.take_sat_peaks()) {
             dst.fetch_max(src as f32, Ordering::Relaxed);
         }

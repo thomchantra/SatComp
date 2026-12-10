@@ -6,7 +6,7 @@ column; pass 3: GATE in the routing, the modules' new cells, OUT per module, the
 is a member with its own parameters: DELAY, the six reverbs, VAPORIZE, SHIMMER, RESONATOR; three slots hold members and GATE POS
 places the gate). The ids are permanent once released (0.1a: nothing released yet; pass 4 retired order, rvb_* and txt_*).
 Slot numbers are the UI's addressing, in blocks: global 1..9 (routing 3..6, os 7, out_gain 22, bypass 26, mix 47), freeze 10..16,
-gate 20..32 + 35..39 + 59..61 + 139 + 148 + 149 + 158 + 163..168, DELAY 40..58 + 130..136 + its strip's extended view 160..162, VAPORIZE 90..108 + 151 + 400..402, SHIMMER 110..117 +
+gate 20..32 + 35..39 + 59..61 + 139 + 148 + 149 + 158 + 163..168, DELAY 40..58 + 130..138 + 140 + its strip's extended view 160..162, VAPORIZE 90..108 + 151 + 400..402, SHIMMER 110..117 +
 152..154 + 410..419, RESONATOR 120..124 + 155..157 + 420..430, the reverbs 200 + 30 * algo (ROOM 200 .. VAST 350, 23 each at
 most). Pass 5 (spec 22): CHAMBER / TILE banks at 500 / 530 (rvb_base), RAIN / WATERDROP / BOUNCE / GRAIN DELAY take
 texture-style banks at 440 / 450 / 460 / 470 (txt_base) and their cells at 600 / 620 / 640 / 660; RESONATOR DAMP / GLIDE
@@ -118,6 +118,7 @@ add(136, "dly_out", "Delay Out", "f", -24, 12, 0, 0.1, " dB")
 # the MOD department (spec 24): MODE = an index into the family's menu (modfx::LOOP_MODES / RSO_MODES / TXT_MODES), DEPTH = its macro
 add(137, "dly_mod_mode", "Delay Mod Mode", "int", 0, 5, 0)
 pct(138, "dly_depth", "Delay Depth", 100)
+add(140, "dly_punch", "Delay Punch", "bool", 0, 1, 0)                # PUNCH: satcomp_dsp::punch on the repeats, auto make-up
 # REVERB members (ROOM .. VAST = reverb::ALGO_NAMES order); each its own bank at 200 + 30 * algo. Defaults per member
 # (reverb::ReverbParams::member mirrors them): what the old per-algo factory presets set.
 REVERBS = [("room", "Room"), ("plate", "Plate"), ("hall", "Hall"), ("cloud", "Cloud"), ("tank", "Tank"), ("vast", "Vast"),
@@ -330,6 +331,7 @@ MAP = [
     f"            offset: {p100('dly_offset')}, tape: {p100('dly_tape')}, mod_depth: {p100('dly_mod')}, mod_rate: self.dly_mod_rate.value() as f64,",
     f"            tension: {p100('dly_tension')}, chirp: {p100('dly_chirp')}, out_db: self.dly_out.value() as f64,",
     f"            mod_mode: crate::modfx::mode_of(crate::modfx::FAM_LOOP, self.dly_mod_mode.value() as f64), mod_macro: {p100('dly_depth')},",
+    "            punch: self.dly_punch.value(),",
     "        },",
 ] + REVERB_MAP + [
     "        textures: [",

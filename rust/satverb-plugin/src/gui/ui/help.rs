@@ -47,6 +47,7 @@ const SYNC: Help = h("FREE / SYNC", "[FREE] sets the time in ms, [SYNC] as a not
 const DLY_FB: Help = h("FEEDBACK", "How loud each repeat is. Past 100 % the repeats grow until the ceiling holds them.");
 const XTALK: Help = h("XTALK", "DUAL: how much of each side feeds the other.");
 const DLY_WIDTH: Help = h("WIDTH", "The stereo width of the repeats: 0 = mono.");
+const PUNCH: Help = h("PUNCH", "Makes the repeats punchier: each repeat's attack passes, then its tail is clamped. The release follows RATE and an auto make-up keeps the level near.\nLit while on; accent while it is taking more than 1 dB off a repeat.\n[Click] On / off");
 const DUCK: Help = h("DUCK", "Lowers the repeats while the input plays, so they come up in the gaps.");
 const FREQ: Help = h("FREQ", "The centre of the band the module lets through (in its loop: each pass loses a little more outside it).");
 const BW: Help = h("BW", "The band's width: 100 % = open, lower closes in on FREQ from both sides, down to a narrow band-pass.");
@@ -271,6 +272,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
     Some(match key {
         HelpKey::Slot(n) if super::canon(*n) == 137 => mod_mode_for(*n),
         HelpKey::Slot(n) => match super::canon(*n) {
+            140 => PUNCH,
             3..=5 => SLOT,
             6 => GATE_POS,
             7 => OS,

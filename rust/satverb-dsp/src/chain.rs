@@ -696,6 +696,11 @@ impl Chain {
         self.out_comp.take_gr()
     }
 
+    /// The delay's PUNCH: its most gain reduction (dB) since the last call.
+    pub fn take_punch_gr(&mut self) -> f64 {
+        self.delay.take_punch_gr()
+    }
+
     pub fn take_peaks(&mut self) -> [f64; 4] {
         std::mem::take(&mut self.pk)
     }

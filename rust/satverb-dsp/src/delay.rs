@@ -66,6 +66,8 @@ pub struct DelayParams {
     /// the MOD department (spec 24): MODE (modfx LOOP_MODES) and DEPTH, its macro (MOD / RATE above; TAPE stays its own)
     pub mod_mode: u8,
     pub mod_macro: f64,
+    /// PUNCH: satcomp_dsp::punch on the repeats (after POST sat, before DUCK), release on RATE, auto make-up
+    pub punch: bool,
 }
 
 impl Default for DelayParams {
@@ -94,6 +96,7 @@ impl Default for DelayParams {
             out_db: 0.0,
             mod_mode: crate::modfx::WOBBLE,
             mod_macro: 1.0,
+            punch: false,
         }
     }
 }
@@ -133,6 +136,8 @@ pub struct DelayModule {
     /// TAPE's loop darkening (one-pole coefficient, 1 = open)
     tape_lp: [OnePole; 2],
     tape_a: f64,
+    /// PUNCH on the repeats
+    punch: satcomp_dsp::punch::Punch,
     /// the wet's peak since the editor last read it (the scope)
     pub pk: f64,
     /// the module output's peaks (its meter)
@@ -173,6 +178,7 @@ impl DelayModule {
             flut_inc: 0.0,
             tape_lp: [OnePole::default(); 2],
             tape_a: 1.0,
+            punch: satcomp_dsp::punch::Punch::new(sr),
             pk: 0.0,
             opk: OutPeaks::default(),
         };
@@ -185,6 +191,11 @@ impl DelayModule {
     }
 
     /// The sat strip's input peak since the last call (the curve animation).
+    /// PUNCH's most gain reduction (dB) since the last call (its lamp).
+    pub fn take_punch_gr(&mut self) -> f64 {
+        self.punch.take_gr()
+    }
+
     pub fn take_sat_peak(&mut self) -> f64 {
         self.sat.take_peak()
     }
@@ -198,6 +209,7 @@ impl DelayModule {
         self.sat.clear();
         self.duck_env = 0.0;
         self.mfx.clear();
+        self.punch.reset();
     }
 
     pub fn set(&mut self, p: &DelayParams, ctx: &Ctx, snap: bool) {
@@ -217,6 +229,8 @@ impl DelayModule {
             }
         };
         self.tgt = [(tl * ms).max(2.0), (tr * ms).max(2.0)];
+        // SPRING has no repeat time: its length stands in
+        self.punch.set(p.punch, if p.mode == SPRING { p.time_ms.clamp(SPRING_MS.0, SPRING_MS.1) } else { tl.min(tr) });
         let d = p.mod_depth.clamp(0.0, 1.0);
         let tape = p.tape.clamp(0.0, 1.0);
         let rate = p.mod_rate.clamp(0.01, 20.0);
@@ -317,6 +331,7 @@ impl DelayModule {
         if stage == Some(POST) {
             y = self.sat.tick(y);
         }
+        y = self.punch.tick(y);
         if self.p.duck > 0.0 {
             let e = x[0].abs().max(x[1].abs());
             let a = if e > self.duck_env { self.duck_a } else { self.duck_r };

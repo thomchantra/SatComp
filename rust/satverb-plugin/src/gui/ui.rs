@@ -81,6 +81,8 @@ const S_DUTY: usize = 60;
 const S_SMOOTH: usize = 61;
 // GATE page pass 7
 const S_GATE_CUE: usize = 139;
+/// the delay's PUNCH (on / off)
+const D_PUNCH: usize = 140;
 const S_GATE_MIX: usize = 148;
 const S_GATE_GAIN: usize = 149;
 const S_ARP_RETRIG: usize = 168;
@@ -598,6 +600,7 @@ pub struct State {
     mpick: Option<(usize, f32, i32, bool)>,
     /// OUT COMP's gain reduction as displayed, dB (peak, falling)
     comp_gr: f32,
+    punch_gr: f32,
     /// I>O as displayed (eased)
     io_disp: f32,
     /// the correlation as displayed (eased)
@@ -789,6 +792,7 @@ impl State {
             spec_view: false,
             mpick: None,
             comp_gr: 0.0,
+            punch_gr: 0.0,
             io_disp: 0.0,
             corr_disp: 1.0,
             menu_check2: -1,
@@ -1158,7 +1162,7 @@ const ABOUT_MISC: &[&str] = &[
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
-    ("v0.1", &["UI SCALE goes down to 75%.", "First release: three effect slots in any order (DELAY, reverbs, textures from a roster of sixteen members), each with its own sat strip, OUT and meter, plus a GATE page, FREEZE and an output section.", "Members include TANK, PLATE, HALL, SPRING, CHAMBER, VAST, CLOUD, VAPORIZE, SHIMMER, RESONATOR, TILE, BOUNCE, GRAIN DELAY, RAIN and WATERDROP. Loudness is matched across members.", "The GATE page (SatGate's): SOURCE DRY / EXT / MIDI / ARP, GATE or a drawn ENVELOPE, drag the IN / K meters for THRESHOLD, LENGTH as a division or ms (LEN / MS).", "SOLO per slot, MUTE, IN GAIN; the meters are faders (I / O = IN / OUT GAIN). Right-click an empty part of the panel for RESET SCALE."]),
+    ("v0.1", &["UI SCALE goes down to 75%.", "PUNCH on the delay (top right of its display): punchier repeats with auto make-up.", "First release: three effect slots in any order (DELAY, reverbs, textures from a roster of sixteen members), each with its own sat strip, OUT and meter, plus a GATE page, FREEZE and an output section.", "Members include TANK, PLATE, HALL, SPRING, CHAMBER, VAST, CLOUD, VAPORIZE, SHIMMER, RESONATOR, TILE, BOUNCE, GRAIN DELAY, RAIN and WATERDROP. Loudness is matched across members.", "The GATE page (SatGate's): SOURCE DRY / EXT / MIDI / ARP, GATE or a drawn ENVELOPE, drag the IN / K meters for THRESHOLD, LENGTH as a division or ms (LEN / MS).", "SOLO per slot, MUTE, IN GAIN; the meters are faders (I / O = IN / OUT GAIN). Right-click an empty part of the panel for RESET SCALE."]),
 ];
 
 /// Palette index and light flag to start with (`palette-v2`; -1 = not set yet = the first scheme, dark).
@@ -3093,6 +3097,20 @@ impl<'a> Gui<'a> {
             _ => lbl(d.sync, d.time_ms, d.div),
         };
         self.cv.text_n(x + 4.0, y + 6.0, &s);
+        self.punch_btn(x + w - 47.0, y + 2.0, 45.0, 13.0);
+    }
+
+    /// PUNCH at the top right of the delay's display: on / off; accent while it takes more than 1 dB off a repeat.
+    fn punch_btn(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let on = self.sget(D_PUNCH) > 0.5;
+        let g = self.env.shared.punch_gr.swap(0.0, Ordering::Relaxed);
+        self.punch_gr = if on { g.max(self.punch_gr * 0.85) } else { 0.0 };
+        let lit = if !on { 0 } else if self.punch_gr > 1.0 { 2 } else { 1 };
+        if self.hbtn(x, y, w, h, "PUNCH", lit) {
+            self.click_set(D_PUNCH, if on { 0.0 } else { 1.0 });
+            self.press = false;
+        }
+        self.help_slot(D_PUNCH, x, y, w, h);
     }
 
     /// VAPORIZE's grains from the middle out: now is the centre line, further back in the buffer further out; forward grains

@@ -242,6 +242,8 @@ pub struct SatVerbParams {
     pub dly_mod_mode: IntParam,
     #[id = "dly_depth"]
     pub dly_depth: FloatParam,
+    #[id = "dly_punch"]
+    pub dly_punch: BoolParam,
     #[id = "room_on"]
     pub room_on: BoolParam,
     #[id = "room_pre"]
@@ -1090,6 +1092,7 @@ impl SatVerbParams {
             dly_out: FloatParam::new("Delay Out", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             dly_mod_mode: IntParam::new("Delay Mod Mode", 0, IntRange::Linear { min: 0, max: 5 }),
             dly_depth: FloatParam::new("Delay Depth", 100.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_punch: BoolParam::new("Delay Punch", false),
             room_on: BoolParam::new("Room", true),
             room_pre: FloatParam::new("Room Pre-Delay", 12.0, FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             room_size: FloatParam::new("Room Size", 30.0, FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -1580,6 +1583,7 @@ impl SatVerbParams {
             dly_out: FloatParam::new("Delay Out", over(136).unwrap_or(self.dly_out.value()), FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             dly_mod_mode: IntParam::new("Delay Mod Mode", over(137).map(|v| (v + 0.5).floor() as i32).unwrap_or(self.dly_mod_mode.value()), IntRange::Linear { min: 0, max: 5 }),
             dly_depth: FloatParam::new("Delay Depth", over(138).unwrap_or(self.dly_depth.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
+            dly_punch: BoolParam::new("Delay Punch", over(140).map(|v| v > 0.5).unwrap_or(self.dly_punch.value())),
             room_on: BoolParam::new("Room", over(200).map(|v| v > 0.5).unwrap_or(self.room_on.value())),
             room_pre: FloatParam::new("Room Pre-Delay", over(201).unwrap_or(self.room_pre.value()), FloatRange::Linear { min: 0.0, max: 500.0 }).with_unit(" ms").with_step_size(0.1),
             room_size: FloatParam::new("Room Size", over(202).unwrap_or(self.room_size.value()), FloatRange::Linear { min: 0.0, max: 100.0 }).with_unit(" %").with_step_size(0.1),
@@ -2061,6 +2065,7 @@ impl SatVerbParams {
             dly_out: self.dly_out.value(),
             dly_mod_mode: self.dly_mod_mode.value(),
             dly_depth: self.dly_depth.value(),
+            dly_punch: self.dly_punch.value(),
             room_on: self.room_on.value(),
             room_pre: self.room_pre.value(),
             room_size: self.room_size.value(),
@@ -2522,6 +2527,7 @@ impl SatVerbParams {
             136 => self.dly_out.as_ptr(),
             137 => self.dly_mod_mode.as_ptr(),
             138 => self.dly_depth.as_ptr(),
+            140 => self.dly_punch.as_ptr(),
             200 => self.room_on.as_ptr(),
             201 => self.room_pre.as_ptr(),
             202 => self.room_size.as_ptr(),
