@@ -144,9 +144,9 @@ impl<'a> Gui<'a> {
                 if ho > 0.0 {
                     let cx = x + 1.0 + c as f32;
                     if full {
-                        self.cv.fill(cx, base - ho, 1.0, 2.0 * ho + 1.0);
+                        self.cv.plot(cx, base - ho, 1.0, 2.0 * ho + 1.0);
                     } else {
-                        self.cv.fill(cx, base - ho, 1.0, ho + 1.0);
+                        self.cv.plot(cx, base - ho, 1.0, ho + 1.0);
                     }
                 }
             }
@@ -159,9 +159,9 @@ impl<'a> Gui<'a> {
                 let cx = x + 1.0 + c as f32;
                 let (lo, hi) = if src == 0 { (hpx(m), hpx(o)) } else { (0.0, hpx(o - m)) };
                 if hi > lo {
-                    self.cv.fill(cx, base - hi, 1.0, hi - lo);
+                    self.cv.plot(cx, base - hi, 1.0, hi - lo);
                     if full {
-                        self.cv.fill(cx, base + lo + 1.0, 1.0, hi - lo);
+                        self.cv.plot(cx, base + lo + 1.0, 1.0, hi - lo);
                     }
                 }
             }
@@ -174,10 +174,10 @@ impl<'a> Gui<'a> {
                 let (lo, hi) = if src == 0 { (hpx(o), hpx(p)) } else { (0.0, hpx(p - o)) };
                 if hi > lo {
                     if full {
-                        self.cv.fill(cx, base - hi, 1.0, hi - lo);
-                        self.cv.fill(cx, base + lo + 1.0, 1.0, hi - lo);
+                        self.cv.plot(cx, base - hi, 1.0, hi - lo);
+                        self.cv.plot(cx, base + lo + 1.0, 1.0, hi - lo);
                     } else {
-                        self.cv.fill(cx, base - hi, 1.0, hi - lo);
+                        self.cv.plot(cx, base - hi, 1.0, hi - lo);
                     }
                 }
             }

@@ -206,7 +206,7 @@ impl<'a> Gui<'a> {
         for i in 0..ew as i32 {
             let top = py(c.eval(-1.0 + 2.0 * i as f64 / (ew - 1.0) as f64));
             if bot > top {
-                self.cv.fill(ex + i as f32, top, 1.0, bot - top);
+                self.cv.plot(ex + i as f32, top, 1.0, bot - top);
             }
         }
         self.set_dk(k0);
@@ -449,7 +449,7 @@ impl<'a> Gui<'a> {
             let top = py(c.eval(vx as f64) as f32).round();
             let bot = py(-1.0).round();
             if bot > top {
-                self.cv.fill(ex + i as f32, top, 1.0, bot - top);
+                self.cv.plot(ex + i as f32, top, 1.0, bot - top);
             }
         }
         self.set_dk(k0);

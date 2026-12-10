@@ -198,7 +198,7 @@ impl Gui<'_> {
                 let cx = px + c as f32;
                 if solid {
                     if hh > 0.0 {
-                        self.cv.fill(cx, py + ph - hh, 1.0, hh);
+                        self.cv.plot(cx, py + ph - hh, 1.0, hh);
                     }
                 } else if c > 0 {
                     self.cv.line(cx - 1.0, py + ph - lyv, cx, py + ph - hh);

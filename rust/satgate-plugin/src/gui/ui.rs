@@ -1721,7 +1721,7 @@ impl<'a> Gui<'a> {
             for (i, &db) in cols.iter().enumerate() {
                 let hh = (((db + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 4.0)).floor();
                 if hh > 0.0 {
-                    self.cv.fill(ix + i as f32, y + h - 2.0 - hh, 1.0, hh);
+                    self.cv.plot(ix + i as f32, y + h - 2.0 - hh, 1.0, hh);
                 }
             }
             self.set_dk(keep);
@@ -1734,7 +1734,7 @@ impl<'a> Gui<'a> {
             let yy = ty(resp(hp, lp, f)).round();
             let p = prev.unwrap_or(yy);
             let (lo, hi) = (yy.min(p), yy.max(p));
-            self.cv.fill(ix + c as f32, lo, 1.0, hi - lo + 1.0);
+            self.cv.plot(ix + c as f32, lo, 1.0, hi - lo + 1.0);
             prev = Some(yy);
         }
         for (n, f) in [(S_SC_HP, hp), (S_SC_LP, lp)] {
@@ -1980,7 +1980,7 @@ impl<'a> Gui<'a> {
             let yy = fy(u as f32).round();
             let p = prev.unwrap_or(yy);
             let (a, b) = (yy.min(p), yy.max(p));
-            self.cv.fill(ix + c as f32, a, 1.0, b - a + 1.0);
+            self.cv.plot(ix + c as f32, a, 1.0, b - a + 1.0);
             prev = Some(yy);
         }
         if mapped {

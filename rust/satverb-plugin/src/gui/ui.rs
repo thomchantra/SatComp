@@ -2677,7 +2677,7 @@ impl<'a> Gui<'a> {
                 for (i, v) in db.iter().enumerate() {
                     let bar = (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 3.0)).floor();
                     if bar > 0.0 {
-                        self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
+                        self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
                     }
                 }
             }
@@ -3058,12 +3058,12 @@ impl<'a> Gui<'a> {
                 let cx = x + 1.0 + c as f32;
                 if solid {
                     if hh > 0.0 {
-                        self.cv.fill(cx, base - hh, 1.0, hh);
+                        self.cv.plot(cx, base - hh, 1.0, hh);
                     }
                 } else {
                     let (lo, hi) = (hh.min(prev), hh.max(prev));
                     if hi > 0.0 {
-                        self.cv.fill(cx, base - hi, 1.0, hi - lo + 1.0);
+                        self.cv.plot(cx, base - hi, 1.0, hi - lo + 1.0);
                     }
                 }
                 prev = hh;
@@ -3269,7 +3269,7 @@ impl<'a> Gui<'a> {
             let jag = (hash(c as u32, (self.now * 20.0) as u32) - 0.5) * 0.08;
             let hh = ((v + jag).clamp(0.0, 1.0) * ph * 0.6).floor();
             if hh > 0.0 {
-                self.cv.fill(x + 1.0 + c as f32, py0 + ph - hh, 1.0, 1.0);
+                self.cv.plot(x + 1.0 + c as f32, py0 + ph - hh, 1.0, 1.0);
             }
         }
         self.set_dk(keep);
@@ -3506,7 +3506,7 @@ impl<'a> Gui<'a> {
             }
             let px = (gcx + (l - rr) * r).clamp(x + 1.0, x + w - 2.0);
             let py = (gcy - (l + rr) * r).clamp(gy + 1.0, gy + gh - 2.0);
-            self.cv.fill(px.floor(), py.floor(), 1.0, 1.0);
+            self.cv.plot(px.floor(), py.floor(), 1.0, 1.0);
         }
         self.set_dk(keep);
         self.setc(false);
@@ -3541,7 +3541,7 @@ impl<'a> Gui<'a> {
                 let a = ((10.0 * added.log10() + 60.0) / 60.0).clamp(0.0, 1.0);
                 if a > 0.02 {
                     self.set_dk(keep * a * a);
-                    self.cv.fill(x + 1.0 + i as f32, sy, 1.0, shh);
+                    self.cv.plot(x + 1.0 + i as f32, sy, 1.0, shh);
                 }
             }
         }
@@ -3564,7 +3564,7 @@ impl<'a> Gui<'a> {
                     self.cv.setrgb(inv);
                 }
                 self.set_dk(keep * 0.5);
-                self.cv.fill(x + 1.0 + i as f32, base - hi, 1.0, hi - lo);
+                self.cv.plot(x + 1.0 + i as f32, base - hi, 1.0, hi - lo);
                 self.set_dk(keep);
             }
             self.setc(false);
@@ -3572,7 +3572,7 @@ impl<'a> Gui<'a> {
                 Some(p) => (p.min(ho), p.max(ho)),
                 None => (ho, ho),
             };
-            self.cv.fill(x + 1.0 + i as f32, base - b, 1.0, (b - a).max(1.0));
+            self.cv.plot(x + 1.0 + i as f32, base - b, 1.0, (b - a).max(1.0));
             prev = Some(ho);
         }
         // the side: a dotted line (every other column) over the mid and the shading
@@ -3581,7 +3581,7 @@ impl<'a> Gui<'a> {
         for i in (0..n).step_by(2) {
             let b = hh(c[1][i]);
             if b > 0.0 {
-                self.cv.fill(x + 1.0 + i as f32, base - b, 1.0, 1.0);
+                self.cv.plot(x + 1.0 + i as f32, base - b, 1.0, 1.0);
             }
         }
         self.set_dk(keep);
@@ -5260,7 +5260,7 @@ impl<'a> Gui<'a> {
             for (i, &db) in cols.iter().enumerate() {
                 let hh = (((db + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 4.0)).floor();
                 if hh > 0.0 {
-                    self.cv.fill(ix + i as f32, y + h - 2.0 - hh, 1.0, hh);
+                    self.cv.plot(ix + i as f32, y + h - 2.0 - hh, 1.0, hh);
                 }
             }
             self.set_dk(keep);
@@ -5273,7 +5273,7 @@ impl<'a> Gui<'a> {
             let yy = ty(resp(f)).round();
             let p = prev.unwrap_or(yy);
             let (lo, hi) = (yy.min(p), yy.max(p));
-            self.cv.fill(ix + c as f32, lo, 1.0, hi - lo + 1.0);
+            self.cv.plot(ix + c as f32, lo, 1.0, hi - lo + 1.0);
             prev = Some(yy);
         }
         // the dots on the -3 dB points (OFF = the end of the axis)

@@ -1117,7 +1117,7 @@ impl<'a> Gui<'a> {
             for i in (0..n).step_by(3) {
                 let ho = hh(cx[i]);
                 if ho > 0.0 {
-                    self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
+                    self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
                 }
             }
             self.set_dk(prev_dk);
@@ -1128,7 +1128,7 @@ impl<'a> Gui<'a> {
             let (lo, hi) = (ho.min(hd), ho.max(hd));
             self.setc(false);
             if solid && lo > 0.0 {
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
             }
             if hi > lo && diff_on {
                 // between output and the aligned input: accent = the filter took it away, inverted accent = the output is louder
@@ -1137,7 +1137,7 @@ impl<'a> Gui<'a> {
                 } else {
                     self.cv.setrgb(inv);
                 }
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
             }
             if !solid {
                 self.setc(false);
@@ -1145,7 +1145,7 @@ impl<'a> Gui<'a> {
                     Some(p) => (p.min(ho), p.max(ho)),
                     None => (ho, ho),
                 };
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - b, 1.0, (b - a).max(1.0));
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - b, 1.0, (b - a).max(1.0));
             }
             prev = Some(ho);
         }
@@ -2245,7 +2245,7 @@ impl<'a> Gui<'a> {
             for (i, v) in db.iter().enumerate() {
                 let bar = (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 3.0)).floor();
                 if bar > 0.0 {
-                    self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
+                    self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
                 }
             }
         }
@@ -2334,7 +2334,7 @@ impl<'a> Gui<'a> {
                 let fill = |s: &mut Self, f: f64, a: f64| {
                     if f >= 20.0 && f < 20000.0 && a > 0.02 {
                         let bar = (amp as f64 * a.clamp(0.0, 1.0)).floor() as f32;
-                        s.cv.fill(x + 1.0 + xi(f).floor(), y + h - 4.0 - bar, 1.0, bar.max(1.0));
+                        s.cv.plot(x + 1.0 + xi(f).floor(), y + h - 4.0 - bar, 1.0, bar.max(1.0));
                     }
                 };
                 for k in 1..=8 {

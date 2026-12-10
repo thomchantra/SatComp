@@ -183,12 +183,12 @@ impl<'a> Gui<'a> {
                 if g > 0.0 {
                     let pu = vyc(xin);
                     self.setc(true);
-                    self.cv.fill(px, pu, 1.0, y + h - 1.0 - pu);
+                    self.cv.plot(px, pu, 1.0, y + h - 1.0 - pu);
                     self.cv.setrgb(inv);
-                    self.cv.fill(px, py, 1.0, pu - py);
+                    self.cv.plot(px, py, 1.0, pu - py);
                 } else {
                     self.setc(true);
-                    self.cv.fill(px, py, 1.0, y + h - 1.0 - py);
+                    self.cv.plot(px, py, 1.0, y + h - 1.0 - py);
                 }
             }
         }

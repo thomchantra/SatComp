@@ -290,6 +290,17 @@ impl<'a> Canvas<'a> {
         self.p.rect_filled(egui::Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)), 0.0, self.col);
     }
 
+    /// A data cell (a scope / spectrum / IR column, a goniometer dot): both ends snapped on their own, at least 1 physical px,
+    /// so cells one unit apart tile with no gap at any scale. `fill`'s 1-unit stroke rule is for rules and outlines: a fixed
+    /// 1 | 2 px column on a 1.25 or 2.5 px pitch left a gap between columns at 125 % (owner, 2026-12-11).
+    pub fn plot(&self, x: f32, y: f32, w: f32, h: f32) {
+        let x0 = self.snap(self.ox + x * self.s);
+        let y0 = self.snap(self.oy + y * self.s);
+        let x1 = self.snap(self.ox + (x + w) * self.s).max(x0 + 1.0 / self.ppp);
+        let y1 = self.snap(self.oy + (y + h) * self.s).max(y0 + 1.0 / self.ppp);
+        self.p.rect_filled(egui::Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)), 0.0, self.col);
+    }
+
     /// Fill with the background colour at opacity `a` (0..1): a translucent plate behind text drawn over a busy viewport.
     pub fn fill_bg_alpha(&self, x: f32, y: f32, w: f32, h: f32, a: f32) {
         let c = rgb(self.bk);

@@ -1632,7 +1632,7 @@ impl<'a> Gui<'a> {
             v += 6.4921 * ((flo * fhi).sqrt() / 1000.0).ln();
             let hh = (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 2.0)).floor();
             if hh > 0.0 {
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - hh, 1.0, hh);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - hh, 1.0, hh);
             }
         }
         self.setc(false);

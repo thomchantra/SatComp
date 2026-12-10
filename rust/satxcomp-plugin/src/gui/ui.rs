@@ -1480,7 +1480,7 @@ impl<'a> Gui<'a> {
             let (lo, hi) = (ho.min(hd), ho.max(hd));
             self.setc(false);
             if solid && lo > 0.0 {
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
             }
             if hi > lo {
                 // between output and dry: accent = the compressor took it away, inverted accent = output is above dry
@@ -1489,7 +1489,7 @@ impl<'a> Gui<'a> {
                 } else {
                     self.cv.setrgb(inv);
                 }
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
             }
             if !solid {
                 // white stroke along the output spectrum, joined to its neighbour so steep edges stay connected
@@ -1498,7 +1498,7 @@ impl<'a> Gui<'a> {
                     Some(p) => (p.min(ho), p.max(ho)),
                     None => (ho, ho),
                 };
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - b, 1.0, (b - a).max(1.0));
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - b, 1.0, (b - a).max(1.0));
             }
             prev = Some(ho);
         }

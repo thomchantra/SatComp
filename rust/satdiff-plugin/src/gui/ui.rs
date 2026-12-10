@@ -1383,7 +1383,7 @@ impl<'a> Gui<'a> {
                 for (i, v) in db.iter().enumerate() {
                     let bar = (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 3.0)).floor();
                     if bar > 0.0 {
-                        self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
+                        self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
                     }
                 }
             }
@@ -1521,7 +1521,7 @@ impl<'a> Gui<'a> {
                 let fill = |s: &mut Self, f: f64, a: f64| {
                     if f >= 20.0 && f < 20000.0 && a > 0.02 {
                         let bar = (amp as f64 * a.clamp(0.0, 1.0)).floor() as f32;
-                        s.cv.fill(x + 1.0 + xi(f).floor(), y + h - 4.0 - bar, 1.0, bar.max(1.0));
+                        s.cv.plot(x + 1.0 + xi(f).floor(), y + h - 4.0 - bar, 1.0, bar.max(1.0));
                     }
                 };
                 for k in 1..=8 {
