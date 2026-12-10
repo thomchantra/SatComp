@@ -32,7 +32,7 @@ fn font_list_items(sans: bool, list: u8) -> Vec<(Option<usize>, &'static str)> {
     v.extend((0..SANS_START).map(|f| (Some(f), FONT_NAMES[f])));
     v
 }
-use crate::kit::Widgets;
+use crate::kit::{KeyIn, Widgets};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -359,6 +359,14 @@ fn contrast(c: [f32; 3]) -> [f32; 3] {
     } else {
         [1.0; 3]
     }
+}
+
+/// The on-screen keyboard's least size (logical units), and `r` grown to it around its centre.
+pub const OSK_MIN: (f32, f32) = (10.0 * 26.0 - 2.0 + 16.0, 34.0 + 5.0 * 17.0 + 4.0);
+
+pub fn osk_rect(r: Rect) -> Rect {
+    let (w, h) = (r.w.max(OSK_MIN.0), r.h.max(OSK_MIN.1));
+    Rect::new((r.x - ((w - r.w) * 0.5).floor()).max(0.0), (r.y - ((h - r.h) * 0.5).floor()).max(0.0), w, h)
 }
 
 /// Text cursor blink.
@@ -1596,6 +1604,9 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let Some(e) = &self.app_ref().edit else { return };
         let Some(o) = &e.osk else { return };
         let (kind, mut text) = (o.kind, o.text.clone());
+        // never smaller than the keys need (10 keys at 26 + margins, 5 rows under the field): a narrower area (SatVerb's module
+        // column) gets the popup grown around its centre instead of keys spilling past its frame
+        let r = osk_rect(r);
         let Rect { x, y, w, h } = r;
         let max = if kind == 0 { 16 } else { 6 };
         self.setc(false);
@@ -1614,6 +1625,23 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let prev_dk = self.kit_ref().dk;
         let mut close = false;
         let mut accept = false;
+        // the physical keyboard types too (letters as capitals, the hex field takes hex digits only; paste arrives as text)
+        for k in std::mem::take(&mut self.kit().keys) {
+            match k {
+                KeyIn::Char(c) => {
+                    let c = c.to_ascii_uppercase();
+                    let ok = if kind == 0 { c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' } else { c.is_ascii_hexdigit() };
+                    if ok && text.chars().count() < max {
+                        text.push(c);
+                    }
+                }
+                KeyIn::Back => {
+                    text.pop();
+                }
+                KeyIn::Enter => accept = true,
+                KeyIn::Esc => close = true,
+            }
+        }
         let rows = ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
         let offs = [0.0, 0.0, 0.5, 1.0];
         for (ri, row) in rows.iter().enumerate() {
@@ -1792,6 +1820,18 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_keyboard_popup_grows_to_fit_its_keys_around_the_area_centre() {
+        // SatVerb's module column (narrower than the keys): grown, centred, inside the window
+        let r = osk_rect(Rect::new(200.0, 56.0, 190.0, 100.0));
+        assert_eq!((r.w, r.h), OSK_MIN);
+        assert_eq!(r.x, 200.0 - ((OSK_MIN.0 - 190.0) * 0.5).floor());
+        // an area already big enough stays as it is
+        let big = Rect::new(10.0, 98.0, 296.0, 226.0);
+        let g = osk_rect(big);
+        assert_eq!((g.x, g.y, g.w, g.h), (big.x, big.y, big.w, big.h));
+    }
+
     /// START SCALE: unset = each plug-in's factory size; set = every plug-in's new instances open at it; cleared again = factory.
     /// A look default written before it existed (with its own `scale`) still loads, and its scale plays no part.
     #[test]

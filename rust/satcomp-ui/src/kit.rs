@@ -74,6 +74,39 @@ pub struct Kit {
     pub modv: Vec<f32>,
     /// the help target under the pointer this frame (cleared by `set_input`; the last widget drawn there wins)
     pub help_hit: Option<HelpKey>,
+    /// typed keys this frame (`read_keys`), for the on-screen keyboard; whoever reads them takes them (`take`).
+    pub keys: Vec<KeyIn>,
+}
+
+/// A typed key: a character, or one of the editing keys the on-screen keyboard knows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeyIn {
+    Char(char),
+    Back,
+    Enter,
+    Esc,
+}
+
+/// The keys typed since the last frame (characters, pasted text, Backspace / Enter / Escape presses). In REAPER the plug-in
+/// gets keys only with "Send all keyboard input to plug-in" on in the FX window's menu; otherwise the host keeps them.
+pub fn read_keys(ctx: &nih_plug_egui::egui::Context) -> Vec<KeyIn> {
+    use nih_plug_egui::egui::{Event, Key};
+    ctx.input(|i| {
+        let mut v = Vec::new();
+        for e in &i.events {
+            match e {
+                Event::Text(t) => v.extend(t.chars().filter(|c| !c.is_control()).map(KeyIn::Char)),
+                Event::Key { key, pressed: true, .. } => match key {
+                    Key::Backspace => v.push(KeyIn::Back),
+                    Key::Enter => v.push(KeyIn::Enter),
+                    Key::Escape => v.push(KeyIn::Esc),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        v
+    })
 }
 
 /// how long a written value is shown in place of the parameter (the host answers within a few blocks; this covers PulseAudio's
@@ -133,6 +166,7 @@ impl Kit {
             dk: 1.0,
             help_on: false,
             help_hit: None,
+            keys: Vec::new(),
             modv: vec![f32::NAN; slots],
         }
     }

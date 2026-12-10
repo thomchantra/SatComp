@@ -34,6 +34,7 @@ pub(crate) fn run_frame(ctx: &egui::Context, setter: &nih_plug::prelude::ParamSe
         None => (-1000.0, -1000.0),
     };
     st.set_input(mx, my, down, rdown, scroll, shift, now);
+    st.kit.keys = satcomp_ui::kit::read_keys(ctx);
     // audio-time counter for the pending writes, 2 ms units (satcomp-ui kit.rs `audio`: stands still while the host bypasses us)
     {
         use std::sync::atomic::Ordering;
