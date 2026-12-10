@@ -62,6 +62,8 @@ pub struct Kit {
     pub down: bool,
     pub press: bool,
     pub rpress: bool,
+    /// a widget's area (any help target) is under the pointer this frame: a right-click elsewhere is on the bare panel
+    pub over: bool,
     pub wheel: i32,
     pub shift: bool,
     pub now: f64,
@@ -160,6 +162,7 @@ impl Kit {
             down: false,
             press: false,
             rpress: false,
+            over: false,
             wheel: 0,
             shift: false,
             now: 0.0,
@@ -184,6 +187,7 @@ impl Kit {
         self.last_rdown = rdown;
         self.shift = shift;
         self.help_hit = None;
+        self.over = false;
         let restarted = now < self.now;
         if restarted {
             self.last_clk_t = now;
@@ -328,6 +332,9 @@ pub trait Widgets<'c> {
 
     /// Help mode: report parameter slot `n` as the help target when the pointer is over (x, y, w, h).
     fn help_slot(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
+        if self.hit(x, y, w, h) {
+            self.kit().over = true;
+        }
         if self.kit_ref().help_on && self.hit(x, y, w, h) {
             self.kit().help_hit = Some(HelpKey::Slot(n));
         }
@@ -335,9 +342,18 @@ pub trait Widgets<'c> {
 
     /// Help mode: report the named widget `id` (a button label, or an id the page gives an area) when the pointer is over it.
     fn help_id(&mut self, id: &str, x: f32, y: f32, w: f32, h: f32) {
+        if self.hit(x, y, w, h) {
+            self.kit().over = true;
+        }
         if self.kit_ref().help_on && !id.is_empty() && self.hit(x, y, w, h) {
             self.kit().help_hit = Some(HelpKey::Id(id.to_string()));
         }
+    }
+
+    /// A right-click this frame on the bare panel: no widget's area under the pointer (call at the end of the frame, after
+    /// every widget has drawn).
+    fn bg_rpress(&self) -> bool {
+        self.kit_ref().rpress && !self.kit_ref().over
     }
 
     /// The help mode toggle (`?` in the preset field): lit while help is on.

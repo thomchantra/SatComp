@@ -144,6 +144,7 @@ enum MenuKind {
     Type(usize),
     Shape(usize),
     Size,
+    Panel,
     Preset,
     Palette,
 }
@@ -752,6 +753,13 @@ impl<'a> Gui<'a> {
         if (sc - self.cur_scale()).abs() > 0.001 {
             self.env.params.editor_state.set_requested_size(((super::W * sc).round() as u32, (super::H * sc).round() as u32));
         }
+    }
+
+    /// RESET SCALE (right-click on the bare panel): ask the host for the current size again, even unchanged, so the window
+    /// and its pixel buffer are rebuilt at the screen's current backing scale (after a Mac wakes, or a move between screens).
+    fn reset_scale(&mut self) {
+        let sz = self.env.params.editor_state.size();
+        self.env.params.editor_state.set_requested_size(sz);
     }
 
     fn cur_scale(&self) -> f32 {
@@ -1417,6 +1425,7 @@ impl<'a> Gui<'a> {
                 match kind {
                     MenuKind::Type(n) | MenuKind::Shape(n) => self.click_set(n, id as f32),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
+                    MenuKind::Panel => self.reset_scale(),
                     MenuKind::Preset => self.preset_action(id),
                     MenuKind::Palette if id >= 1000 => self.set_light(!self.light),
                     MenuKind::Palette => self.set_pal(id as usize),
@@ -2818,6 +2827,12 @@ impl<'a> Gui<'a> {
         self.sidebar();
         self.resize_grip();
         self.help_area("ui_scale", crate::gui::W - 16.0, crate::gui::H - 16.0, 16.0, 16.0);
+        // a right-click on the bare panel: the panel menu (RESET SCALE; more items in later releases)
+        if self.bg_rpress() && self.menu.is_none() && !self.app.editing() {
+            let (mx, my) = (self.mx, self.my);
+            let items = vec![MItem { label: "RESET SCALE".into(), kind: 0, id: 0 }];
+            self.menu = Some(Menu { kind: MenuKind::Panel, x: mx, y: my, items, checked: -1, scroll: 0 });
+        }
         self.menu_draw();
         self.help_draw();
         self.poll_dialog();
