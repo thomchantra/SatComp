@@ -432,7 +432,9 @@ const ABOUT_TEXT: &[&[&str]] = &[
 const ABOUT_MISC: &[&str] = &["[Right-click] the first set tab to flip [SUM] / [MID]", "[Click] the output meter to reset its peak and clip readout"];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
-const CHANGELOG: &[(&str, &[&str])] = &[("v0.1.0", &[
+const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1.1", &["Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
+    ("v0.1.0", &[
     "First release: seven bands in two sets (SUM + SIDE, or MID + SIDE), with HPF / LPF up to 48 dB/oct, shelves, bells, notch, band-pass and all-pass.",
     "A saturator per band with four stages, ASYM and a drawn curve, and dynamics per band (downward, upward or both) with an external sidechain.",
     "TILT, GAIN MATCH, B.SOLO, GR DELTA, A | B scenes and presets, and a spectrum viewport with RMS / SLOW / MED / FAST speeds.",
