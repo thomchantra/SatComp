@@ -17,6 +17,12 @@ use satcomp_dsp::level::{ms_step, one_pole, Matcher, DB_AMP, LN10_20};
 use satcomp_dsp::{Limiter, SatParams, Saturator, ScopeRing, TruePeak};
 use std::sync::Arc;
 
+/// EQUAL LOUDNESS MATCH: the loudness window (mean square, seconds), the dry level under which the match holds its gain
+/// (-70 dBFS mean square), and the most it turns the output down (-24 dB).
+const EL_WINDOW_S: f64 = 1.5;
+const EL_QUIET: f64 = 1e-7;
+const EL_FLOOR: f64 = 0.063;
+
 /// Delay ring length: larger than the longest latency (30 + 30 + the limiter's 32 + 952 at the highest rates).
 const RING: usize = 2048;
 
@@ -58,6 +64,17 @@ pub struct LimEngine {
     os: i32,
     /// monitor what the clipper + limiter removed (UI -> audio)
     pub delta_on: bool,
+    /// EQUAL LOUDNESS MATCH (UI -> audio, a monitor like DELTA: never saved): the output is turned down to the dry signal's
+    /// loudness, never up, so the comparison with BYPASS is by sound, not by level
+    pub el_on: bool,
+    /// slow mean squares of the aligned dry and of the output before the match (always measured: switching on is instant)
+    el_ms_dry: f64,
+    el_ms_out: f64,
+    el_ms_c: f64,
+    el_gc: f64,
+    /// the match gain the output wants (held while the dry is near silence) and the smoothed gain applied
+    el_t: f64,
+    el_g: f64,
     pub scope: Arc<ScopeRing>,
     /// animation values per 2 ms bucket for the editor (see `MeterRing`): 0 saturator input peak
     pub meter: Arc<satcomp_dsp::MeterRing>,
@@ -189,6 +206,13 @@ impl LimEngine {
             lim_on: true,
             os: 0,
             delta_on: false,
+            el_on: false,
+            el_ms_dry: 0.0,
+            el_ms_out: 0.0,
+            el_ms_c: 0.0,
+            el_gc: 0.0,
+            el_t: 1.0,
+            el_g: 1.0,
             scope: Arc::new(ScopeRing::new()),
             meter: Arc::new(satcomp_dsp::MeterRing::new()),
             sc_len: 96,
@@ -245,6 +269,11 @@ impl LimEngine {
         }
     }
 
+    /// EL MATCH: the gain it applies right now, dB (0 while off or with nothing to take down).
+    pub fn el_db(&self) -> f64 {
+        20.0 * self.el_g.max(1e-9).log10()
+    }
+
     /// PDC latency to report: saturator oversampler + clipper oversampler + limiter lookahead.
     pub fn latency(&self) -> u32 {
         (self.sat.latency() + halfband::latency(self.os) + self.lim.latency()) as u32
@@ -262,6 +291,8 @@ impl LimEngine {
             self.sm_c = one_pole(sr, 0.02);
             self.byp_c = one_pole(sr, 0.005);
             self.rms_c = one_pole(sr, 0.3);
+            self.el_ms_c = one_pole(sr, EL_WINDOW_S);
+            self.el_gc = one_pole(sr, 0.1);
         }
         let sp: SatParams = p.sat();
         self.sat.derive(&sp, sr, self.snap, self.smoothing);
@@ -399,10 +430,19 @@ impl LimEngine {
         let y = [lo[0] * self.og, lo[1] * self.og];
 
         // monitors and bypass
+        let dd = self.dry.tap(self.sat.latency() + lat_pre);
+        // EQUAL LOUDNESS MATCH: the output at the dry's loudness, turned down only (it never lifts, so it can never clip
+        // what the limiter held); the delta stays as removed, the dry as it came in
+        ms_step(&mut self.el_ms_dry, dd[0], dd[1], self.el_ms_c);
+        ms_step(&mut self.el_ms_out, y[0], y[1], self.el_ms_c);
+        if self.el_ms_dry > EL_QUIET {
+            self.el_t = (self.el_ms_dry / self.el_ms_out.max(1e-30)).sqrt().clamp(EL_FLOOR, 1.0);
+        }
+        self.el_g += ((if self.el_on { self.el_t } else { 1.0 }) - self.el_g) * self.el_gc;
+        let y = [y[0] * self.el_g, y[1] * self.el_g];
         let removed = [pd[0] - lo[0], pd[1] - lo[1]];
         let proc = if self.delta_on { removed } else { y };
         self.byp_s += ((if self.p.bypass { 1.0 } else { 0.0 }) - self.byp_s) * self.byp_c;
-        let dd = self.dry.tap(self.sat.latency() + lat_pre);
         let out = if self.byp_s > 1e-9 { [proc[0] + (dd[0] - proc[0]) * self.byp_s, proc[1] + (dd[1] - proc[1]) * self.byp_s] } else { proc };
 
         // telemetry
@@ -545,6 +585,32 @@ mod tests {
         let (_, on) = run(&LimParams { clip_on: true, ..base }, &x);
         assert!(off.gr_pk > 6.0, "limiter alone ducks on the spikes: {}", off.gr_pk);
         assert!(on.gr_pk < off.gr_pk * 0.6, "clip on {} vs off {}", on.gr_pk, off.gr_pk);
+    }
+
+    /// EL MATCH: driven hard into the ceiling the output is louder than the dry; matched, it lands on the dry's loudness. A
+    /// quieter output is never lifted, and off leaves the output alone.
+    #[test]
+    fn el_match_turns_the_output_down_to_the_dry_loudness_never_up() {
+        let rms = |v: &[f32]| (v[48000..].iter().map(|a| (*a as f64).powi(2)).sum::<f64>() / (v.len() - 48000) as f64).sqrt();
+        let run_el = |p: &LimParams, x: &[f32], el: bool| {
+            let mut e = LimEngine::new(SR);
+            e.set_params(p);
+            e.el_on = el;
+            let (mut l, mut r) = (x.to_vec(), x.to_vec());
+            for (cl, cr) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+                e.process(cl, cr);
+            }
+            l
+        };
+        let x = noise(96000, 23, 0.2);
+        let loud = LimParams { ceiling: -0.3, threshold: -12.0, drive: 40.0, clip_on: true, ..LimParams::default() };
+        let (dry, off, on) = (rms(&x), rms(&run_el(&loud, &x, false)), rms(&run_el(&loud, &x, true)));
+        assert!(off > dry * 1.5, "the setting makes it louder: out {off} vs dry {dry}");
+        assert!((20.0 * (on / dry).log10()).abs() < 0.5, "matched to the dry: {on} vs {dry}");
+        // a setting that makes it quieter (OUT GAIN down): the match never lifts it
+        let quiet = LimParams { ceiling: 0.0, out_gain: -6.0, ..LimParams::default() };
+        let (off_q, on_q) = (rms(&run_el(&quiet, &x, false)), rms(&run_el(&quiet, &x, true)));
+        assert!((on_q - off_q).abs() < 1e-6 * off_q.max(1e-9) + 1e-9, "never up: {on_q} vs {off_q}");
     }
 
     #[test]

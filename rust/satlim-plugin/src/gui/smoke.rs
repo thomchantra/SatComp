@@ -695,3 +695,19 @@ fn help_mode_reports_what_is_under_the_pointer() {
 fn editor_frame_cost() {
     satcomp_ui::bench::frame_cost("satlim", Rig::new, |r| r.frame(vec![]));
 }
+
+/// 0.3: EQUAL LOUDNESS MATCH in the old OVERSAMPLE label's place, a monitor switch like DELTA (no parameter write).
+#[test]
+fn el_match_toggles_the_monitor_without_writing_parameters() {
+    use std::sync::atomic::Ordering;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    let before = r.host.log.lock().len();
+    r.click(185.0, 196.0);
+    assert!(r.shared.el_on.load(Ordering::Relaxed), "EL MATCH on");
+    r.click(185.0, 196.0);
+    assert!(!r.shared.el_on.load(Ordering::Relaxed), "and off again");
+    assert_eq!(r.host.log.lock().len(), before, "a monitor: nothing written to the host");
+}

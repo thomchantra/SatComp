@@ -1824,12 +1824,16 @@ impl<'a> Gui<'a> {
         self.set_dk(1.0);
         let (cx, cw) = (232.0, 98.0);
         if !ab {
-            // OVERSAMPL sits on the shape selector's row, centred over the meter bars; x1..x8 share that row at the column width
-            self.cv.set_font(1);
-            self.set_dk(if byp { 0.5 } else { 1.0 }); // full UI colour like the other components, dimmed on bypass like them
-            self.setc(false);
-            self.cv.textc(146.0, 192.0, 78.0, "OVERSAMPLE");
-            self.help_area("oversample", 146.0, 188.0, 78.0, 16.0);
+            // EQUAL LOUDNESS MATCH sits on the shape selector's row over the meter bars (0.3: in the old OVERSAMPLE label's place);
+            // lit while on, showing the gain it takes off. x1..x8 share that row at the column width
+            self.set_dk(if byp { 0.5 } else { 1.0 }); // dimmed on bypass like the other components
+            let el = sh.el_on.load(Ordering::Relaxed);
+            let el_db = sh.el_db.load(Ordering::Relaxed);
+            let el_lbl = if el && el_db < -0.05 { format!("EL {:.1}", el_db) } else { "EL MATCH".to_string() };
+            if self.btn(146.0, 188.0, 78.0, 16.0, &el_lbl, el as u8) {
+                sh.el_on.store(!el, Ordering::Relaxed);
+            }
+            self.help_area("EL MATCH", 146.0, 188.0, 78.0, 16.0);
             self.set_dk(if byp { 0.5 } else { 1.0 });
             let os_i = (self.sget(7) + 0.5).floor() as i32;
             for i in 0..4 {
