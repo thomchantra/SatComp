@@ -1,6 +1,6 @@
 [package]
 name = "satcomp-cli"
-version = "0.5.4"
+version = "0.5.5"
 edition = "2021"
 publish = false
 description = "satcomp: the family's command-line renderer (docs/CLI.md)"

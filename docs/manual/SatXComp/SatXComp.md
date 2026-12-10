@@ -1,11 +1,11 @@
 ---
 title: SatXComp
-version: 0.1.2
+version: 0.1.3
 tagline: 4-band compressor with a waveshaping saturator on every band
 screenshot: ../../screenshots/v054/satxcomp.png
 ---
 
-# SatXComp 0.1.2
+# SatXComp 0.1.3
 
 A 4-band compressor with a waveshaping saturator on every band and a 5-band EQ. Split the signal, drive each band to taste, then squash it. For surgical baking.
 

@@ -1,11 +1,11 @@
 ---
 title: SatLim
-version: 0.2.0
+version: 0.3.0
 tagline: 2-stage clipper / limiter with waveshaping saturator
 screenshot: ../../screenshots/v054/satlim.png
 ---
 
-# SatLim 0.2.0
+# SatLim 0.3.0
 
 A 2-stage clipper and limiter with a waveshaping saturator. When you need to nuke it from orbit.
 

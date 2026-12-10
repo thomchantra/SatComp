@@ -1,10 +1,10 @@
 ---
 title: SatGate
-version: 0.1.0-a
+version: 0.1.0
 tagline: Gate and envelope shaper with a saturator the hits push, and MIDI out
 ---
 
-# SatGate 0.1.0-a
+# SatGate 0.1.0
 
 A gate and envelope shaper for drums, pads and anything that should breathe in time. The gate can follow the input, a sidechain, MIDI notes or its own clock, play a drawn envelope instead of opening and closing, push a saturator harder on every hit, glue the result with a one-knob compressor, and send MIDI from the hits.
 

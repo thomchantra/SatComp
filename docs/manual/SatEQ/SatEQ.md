@@ -1,10 +1,10 @@
 ---
 title: SatEQ
-version: 0.1.0
+version: 0.1.1
 tagline: 7-band EQ with saturation and dynamics in every band
 ---
 
-# SatEQ 0.1.0
+# SatEQ 0.1.1
 
 A 7-band EQ where every band can saturate and compress on its own, in two sets at once: SUM and SIDE.
 

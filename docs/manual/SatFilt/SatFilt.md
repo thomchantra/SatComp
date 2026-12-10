@@ -1,10 +1,10 @@
 ---
 title: SatFilt
-version: 0.1.0
+version: 0.1.1
 tagline: Creative filter with a saturator in the loop, two scenes and four modulators each
 ---
 
-# SatFilt 0.1.0
+# SatFilt 0.1.1
 
 A creative filter with a saturator that can sit inside the filter's feedback. Thirteen filter families, two complete scenes, a color effect and four modulators per scene, wrapped in a pre / post EQ.
 
