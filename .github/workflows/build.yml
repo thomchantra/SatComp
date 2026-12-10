@@ -142,12 +142,79 @@ jobs:
             *.zip
             *.pdf
 
+  # the command-line renderer (docs/CLI.md), experimental: built for every platform on the same runs as the suite and put into
+  # the suite zip (CLI/). Smoke-tested on its own runner: the plug-in list, then a render of a generated WAV through a chain.
+  cli:
+    if: ${{ !startsWith(github.ref_name, 'satxcomp-v') && !startsWith(github.ref_name, 'satlim-v') && !startsWith(github.ref_name, 'sateq-v') && !startsWith(github.ref_name, 'satfilt-v') }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: macOS-universal }
+          - { os: windows-latest, name: Windows-x64 }
+          # 22.04 like the plug-ins (glibc 2.35)
+          - { os: ubuntu-22.04, name: Linux-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build
+        shell: bash
+        working-directory: rust
+        run: |
+          mkdir -p ../cli
+          if [ "$RUNNER_OS" = macOS ]; then
+            cargo build --locked --release -p satcomp-cli --target aarch64-apple-darwin
+            cargo build --locked --release -p satcomp-cli --target x86_64-apple-darwin
+            lipo -create -output ../cli/satcomp target/aarch64-apple-darwin/release/satcomp target/x86_64-apple-darwin/release/satcomp
+            lipo -info ../cli/satcomp
+          elif [ "$RUNNER_OS" = Windows ]; then
+            cargo build --locked --release -p satcomp-cli
+            cp target/release/satcomp.exe ../cli/
+          else
+            cargo build --locked --release -p satcomp-cli
+            cp target/release/satcomp ../cli/
+          fi
+      - name: Smoke test
+        shell: bash
+        run: |
+          exe=cli/satcomp; [ "$RUNNER_OS" = Windows ] && exe=cli/satcomp.exe
+          "$exe" --version
+          "$exe" list
+          py=$(command -v python || command -v python3)  # Windows: python3 can be the Store stub
+          "$py" - <<'PY'
+          import math, struct, wave
+          w = wave.open("smoke.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+          w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (int(12000 * math.sin(i * 0.05)) if i < 9600 else 0 for i in range(48000))))
+          w.close()
+          PY
+          "$exe" -i smoke.wav -fx sateq -fx satcomp:preset=Drums_Baked -fx satverb -fx satlim ceiling=-1dB -o out.flac --tail auto:5 --fade-out 500 --json -y
+          "$exe" diff smoke.wav smoke.wav --max -120
+      - name: Package
+        shell: bash
+        run: |
+          ver=$(grep -m1 '^version' rust/satcomp-cli/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          mkdir -p dist/CLI
+          cp cli/* dist/CLI/
+          sed -e "s/@VER@/v${ver}/g" docs/install/CLI-README.txt > dist/CLI/README.txt
+          cd dist && 7z a -tzip "../satcomp-cli-v${ver}-${{ matrix.name }}.zip" . || zip -r "../satcomp-cli-v${ver}-${{ matrix.name }}.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.name }}
+          path: '*.zip'
+
   # the all-in-one files of a whole-suite release (a plain v* tag): one zip per platform with every plug-in and the joint manual,
   # the joint manual PDF on its own, and a macOS installer (.pkg, all users). Built from the per-plug-in zips of the bundle job by docs/install/make-suite.sh.
   suite:
     # every build except a single-plug-in tag, so the suite files can be checked from a branch / PR run before tagging
     if: ${{ !startsWith(github.ref_name, 'satxcomp-v') && !startsWith(github.ref_name, 'satlim-v') && !startsWith(github.ref_name, 'sateq-v') && !startsWith(github.ref_name, 'satfilt-v') }}
-    needs: bundle
+    needs: [bundle, cli]
     strategy:
       fail-fast: false
       matrix:
@@ -177,7 +244,8 @@ jobs:
           path: out/*
 
   release:
-    if: ${{ startsWith(github.ref, 'refs/tags/') && !cancelled() && needs.bundle.result == 'success' && (needs.suite.result == 'success' || needs.suite.result == 'skipped') }}
+    # a whole-suite tag (v*) needs the suite files (so a failed CLI or suite build holds the release); a <plugin>-v* tag has none
+    if: ${{ startsWith(github.ref, 'refs/tags/') && !cancelled() && needs.bundle.result == 'success' && (needs.suite.result == 'success' || (needs.suite.result == 'skipped' && !startsWith(github.ref_name, 'v'))) }}
     needs: [bundle, suite]
     runs-on: ubuntu-latest
     permissions:

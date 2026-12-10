@@ -1,7 +1,8 @@
 SatComp suite @VER@ - installation (macOS)
 ==========================================
 
-This zip holds all six plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
+This zip holds all eight plug-ins as VST3 and CLAP, one joint manual (PDF) and an experimental
+command-line renderer (CLI/). The plug-ins:
 
   SatComp   compressor with a waveshaping saturator and EQ
   SatXComp  4-band compressor with a saturator per band
@@ -9,6 +10,8 @@ This zip holds all six plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
   SatDiff   A/B waveshaper saturator with morph and phase colouring
   SatEQ     7-band EQ with saturation and dynamics in every band
   SatFilt   creative filter with a saturator in the loop and modulators
+  SatGate   gate and envelope shaper with a comp-saturator
+  SatVerb   delay, reverb and texture effects in 3 slots, with saturation and a gate
 
 The build is universal (Apple silicon and Intel).
 
@@ -33,6 +36,11 @@ The builds are not notarized. If macOS says a plug-in is damaged or from an unid
     xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/sat*.clap
 
 (for the installer: use /Library/Audio/Plug-Ins/... in those paths)
+
+Command line (experimental)
+---------------------------
+CLI/ holds satcomp, a command-line renderer: it runs audio files through the plug-ins offline, without
+a host (for scripts and agents). It is an experimental beta and nothing installs it: see CLI/README.txt.
 
 Your settings and presets
 -------------------------

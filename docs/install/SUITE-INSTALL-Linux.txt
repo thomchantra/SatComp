@@ -4,8 +4,9 @@ SatComp suite @VER@ - installation (Linux, experimental)
 This Linux build is new and lightly tested. Known issue: the meters and the scope can stutter on some
 systems. Feedback is very welcome (see "Got issues?" below).
 
-This zip holds all six plug-ins (SatComp, SatXComp, SatLim, SatDiff, SatEQ, SatFilt) as VST3 and CLAP, plus one
-joint manual (PDF). The VST3s are FOLDERS, not single files.
+This zip holds all eight plug-ins (SatComp, SatXComp, SatLim, SatDiff, SatEQ, SatFilt, SatGate, SatVerb) as VST3
+and CLAP, plus one joint manual (PDF) and the command-line renderer (CLI/, experimental). The VST3s are FOLDERS,
+not single files.
 
 Easiest: the install script
 ---------------------------
@@ -25,6 +26,11 @@ create the folder if it does not exist yet.
 
 Needs an X11 session (the window is drawn through X11 and OpenGL). The manual button opens the PDF
 with your default viewer (xdg-open).
+
+Command line (experimental)
+---------------------------
+CLI/ holds satcomp, a command-line renderer: it runs audio files through the plug-ins offline, without
+a host (for scripts and agents). It is an experimental beta and nothing installs it: see CLI/README.txt.
 
 Your settings and presets
 -------------------------

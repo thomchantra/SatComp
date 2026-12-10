@@ -38,6 +38,9 @@ impl Fail {
     }
 }
 
+/// The run / check summary's format: raised whenever a field is renamed, removed or changes meaning (adding one does not).
+const SCHEMA: u32 = 1;
+
 /// `--tail auto` without a cap: seconds.
 const DEFAULT_TAIL_CAP: f64 = 60.0;
 
@@ -380,7 +383,7 @@ fn run_render(o: Opts) -> Result<(), Fail> {
         // resolve everything, read nothing but the settings: report and stop (no input needed)
         if o.json {
             let chain: Vec<_> = units.iter().zip(&presets).zip(&o.chain).map(|((u, p), f)| unit_json(&**u, p, f, None, None)).collect();
-            println!("{}", serde_json::to_string_pretty(&json!({"satcomp": env!("CARGO_PKG_VERSION"), "chain": chain, "saved_presets": saved})).unwrap());
+            println!("{}", serde_json::to_string_pretty(&json!({"satcomp": env!("CARGO_PKG_VERSION"), "schema": SCHEMA, "chain": chain, "saved_presets": saved})).unwrap());
             return Ok(());
         }
         for (u, p) in units.iter().zip(&presets) {
@@ -540,6 +543,7 @@ fn run_render(o: Opts) -> Result<(), Fail> {
             .collect();
         let mut sum = json!({
             "satcomp": env!("CARGO_PKG_VERSION"),
+            "schema": SCHEMA,
             "input": json!({"path": input, "sr": a.sr, "channels": src.len(), "seconds": l.len() as f64 / a.sr as f64, "start": o.start}).as_object().unwrap().clone().into_iter().chain(levels(&src, a.sr)).collect::<serde_json::Map<_, _>>(),
             "output": json!({"path": output, "format": format, "bits": bits.name(), "dither": dither, "seconds": ch[0].len() as f64 / a.sr as f64, "clipped_samples": clipped}).as_object().unwrap().clone().into_iter().chain(levels(&dst, a.sr)).collect::<serde_json::Map<_, _>>(),
             "chain": chain,
@@ -793,7 +797,7 @@ fn run(a: Vec<String>) -> Result<(), Fail> {
             Ok(())
         }
         Some("--version") | Some("-V") => {
-            println!("satcomp {}", env!("CARGO_PKG_VERSION"));
+            println!("satcomp {} (experimental)", env!("CARGO_PKG_VERSION"));
             for n in fx::NAMES {
                 println!("  {n} {}", fx::make(n).unwrap().version());
             }

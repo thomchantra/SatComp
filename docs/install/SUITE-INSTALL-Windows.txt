@@ -1,7 +1,8 @@
 SatComp suite @VER@ - installation (Windows)
 ============================================
 
-This zip holds all six plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
+This zip holds all eight plug-ins as VST3 and CLAP, one joint manual (PDF) and an experimental
+command-line renderer (CLI/). The plug-ins:
 
   SatComp   compressor with a waveshaping saturator and EQ
   SatXComp  4-band compressor with a saturator per band
@@ -9,10 +10,12 @@ This zip holds all six plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
   SatDiff   A/B waveshaper saturator with morph and phase colouring
   SatEQ     7-band EQ with saturation and dynamics in every band
   SatFilt   creative filter with a saturator in the loop and modulators
+  SatGate   gate and envelope shaper with a comp-saturator
+  SatVerb   delay, reverb and texture effects in 3 slots, with saturation and a gate
 
 Easiest: the installer script
 -----------------------------
-Unzip the download, then double-click  install.cmd . Windows asks for administrator permission and all six
+Unzip the download, then double-click  install.cmd . Windows asks for administrator permission and all eight
 plug-ins are copied into C:\Program Files\Common Files\VST3 and \CLAP. Then rescan plug-ins in your host.
   - Windows may first warn that the file came from the internet (the script is not signed): choose Run.
   - No admin rights? Open a command prompt in the folder and run   install.cmd -User
@@ -33,6 +36,11 @@ By hand
    (or %LOCALAPPDATA%\Programs\Common\CLAP\)
    Copy only the plug-ins you want, or all of them.
 4. Rescan plug-ins in your host (or restart it).
+
+Command line (experimental)
+---------------------------
+CLI/ holds satcomp, a command-line renderer: it runs audio files through the plug-ins offline, without
+a host (for scripts and agents). It is an experimental beta and nothing installs it: see CLI/README.txt.
 
 Your settings and presets
 -------------------------

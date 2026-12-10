@@ -2,7 +2,7 @@
 
 A command-line renderer for the whole family: SatComp, SatXComp, SatLim, SatDiff, SatEQ, SatFilt, SatGate and SatVerb, alone or chained, offline, headless. It is written first for agents (and scripts) that cannot listen: every run is deterministic, non-interactive and reports what it did in a form a program can read. Its output for a given input, chain and settings matches what the plug-ins render in a host at the same block size.
 
-Status: **experimental in 0.5.4** (decided 2026-11-28). Steps 1-5 are built and the parity suite passes (22 / 22 bit-identical against the CLAP builds, SatGate and SatVerb included since v0.6.0); it ships as source only. Deferred to a later release: CI builds and packaging (step 6), polish (choice names still index-only for a few parameters), MIDI input for SatFilt, signing.
+Status: **experimental**. 0.5.4 shipped it as source only (decided 2026-11-28). **v0.6.0 ships a beta binary** (decided 2026-12-11): CI builds `satcomp` for macOS (universal), Windows and Linux, smoke-tests it and puts it in each suite zip under `CLI/` with a README, so it can be tried without building from source. It stays experimental: flags, setting names and the JSON summary may still change (the summary carries a `schema` number for that). Steps 1-5 are built and the parity suite passes (22 / 22 bit-identical against the CLAP builds, SatGate and SatVerb included). Still to come before it leaves experimental: the owner's review, real use without breaking changes, polish (choice names still index-only for a few parameters), MIDI input, signing.
 
 ## Scope of the debut
 
@@ -112,6 +112,7 @@ Block size matters: some engines update their settings once per block or after a
 ```json
 {
   "satcomp": "0.5.4",
+  "schema": 1,
   "input": {"path": "in.wav", "sr": 44100, "channels": 2, "seconds": 12.5, "peak_dbfs": -3.1, "true_peak_dbtp": -2.9, "lufs_i": -18.2},
   "output": {"path": "out.flac", "format": "flac", "bits": 24, "seconds": 12.5, "peak_dbfs": -1.2, "true_peak_dbtp": -1.0, "lufs_i": -9.8, "clipped_samples": 0},
   "chain": [
@@ -129,7 +130,7 @@ Block size matters: some engines update their settings once per block or after a
 }
 ```
 
-`set` lists only what differs from the plug-in's defaults after the preset and the overrides, with values as the plug-in displays them. Meter peaks over the render, in dB (positive): `comp_gr_db`, `upward_lift_db`, `limiter_gr_db` (SatComp); `lo_gr_db` .. `hi_gr_db`, `lo_lift_db` .. `hi_lift_db`, `limiter_gr_db` (SatXComp); `clipper_gr_db`, `limiter_gr_db` (SatLim); `limiter_gr_db` (SatDiff); `dynamics_cut_db`, `dynamics_lift_db` (SatEQ, its dynamic bands); `gate_reduction_db`, `comp_gr_db` (SatGate, SatVerb: the gate's deepest cut and the COMP / OUT COMP gain reduction). `tail_seconds` is the tail actually rendered (with `--tail auto`, where it stopped); `tail_decayed` is true when an auto tail decayed before its cap, false when it hit the cap, null for a fixed tail. SatVerb's `set` includes `solo` when a slot is soloed. Object keys print in alphabetical order. `--check --json` prints the `chain` part without reading any audio. True peak reads within about 0.1 dB of ffmpeg's `ebur128`, on the high side; loudness within 0.05 LU.
+`schema` is the summary's format version: it goes up whenever a field is renamed, removed or changes meaning (new fields do not raise it). `set` lists only what differs from the plug-in's defaults after the preset and the overrides, with values as the plug-in displays them. Meter peaks over the render, in dB (positive): `comp_gr_db`, `upward_lift_db`, `limiter_gr_db` (SatComp); `lo_gr_db` .. `hi_gr_db`, `lo_lift_db` .. `hi_lift_db`, `limiter_gr_db` (SatXComp); `clipper_gr_db`, `limiter_gr_db` (SatLim); `limiter_gr_db` (SatDiff); `dynamics_cut_db`, `dynamics_lift_db` (SatEQ, its dynamic bands); `gate_reduction_db`, `comp_gr_db` (SatGate, SatVerb: the gate's deepest cut and the COMP / OUT COMP gain reduction). `tail_seconds` is the tail actually rendered (with `--tail auto`, where it stopped); `tail_decayed` is true when an auto tail decayed before its cap, false when it hit the cap, null for a fixed tail. SatVerb's `set` includes `solo` when a slot is soloed. Object keys print in alphabetical order. `--check --json` prints the `chain` part without reading any audio. True peak reads within about 0.1 dB of ffmpeg's `ebur128`, on the high side; loudness within 0.05 LU.
 
 ## Architecture
 
@@ -141,7 +142,8 @@ Block size matters: some engines update their settings once per block or after a
 
 - Versioned with the family (0.5.4). `satcomp --version` also prints each plug-in's version.
 - **0.5.4: experimental, built from source** (`cargo build --release -p satcomp-cli`); announced in `docs/releases/v0.5.4.md` and the README.
-- Later: built by CI for macOS (universal), Windows and Linux and shipped in the release archive next to the plug-ins (`satcomp` / `satcomp.exe`), with a manual page.
+- **v0.6.0: experimental beta binary.** The `cli` job in `.github/workflows/build.yml` builds it (macOS: aarch64 + x86_64 joined with `lipo`; Linux on ubuntu-22.04 like the plug-ins), smoke-tests it (`--version`, `list`, a generated WAV through SatEQ > SatComp preset > SatVerb > SatLim with `--tail auto` and `--fade-out`, `diff`) and zips `CLI/satcomp` (`satcomp.exe`) with `CLI/README.txt` (`docs/install/CLI-README.txt`). `make-suite.sh` unzips it into the suite zip; the macOS `.pkg` installs only the plug-ins. A failed CLI build holds a suite release. Not notarized: the README gives the `xattr` line.
+- Later: out of experimental, a manual page, signing.
 
 ## Build order
 
