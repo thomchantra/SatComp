@@ -2899,9 +2899,8 @@ impl<'a> Gui<'a> {
             self.help_area("viz", 244.0, 213.0, 62.0, 111.0);
 
             // ---------- sat cells: three columns of 72 (just wide enough for the longest label + value pair)
-            if editing {
-                self.theme_cells(CellGrid { x0: 10.0, y0: 308.0, cw: 72.0, ch: 38.0, px: 77.0, py: 42.0 });
-            } else {
+            // (drawn while the theme editor is open too: with the plot and the meters they are its preview)
+            {
                 let (s2, s4, s5, s6) = (self.sc(2), self.sc(4), self.sc(5), self.sc(6));
                 self.cell(s2, 10.0, 330.0, 72.0, 38.0, "DRIVE");
                 self.cell(self.sc_asym(), 87.0, 330.0, 72.0, 38.0, "ASYM");
@@ -2912,13 +2911,19 @@ impl<'a> Gui<'a> {
 
             // ---------- colour section: fx row (enable box + type) with PHASE beside it, viewport + PRE-SAT / POST-SAT + COLOR #1, a row
             // of COLOR #2..#4, then (below a divider) COLOR MIX and SAT MIX. IN GAIN and OUT GAIN sit under the meters.
-            self.fx_row(10.0, 414.0, 149.0, 18.0);
-            self.help_area("fx_type", 10.0, 414.0, 149.0, 18.0);
             let fx_on = self.sget(31) > 0.5;
-            self.set_dk(if fx_on { bd } else { bd * 0.5 });
-            self.fx_viz(10.0, 436.0, 72.0, 38.0);
-            self.help_area("fx_viz", 10.0, 436.0, 72.0, 38.0);
-            self.fx_pos_btns(87.0, 436.0, 72.0, 38.0);
+            if editing {
+                // the theme cells take the colour section: three columns of 72 by four rows, down to the mix row's bottom
+                self.set_dk(bd);
+                self.theme_cells(CellGrid { x0: 10.0, y0: 414.0, cw: 72.0, ch: 34.0, px: 77.0, py: 39.0, rows4: true });
+            } else {
+                self.fx_row(10.0, 414.0, 149.0, 18.0);
+                self.help_area("fx_type", 10.0, 414.0, 149.0, 18.0);
+                self.set_dk(if fx_on { bd } else { bd * 0.5 });
+                self.fx_viz(10.0, 436.0, 72.0, 38.0);
+                self.help_area("fx_viz", 10.0, 436.0, 72.0, 38.0);
+                self.fx_pos_btns(87.0, 436.0, 72.0, 38.0);
+            }
             self.set_dk(bd);
             if !editing {
                 self.cell1(30, 164.0, 414.0, 72.0, 18.0, "PHASE");

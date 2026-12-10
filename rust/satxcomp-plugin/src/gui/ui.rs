@@ -2464,7 +2464,7 @@ impl<'a> Gui<'a> {
         }
         if self.app.editing() {
             // theme editor: its cells take the compressor section (4 x 3 grid)
-            self.theme_cells(CellGrid { x0: VX + VW - (3.0 * CELL_W + 12.0) - (CELL_W + 6.0), y0, cw: CELL_W, ch: CELL_H, px: CELL_W + 6.0, py: CELL_P });
+            self.theme_cells(CellGrid { x0: VX + VW - (3.0 * CELL_W + 12.0) - (CELL_W + 6.0), y0, cw: CELL_W, ch: CELL_H, px: CELL_W + 6.0, py: CELL_P, rows4: false });
             return;
         }
         // compressor: 3 columns x 4 rows

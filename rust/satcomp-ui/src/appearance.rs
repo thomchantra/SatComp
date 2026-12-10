@@ -369,6 +369,16 @@ pub fn osk_rect(r: Rect) -> Rect {
     Rect::new((r.x - ((w - r.w) * 0.5).floor()).max(0.0), (r.y - ((h - r.h) * 0.5).floor()).max(0.0), w, h)
 }
 
+/// The colour picker's own size: SV square, hue strip, OLD / NEW, hex, RGB and the buttons with an 8-unit margin.
+pub const PICK_SIZE: (f32, f32) = (8.0 + 120.0 + 8.0 + 14.0 + 8.0 + 106.0 + 8.0, 20.0 + 100.0 + 8.0);
+
+/// The picker's plate inside the area `r` a plug-in offers: exactly the picker's size, centred on the area (so it neither
+/// leaves an empty plate nor spills past a narrow area), kept inside the window.
+pub fn picker_rect(r: Rect) -> Rect {
+    let (w, h) = PICK_SIZE;
+    Rect::new((r.x + ((r.w - w) * 0.5).floor()).max(0.0), (r.y + ((r.h - h) * 0.5).floor()).max(0.0), w, h)
+}
+
 /// Text cursor blink.
 pub fn blink(t: f64) -> bool {
     ((t * 4.0).floor() as i64) & 1 == 1
@@ -462,6 +472,9 @@ pub struct CellGrid {
     pub ch: f32,
     pub px: f32,
     pub py: f32,
+    /// three columns by four rows (dark row, light row, PREVIEW | AUTO | save, name | cancel) for a narrow area; else four
+    /// columns by three
+    pub rows4: bool,
 }
 
 /// Input captured before the theme editor masks it, restored for the editor's own widgets.
@@ -1557,7 +1570,13 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             self.unmask_in();
         }
         let xs = [g.x0, g.x0 + g.px, g.x0 + 2.0 * g.px, g.x0 + 3.0 * g.px];
-        let ys = [g.y0, g.y0 + g.py, g.y0 + 2.0 * g.py];
+        let ys = [g.y0, g.y0 + g.py, g.y0 + 2.0 * g.py, g.y0 + 3.0 * g.py];
+        // (x, y) of PREVIEW, AUTO, the name field, save and cancel
+        let (pv, au, nm, sv, cn) = if g.rows4 {
+            ((xs[0], ys[2]), (xs[1], ys[2]), (xs[0], ys[3]), (xs[2], ys[2]), (xs[2], ys[3]))
+        } else {
+            ((xs[3], ys[0]), (xs[3], ys[1]), (xs[0], ys[2]), (xs[2], ys[2]), (xs[3], ys[2]))
+        };
         for k in 0..3 {
             self.tc_swatch(xs[k], ys[0], g.cw, g.ch, k, interactive);
             self.tc_swatch(xs[k], ys[1], g.cw, g.ch, 3 + k, interactive);
@@ -1566,13 +1585,13 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let pl = e.preview_light;
         let name = e.name.clone();
 
-        if self.tc_box(xs[3], ys[0], g.cw, g.ch, "PREVIEW", if pl { "LIGHT" } else { "DARK" }, false, false) && interactive {
+        if self.tc_box(pv.0, pv.1, g.cw, g.ch, "PREVIEW", if pl { "LIGHT" } else { "DARK" }, false, false) && interactive {
             self.kit().press = false;
             if let Some(e) = &mut self.app().edit {
                 e.preview_light = !e.preview_light;
             }
         }
-        if self.tc_box(xs[3], ys[1], g.cw, g.ch, "AUTO", "LIGHT", false, false) && interactive {
+        if self.tc_box(au.0, au.1, g.cw, g.ch, "AUTO", "LIGHT", false, false) && interactive {
             self.kit().press = false;
             if let Some(e) = &mut self.app().edit {
                 // light = dark with BG and UI swapped, same accent
@@ -1584,16 +1603,16 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
 
         // name field (two cells wide)
         let shown = if name.is_empty() { "Custom".to_string() } else { name.clone() };
-        if self.tc_box(xs[0], ys[2], g.px + g.cw, g.ch, "THEME NAME", &shown, false, false) && interactive {
+        if self.tc_box(nm.0, nm.1, g.px + g.cw, g.ch, "THEME NAME", &shown, false, false) && interactive {
             self.kit().press = false;
             if let Some(e) = &mut self.app().edit {
                 e.osk = Some(Osk { kind: 0, text: name.clone() });
             }
         }
-        if self.tc_icon(xs[2], ys[2], g.cw, g.ch, true, true) && interactive {
+        if self.tc_icon(sv.0, sv.1, g.cw, g.ch, true, true) && interactive {
             self.kit().press = false;
             self.save_edit();
-        } else if self.app_ref().edit.is_some() && self.tc_icon(xs[3], ys[2], g.cw, g.ch, false, false) && interactive {
+        } else if self.app_ref().edit.is_some() && self.tc_icon(cn.0, cn.1, g.cw, g.ch, false, false) && interactive {
             self.kit().press = false;
             self.cancel_edit();
         }
@@ -1711,7 +1730,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let Some(e) = &self.app_ref().edit else { return };
         let Some(p) = &e.picker else { return };
         let slot = p.slot;
-        let Rect { x, y, w, h } = r;
+        let Rect { x, y, w, h } = picker_rect(r);
         self.setc(false);
         self.cv().setbg();
         self.cv().fill(x, y, w, h);
@@ -1835,6 +1854,17 @@ mod tests {
         let big = Rect::new(10.0, 98.0, 296.0, 226.0);
         let g = osk_rect(big);
         assert_eq!((g.x, g.y, g.w, g.h), (big.x, big.y, big.w, big.h));
+    }
+
+    #[test]
+    fn the_picker_plate_is_the_picker_size_centred_on_the_area() {
+        use super::{picker_rect, Rect, PICK_SIZE};
+        let r = picker_rect(Rect::new(10.0, 98.0, 296.0, 226.0));
+        assert_eq!((r.w, r.h), PICK_SIZE);
+        assert_eq!((r.x, r.y), (10.0 + ((296.0 - PICK_SIZE.0) * 0.5).floor(), 98.0 + ((226.0 - PICK_SIZE.1) * 0.5).floor()));
+        // narrower than the picker: grown around the centre, never off the window's left edge
+        let n = picker_rect(Rect::new(4.0, 0.0, 120.0, 60.0));
+        assert_eq!((n.x, n.y, n.w), (0.0, 0.0, PICK_SIZE.0));
     }
 
     /// START SCALE: unset = each plug-in's factory size; set = every plug-in's new instances open at it; cleared again = factory.

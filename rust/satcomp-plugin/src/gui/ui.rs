@@ -2643,7 +2643,7 @@ impl<'a> Gui<'a> {
             self.set_dk(if byp || eq_mod_byp || stage_byp { 0.5 } else { 1.0 });
             self.draw_eq_cells();
         } else if editing {
-            self.theme_cells(CellGrid { x0: 152.0, y0: 196.0, cw: 62.0, ch: 38.0, px: 68.0, py: 44.0 });
+            self.theme_cells(CellGrid { x0: 152.0, y0: 196.0, cw: 62.0, ch: 38.0, px: 68.0, py: 44.0, rows4: false });
         } else {
             self.cell(8, 152.0, 196.0, 62.0, 38.0, "THRESH");
             self.cell(9, 220.0, 196.0, 62.0, 38.0, "RATIO");

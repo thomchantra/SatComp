@@ -1804,7 +1804,7 @@ impl<'a> Gui<'a> {
             // takes the place of the sat cells
             let mh = if editing { 146.0 } else { 282.0 };
             if editing {
-                self.theme_cells(CellGrid { x0: 10.0, y0: 368.0, cw: 62.0, ch: 38.0, px: 68.0, py: 42.0 });
+                self.theme_cells(CellGrid { x0: 10.0, y0: 368.0, cw: 62.0, ch: 38.0, px: 68.0, py: 42.0, rows4: false });
             } else {
                 self.cell(2, 10.0, 368.0, 62.0, 38.0, "DRIVE");
                 self.cell2(3, 33, 78.0, 368.0, 62.0, 38.0, "BIAS", "ASYM");

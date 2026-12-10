@@ -428,6 +428,11 @@ const PAGE_GATE: i32 = 1;
 /// the three module columns, left to right in ROUTING order
 const COL_X: [f32; 3] = [10.0, 248.0, 486.0];
 const MOD_W: f32 = 224.0;
+/// The theme editor's area: the middle and right module columns together, its cells four across it.
+const THEME_W: f32 = COL_X[2] + MOD_W - COL_X[1];
+const THEME_CW: f32 = ((THEME_W - 18.0) / 4.0) as i32 as f32;
+/// Down to the bottom of the theme cells' third row.
+const THEME_H: f32 = R1 + 2.0 * 50.0 + CH - DISP_Y;
 const COL_MTR: f32 = 720.0;
 const COL_OUT: f32 = 772.0;
 const OUT_W: f32 = 92.0;
@@ -868,6 +873,12 @@ impl State {
         }
         for _ in 0..16 {
             d.meter.push([0.3, 1.0, 0.4, 0.3, -1.0, 0.0]);
+        }
+        // module meters and sat peaks (taken each frame, so set each frame)
+        for k in 0..3 {
+            d.mpk[k][0].store(0.45 - 0.08 * k as f32, Ordering::Relaxed);
+            d.mpk[k][1].store(0.38 - 0.08 * k as f32, Ordering::Relaxed);
+            d.spk[k].store(0.3, Ordering::Relaxed);
         }
     }
 
@@ -3742,8 +3753,9 @@ impl<'a> Gui<'a> {
                 _ => self.texture_body(k, m, x, theme),
             }
             self.module_vu(k, x + MOD_W - VU_W, DISP_Y, VU_W, DISP_H);
-            if theme {
-                self.theme_cells(CellGrid { x0: x, y0: R1, cw: 52.0, ch: CH, px: 57.0, py: 50.0 });
+            // the theme editor spans the middle and right columns: its cells across both (the bodies above stay as preview)
+            if theme && k == 1 {
+                self.theme_cells(CellGrid { x0: x, y0: R1, cw: THEME_CW, ch: CH, px: THEME_CW + 6.0, py: 50.0, rows4: false });
             }
         }
         self.set_dk(bdm);
@@ -5118,7 +5130,7 @@ impl<'a> Gui<'a> {
         if about {
         } else if modules_shown {
             for (i, &m) in cols.iter().enumerate() {
-                self.module_col(i, m, COL_X[i], bd, editing && i == 1, order);
+                self.module_col(i, m, COL_X[i], bd, editing && i >= 1, order);
             }
         } else {
             self.gate_page(bd);
@@ -5393,10 +5405,10 @@ impl<'a> Gui<'a> {
             if osk {
                 self.mask_in();
             }
-            self.theme_picker(Rect::new(COL_X[1], DISP_Y, MOD_W, DISP_H));
+            self.theme_picker(Rect::new(COL_X[1], DISP_Y, THEME_W, THEME_H));
             if osk {
                 self.unmask_in();
-                self.theme_osk(Rect::new(COL_X[1], DISP_Y, MOD_W, DISP_H));
+                self.theme_osk(Rect::new(COL_X[1], DISP_Y, THEME_W, THEME_H));
             }
         }
     }

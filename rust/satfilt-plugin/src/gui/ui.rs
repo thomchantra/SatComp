@@ -4145,7 +4145,7 @@ impl<'a> Gui<'a> {
             self.tab_row();
             if editing {
                 self.set_dk(1.0);
-                self.theme_cells(CellGrid { x0: X0, y0: THEME_Y, cw: KW, ch: 38.0, px: KW + 4.0, py: 42.0 });
+                self.theme_cells(CellGrid { x0: X0, y0: THEME_Y, cw: KW, ch: 38.0, px: KW + 4.0, py: 42.0, rows4: false });
             } else {
                 match self.tab {
                     0 => self.sat_panel(),

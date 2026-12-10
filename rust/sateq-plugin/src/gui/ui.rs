@@ -2804,7 +2804,7 @@ impl<'a> Gui<'a> {
             self.cv.fill(VX, VY, THEME_W, VH);
             self.setc(false);
             self.cv.boxr(VX, VY, THEME_W, VH);
-            self.theme_cells(CellGrid { x0: VX + 8.0, y0: VY + 30.0, cw: 82.0, ch: 38.0, px: 86.0, py: 46.0 });
+            self.theme_cells(CellGrid { x0: VX + 8.0, y0: VY + 30.0, cw: 82.0, ch: 38.0, px: 86.0, py: 46.0, rows4: false });
         } else {
             self.help_area("eq_graph", VX, VY, VW, VH);
             self.draw_eq(VX, VY, VW, VH);

@@ -2448,7 +2448,7 @@ impl<'a> Gui<'a> {
         // ---------- the hub (the MIDI MAP page puts its cells in rows 1 and 2; the theme editor its cells in all three rows)
         let map = self.env.params.hub_tab.load(Ordering::Relaxed) == 1;
         if editing {
-            self.theme_cells(CellGrid { x0: hx(0), y0: R1, cw: CW, ch: CH, px: HS, py: R2 - R1 });
+            self.theme_cells(CellGrid { x0: hx(0), y0: R1, cw: CW, ch: CH, px: HS, py: R2 - R1, rows4: false });
         } else {
         if map {
             self.map_cells(bd);
