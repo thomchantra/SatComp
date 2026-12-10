@@ -522,7 +522,7 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 263.0, 406.0, HelpKey::Slot(302));
     hover(&mut r, 280.0, 335.0, HelpKey::Slot(313)); // CLOUD's MODE (row 4)
     hover(&mut r, 280.0, 360.0, HelpKey::Slot(314)); // and DEPTH // CLOUD's strip thumbnail: its SHAPE (cloud_sat_shape)
-    hover(&mut r, 400.0, 48.0, HelpKey::Id("member".into()));
+    hover(&mut r, 400.0, 48.0, HelpKey::Id("member:CLOUD".into()));
 }
 
 /// Renders the editor to target/satverb-ui/*.ppm (the module page with each TEXTURE algo, the GATE page) to look at the layout

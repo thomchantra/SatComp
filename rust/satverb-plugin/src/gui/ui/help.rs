@@ -9,10 +9,36 @@ use satcomp_ui::kit::Widgets;
 const DLY_ON: Help = h("DELAY", "Switches this delay on or off (its chip under ROUTING does the same). Each delay keeps its own settings.\n[Shift+click] Solo (accent while soloed)\n[Right-click] The member menu");
 const RVB_ON: Help = h("REVERB", "Switches this reverb on or off (its chip under ROUTING does the same). Each reverb keeps its own settings.\n[Shift+click] Solo (accent while soloed)\n[Right-click] The member menu");
 const TXT_ON: Help = h("TEXTURE", "Switches this texture on or off (its chip under ROUTING does the same). Each texture keeps its own settings.\n[Shift+click] Solo (accent while soloed)\n[Right-click] The member menu");
-const MEMBER: Help = h(
-    "MEMBER",
-    "Which effect sits in this slot: a delay (DELAY, BOUNCE, GRAIN DELAY), a reverb (ROOM, CHAMBER, TILE, PLATE, HALL, CLOUD, TANK, VAST) or a texture (VAPORIZE, SHIMMER, RESONATOR, RAIN, WATERDROP). Each effect is in one slot at most and keeps its settings and its on / off when it moves; one from another slot swaps with this one. A change crossfades.\n[Click arrows] The next of the family not in use (DELAY: its modes)\n[Click name] The member menu: every effect by family (DELAY's modes indented under it), the ones in a slot in the accent with the slot's number\n[Right-click] The member menu, with [INITIALIZE MODULE]: this effect's settings back to its defaults",
-);
+const MEMBER: Help = h("EMPTY SLOT", "The effect set here already sits in another slot.\n[Click] The member menu");
+/// A member's bubble: what it is, then the head's gestures, kept brief (owner, 2026-12-11).
+macro_rules! member {
+    ($name:literal, $what:literal) => {
+        h(
+            $name,
+            concat!(
+                $what,
+                "\n\n[Click arrows] The next of its family not in another slot\n[Click name] The member menu; an effect from another slot swaps with this one\n[Right-click] The member menu, with [INITIALIZE MODULE]"
+            ),
+        )
+    };
+}
+const MEMBERS_HELP: [(&str, Help); 15] = [
+    ("ROOM", member!("ROOM", "A small room with clear early reflections. [EARLY] sets their level, [SIZE] the room.")),
+    ("CHAMBER", member!("CHAMBER", "A live room, dense and even. [EARLY] sets the level of its early reflections.")),
+    ("TILE", member!("TILE", "A hard-walled bathroom. [FLUTTER] sets the ring between its two close walls.")),
+    ("PLATE", member!("PLATE", "The classic bright, dense plate. [BANDWIDTH] sets how bright the plate is fed.")),
+    ("HALL", member!("HALL", "A big, smooth space.")),
+    ("CLOUD", member!("CLOUD", "A soft wash that blooms and spreads.\n[SPREAD] adds movement for a wider, chorused tail; [BLOOM] diffuses inside the loop, so the tail swells.")),
+    ("TANK", member!("TANK", "A lean, colored four-line tank.")),
+    ("VAST", member!("VAST", "Huge swells that can ring for minutes. [FEEDBACK] sets how much of the ring comes round again.")),
+    ("VAPORIZE", member!("VAPORIZE", "A pitch-shifting granular unit. Grains read from up to 2 s back, detuned, reversed, or pitched onto the chord tones of [SET].")),
+    ("SHIMMER", member!("SHIMMER", "A pitch shifter looped inside a reverb. Each pass shifts again by [PITCH], so the tail climbs.")),
+    ("RESONATOR", member!("RESONATOR", "A singing bowl / cymbal ringing infuser: a bank of modes rung by the input, from [TUNE] up.\n[INHARM] goes from bowl to bell to cymbal; [TRACK] tunes it to MIDI or to the input's pitch.")),
+    ("RAIN", member!("RAIN", "An ambient noise bed. [FLOOR] noise follows the input, [GEN] is a steady rain; [CRACKLE] droplets and [GUST] swells on top.")),
+    ("WATERDROP", member!("WATERDROP", "A water drip and splash generator. The input makes drops fall ([SENS], [DENSITY]); attacks strike bursts ([STRIKE], [COUNT]).")),
+    ("BOUNCE", member!("BOUNCE", "A delay modeled after a falling bouncing ball: each bounce comes sooner and quieter by [ELASTIC], the first after [DROP].")),
+    ("GRAIN DELAY", member!("GRAIN DELAY", "A chop-and-scatter granular delay: grains around [TIME], scattered by [SPRAY], re-grained by [FEEDBACK]. [STACK] adds a second one in series.")),
+];
 const SLOT: Help = h("SLOT", "The effect in this slot (see the member menu: right-click a column's head).");
 const GATE_POS: Help = h("GATE POSITION", "Where the gate sits in the chain: before slot 1, 2 or 3, or last.");
 const DLY_MODE: Help = h("DELAY MODE", "[ECHO] repeats, [PING] repeats bouncing left / right, [DUAL] two delays with their own RATE, [SPRING] a spring tank (RATE = its length).\n[Click arrows] Steps the mode\n[Click name] The member menu (the modes are listed under DELAY)");
@@ -111,8 +137,28 @@ const FLT_MODE: Help = h("FILTER", "What HP / LP act on. [MIX] the final blend, 
 const COMP: Help = h("COMP", "One knob on the wet, before MIX. Low: evens the tail out (slow, no pumping); high: punch (the attack passes, then it clamps). The accent bar from the right is the gain reduction as it moves (12 dB = full).");
 const MOD_MODE: Help = h(
     "MODE",
-    "How the module moves. Reverbs / DELAY: [WOBBLE] the lines' smooth random (DEPTH blends a steady sine into it), [DRIFT] a slower, wider pitch drift, [CHORUS] / [FLANGE] / [PHASER] on the module's output, [SHIFT] the output a few cents up (MOD = how many, up to 50). RESONATOR: [VIBRATO] on the ring, [WANDER] the modes drift, [STRIKE] each attack re-rolls them. The textures: VIBRATO (their own movement) or a CHORUS / FLANGE / PHASER after them.\n[Click] The list\n[Drag] Steps through the modes",
+    "How the module moves:\n- [WOBBLE]: a smooth random on the lines (DEPTH blends a steady sine into it)\n- [DRIFT]: a slower, wider pitch drift\n- [CHORUS], [FLANGE], [PHASER]: on the module's output\n- [SHIFT]: the output a few cents up (MOD sets how many, up to 50)\n[Click] The list\n[Drag] Steps through the modes",
 );
+const MOD_MODE_RSO: Help = h(
+    "MODE",
+    "How the resonator moves:\n- [VIBRATO]: a vibrato on the ring\n- [WANDER]: the modes drift\n- [STRIKE]: each attack re-rolls the modes\n- [CHORUS], [FLANGE], [PHASER]: after the resonator\n- [SHIFT]: the output a few cents up (MOD sets how many, up to 50)\n[Click] The list\n[Drag] Steps through the modes",
+);
+const MOD_MODE_TXT: Help = h(
+    "MODE",
+    "How the texture moves:\n- [VIBRATO]: its own movement\n- [CHORUS], [FLANGE], [PHASER]: after the texture\n- [SHIFT]: the output a few cents up (MOD sets how many, up to 50)\n[Click] The list\n[Drag] Steps through the modes",
+);
+/// MODE lists only the modes of the module it belongs to: the looped engines (DELAY, the reverbs, SHIMMER), RESONATOR, or
+/// the other textures (their MOD departments sit at 700 + 4 * texture algo).
+fn mod_mode_for(n: usize) -> Help {
+    if (700..728).contains(&n) {
+        return match (n - 700) / 4 {
+            1 => MOD_MODE,
+            2 => MOD_MODE_RSO,
+            _ => MOD_MODE_TXT,
+        };
+    }
+    MOD_MODE
+}
 const DEPTH_M: Help = h("DEPTH", "The mode's character, 0 to 100 %: WOBBLE random against sine, DRIFT how far, CHORUS / FLANGE / PHASER the spread and feedback, VIBRATO the left / right offset, SHIFT the shifted share against dry, WANDER / STRIKE how far the modes stray.");
 const TX_MOD: Help = h("MOD / RATE", "How much the MODE moves (0 = still) and how fast.");
 const MOD_SHAPE: Help = h("SHAPE / TARGET", "The movement's shape: [RND] smooth random, [SINE] a steady swing. [TARGET] what moves: the [LINES], the diffusers ([DIFF]) or [BOTH].");
@@ -223,6 +269,7 @@ const GDLY_VIZ: Help = h("GRAIN DELAY", "The grains around TIME (spread by SPRAY
 /// The bubble for a help target, if it has one.
 pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
     Some(match key {
+        HelpKey::Slot(n) if super::canon(*n) == 137 => mod_mode_for(*n),
         HelpKey::Slot(n) => match super::canon(*n) {
             3..=5 => SLOT,
             6 => GATE_POS,
@@ -437,6 +484,7 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "out_meter" => OUT_METER,
             "route" => ROUTE,
             "member" => MEMBER,
+            m if m.starts_with("member:") => MEMBERS_HELP.iter().find(|(k, _)| *k == &m[7..]).map(|(_, h)| *h).unwrap_or(MEMBER),
             "mvu" => MVU,
             "ext" => EXT,
             "plot" => PLOT,
@@ -490,5 +538,17 @@ mod tests {
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }
+    }
+
+    #[test]
+    fn every_member_but_delay_has_its_own_bubble_and_mode_follows_the_family() {
+        for name in satverb_dsp::chain::MEMBER_NAMES.iter().skip(1) {
+            let hp = copy(&HelpKey::Id(format!("member:{name}"))).unwrap();
+            assert_eq!(hp.title, *name);
+        }
+        assert!(copy(&HelpKey::Slot(137)).unwrap().body.contains("WOBBLE"));
+        assert!(copy(&HelpKey::Slot(700 + 4 * 2)).unwrap().body.contains("STRIKE"));
+        assert!(copy(&HelpKey::Slot(700)).unwrap().body.contains("VIBRATO"));
+        assert!(!copy(&HelpKey::Slot(700)).unwrap().body.contains("WOBBLE"));
     }
 }

@@ -2420,7 +2420,8 @@ impl<'a> Gui<'a> {
     fn member_sel(&mut self, k: usize, m: u8, x: f32, y: f32, w: f32, h: f32) {
         let aw = 16.0;
         let cy = y + h * 0.5;
-        self.help_area("member", x, y, w, h);
+        let id = format!("member:{}", MEMBER_NAMES[m as usize]);
+        self.help_area(&id, x, y, w, h);
         let hv = self.hit(x, y, w, h);
         let cols = self.cols();
         let fam: Vec<u8> = FAMILY_MEMBERS[family(m) as usize].iter().copied().filter(|&v| v == m || !cols.contains(&v)).collect();
