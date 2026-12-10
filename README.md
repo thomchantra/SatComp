@@ -47,7 +47,7 @@ A 4-band compressor with a waveshaping saturator on every band and a 5-band EQ. 
 
 ## SatLim
 
-A 2-stage clipper/limiter with a waveshaping saturator. When you need to nuke it from orbit.
+A 2-stage clipper/limiter with waveshaping saturator. Listen once, brick thrice. The only way to be sure is to nuke it from orbit.
 
 <img src="docs/screenshots/v054/satlim.png" alt="SatLim" width="420">
 
@@ -60,7 +60,7 @@ A 2-stage clipper/limiter with a waveshaping saturator. When you need to nuke it
 
 ## SatDiff
 
-A dual waveshaping saturator with phase colouring effects. Dedicated to sweet saturated sounds.
+A dual-scene waveshaper saturator with phase coloration effects. Morph between 2 waveshapers gives transients an extra kicker. Smear to taste with a diffusor. Dedicated to salty saturated sounds.
 
 <img src="docs/screenshots/v054/satdiff.png" alt="SatDiff" width="340">
 
@@ -83,7 +83,7 @@ A 7-band EQ where every band can saturate and compress on its own, in two sets a
 
 ## SatFilt
 
-A creative filter with a saturator in the loop. Squelch responsibly.
+A dual-scene creative filter with a saturator in the loop. Run each filter in series, or both in parallel. Fry it to filth with waveshapers, then modulate up to 4 parameters per scene. Squelch responsibly.
 
 <img src="docs/screenshots/v054/satfilt.png" alt="SatFilt" width="380">
 
@@ -97,7 +97,7 @@ A creative filter with a saturator in the loop. Squelch responsibly.
 - **30 colour schemes, each with a light mode, plus your own:** click the logo for the next scheme, double-click it for light/dark, right-click for the list. The **Preferences** tab (About page) has the mode switch, a scheme list with swatches, 11 fonts, a custom theme editor with a colour picker, and SET AS DEFAULT for new instances. User themes are saved in `~/Library/Application Support/SatComp/themes.json` (`%APPDATA%\SatComp\themes.json` on Windows).
 - **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
 - **Fonts:** 11 mono faces, or a sans-serif mode (FONT MONO | SANS) with 7 faces and its own face for the numbers. Shift + click on the logo rolls a random colour scheme and font.
-- Resizable window (100% to 250%), and a STARTUP SCALE every new instance opens at. Double-click any slider to reset it. Click the title for an About page with the signal flow, the manual, Preferences and the changelog.
+- Resizable window (75% to 250%), and a STARTUP SCALE every new instance opens at. Double-click any slider to reset it. Click the title for an About page with the signal flow, the manual, Preferences and the changelog.
 
 ## Command line (experimental)
 
