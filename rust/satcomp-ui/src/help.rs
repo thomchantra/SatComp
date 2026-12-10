@@ -95,7 +95,7 @@ pub mod common {
 
     pub const SHAPE: Help = h(
         "SHAPE",
-        "Selects the saturation curve, which sets its character.\nSmooth and warm: [Tube], [Soft], [Rational], [Atan].\nHarder and more destructive: [Hard], [Tri Fold], [Sine Fold], [Asym Fold], [Wrap], [Rectify], [Bitcrush].\n[Custom] is a user-drawn curve.\n[Click] Shows the shaper list\n[Click arrows] Steps through the shapers",
+        "Selects the saturation curve, which sets its character.\nSmooth and warm: [Tube], [Soft], [Rational], [Atan].\nHarder and more destructive: [Hard], [Tri Fold], [Sine Fold], [Asym Fold], [Wrap], [Rectify], [Bitcrush].\n\n[Custom] is a user-drawn curve.\n[Click] Shows the shaper list\n[Click arrows] Steps through the shapers",
     );
     pub const TRANSFER: Help = h(
         "TRANSFER PLOT",
