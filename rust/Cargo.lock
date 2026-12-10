@@ -2442,6 +2442,7 @@ dependencies = [
  "satfilt-dsp",
  "satgate-dsp",
  "satlim-dsp",
+ "satverb-dsp",
  "satxcomp-dsp",
  "serde_json",
  "symphonia",

@@ -1,15 +1,15 @@
 //! The plug-ins as chain units. Each one keeps its shared parameter values (`<dsp>::spec::Values`) and drawn curves,
 //! builds its engine the way the plug-in's `initialize` does and drives it the way its `process` does: the settings applied
 //! every block, the sidechain port fed (silence when no key is given, as a host feeds an unrouted port), SatFilt given the
-//! transport (SatFilt, SatGate).
+//! transport (SatFilt, SatGate, SatVerb).
 
 use crate::value;
 use satcomp_dsp::paramspec::ParamSpec;
 use satcomp_dsp::shapers::Curve;
 use std::path::Path;
 
-pub const NAMES: [&str; 7] = [
-    "satcomp", "satxcomp", "satlim", "satdiff", "sateq", "satfilt", "satgate",
+pub const NAMES: [&str; 8] = [
+    "satcomp", "satxcomp", "satlim", "satdiff", "sateq", "satfilt", "satgate", "satverb",
 ];
 
 /// The host transport a render provides: playing from the start of the file at `tempo`.
@@ -83,26 +83,19 @@ fn plain() -> Curve {
     Curve::from_points(&[(-1.0, -1.0), (1.0, 1.0)])
 }
 
-macro_rules! common {
-    ($dsp:ident, $id:literal) => {
-        fn id(&self) -> &'static str {
-            $id
-        }
-        fn version(&self) -> &'static str {
-            $dsp::VERSION
-        }
-        fn specs(&self) -> &'static [ParamSpec] {
-            $dsp::spec::SPECS
-        }
-        fn get(&self, slot: usize) -> Option<f32> {
-            self.v.get(slot)
-        }
-        fn set(&mut self, slot: usize, v: f32) -> bool {
-            self.v.set(slot, v)
-        }
-        fn load_preset(&mut self, r: PresetRef) -> Result<String, String> {
+/// The preset `r` of plug-in `$dsp`: a file, or a name (factory first, then the user folder; an unknown name lists them).
+macro_rules! find_preset {
+    ($dsp:ident, $id:literal, $self:ident, $r:expr) => {
+        {
             use $dsp::preset;
-            let p = match r {
+            match $r {
+                PresetRef::File(path) if !path.exists() => {
+                    return Err(format!(
+                        "{}: no preset file {} (a preset by name is preset=NAME)",
+                        $id,
+                        path.display()
+                    ))
+                }
                 PresetRef::File(path) => preset::load_file(path).ok_or_else(|| {
                     format!("{}: {} is not a {} preset", $id, path.display(), $id)
                 })?,
@@ -122,7 +115,7 @@ macro_rules! common {
                         })?
                     } else {
                         // factory names first; the user folder's are marked (a factory name wins when both exist)
-                        let names: Vec<String> = self
+                        let names: Vec<String> = $self
                             .presets()
                             .into_iter()
                             .map(|(n, src)| {
@@ -140,16 +133,28 @@ macro_rules! common {
                         ));
                     }
                 }
-            };
-            for (n, v) in p.writes() {
-                self.v.set(n, v);
             }
-            self.curves = p.drawn();
-            Ok(p.name.clone())
         }
-        fn capture(&self, name: &str) -> (String, &'static str) {
-            let p = $dsp::preset::Preset::capture(name, |n| self.v.get(n).unwrap_or(0.0), &self.curves);
-            (p.to_json(), $dsp::preset::EXT)
+    };
+}
+
+/// What every unit's impl shares: identity, the parameter values and the preset list.
+macro_rules! common_base {
+    ($dsp:ident, $id:literal) => {
+        fn id(&self) -> &'static str {
+            $id
+        }
+        fn version(&self) -> &'static str {
+            $dsp::VERSION
+        }
+        fn specs(&self) -> &'static [ParamSpec] {
+            $dsp::spec::SPECS
+        }
+        fn get(&self, slot: usize) -> Option<f32> {
+            self.v.get(slot)
+        }
+        fn set(&mut self, slot: usize, v: f32) -> bool {
+            self.v.set(slot, v)
         }
         fn presets(&self) -> Vec<(String, &'static str)> {
             let mut v: Vec<(String, &'static str)> = $dsp::preset::factory()
@@ -162,6 +167,25 @@ macro_rules! common {
                     .map(|(n, _)| (n, "user")),
             );
             v
+        }
+    };
+}
+
+/// `common_base!` plus presets whose drawings are one value (`Preset::drawn`, `Preset::capture`).
+macro_rules! common {
+    ($dsp:ident, $id:literal) => {
+        common_base!($dsp, $id);
+        fn load_preset(&mut self, r: PresetRef) -> Result<String, String> {
+            let p = find_preset!($dsp, $id, self, r);
+            for (n, v) in p.writes() {
+                self.v.set(n, v);
+            }
+            self.curves = p.drawn();
+            Ok(p.name.clone())
+        }
+        fn capture(&self, name: &str) -> (String, &'static str) {
+            let p = $dsp::preset::Preset::capture(name, |n| self.v.get(n).unwrap_or(0.0), &self.curves);
+            (p.to_json(), $dsp::preset::EXT)
         }
     };
 }
@@ -470,6 +494,119 @@ impl Unit for SatGate {
     }
 }
 
+pub struct SatVerb {
+    v: satverb_dsp::spec::Values,
+    /// the sat strips' drawn curves, one per member
+    curves: [Curve; satverb_dsp::chain::MEMBERS],
+    /// the GATE page's drawn envelope (ENVELOPE)
+    env: satverb_dsp::preset::EnvState,
+    /// SOLO: bit k = slot k + 1 (saved with a project, not a parameter or a preset)
+    solo: u8,
+    e: Option<Box<satverb_dsp::chain::Chain>>,
+    /// the gate's lowest gain this block (1 = open)
+    g_min: f64,
+}
+impl SatVerb {
+    fn params(&self) -> satverb_dsp::chain::ChainParams {
+        let mut d = satverb_dsp::spec::to_dsp(&self.v);
+        d.set_curves(&self.curves);
+        d.env_curve = Curve::from_parts(&self.env.1, &self.env.2);
+        d.solo = self.solo & 7;
+        d
+    }
+}
+impl Unit for SatVerb {
+    common_base!(satverb_dsp, "satverb");
+    fn load_preset(&mut self, r: PresetRef) -> Result<String, String> {
+        let p = find_preset!(satverb_dsp, "satverb", self, r);
+        for (n, v) in p.writes() {
+            self.v.set(n, v);
+        }
+        self.curves = p.strip_curves();
+        self.env = p.env_state();
+        Ok(p.name.clone())
+    }
+    fn capture(&self, name: &str) -> (String, &'static str) {
+        let p = satverb_dsp::preset::Preset::capture_with(name, |n| self.v.get(n).unwrap_or(0.0), &self.curves)
+            .with_env(&self.env);
+        (p.to_json(), satverb_dsp::preset::EXT)
+    }
+    /// SOLO: `solo=1`, `solo=1+3`, `solo=13` or `solo=off`
+    fn set_extra(&mut self, key: &str, text: &str) -> Option<Result<(), String>> {
+        if key != "solo" {
+            return None;
+        }
+        let t = text.trim().to_ascii_lowercase();
+        if matches!(t.as_str(), "off" | "0" | "none" | "") {
+            self.solo = 0;
+            return Some(Ok(()));
+        }
+        let mut m = 0u8;
+        for c in t.chars() {
+            match c {
+                '1'..='3' => m |= 1 << (c as u8 - b'1'),
+                '+' | ' ' => {}
+                _ => {
+                    return Some(Err(format!(
+                        "satverb: solo takes the slots to solo (1, 2, 3: solo=1+3) or off, not '{text}'"
+                    )))
+                }
+            }
+        }
+        self.solo = m;
+        Some(Ok(()))
+    }
+    fn extras(&self) -> Vec<(&'static str, String)> {
+        let s = if self.solo == 0 {
+            "off".to_string()
+        } else {
+            (0..3).filter(|k| self.solo & (1 << k) != 0).map(|k| (k + 1).to_string()).collect::<Vec<_>>().join("+")
+        };
+        vec![("solo", s)]
+    }
+    /// the key of GATE SOURCE EXT
+    fn has_sidechain(&self) -> bool {
+        true
+    }
+    fn take_meters(&mut self, m: &mut Meters) {
+        let gr = (-20.0 * self.g_min.max(1e-9).log10()).min(90.0); // 90 = REDUCTION's floor
+        m.max("gate_reduction_db", gr);
+        let e = self.e.as_mut().expect("started");
+        m.max("comp_gr_db", e.take_comp_gr());
+        self.g_min = 1.0;
+    }
+    fn start(&mut self, sr: f64) {
+        let mut c = Box::new(satverb_dsp::chain::Chain::new(sr));
+        c.set(&self.params());
+        c.reset();
+        self.e = Some(c);
+        self.g_min = 1.0;
+    }
+    fn latency(&self) -> u32 {
+        0
+    }
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], sc: Option<(&[f32], &[f32])>, t: Transport) {
+        let cp = self.params();
+        let bypass = self.v.bypass;
+        let e = self.e.as_mut().expect("started");
+        e.set_tempo(t.tempo);
+        e.set(&cp);
+        e.set_transport(true, Some(t.beats));
+        e.begin_block(l.len());
+        for i in 0..l.len() {
+            let x = [l[i] as f64, r[i] as f64];
+            let key = sc.map(|(a, b)| [a[i] as f64, b[i] as f64]);
+            let y = e.tick_key(x, key);
+            if cp.gate_on {
+                self.g_min = self.g_min.min(e.gate_env());
+            }
+            let y = if bypass { x } else { y };
+            l[i] = y[0] as f32;
+            r[i] = y[1] as f32;
+        }
+    }
+}
+
 /// A fresh unit of plug-in `name` at its defaults (its INIT).
 pub fn make(name: &str) -> Option<Box<dyn Unit>> {
     Some(match name {
@@ -508,6 +645,14 @@ pub fn make(name: &str) -> Option<Box<dyn Unit>> {
             v: Default::default(),
             curves: satgate_dsp::params::default_env_curve(),
             e: None,
+        }),
+        "satverb" => Box::new(SatVerb {
+            v: Default::default(),
+            curves: [Curve::linear(); satverb_dsp::chain::MEMBERS],
+            env: satverb_dsp::preset::default_env(),
+            solo: 0,
+            e: None,
+            g_min: 1.0,
         }),
         _ => return None,
     })
@@ -628,5 +773,35 @@ mod tests {
             .load_preset(PresetRef::Name("no such preset"))
             .unwrap_err()
             .contains("try: INIT"));
+    }
+
+    /// SatVerb's drawings (a strip curve per member, the GATE envelope) travel through --save-preset and -p.
+    #[test]
+    fn satverb_drawings_survive_a_saved_preset() {
+        let mut u = SatVerb {
+            v: Default::default(),
+            curves: [Curve::linear(); satverb_dsp::chain::MEMBERS],
+            env: satverb_dsp::preset::default_env(),
+            solo: 0,
+            e: None,
+            g_min: 1.0,
+        };
+        u.curves[3] = Curve::from_points(&[(-1.0, -1.0), (0.0, 0.4), (1.0, 1.0)]);
+        u.env.1 = vec![(0.0, 0.0), (0.3, 1.0), (1.0, 0.0)];
+        let (json, ext) = u.capture("drawn");
+        assert_eq!(ext, "satverb");
+        let path = std::env::temp_dir().join(format!("satcomp-cli-verb-{}.satverb", std::process::id()));
+        std::fs::write(&path, json).unwrap();
+        let mut w = make("satverb").unwrap();
+        w.load_preset(PresetRef::File(&path)).unwrap();
+        let _ = std::fs::remove_file(&path);
+        // the drawings only: a skewed parameter's value may move by an ulp through the plug-in's normalise / unnormalise
+        let drawn = |j: &str| {
+            let p = satverb_dsp::preset::Preset::from_json(j).unwrap();
+            (p.curves, p.env)
+        };
+        let (a, b) = (drawn(&w.capture("drawn").0), drawn(&u.capture("drawn").0));
+        assert!(!a.0.is_empty() && a.1.is_some());
+        assert_eq!(a, b, "curves and envelope read back unchanged");
     }
 }

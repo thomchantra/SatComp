@@ -45,6 +45,15 @@ SUITE = [
     ["satfilt", "lfo_on=1", "m1_src=2", "lfo_depth=40", "m1_dir=2", "m1_thres=-24", "m2_on=1", "m2_src=2", "m2_dest=1", "m2_depth=50",
      "m2_thres=-30", "m2_ratio=8", "m3_on=1", "m3_src=2", "m3_cycle=2", "m3_dest=4", "m3_depth=40", "m3_shape=4", "m3_hz=4", "m3_thres=-18",
      "m4_on=1", "m4_src=3", "m4_dest=5", "m4_depth=60", "sat_drive=16.7"],
+    ["satgate"],
+    # SatVerb: DELAY (synced) > VAST > SHIMMER with OS, a sat strip, OUT COMP and the OUT filters
+    ["satverb"],
+    ["satverb", "dly_on=1", "dly_sync=1", "slot_2=6", "slot_3=8", "os=1", "dly_sat_on=1", "dly_sat_drive=40", "mix=60", "comp=40",
+     "out_hp=120", "out_lp=9000", "mono_sub=150"],
+    # GRAIN DELAY > RESONATOR > RAIN, the ARP gate before slot 2 (FREE: plugbench sends no transport, SYNC follows the beat)
+    ["satverb", "slot_1=13", "slot_2=9", "slot_3=14", "gate_on=1", "gate_src=3", "gate_pos=1", "gate_arp_sync=0", "in_gain=3"],
+    # BOUNCE > TILE > WATERDROP, DUCK on an unkeyed EXT key, OUT filter on the side
+    ["satverb", "slot_1=12", "slot_2=11", "slot_3=15", "gate_on=1", "gate_src=1", "gate_mode=1", "out_flt_mode=2"],
 ]
 
 

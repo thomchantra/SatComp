@@ -38,6 +38,9 @@ impl Fail {
     }
 }
 
+/// `--tail auto` without a cap: seconds.
+const DEFAULT_TAIL_CAP: f64 = 60.0;
+
 const USAGE: &str = "usage:
   satcomp -i IN.(wav|flac|mp3|m4a|aac) -fx PLUGIN[:id=value,...] [id=value ...] [-p PRESET_FILE] [-sc KEY.wav] [-fx ...] -o OUT.wav [options]
   satcomp list [--json]
@@ -46,8 +49,8 @@ const USAGE: &str = "usage:
   satcomp diff A B [--max DB] [--json]
   satcomp --version
 
-options: --block N (512)  --tail SECONDS (0)  --start T  --duration T  --format wav|flac  --bits 16|24|32f  --no-dither  --tempo BPM (120)  --check  --json  --log FILE  --save-preset DIR  -y  -v
-plug-ins: satcomp satxcomp satlim satdiff sateq satfilt satgate   (values in real units: -1dB 2k 80ms 30% 4:1 x8 on off)
+options: --block N (512)  --tail SECONDS|auto[:MAX] (0)  --fade-out MS  --start T  --duration T  --format wav|flac  --bits 16|24|32f  --no-dither  --tempo BPM (120)  --check  --json  --log FILE  --save-preset DIR  -y  -v
+plug-ins: satcomp satxcomp satlim satdiff sateq satfilt satgate satverb   (values in real units: -1dB 2k 80ms 30% 4:1 x8 on off)
 see docs/CLI.md";
 
 /// One `-fx` of the chain as given: the plug-in, its preset, its settings in order, its key.
@@ -63,7 +66,11 @@ struct Opts {
     output: Option<String>,
     chain: Vec<FxArg>,
     block: usize,
+    /// seconds past the input; with `tail_auto` the cap
     tail: f64,
+    tail_auto: bool,
+    /// fade the output's last milliseconds to silence
+    fade_ms: f64,
     bits: Option<audio::Bits>,
     /// output format: from the extension, or --format (stdout: WAV unless --format flac)
     format: Option<String>,
@@ -90,6 +97,8 @@ fn parse_args(a: &[String]) -> Result<Opts, Fail> {
         chain: Vec::new(),
         block: 512,
         tail: 0.0,
+        tail_auto: false,
+        fade_ms: 0.0,
         bits: None,
         format: None,
         dither: true,
@@ -162,9 +171,30 @@ fn parse_args(a: &[String]) -> Result<Opts, Fail> {
                 o.block = v as usize;
             }
             "--tail" => {
-                o.tail = num(next(&mut i, t)?, t)?;
-                if !(0.0..=600.0).contains(&o.tail) {
-                    return Err(Fail::Args("--tail takes 0 .. 600 seconds".into()));
+                let v = next(&mut i, t)?;
+                let lv = v.to_ascii_lowercase();
+                if let Some(rest) = lv.strip_prefix("auto") {
+                    o.tail_auto = true;
+                    o.tail = match rest.strip_prefix(':') {
+                        Some(m) => num(m.to_string(), t)?,
+                        None if rest.is_empty() => DEFAULT_TAIL_CAP,
+                        None => return Err(Fail::Args(format!("--tail takes seconds, auto or auto:MAX, not '{v}'"))),
+                    };
+                    if !(1.0..=600.0).contains(&o.tail) {
+                        return Err(Fail::Args("--tail auto:MAX takes 1 .. 600 seconds".into()));
+                    }
+                } else {
+                    o.tail_auto = false;
+                    o.tail = num(v, t)?;
+                    if !(0.0..=600.0).contains(&o.tail) {
+                        return Err(Fail::Args("--tail takes 0 .. 600 seconds, auto or auto:MAX".into()));
+                    }
+                }
+            }
+            "--fade-out" => {
+                o.fade_ms = num(next(&mut i, t)?, t)?;
+                if !(0.0..=60000.0).contains(&o.fade_ms) {
+                    return Err(Fail::Args("--fade-out takes 0 .. 60000 ms".into()));
                 }
             }
             "--tempo" => {
@@ -282,7 +312,7 @@ fn build_chain(o: &Opts) -> Result<(Vec<Box<dyn Unit>>, Vec<Option<String>>), Fa
         if f.key.is_some() {
             if !u.has_sidechain() {
                 return Err(Fail::Args(format!(
-                    "{}: has no sidechain input (-sc is for satcomp, satxcomp and sateq)",
+                    "{}: has no sidechain input (-sc is for satcomp, satxcomp, sateq, satfilt, satgate and satverb)",
                     f.name
                 )));
             }
@@ -302,8 +332,10 @@ fn changed(u: &dyn Unit) -> Vec<(&'static str, String)> {
     let mut v: Vec<(&'static str, String)> = u
         .specs()
         .iter()
-        .filter(|s| u.get(s.slot) != Some(s.default))
-        .map(|s| (s.id, value::format(s, u.get(s.slot).unwrap())))
+        // compared as displayed: a skewed parameter loaded from a preset can sit an ulp off its default
+        .map(|s| (s, value::format(s, u.get(s.slot).unwrap())))
+        .filter(|(s, shown)| *shown != value::format(s, s.default))
+        .map(|(s, shown)| (s.id, shown))
         .collect();
     v.extend(u.extras().into_iter().filter(|e| e.1 != "off"));
     v
@@ -445,11 +477,30 @@ fn run_render(o: Opts) -> Result<(), Fail> {
         keys,
         sr: a.sr,
         block: o.block,
-        tail: (o.tail * a.sr as f64).round() as usize,
+        tail: {
+            let t = (o.tail * a.sr as f64).round() as usize;
+            if o.tail_auto {
+                render::Tail::Auto(t)
+            } else {
+                render::Tail::Fixed(t)
+            }
+        },
         tempo: o.tempo,
         pos0: s0,
     };
-    let done = render::render(&mut job, [&l, &r]).map_err(Fail::NonFinite)?;
+    let mut done = render::render(&mut job, [&l, &r]).map_err(Fail::NonFinite)?;
+    let tail_s = done.tail as f64 / a.sr as f64;
+    if o.tail_auto && !done.decayed {
+        eprintln!(
+            "satcomp: warning: the tail had not decayed below {} dBFS at the {} s cap{}",
+            render::QUIET_DB,
+            o.tail,
+            if o.fade_ms > 0.0 { " (faded out)" } else { "; --fade-out MS ends it cleanly, auto:MAX raises the cap" }
+        );
+    }
+    if o.fade_ms > 0.0 {
+        render::fade_out(&mut done.out, (o.fade_ms * 0.001 * a.sr as f64).round() as usize);
+    }
     let ch: Vec<Vec<f32>> = if mono {
         vec![done.out[0]
             .iter()
@@ -494,7 +545,10 @@ fn run_render(o: Opts) -> Result<(), Fail> {
             "chain": chain,
             "latency_trimmed": done.latency,
             "block": o.block,
-            "tail_seconds": o.tail,
+            "tail_seconds": (tail_s * 1000.0).round() / 1000.0,
+            "tail_mode": if o.tail_auto { "auto" } else { "fixed" },
+            "tail_decayed": if o.tail_auto { json!(done.decayed) } else { json!(null) },
+            "fade_out_ms": o.fade_ms,
             "tempo": o.tempo,
             "render_seconds": (secs * 1000.0).round() / 1000.0,
         });
@@ -763,7 +817,23 @@ fn run(a: Vec<String>) -> Result<(), Fail> {
 /// Stack for the work thread: the engines are large structs built in place (several MB for SatEQ in a debug build).
 pub const STACK: usize = 64 << 20;
 
+/// Rust ignores SIGPIPE, so `satcomp params satverb | head` panicked on the closed pipe: take the default back (exit
+/// quietly when the reader goes away, like any Unix tool).
+#[cfg(unix)]
+fn default_sigpipe() {
+    extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+    }
+    const SIGPIPE: i32 = 13;
+    const SIG_DFL: usize = 0;
+    unsafe {
+        signal(SIGPIPE, SIG_DFL);
+    }
+}
+
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    default_sigpipe();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = std::thread::Builder::new()
         .stack_size(STACK)
