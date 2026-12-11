@@ -1,10 +1,14 @@
 # SatComp
 
+A suite of 8 waveshaping saturator plug-ins: a compressor, a 4-band compressor, a clipper-limiter, a phase diffusor, an EQ, a filter, a gate and a reverb. 
+
+Made with bricking intentions.
+
+![SatComp suite](docs/screenshots/v060/github-cover-060.png)
+
 ![SatComp suite: SatVerb, SatXComp, SatEQ, SatComp, SatGate, SatLim, SatFilt and SatDiff](docs/screenshots/v060/hero-cover-1-060.png)
 
 ![SatGate and SatVerb](docs/screenshots/v060/hero-cover-2-060.png)
-
-A suite of eight waveshaping saturator plug-ins: a compressor, a 4-band compressor, a clipper-limiter, a phase diffusor, an EQ, a filter, a gate and a delay / reverb / texture suite. Made with bricking intentions.
 
 | Plug-in | Version | Features |
 |---|---|---|
@@ -84,7 +88,7 @@ A dual-scene waveshaper saturator with phase coloration effects. Morph between 2
 
 ## SatEQ
 
-A 7-band EQ where every band can saturate and compress on its own, in two sets at once: SUM (or MID) and SIDE.
+A 7-band EQ where every band can saturate and compress on its own, in two sets at once: SUM (or MID) and SIDE. For mixing, mastering, or mangling to mush.
 
 ![SatEQ card](docs/screenshots/v060/sateq-card.png)
 
@@ -111,7 +115,7 @@ A dual-scene creative filter with a saturator in the loop. Run each filter in se
 
 ## SatGate
 
-A gate and envelope shaper with a saturator the hits push. Open it from the input, a sidechain, MIDI notes or its own clock, play a drawn envelope instead, glue it with a one-knob compressor and send the hits out as MIDI.
+A gate and envelope shaper with an envelope follower saturator. Trigger from the input, a sidechain, MIDI notes or its own clock, glue with a one-knob compressor, map and send the hits out as MIDI. Slice and sear with saturation.
 
 ![SatGate card](docs/screenshots/v060/satgate-card.png)
 
