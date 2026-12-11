@@ -834,6 +834,13 @@ impl<'a> Gui<'a> {
         if hv && self.press && self.act == 0 {
             let items = names.iter().map(|s| s.to_string()).collect();
             self.open_menu(MenuKind::Param(n), x, y + h, items, cur as usize);
+            // the output mode's list names itself (the cell has no label)
+            if n == S_OUT_MODE {
+                if let Some(m) = self.menu.as_mut() {
+                    m.items.insert(0, MItem { label: String::new(), kind: 2, id: -2 });
+                    m.items.insert(0, MItem { label: "GATE OUTPUT".into(), kind: 1, id: -1 });
+                }
+            }
             self.press = false;
         }
         if hv && self.wheel != 0 {
@@ -2414,7 +2421,7 @@ impl<'a> Gui<'a> {
     /// MIDI OUT: the mode (list: AUDIO, MIDI with the audio passing through, BOTH) over NOTE | CH (dim under AUDIO).
     fn midi_out(&mut self, x: f32, y: f32, w: f32, h: f32, bd: f32) {
         let hh = (h * 0.5).floor();
-        self.drop(S_OUT_MODE, x, y, w, hh + 1.0, "OUT", &OUT_MODES, false);
+        self.drop(S_OUT_MODE, x, y, w, hh + 1.0, "", &OUT_MODES, false);
         self.dim_if(self.env.dsp.out_mode == OUT_AUDIO, bd);
         let half = (w * 0.5).floor();
         self.rclick_list(S_OUT_NOTE, x, y + hh, half + 1.0, h - hh, None);

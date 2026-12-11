@@ -1298,7 +1298,7 @@ impl<'a> Gui<'a> {
             };
             let mut lines = vec![format!("{}{} {}", nn, note.div_euclid(12) - 1, hz(f)), format!("Q {:.2}", q), g];
             if self.dyn_live(ss, sb) {
-                lines.push(format!("DYN {:+.1}dB", self.dyn_disp[ss * NB + sb]));
+                lines.push(format!("DYN {:+.1}dB", self.dyn_rd[ss * NB + sb])); // the 5 Hz readout copy: legible while it moves
             }
             self.cv.set_font(1);
             let tw = lines.iter().map(|l| self.cv.text_w_n(l)).fold(0.0, f32::max) + 8.0;
