@@ -269,12 +269,20 @@ jobs:
           if ls artifacts/SatComp-Suite-* >/dev/null 2>&1; then
             find artifacts -maxdepth 1 -type f ! -name 'SatComp-Suite-*' -delete
           fi
+      # checksums of everything attached: install.sh / install.ps1 (the one-line installers in the repo root) check the zip against it
+      - name: SHA256SUMS
+        run: |
+          cd artifacts
+          shopt -s nullglob
+          sha256sum *.zip *.pkg *.pdf > SHA256SUMS
+          cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             artifacts/*.zip
             artifacts/*.pkg
             artifacts/*.pdf
+            artifacts/SHA256SUMS
           # notes come from docs/releases/<tag>.md (falls back to generated notes when there is no file)
           body_path: ${{ hashFiles(format('docs/releases/{0}.md', github.ref_name)) != '' && format('docs/releases/{0}.md', github.ref_name) || '' }}
           generate_release_notes: ${{ !hashFiles(format('docs/releases/{0}.md', github.ref_name)) }}
