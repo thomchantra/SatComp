@@ -9,7 +9,8 @@ This zip contains two plug-in formats, and a script that installs both:
 Easiest: the installer script
 -----------------------------
 Unzip the download, then double-click  install.cmd . Windows asks for administrator permission and the
-plug-in is copied into C:\Program Files\Common Files\VST3 and \CLAP. Then rescan plug-ins in your host.
+plug-in is copied into C:\Program Files\Common Files\VST3 and \CLAP, in a thomchantra\SatComp subfolder.
+Then rescan plug-ins in your host.
   - Windows may first warn that the file came from the internet (the script is not signed): choose Run.
   - No admin rights? Open a command prompt in the folder and run   install.cmd -User
     (installs into %LOCALAPPDATA%\Programs\Common\VST3 and \CLAP, for you only).
@@ -20,14 +21,20 @@ By hand
 -------
 1. Unzip the download anywhere.
 2. VST3: copy the folder  VST3\@PLUGIN@.vst3  into
-       C:\Program Files\Common Files\VST3\
+       C:\Program Files\Common Files\VST3\thomchantra\SatComp\   (create the folders if needed)
    (Windows asks for administrator permission. No admin rights? Use
-       %LOCALAPPDATA%\Programs\Common\VST3\
+       %LOCALAPPDATA%\Programs\Common\VST3\thomchantra\SatComp\
    instead; most hosts scan it.)
 3. CLAP: copy  CLAP\@PLUGIN@.clap  into
-       C:\Program Files\Common Files\CLAP\
-   (or %LOCALAPPDATA%\Programs\Common\CLAP\)
+       C:\Program Files\Common Files\CLAP\thomchantra\SatComp\
+   (or %LOCALAPPDATA%\Programs\Common\CLAP\thomchantra\SatComp\)
 4. Rescan plug-ins in your host (or restart it). The plug-in appears as "@NAME@".
+
+Upgrading from a release before v0.6.0
+--------------------------------------
+Plug-ins now live in a thomchantra\SatComp subfolder of the VST3 and CLAP folders. install.cmd removes
+the old copies that sit straight in VST3\ and CLAP\; by hand, delete them yourself, or the host lists
+each plug-in twice.
 
 Your settings and presets
 -------------------------

@@ -122,18 +122,24 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # the zip's own installer, run for real: per-user install, every file in place, then uninstall removes them
+          # the zip's own installer, run for real: per-user install into VST3 / CLAP \thomchantra\SatComp, every file in place, a
+          # pre-0.6.0 copy in the root folders (planted here) removed; then uninstall removes everything
           $plugin = '${{ matrix.plugin }}'
           $u = Join-Path $env:LOCALAPPDATA 'Programs\Common'
+          $sub = 'thomchantra\SatComp'
+          New-Item -ItemType Directory -Force -Path "$u\VST3\$plugin.vst3\Contents", "$u\CLAP" | Out-Null
+          Set-Content -LiteralPath "$u\CLAP\$plugin.clap" -Value 'old'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File dist\install.ps1 -User -NoPause
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited $LASTEXITCODE" }
-          foreach ($t in @("$u\VST3\$plugin.vst3\Contents\x86_64-win\$plugin.vst3", "$u\CLAP\$plugin.clap")) {
+          foreach ($t in @("$u\VST3\$sub\$plugin.vst3\Contents\x86_64-win\$plugin.vst3", "$u\CLAP\$sub\$plugin.clap")) {
             if (-not (Test-Path -LiteralPath $t)) { throw "not installed: $t" }
             Write-Host "ok  $t"
           }
+          if ((Test-Path -LiteralPath "$u\VST3\$plugin.vst3") -or (Test-Path -LiteralPath "$u\CLAP\$plugin.clap")) { throw 'the old root copy was not removed' }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File dist\install.ps1 -User -Uninstall -NoPause
           if ($LASTEXITCODE -ne 0) { throw "uninstall exited $LASTEXITCODE" }
-          if ((Test-Path -LiteralPath "$u\VST3\$plugin.vst3") -or (Test-Path -LiteralPath "$u\CLAP\$plugin.clap")) { throw 'uninstall left files' }
+          if ((Test-Path -LiteralPath "$u\VST3\$sub\$plugin.vst3") -or (Test-Path -LiteralPath "$u\CLAP\$sub\$plugin.clap")) { throw 'uninstall left files' }
+          if (Test-Path -LiteralPath "$u\VST3\thomchantra") { throw 'uninstall left the empty subfolder' }
           Write-Host 'installer ok'
       - uses: actions/upload-artifact@v4
         with:

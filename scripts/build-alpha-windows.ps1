@@ -79,7 +79,7 @@ try {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage.FullName 'install.ps1') -User -NoPause
             if ($LASTEXITCODE -ne 0) { throw "install of $disp failed (exit $LASTEXITCODE): is the DAW still open?" }
         }
-        Write-Host '== installed for this user (%LOCALAPPDATA%\Programs\Common\VST3 and \CLAP); rescan plug-ins in your host'
+        Write-Host '== installed for this user (%LOCALAPPDATA%\Programs\Common\VST3 and \CLAP, under thomchantra\SatComp); rescan plug-ins in your host'
     }
 
     Write-Host ''

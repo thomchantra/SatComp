@@ -12,7 +12,8 @@ Easiest: the install script
 ---------------------------
 1. Unzip the download and open a terminal in the unzipped folder.
 2. Run:   bash install.sh
-   It copies every plug-in, both formats, into your home folder (~/.vst3 and ~/.clap). Add --system
+   It copies every plug-in, both formats, into your home folder (~/.vst3 and ~/.clap, in a
+   thomchantra/SatComp subfolder). Add --system
    to install for all users instead (it asks for your password). bash install.sh --uninstall removes them.
 3. Rescan plug-ins in your host (REAPER: Options > Preferences > Plug-ins > VST/CLAP > Re-scan)
    or restart it.
@@ -20,9 +21,17 @@ Easiest: the install script
 By hand
 -------
 ~/.vst3 and ~/.clap are HIDDEN folders. In your file manager press Ctrl+H to show hidden files, and
-create the folder if it does not exist yet.
-  VST3: copy the .vst3 folders from  VST3/  into  ~/.vst3/   (all users: /usr/local/lib/vst3/)
-  CLAP: copy the .clap files from  CLAP/  into  ~/.clap/    (all users: /usr/local/lib/clap/)
+create the folders if they do not exist yet.
+  VST3: copy the .vst3 folders from  VST3/  into  ~/.vst3/thomchantra/SatComp/
+        (all users: /usr/local/lib/vst3/thomchantra/SatComp/)
+  CLAP: copy the .clap files from  CLAP/  into  ~/.clap/thomchantra/SatComp/
+        (all users: /usr/local/lib/clap/thomchantra/SatComp/)
+
+Upgrading from a release before v0.6.0
+--------------------------------------
+Plug-ins now live in a thomchantra/SatComp subfolder of the VST3 and CLAP folders. install.sh removes
+the old copies that sit straight in ~/.vst3 and ~/.clap; by hand, delete them yourself, or the host
+lists each plug-in twice.
 
 Needs an X11 session (the window is drawn through X11 and OpenGL). The manual button opens the PDF
 with your default viewer (xdg-open).

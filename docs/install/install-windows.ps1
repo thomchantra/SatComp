@@ -1,9 +1,12 @@
-# @NAME@ @VER@ installer for Windows: copies the VST3 and CLAP plug-ins in this folder into your plug-in folders.
+# @NAME@ @VER@ installer for Windows: copies the VST3 and CLAP plug-ins in this folder into your plug-in folders, in a
+# thomchantra\SatComp subfolder (hosts scan subfolders).
 # Run it through install.cmd / uninstall.cmd (double-click), or from a prompt:
 #   install.cmd                  all users: C:\Program Files\Common Files\VST3 and \CLAP (asks for administrator permission)
 #   install.cmd -User            only you, no admin: %LOCALAPPDATA%\Programs\Common\VST3 and \CLAP
 #   install.cmd satcomp sateq    only the plug-ins named (bundle names, any case)
 #   uninstall.cmd [-User]        remove what this script installed
+# Releases before v0.6.0 installed straight into the VST3 and CLAP folders: copies found there (the exact names of the
+# plug-ins in this folder only) are removed, so the host does not list them twice.
 # Windows PowerShell 5.1 (built into Windows 10 / 11); no other tools needed.
 param(
     [switch]$User,
@@ -57,8 +60,23 @@ if ($User) {
         exit 0
     }
 }
-$vdir = Join-Path $base 'VST3'
-$cdir = Join-Path $base 'CLAP'
+$vroot = Join-Path $base 'VST3'
+$croot = Join-Path $base 'CLAP'
+$sub = 'thomchantra\SatComp'
+$vdir = Join-Path $vroot $sub
+$cdir = Join-Path $croot $sub
+
+# a pre-0.6.0 copy in the root folder: remove it, say so
+function Remove-Old {
+    foreach ($p in $vst3s) {
+        $t = Join-Path $vroot $p.Name
+        if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Recurse -Force; Write-Host "  removed the old copy  $t" }
+    }
+    foreach ($p in $claps) {
+        $t = Join-Path $croot $p.Name
+        if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force; Write-Host "  removed the old copy  $t" }
+    }
+}
 
 if ($Uninstall) {
     Write-Host "Removing $title from $base"
@@ -70,6 +88,13 @@ if ($Uninstall) {
         $t = Join-Path $cdir $p.Name
         if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force; Write-Host "  removed  $t" }
     }
+    Remove-Old
+    # drop the subfolders once they are empty (another family plug-in may still live there)
+    foreach ($r in @($vroot, $croot)) {
+        foreach ($d in @((Join-Path $r $sub), (Join-Path $r 'thomchantra'))) {
+            if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d -Force }
+        }
+    }
     Write-Host 'Done. Presets and themes in %APPDATA% are kept.'
     Finish 0
 }
@@ -77,6 +102,7 @@ if ($Uninstall) {
 Write-Host "Installing $title"
 try {
     New-Item -ItemType Directory -Force -Path $vdir, $cdir | Out-Null
+    Remove-Old
     foreach ($p in $vst3s) {
         $t = Join-Path $vdir $p.Name
         if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Recurse -Force }

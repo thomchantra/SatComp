@@ -10,7 +10,8 @@ Easiest: the install script
 ---------------------------
 1. Unzip the download and open a terminal in the unzipped folder.
 2. Run:   bash install.sh
-   It copies both formats into your home folder (~/.vst3 and ~/.clap). Add --system to install
+   It copies both formats into your home folder (~/.vst3 and ~/.clap, in a thomchantra/SatComp
+   subfolder). Add --system to install
    for all users instead (it asks for your password).
 3. Rescan plug-ins in your host (REAPER: Options > Preferences > Plug-ins > VST/CLAP > Re-scan)
    or restart it. The plug-in appears as "@NAME@".
@@ -18,11 +19,17 @@ Easiest: the install script
 By hand
 -------
 ~/.vst3 and ~/.clap are HIDDEN folders (names starting with a dot). In your file manager press
-Ctrl+H to show hidden files, and create the folder if it does not exist yet.
-  VST3: copy the whole folder  VST3/@PLUGIN@.vst3  into  ~/.vst3/
-        (for all users: /usr/local/lib/vst3/)
-  CLAP: copy  CLAP/@PLUGIN@.clap  into  ~/.clap/
-        (for all users: /usr/local/lib/clap/)
+Ctrl+H to show hidden files, and create the folders if they do not exist yet.
+  VST3: copy the whole folder  VST3/@PLUGIN@.vst3  into  ~/.vst3/thomchantra/SatComp/
+        (for all users: /usr/local/lib/vst3/thomchantra/SatComp/)
+  CLAP: copy  CLAP/@PLUGIN@.clap  into  ~/.clap/thomchantra/SatComp/
+        (for all users: /usr/local/lib/clap/thomchantra/SatComp/)
+
+Upgrading from a release before v0.6.0
+--------------------------------------
+Plug-ins now live in a thomchantra/SatComp subfolder of the VST3 and CLAP folders. install.sh removes
+the old copies that sit straight in ~/.vst3 and ~/.clap; by hand, delete them yourself, or the host
+lists each plug-in twice.
 
 Needs an X11 session (the window is drawn through X11 and OpenGL). The manual button opens the
 PDF with your default viewer (xdg-open).
@@ -32,7 +39,7 @@ Your settings and presets
   Presets:  ~/.config/@NAME@/Presets
   Themes:   ~/.config/SatComp/themes.json   (shared by all the plug-ins)
 
-Uninstall: delete the files you copied.
+Uninstall: bash install.sh --uninstall, or delete the files you copied.
 
 
 Got issues?
