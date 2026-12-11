@@ -1162,7 +1162,7 @@ const ABOUT_MISC: &[&str] = &[
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
-    ("v0.1", &["UI SCALE goes down to 75%.", "PUNCH on the delay (top right of its display): punchier repeats with auto make-up.", "First release: three effect slots in any order (DELAY, reverbs, textures from a roster of sixteen members), each with its own sat strip, OUT and meter, plus a GATE page, FREEZE and an output section.", "Members include TANK, PLATE, HALL, SPRING, CHAMBER, VAST, CLOUD, VAPORIZE, SHIMMER, RESONATOR, TILE, BOUNCE, GRAIN DELAY, RAIN and WATERDROP. Loudness is matched across members.", "The GATE page (SatGate's): SOURCE DRY / EXT / MIDI / ARP, GATE or a drawn ENVELOPE, drag the IN / K meters for THRESHOLD, LENGTH as a division or ms (LEN / MS).", "SOLO per slot, MUTE, IN GAIN; the meters are faders (I / O = IN / OUT GAIN). Right-click an empty part of the panel for RESET SCALE."]),
+    ("v0.1", &["UI SCALE goes down to 75%.", "PUNCH on the delay (top right of its display): OTT-style three-band compression that makes the repeats dense and even, with auto make-up.", "First release: three effect slots in any order (DELAY, reverbs, textures from a roster of sixteen members), each with its own sat strip, OUT and meter, plus a GATE page, FREEZE and an output section.", "Members include TANK, PLATE, HALL, SPRING, CHAMBER, VAST, CLOUD, VAPORIZE, SHIMMER, RESONATOR, TILE, BOUNCE, GRAIN DELAY, RAIN and WATERDROP. Loudness is matched across members.", "The GATE page (SatGate's): SOURCE DRY / EXT / MIDI / ARP, GATE or a drawn ENVELOPE, drag the IN / K meters for THRESHOLD, LENGTH as a division or ms (LEN / MS).", "SOLO per slot, MUTE, IN GAIN; the meters are faders (I / O = IN / OUT GAIN). Right-click an empty part of the panel for RESET SCALE."]),
 ];
 
 /// Palette index and light flag to start with (`palette-v2`; -1 = not set yet = the first scheme, dark).
@@ -3001,8 +3001,9 @@ impl<'a> Gui<'a> {
         // SPRING has no FREE / SYNC (its RATE is the spring's length): the scope takes the row
         let spring = d.mode == SPRING;
         let sh = if spring { h } else { h - 15.0 };
-        self.delay_scope(x, y, w, sh);
+        // the display's bubble first: PUNCH (drawn inside it) registers after it and wins over its corner
         self.help_area("dscope", x, y, w, sh);
+        self.delay_scope(x, y, w, sh);
         if !spring {
             if let Some(i) = self.seg(x, y + h - 16.0, w, 16.0, &SYNC_MODES, d.sync as usize) {
                 self.click_set(D_SYNC, i as f32);
@@ -3100,7 +3101,8 @@ impl<'a> Gui<'a> {
         self.punch_btn(x + w - 47.0, y + 2.0, 45.0, 13.0);
     }
 
-    /// PUNCH at the top right of the delay's display: on / off; accent while it takes more than 1 dB off a repeat.
+    /// PUNCH at the top right of the delay's display (OTT-style 3-band upward + downward compression on the repeats): on / off;
+    /// accent while it moves a band by more than 1 dB.
     fn punch_btn(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let on = self.sget(D_PUNCH) > 0.5;
         let g = self.env.shared.punch_gr.swap(0.0, Ordering::Relaxed);
