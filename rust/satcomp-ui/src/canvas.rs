@@ -274,7 +274,26 @@ impl<'a> Canvas<'a> {
         (v * self.ppp).round() / self.ppp
     }
 
+    /// The width of a 1-unit stroke, in points: a whole number of physical pixels, 1 below a 1.5x device scale (window scale
+    /// times display density) and 2 from there up. Snapping each end on its own let a 1-unit stroke come out 1 px here and 2 px
+    /// there at 125 %; a hard 1 | 2 keeps every outline and rule the same weight (owner, 2026-12-10).
+    pub fn stroke_w(&self) -> f32 {
+        stroke_px(self.s * self.ppp) / self.ppp
+    }
+
+    /// A filled rectangle. A side exactly 1 unit long is a stroke: it takes `stroke_w`, from the snapped start.
     pub fn fill(&self, x: f32, y: f32, w: f32, h: f32) {
+        let x0 = self.snap(self.ox + x * self.s);
+        let y0 = self.snap(self.oy + y * self.s);
+        let x1 = if w == 1.0 { x0 + self.stroke_w() } else { self.snap(self.ox + (x + w) * self.s).max(x0 + 1.0 / self.ppp) };
+        let y1 = if h == 1.0 { y0 + self.stroke_w() } else { self.snap(self.oy + (y + h) * self.s).max(y0 + 1.0 / self.ppp) };
+        self.p.rect_filled(egui::Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)), 0.0, self.col);
+    }
+
+    /// A data cell (a scope / spectrum / IR column, a goniometer dot): both ends snapped on their own, at least 1 physical px,
+    /// so cells one unit apart tile with no gap at any scale. `fill`'s 1-unit stroke rule is for rules and outlines: a fixed
+    /// 1 | 2 px column on a 1.25 or 2.5 px pitch left a gap between columns at 125 % (owner, 2026-12-11).
+    pub fn plot(&self, x: f32, y: f32, w: f32, h: f32) {
         let x0 = self.snap(self.ox + x * self.s);
         let y0 = self.snap(self.oy + y * self.s);
         let x1 = self.snap(self.ox + (x + w) * self.s).max(x0 + 1.0 / self.ppp);
@@ -293,11 +312,18 @@ impl<'a> Canvas<'a> {
         self.p.rect_filled(egui::Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)), 0.0, col);
     }
 
+    /// An outline: four `stroke_w` edges inside the snapped outer rectangle (the right and bottom edges anchored to its far
+    /// sides, so the corners close at any scale).
     pub fn boxr(&self, x: f32, y: f32, w: f32, h: f32) {
-        self.fill(x, y, w, 1.0);
-        self.fill(x, y + h - 1.0, w, 1.0);
-        self.fill(x, y, 1.0, h);
-        self.fill(x + w - 1.0, y, 1.0, h);
+        let x0 = self.snap(self.ox + x * self.s);
+        let y0 = self.snap(self.oy + y * self.s);
+        let t = self.stroke_w();
+        let x1 = self.snap(self.ox + (x + w) * self.s).max(x0 + t);
+        let y1 = self.snap(self.oy + (y + h) * self.s).max(y0 + t);
+        let r = |a: f32, b: f32, c: f32, d: f32| egui::Rect::from_min_max(Pos2::new(a, b), Pos2::new(c, d));
+        for e in [r(x0, y0, x1, y0 + t), r(x0, y1 - t, x1, y1), r(x0, y0, x0 + t, y1), r(x1 - t, y0, x1, y1)] {
+            self.p.rect_filled(e, 0.0, self.col);
+        }
     }
 
     /// Switch to the persisted font value `font` (see `font_pack`).
@@ -450,6 +476,8 @@ impl<'a> Canvas<'a> {
             2 => &crate::logo_art::LOGO_LIM,
             4 => &crate::logo_art::LOGO_EQ,
             5 => &crate::logo_art::LOGO_FILT,
+            6 => &crate::logo_art::LOGO_GATE,
+            7 => &crate::logo_art::LOGO_VERB,
             _ => &crate::logo_art::LOGO_DIFF,
         };
         let k = 20.0 / 30.0;
@@ -480,7 +508,7 @@ impl<'a> Canvas<'a> {
     pub fn line(&self, x1: f32, y1: f32, x2: f32, y2: f32) {
         let a = Pos2::new(self.ox + x1 * self.s, self.oy + y1 * self.s);
         let b = Pos2::new(self.ox + x2 * self.s, self.oy + y2 * self.s);
-        self.p.line_segment([a, b], Stroke::new(self.s.max(1.0 / self.ppp), self.col));
+        self.p.line_segment([a, b], Stroke::new(self.stroke_w(), self.col));
     }
 
     pub fn tri(&self, a: (f32, f32), b: (f32, f32), c: (f32, f32)) {
@@ -490,6 +518,25 @@ impl<'a> Canvas<'a> {
 
     pub fn disc(&self, x: f32, y: f32, r: f32) {
         self.p.circle_filled(Pos2::new(self.ox + x * self.s, self.oy + y * self.s), r * self.s, self.col);
+    }
+}
+
+/// Physical pixels of a 1-unit stroke at `dev` = window scale x display density: 1 or 2, never a fraction.
+pub fn stroke_px(dev: f32) -> f32 {
+    if dev < 1.5 { 1.0 } else { 2.0 }
+}
+
+#[cfg(test)]
+mod stroke_tests {
+    use super::stroke_px;
+
+    #[test]
+    fn a_stroke_is_one_or_two_whole_pixels() {
+        assert_eq!(stroke_px(1.0), 1.0); // 100 %
+        assert_eq!(stroke_px(1.25), 1.0); // 125 %: was 1 or 2 px depending on position
+        assert_eq!(stroke_px(1.5), 2.0); // 150 %
+        assert_eq!(stroke_px(2.0), 2.0); // 100 % on Retina
+        assert_eq!(stroke_px(4.0), 2.0); // 200 % on Retina
     }
 }
 

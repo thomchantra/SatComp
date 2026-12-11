@@ -4,7 +4,7 @@
   "name": "Baked",
   "params": {
     "bias": 0.0,
-    "ceiling": -0.4,
+    "ceiling": -0.39999962,
     "drive": 30.5,
     "lookahead": 1.0,
     "os": 2.0,
@@ -13,7 +13,7 @@
     "sat_gain": 0.0,
     "sat_hp": 81.0,
     "sat_lp": 7450.0,
-    "sat_mix": 30.0,
+    "sat_mix": 30.000002,
     "shape": 12.0,
     "threshold": -3.5,
     "tone": 20000.0

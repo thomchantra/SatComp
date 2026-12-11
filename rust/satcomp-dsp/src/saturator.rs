@@ -2,7 +2,7 @@
 //! waveshaper LUT (optionally 2x/4x oversampled), DC blocker, tone low-pass, dry/wet mix, then SAT OUT gain.
 //! Reports its latency and a smoothed output mean-square level (for the level match). Stereo, f64.
 
-use crate::biquad::{self, bq, Coef};
+use crate::biquad::{self, bq, bq_settle, Coef};
 use crate::delay::StereoDelay;
 use crate::halfband::{Oversampler, Taps};
 use crate::level::{ms_step, one_pole, LN10_20};
@@ -154,6 +154,9 @@ pub struct Saturator {
 
 /// samples of recent shaper input kept to estimate a shaper's DC on the live signal
 const HIST_LEN: usize = 512;
+/// Samples a re-warm feeds the oversampler on a constant input. The stages are FIRs: once every history holds the settled values
+/// (x8 needs ~60 base samples: 24 + 24 for stage a, a few for b / c) more samples change nothing, bit for bit.
+const OS_WARM: usize = 96;
 /// samples between two looks at whether the shaper's DC moved (a multiple of `DC_STRIDE`, so the decimated points are the same ones
 /// at every look)
 const DC_EVERY: u32 = 32;
@@ -421,6 +424,13 @@ impl Saturator {
     /// tracking, so engaging starts settled.
     #[inline]
     fn balance(&mut self, ys: &mut [f64; 2]) {
+        if self.dc_warm {
+            // a rewarm starts the blocker settled on this sample too (it may hold audio from before a stretch idle)
+            for c in 0..2 {
+                self.bal_x[c] = ys[c];
+                self.bal_y[c] = 0.0;
+            }
+        }
         self.bal += (self.bal_t - self.bal) * self.sm_c;
         let hi = ys[0].max(ys[1]).max(0.0);
         let lo = (-ys[0].min(ys[1])).max(0.0);
@@ -457,6 +467,39 @@ impl Saturator {
         // previous one have rung out (until then the even part carries on exactly as before)
         // (the bias-centred even part has its own chain, see `tick_split`)
         self.even_skip = self.asym_k.is_some() && self.lut.is_odd() && self.ove[0].down_quiet(1e-12) && self.ove[1].down_quiet(1e-12);
+    }
+
+    /// Off (no drive, no bias), no oversampler latency, and the smoothers and the shape crossfade at rest: `tick` would hand the
+    /// input back times the SAT OUT gain, and `idle_tick` may stand in for it.
+    pub fn idle_settled(&self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs().max(1.0);
+        !self.on && self.lat == 0 && self.lut.morph_left() == 0 && near(self.pre, self.pre_t) && near(self.bias, self.bias_t) && near(self.mix, self.mix_t) && self.gain == self.gain_t
+    }
+
+    /// `tick` for an `idle_settled` saturator, keeping only the state a later `tick` reads (the DC tracker's history, the
+    /// rings, the crossfade clock): what is skipped is the settled smoothers, SAT OUT's glide, the offsets' release and the
+    /// output level meter (`ms`, left where it was). With DC compensation on, the output is `tick`'s bit for bit while idle, and
+    /// within rounding after the drive comes back (`idle_settled` allows the smoothers to sit a few ulps off).
+    #[inline]
+    pub fn idle_tick(&mut self, inp: [f64; 2]) -> [f64; 2] {
+        self.lut_cnt += 1;
+        if self.lut_cnt >= crate::shapers::FADE_EVERY {
+            self.lut_cnt = 0;
+            self.lut.step();
+        }
+        if self.dc_comp {
+            // (the offsets' slow release is skipped: switching on from here rewarms, which resets them)
+            self.was_on = false;
+            self.hist[0][self.hist_i] = inp[0];
+            self.hist[1][self.hist_i] = inp[1];
+            self.hist_i = (self.hist_i + 1) % HIST_LEN;
+        }
+        self.dry.advance();
+        self.res.advance();
+        self.band.advance();
+        self.dry.put(inp);
+        self.res.put([0.0, 0.0]);
+        [inp[0] * self.gain, inp[1] * self.gain]
     }
 
     /// One stereo sample in -> shaped stereo sample out (after SAT OUT), delayed by `latency()`.
@@ -556,11 +599,17 @@ impl Saturator {
             self.e1_on = e1_want;
             for c in 0..2 {
                 let xin = bp[c] * self.pre + self.bias;
+                if self.dc_warm {
+                    // the tracked DC offsets belong to the stretch before the idle: the settled filters start from here instead
+                    self.dc_adj[c] = 0.0;
+                    self.ev_adj[c] = 0.0;
+                    self.ev1_adj[c] = 0.0;
+                }
                 let sh = if let (Some(k), true) = (self.asym_k, e1_want) {
                     // out = f - LP(e0) - (1 - k) HP(e1): f - e0 + HP(e0) is the legacy ASYM 100 %, and with no bias e1 = e0, so
                     // this is the legacy f - e0 + k HP(e0); at 0 % it is the odd part about the operating point
                     if self.dc_warm {
-                        for _ in 0..256 {
+                        for _ in 0..OS_WARM {
                             self.ov[c].process_fe2(&self.taps, &self.lut, self.os, xin, self.bias, &mut self.ove[c], &mut self.ove1[c]);
                         }
                     } else if e1_start {
@@ -568,19 +617,15 @@ impl Saturator {
                     }
                     let (f, e, e1) = self.ov[c].process_fe2(&self.taps, &self.lut, self.os, xin, self.bias, &mut self.ove[c], &mut self.ove1[c]);
                     if self.dc_warm {
-                        for _ in 0..16384 {
-                            bq(&mut self.evs[c], &self.evc, e);
-                        }
+                        bq_settle(&mut self.evs[c], &self.evc, e);
                     }
                     if self.dc_warm || e1_start {
-                        for _ in 0..16384 {
-                            bq(&mut self.evs1[c], &self.evc, e1 - self.ev1_adj[c]);
-                        }
+                        bq_settle(&mut self.evs1[c], &self.evc, e1 - self.ev1_adj[c]);
                     }
                     f - e + bq(&mut self.evs[c], &self.evc, e - self.ev_adj[c]) - (1.0 - k) * bq(&mut self.evs1[c], &self.evc, e1 - self.ev1_adj[c])
                 } else if let Some(k) = self.asym_k {
                     if self.dc_warm {
-                        for _ in 0..256 {
+                        for _ in 0..OS_WARM {
                             self.ov[c].process_fe(&self.taps, &self.lut, self.os, xin, &mut self.ove[c]);
                         }
                     }
@@ -591,14 +636,12 @@ impl Saturator {
                     };
                     if self.dc_warm {
                         // settle the even-part high-pass on its constant input (output 0)
-                        for _ in 0..16384 {
-                            bq(&mut self.evs[c], &self.evc, e);
-                        }
+                        bq_settle(&mut self.evs[c], &self.evc, e);
                     }
                     f - e + k * bq(&mut self.evs[c], &self.evc, e - self.ev_adj[c])
                 } else {
                     if self.dc_warm {
-                        for _ in 0..256 {
+                        for _ in 0..OS_WARM {
                             self.ov[c].process(&self.taps, &self.lut, self.os, xin);
                         }
                     }
@@ -643,6 +686,77 @@ impl Saturator {
 mod tests {
     use super::*;
     use crate::shapers::CUSTOM;
+
+    /// `idle_tick` stands in for `tick` while `idle_settled`: bit for bit while idle, within rounding once the drive is back
+    /// (through drive switching on and off and a shape change while idle).
+    #[test]
+    fn idle_tick_is_tick_while_settled() {
+        let mk = || {
+            let mut s = Saturator::new();
+            s.set_dc_comp(true);
+            s.set_morph_steps(20);
+            s
+        };
+        let (mut a, mut b) = (mk(), mk());
+        let mut skipped = 0;
+        let mut skipped_late = 0;
+        for blk in 0..240 {
+            let p = SatParams { shape: if blk < 120 { 13 } else { 6 }, drive: if (30..60).contains(&blk) || (200..210).contains(&blk) { 50.0 } else { 0.0 }, mix: 100.0, asym: Some(100.0), ..SatParams::default() };
+            a.derive(&p, 48000.0, blk == 0, true);
+            b.derive(&p, 48000.0, blk == 0, true);
+            a.begin_block();
+            b.begin_block();
+            for i in 0..256 {
+                let x = 0.6 * ((blk * 256 + i) as f64 * std::f64::consts::TAU * 110.0 / 48000.0).sin();
+                let ya = a.tick([x, -x], true);
+                let yb = if b.idle_settled() {
+                    skipped += 1;
+                    if blk > 60 {
+                        skipped_late += 1;
+                    }
+                    b.idle_tick([x, -x])
+                } else {
+                    b.tick([x, -x], true)
+                };
+                // exact while idle; once the drive comes back, the smoothers the skip left a few ulps off make rounding-size
+                // differences
+                assert!((ya[0] - yb[0]).abs() < 1e-12 && (ya[1] - yb[1]).abs() < 1e-12, "block {blk} sample {i}: {ya:?} {yb:?}");
+                if b.idle_settled() {
+                    assert_eq!(ya, yb, "idle: block {blk} sample {i}");
+                }
+            }
+        }
+        assert!(skipped > 12000 && skipped_late > 6000, "{skipped} {skipped_late}");
+    }
+
+    /// A saturator left idle mid-signal (SatGate rests its targets) and rewarmed on silence comes back silent: no DC hump from
+    /// the offsets it tracked before (DIODE and SINE FOLD, x1 and x4, ASYM 100 % and 40 %).
+    #[test]
+    fn rewarm_after_a_loud_stretch_comes_back_silent() {
+        for (shape, os, asym) in [(13, 0, 100.0), (13, 2, 100.0), (6, 2, 100.0), (13, 2, 40.0)] {
+            let p = SatParams { shape, drive: 40.0, os, mix: 100.0, asym: Some(asym), ..SatParams::default() };
+            let mut s = Saturator::new();
+            s.set_dc_comp(true);
+            s.set_morph_steps(10);
+            s.derive(&p, 48000.0, true, true);
+            for i in 0..9600 {
+                if i % 512 == 0 {
+                    s.begin_block();
+                }
+                let x = 0.8 * (i as f64 * std::f64::consts::TAU * 300.0 / 48000.0).sin();
+                s.tick([x, x], true);
+            }
+            s.rewarm();
+            let mut pk = 0.0f64;
+            for i in 0..9600 {
+                if i % 512 == 0 {
+                    s.begin_block();
+                }
+                pk = pk.max(s.tick([0.0, 0.0], true)[0].abs());
+            }
+            assert!(pk < 1e-6, "shape {shape} os {os} asym {asym}: {pk}");
+        }
+    }
 
     /// Kick-like loop through the user's zig-zag custom curve: (min of the 20 Hz low-passed output, peak) per ASYM setting.
     fn run(asym: Option<f64>, os: i32) -> (f64, f64, f64) {

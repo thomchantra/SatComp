@@ -1,0 +1,17 @@
+{
+  "format": "satgate-preset",
+  "version": 1,
+  "name": "Vocal_Cleanup",
+  "params": {
+    "thresh": -48.0,
+    "rms_ms": 10.0,
+    "sc_hp": 120.0,
+    "lookahead": 2.0,
+    "attack": 1.0,
+    "hold": 60.0,
+    "release": 250.0,
+    "reduction": -12.0,
+    "hyst": 4.0,
+    "sat_on": 0.0
+  }
+}

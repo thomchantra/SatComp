@@ -171,6 +171,20 @@ _SHOTS = SHOTS
 FS = 6.9  # label font, pt (figures.py)
 
 
+_BUILD = pathlib.Path(__file__).resolve().parent.parent / ".build"  # docs/manual/.build (git-ignored)
+
+
+def _x2(rel):
+    """A 1x screenshot (path relative to docs/screenshots) upscaled 2x into .build, so its canvas numbers match the retina
+    v054 heroes (line widths, dots and label sizes are in canvas px). Returns the absolute path."""
+    src = SHOTS.parent / rel
+    _BUILD.mkdir(exist_ok=True)
+    out = _BUILD / ("x2-" + src.name)
+    im = Image.open(src)
+    im.resize((im.width * 2, im.height * 2), Image.LANCZOS).save(out)
+    return str(out)
+
+
 class _H:
     def __init__(self, image, ml, mr, mt, mb):
         im = Image.open(_SHOTS / image)
@@ -312,7 +326,7 @@ _sd = h.spec()
 # ---- SatEQ (v054: 2068 x 1008; window x 46-2022, y 32-948)
 h = _H("sateq.png", 330, 400, 250, 260)
 h.top("A / B scenes", 124, 0, (124, 217), 220)
-h.top("analyser: OFF | SPEC\nspeed: RMS SLOW MED FAST", 869, 0, (869, 217), 440)
+h.top("analyzer: OFF | SPEC\nspeed: RMS SLOW MED FAST", 869, 0, (869, 217), 440)
 h.top("SUM / SIDE sets\n(right-click: MID / SIDE)", 1700, 0, (1558, 217), 380)
 h.top("oversample", 1130, 1, (1301, 217), 220)
 h.top("? = help mode", 1490, 1, (1391, 160), 220)
@@ -349,4 +363,55 @@ h.bracket("saturate / modulate / color, per scene", 72, 895, 1530)
 h.bracket("output", 916, 1070, 1530)
 _sf = h.spec()
 
-HEROES = {"satcomp": _sc, "satxcomp": _xc, "satlim": _sl, "satdiff": _sd, "sateq": _se, "satfilt": _sf}
+# ---- SatGate (v060 1x screen, upscaled: 1592 x 1168; window x 46-1546, y 32-1108)
+h = _H(_x2("v060/satgate-screen.png"), 330, 380, 240, 260)
+h.top("SOURCE: DRY / EXT /\nMIDI / ARP", 380, 0, (380, 218), 300)
+h.top("? = help mode", 1145, 0, (1145, 158), 240)
+h.top("LMB plugin title:\nabout page", 215, 1, (215, 160), 300)
+h.top("oversampling", 550, 1, (550, 158), 240)
+h.top("MIDI MAP page", 1240, 1, (1240, 218), 260)
+h.left("LMB: cycle color theme\ndouble-LMB: dark / light\nRMB: theme dropdown", 178, (74, 178), 300)
+h.left("drag the I / K meters:\nTHRESHOLD\nRMB: meter range", 480, (72, 480), 300)
+h.left("key filter view:\ndrag a dot for HPF / LPF\ndouble-click resets it", 860, (258, 930), 300, xe=40)
+h.left("sat row: shape, DRIVE,\nPRE-GTE / POST-GTE,\nMODE and DEPTH", 1045, (448, 1045), 300, xe=40)
+h.right("I>O: output level\nagainst the input", 236, (1520, 236), 330)
+h.right("drag the scope up / down:\nTHRESHOLD (dashed THR)", 380, (1290, 610), 330, xe=40)
+h.right("drag the O meter:\nOUT GAIN", 520, (1520, 520), 330)
+h.right("MUTE: audio off,\nMIDI out keeps going", 726, (1520, 726), 330)
+h.right("MIDI out: AUDIO /\nMIDI / BOTH", 850, (1520, 800), 330, elbow=800)
+h.right("COMP: one-knob\ncompressor, SPEED", 1045, (1324, 1045), 330, xe=40)
+h.bracket("input and key", 72, 416, 1130)
+h.bracket("gate / envelope, then the sat row", 446, 1326, 1130)
+h.bracket("output", 1352, 1522, 1130)
+h.note("GATE | ENVELOPE swaps the scope for the envelope editor; VOL>GATE and VOL>SAT follow how hard each hit is", 72, 1215, 1450)
+_sg = h.spec()
+
+# ---- SatVerb (v060 1x screen, upscaled: 2278 x 1308; window x 46-2232, y 32-1248)
+h = _H(_x2("v060/satverb-screen.png"), 340, 400, 370, 300)
+h.top("slot number: drag onto\nanother column to swap", 95, 0, (95, 238), 340)
+h.top("group tag: on / off,\nshift-click = solo", 790, 0, (790, 238), 300)
+h.top("member: click = list,\narrows = next in its group", 1636, 0, (1636, 238), 380)
+h.top("oversampling", 578, 1, (578, 158), 240)
+h.top("ROUTING chips: click =\non / off, drag = order", 1420, 1, (1600, 158), 330)
+h.top("I / O meters:\ndrag = IN / OUT GAIN", 2050, 1, (1872, 340), 300)
+h.top("? = help mode", 1205, 2, (1205, 158), 240)
+h.right("CLEAR: wipes every tail", 150, (2090, 150), 360)
+h.left("LMB: cycle color theme\ndouble-LMB: dark / light\nRMB: theme dropdown", 178, (74, 178), 310)
+h.left("member display", 420, (74, 420), 310)
+h.left("band graph: FREQ across,\nBW up / down", 755, (74, 755), 310)
+h.left("MOD row: MODE, DEPTH,\nMOD / RATE; MIX / OUT", 1005, (74, 1005), 310)
+h.left("SAT strip: shape, STAGE,\nDRIVE; = opens the big view", 1150, (74, 1150), 310)
+h.right("GATE: square = on / off,\nlabel = the gate page", 256, (2205, 256), 360)
+h.right("goniometer (click: spectrum)\nand I>O", 430, (2205, 430), 360)
+h.right("FREEZE; the menu icon\nopens its settings", 600, (2205, 600), 360)
+h.right("FILTER: on MIX / WET / SIDE", 730, (2205, 730), 360)
+h.right("COMP: one knob on the wet", 1022, (2205, 1022), 360)
+h.bracket("slot 1", 72, 632, 1270)
+h.bracket("slot 2", 666, 1226, 1270)
+h.bracket("slot 3", 1262, 1822, 1270)
+h.bracket("meters", 1846, 1952, 1270, 200)
+h.bracket("output", 1976, 2206, 1270)
+h.note("each slot: display and module meter (drag = OUT), the member's controls, the MOD row, MIX / OUT and the SAT strip\n(VAPORIZE: the grain MOD in its place); the GATE page covers the three slots", 72, 1355, 2100)
+_sv = h.spec()
+
+HEROES = {"satcomp": _sc, "satxcomp": _xc, "satlim": _sl, "satdiff": _sd, "sateq": _se, "satfilt": _sf, "satgate": _sg, "satverb": _sv}

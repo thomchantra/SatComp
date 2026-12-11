@@ -1,0 +1,113 @@
+{
+  "format": "satgate-preset",
+  "version": 1,
+  "name": "SharpSlice",
+  "params": {
+    "arp_retrig": 0.0,
+    "attack": 0.50000006,
+    "comp": 39.0,
+    "comp_speed": 41.0,
+    "cue": 0.0,
+    "depth": 35.0,
+    "drive": 36.5,
+    "duty": 50.0,
+    "env_div": 11.0,
+    "env_len": 153.0,
+    "env_mode": 0.0,
+    "env_offset": 0.0,
+    "gate_op": 1.0,
+    "hold": 20.0,
+    "hyst": 3.0,
+    "in_gain": 0.0,
+    "invert": 0.0,
+    "len_ms": 1.0,
+    "lookahead": 0.0,
+    "map_cc": 1.0,
+    "map_curve": 0.0,
+    "map_in_hi": 0.0,
+    "map_in_lo": -48.4,
+    "map_mode": 1.0,
+    "map_out_hi": 100.0,
+    "map_out_lo": 0.0,
+    "map_smooth": 20.0,
+    "map_target": 0.0,
+    "map_vel": 100.0,
+    "midi_ch": 0.0,
+    "midi_note": -1.0,
+    "mix": 100.0,
+    "mode": 0.0,
+    "mute": 0.0,
+    "note_len": 0.0,
+    "os": 0.0,
+    "out_ch": 1.0,
+    "out_gain": 0.0,
+    "out_mode": 2.0,
+    "out_note": 60.0,
+    "rate_div": 3.0,
+    "rate_hz": 3.9999998,
+    "reduction": -80.0,
+    "release": 100.0,
+    "rms_ms": 10.0,
+    "sat_on": 1.0,
+    "sc_hp": 1078.0,
+    "sc_lp": 20000.0,
+    "shape": 0.0,
+    "smooth": 0.0,
+    "source": 0.0,
+    "stage": 1.0,
+    "sync": 1.0,
+    "thresh": -20.800003,
+    "vol_gate": 0.0,
+    "vol_sat": 39.0,
+    "vol_speed": 50.0
+  },
+  "env": [
+    [
+      -1.0,
+      1.0
+    ],
+    [
+      -0.75,
+      0.007351488
+    ],
+    [
+      -0.5,
+      0.3190574
+    ],
+    [
+      -0.25,
+      -0.34121415
+    ],
+    [
+      0.0,
+      -0.54784834
+    ],
+    [
+      0.25,
+      -0.76987696
+    ],
+    [
+      0.5,
+      -0.8399885
+    ],
+    [
+      0.75,
+      -1.0
+    ],
+    [
+      1.0,
+      -1.0
+    ]
+  ],
+  "env_ext": [
+    2.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ]
+}

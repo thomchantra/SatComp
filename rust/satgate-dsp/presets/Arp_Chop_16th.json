@@ -1,0 +1,6 @@
+{
+  "format": "satgate-preset",
+  "version": 1,
+  "name": "Arp_Chop_16th",
+  "params": { "source": 3.0, "sync": 1.0, "rate_div": 3.0, "duty": 50.0, "smooth": 20.0, "reduction": -80.0 }
+}

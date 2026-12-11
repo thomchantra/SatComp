@@ -1,14 +1,22 @@
 ---
 title: SatFilt
-version: 0.1.0
+version: 0.1.1
 tagline: Creative filter with a saturator in the loop, two scenes and four modulators each
 ---
 
-# SatFilt 0.1.0
+# SatFilt 0.1.1
 
 A creative filter with a saturator that can sit inside the filter's feedback. Thirteen filter families, two complete scenes, a color effect and four modulators per scene, wrapped in a pre / post EQ.
 
 <!--hero:satfilt-->
+
+**At a glance**
+
+- 2 filter scenes with series and parallel routing
+- 13 filter types and 5 color effects
+- 4 modulators per scene from an LFO, MIDI or the sidechain
+- 3-band EQ before and after the filter
+- Up to x8 oversampling and an output limiter
 
 ## 1. The idea
 
@@ -125,9 +133,13 @@ SatFilt takes a stereo **sidechain** input (used by SC EXT) and **MIDI notes** (
 ## 10. Good to know
 
 - **Latency** is reported to the host and follows the oversampling actually running (and the wrap modes, which force 4x).
-- **Presets** are saved to `SatFilt/Presets` in your application-support folder. They carry drawn waveshapes and modulator cycles. A name in asterisks means the preset has been modified.
+- **Presets:** ten factory presets ship with the plug-in; yours are saved to `SatFilt/Presets` in your application-support folder. They carry drawn waveshapes and modulator cycles. A name in asterisks means the preset has been modified.
 - **Themes:** click the logo for the next theme, double-click it for dark / light, right-click for the list.
 - Double-click any slider to reset it.
+- **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
+- **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
+- **Preferences** (About page): color mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random color scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links
 

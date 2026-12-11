@@ -1,7 +1,8 @@
 SatComp suite @VER@ - installation (macOS)
 ==========================================
 
-This zip holds all six plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
+This zip holds all eight plug-ins as VST3 and CLAP, one joint manual (PDF) and an experimental
+command-line renderer (CLI/). The plug-ins:
 
   SatComp   compressor with a waveshaping saturator and EQ
   SatXComp  4-band compressor with a saturator per band
@@ -9,30 +10,44 @@ This zip holds all six plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
   SatDiff   A/B waveshaper saturator with morph and phase colouring
   SatEQ     7-band EQ with saturation and dynamics in every band
   SatFilt   creative filter with a saturator in the loop and modulators
+  SatGate   gate and envelope shaper with a comp-saturator
+  SatVerb   delay, reverb and texture effects in 3 slots, with saturation and a gate
 
 The build is universal (Apple silicon and Intel).
 
 Easiest: the installer
 ----------------------
 Download the .pkg from the release page instead of this zip and open it. It installs every plug-in
-for all users into /Library/Audio/Plug-Ins/VST3 and /Library/Audio/Plug-Ins/CLAP.
+for all users into /Library/Audio/Plug-Ins/VST3/thomchantra/SatComp and .../CLAP/thomchantra/SatComp.
 
 By hand
 -------
 1. Unzip the download.
-2. VST3: copy the .vst3 files from  VST3/  into  ~/Library/Audio/Plug-Ins/VST3/
-   CLAP: copy the .clap files from  CLAP/  into  ~/Library/Audio/Plug-Ins/CLAP/
-   (for all users use /Library/Audio/Plug-Ins/ instead of ~/Library/Audio/Plug-Ins/)
+2. VST3: copy the .vst3 files from  VST3/  into  ~/Library/Audio/Plug-Ins/VST3/thomchantra/SatComp/
+   CLAP: copy the .clap files from  CLAP/  into  ~/Library/Audio/Plug-Ins/CLAP/thomchantra/SatComp/
+   (create the folders if needed; for all users use /Library/Audio/Plug-Ins/ instead of
+   ~/Library/Audio/Plug-Ins/)
    Copy only the plug-ins you want, or all of them.
 3. Rescan plug-ins in your host (or restart it).
 
 The builds are not notarized. If macOS says a plug-in is damaged or from an unidentified developer
 (or the .pkg will not open: right-click it and choose Open), run this in Terminal once:
 
-    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/sat*.vst3
-    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/sat*.clap
+    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/thomchantra/SatComp/sat*.vst3
+    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/thomchantra/SatComp/sat*.clap
 
 (for the installer: use /Library/Audio/Plug-Ins/... in those paths)
+
+Upgrading from a release before v0.6.0
+--------------------------------------
+Plug-ins now live in a thomchantra/SatComp subfolder of the VST3 and CLAP folders. Delete the old
+copies that sit straight in VST3/ and CLAP/, or the host lists each plug-in twice.
+The .pkg installer does this for you (in /Library and in your own ~/Library).
+
+Command line (experimental)
+---------------------------
+CLI/ holds satcomp, a command-line renderer: it runs audio files through the plug-ins offline, without
+a host (for scripts and agents). It is an experimental beta and nothing installs it: see CLI/README.txt.
 
 Your settings and presets
 -------------------------

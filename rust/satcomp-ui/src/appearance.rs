@@ -18,7 +18,7 @@ const FONT_ROW_H: f32 = 15.0;
 fn font_list_items(sans: bool, list: u8) -> Vec<(Option<usize>, &'static str)> {
     if list == 3 {
         // the STARTUP SCALE list: 0 = off (factory sizes), k = START_SCALES[k - 1]
-        return ["OFF (FACTORY)", "100%", "125%", "150%", "175%", "200%", "250%"].iter().enumerate().map(|(k, l)| (Some(k), *l)).collect();
+        return ["OFF (FACTORY)", "75%", "100%", "125%", "150%", "175%", "200%", "250%"].iter().enumerate().map(|(k, l)| (Some(k), *l)).collect();
     }
     if !sans {
         return (0..SANS_START).map(|f| (Some(f), FONT_NAMES[f])).collect();
@@ -32,7 +32,7 @@ fn font_list_items(sans: bool, list: u8) -> Vec<(Option<usize>, &'static str)> {
     v.extend((0..SANS_START).map(|f| (Some(f), FONT_NAMES[f])));
     v
 }
-use crate::kit::Widgets;
+use crate::kit::{KeyIn, Widgets};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -127,15 +127,19 @@ struct Prefs {
     /// the window scale every NEW instance of every plug-in opens at; `None` = each plug-in's factory size
     #[serde(default)]
     start_scale: Option<f32>,
+    /// DICE RANGE: how far the dice's random schemes leave the legibility gate (0 = safe, 1 = true random), see `randtheme`
+    #[serde(default)]
+    dice_range: f32,
 }
 
 /// The choices of the START SCALE row (the same steps as the window scale menus).
-pub const START_SCALES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+pub const START_SCALES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 /// `act` of the About page's and the theme list's scrollbar drags. Every plug-in reads an `act` below its VIEW_ACT (100 or
 /// 1000) as a slot number, and SatEQ / SatXComp / SatFilt have more than 140 slots, so these sit above any slot count.
 pub const ACT_ABOUT_SCROLL: i32 = 9140;
 pub const ACT_THEME_SCROLL: i32 = 9141;
+pub const ACT_DICE_RANGE: i32 = 9142;
 
 fn read_prefs() -> Prefs {
     prefs_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
@@ -143,7 +147,7 @@ fn read_prefs() -> Prefs {
 
 /// The global start-up scale, if one is set.
 pub fn load_start_scale() -> Option<f32> {
-    read_prefs().start_scale.map(|s| s.clamp(1.0, 2.5))
+    read_prefs().start_scale.map(|s| s.clamp(0.75, 2.5))
 }
 
 /// Set (or clear, `None`) the global start-up scale. Takes effect the next time a plug-in instance is created; open instances
@@ -152,6 +156,23 @@ pub fn save_start_scale(scale: Option<f32>) {
     let Some(p) = prefs_path() else { return };
     let mut prefs = read_prefs();
     prefs.start_scale = scale;
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(&prefs) {
+        let _ = std::fs::write(p, s);
+    }
+}
+
+/// The global DICE RANGE (0..1).
+pub fn load_dice_range() -> f32 {
+    read_prefs().dice_range.clamp(0.0, 1.0)
+}
+
+pub fn save_dice_range(v: f32) {
+    let Some(p) = prefs_path() else { return };
+    let mut prefs = read_prefs();
+    prefs.dice_range = v.clamp(0.0, 1.0);
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -361,6 +382,24 @@ fn contrast(c: [f32; 3]) -> [f32; 3] {
     }
 }
 
+/// The on-screen keyboard's least size (logical units), and `r` grown to it around its centre.
+pub const OSK_MIN: (f32, f32) = (10.0 * 26.0 - 2.0 + 16.0, 34.0 + 5.0 * 17.0 + 4.0);
+
+pub fn osk_rect(r: Rect) -> Rect {
+    let (w, h) = (r.w.max(OSK_MIN.0), r.h.max(OSK_MIN.1));
+    Rect::new((r.x - ((w - r.w) * 0.5).floor()).max(0.0), (r.y - ((h - r.h) * 0.5).floor()).max(0.0), w, h)
+}
+
+/// The colour picker's own size: SV square, hue strip, OLD / NEW, hex, RGB and the buttons with an 8-unit margin.
+pub const PICK_SIZE: (f32, f32) = (8.0 + 120.0 + 8.0 + 14.0 + 8.0 + 106.0 + 8.0, 20.0 + 100.0 + 8.0);
+
+/// The picker's plate inside the area `r` a plug-in offers: exactly the picker's size, centred on the area (so it neither
+/// leaves an empty plate nor spills past a narrow area), kept inside the window.
+pub fn picker_rect(r: Rect) -> Rect {
+    let (w, h) = PICK_SIZE;
+    Rect::new((r.x + ((r.w - w) * 0.5).floor()).max(0.0), (r.y + ((r.h - h) * 0.5).floor()).max(0.0), w, h)
+}
+
 /// Text cursor blink.
 pub fn blink(t: f64) -> bool {
     ((t * 4.0).floor() as i64) & 1 == 1
@@ -398,6 +437,11 @@ impl ThemeEdit {
     pub fn blank() -> Self {
         Self { name: String::new(), col: [[0.0; 3], [1.0; 3], [1.0, 0.0, 0.0], [1.0; 3], [0.0; 3], [1.0, 0.0, 0.0]], preview_light: false, index: None, picker: None, osk: None }
     }
+
+    /// The name typed so far (empty = "Custom").
+    pub fn name(&self) -> &str {
+        &self.name
+    }
 }
 
 /// One line of the scrolling About / Changelog text. Head = version title (+ rule), takes the next Pad row too.
@@ -409,7 +453,7 @@ pub const MISC_CONTROLS: &[&str] = &[
     "[Click] the logo to cycle the color scheme",
     "[Right-click] the logo for the color scheme list",
     "[Double-click] the logo to switch between dark and light mode",
-    "[Shift+Click] the logo to roll a random color scheme and font",
+    "[Shift-click] the logo to roll a random color scheme and font",
     "[Click] the title to open or close this page",
 ];
 
@@ -449,6 +493,9 @@ pub struct CellGrid {
     pub ch: f32,
     pub px: f32,
     pub py: f32,
+    /// three columns by four rows (dark row, light row, PREVIEW | AUTO | save, name | cancel) for a narrow area; else four
+    /// columns by three
+    pub rows4: bool,
 }
 
 /// Input captured before the theme editor masks it, restored for the editor's own widgets.
@@ -477,6 +524,9 @@ pub struct AppState {
     pub has_global: bool,
     /// the global start-up scale (cached like `has_global`)
     pub start_scale: Option<f32>,
+    /// the global DICE RANGE as shown (cached like `start_scale`); `dice_dirty` = dragged, saved on release
+    pub dice_range: f32,
+    pub dice_dirty: bool,
     pub themes: Vec<UserTheme>,
     pub edit: Option<ThemeEdit>,
     pub real_in: RealInput,
@@ -495,13 +545,14 @@ impl AppState {
                 self.ap_scroll = pal.saturating_sub(2);
                 self.has_global = load_defaults().is_some();
                 self.start_scale = load_start_scale();
+                self.dice_range = load_dice_range();
             }
         }
         self.about_scroll = 0;
     }
 
     pub fn new() -> Self {
-        Self { about: 0, about_last: 1, about_scroll: 0, ap_scroll: 0, del_arm: -10.0, note: (-10.0, ""), font_open: false, font_list: 1, def_menu: 0, has_global: load_defaults().is_some(), start_scale: load_start_scale(), themes: load_themes().into_iter().filter(|t| builtin_by_name(&t.name).is_none()).collect(), edit: None, real_in: (false, false, false, 0, -1000.0, -1000.0) }
+        Self { about: 0, about_last: 1, about_scroll: 0, ap_scroll: 0, del_arm: -10.0, note: (-10.0, ""), font_open: false, font_list: 1, def_menu: 0, has_global: load_defaults().is_some(), start_scale: load_start_scale(), dice_range: load_dice_range(), dice_dirty: false, themes: load_themes().into_iter().filter(|t| builtin_by_name(&t.name).is_none()).collect(), edit: None, real_in: (false, false, false, 0, -1000.0, -1000.0) }
     }
 
     /// The egui clock restarted (editor reopened): re-base stored timestamps.
@@ -678,12 +729,13 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         }
     }
 
-    /// The colour half of the dice (also the Preferences page's dice): generate a legible scheme into the RANDOM entry and
-    /// select it.
+    /// The colour half of the dice (also the Preferences page's dice): generate a scheme into the RANDOM entry and select it.
+    /// It is legible unless DICE RANGE opens the gate.
     fn roll_colour(&mut self) {
         let now = self.kit_ref().now;
         let seed = ((rand_u32(now + 3.1) as u64) << 32) | rand_u32(now + 5.9) as u64;
-        let (dark, light) = crate::randtheme::random_scheme(seed);
+        // DICE RANGE is read from prefs.json on every roll, so a change on one instance's page applies to all of them
+        let (dark, light) = crate::randtheme::random_scheme_w(seed, load_dice_range());
         let t = UserTheme { name: RANDOM_NAME.to_string(), dark, light };
         let a = self.app();
         let idx = match a.themes.iter().position(|u| u.name == RANDOM_NAME) {
@@ -847,6 +899,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                     a.ap_scroll = pal.saturating_sub(2);
                     a.has_global = load_defaults().is_some();
                     a.start_scale = load_start_scale();
+                    a.dice_range = load_dice_range();
                 }
             }
         }
@@ -912,8 +965,16 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                     rows.push(Row::Pad);
                     continue;
                 }
-                for t in self.wrap(l, r.w - 30.0) {
-                    rows.push(Row::Text(0.0, t));
+                if l.is_empty() {
+                    rows.push(Row::Pad);
+                    continue;
+                }
+                // leading spaces indent the line; a "- " item hangs its wrapped rows under its text
+                let body = l.trim_start_matches(' ');
+                let ind = (l.len() - body.len()) as f32 * 5.0;
+                let hang = if body.starts_with("- ") { 10.0 } else { 0.0 };
+                for (i, t) in self.wrap(body, r.w - 30.0 - ind - hang).into_iter().enumerate() {
+                    rows.push(Row::Text(if i == 0 { ind } else { ind + hang }, t));
                 }
             }
             rows.push(Row::Pad);
@@ -932,7 +993,8 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         // a narrow page puts the fill switch on a row of its own under COLOR MODE (everything below moves down)
         let narrow = r.w < 460.0 && self.fft_solid().is_some();
         let hx = if narrow { 22.0 } else { 0.0 };
-        let sx_row = 0.0;
+        // the DICE RANGE row under the font rows (the scheme list gives up a row for it)
+        let sx_row = 22.0;
         // the font takes two rows (FONT MONO | SANS, then its dropdown or the UI | NUM pair)
         // the scheme list takes what the rest leaves (at least 3 rows: a short page such as SatEQ's scrolls a shorter list)
         let rows = ((r.h - 154.0 - hx - sx_row) / RH).floor().max(3.0) as usize;
@@ -1043,19 +1105,34 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let pal = self.pal();
         let user_sel = pal >= PALETTES.len();
         let bx = r.x + r.w - 170.0;
-        // dice: a freshly generated legible scheme (the RANDOM entry), colour only
+        // dice: a freshly generated scheme (the RANDOM entry); click = colour only, shift + click = colour and font (the
+        // logo's dice). Like the logo it inverts while shift is held, and the pointer over it inverts it again.
         let tw = self.cv().text_w("COLOR SCHEME");
         let dx0 = lx + tw + 8.0;
         let dy0 = r.y + 26.0 + hx;
         if dx0 + 18.0 < bx - 4.0 {
-            if self.btn(dx0, dy0, 18.0, 14.0, "", 0) {
-                self.roll_colour();
+            let (hv, shift) = (self.hit(dx0, dy0, 18.0, 14.0), self.kit_ref().shift);
+            if hv && self.kit_ref().press && self.kit_ref().act == 0 {
+                if shift {
+                    self.roll_dice();
+                } else {
+                    self.roll_colour();
+                }
+                self.kit().press = false;
             }
+            let inv = hv != shift;
             self.setc(false);
+            if inv {
+                self.cv().fill(dx0, dy0, 18.0, 14.0);
+                self.cv().setbg();
+            } else {
+                self.cv().boxr(dx0, dy0, 18.0, 14.0);
+            }
             self.cv().boxr(dx0 + 4.0, dy0 + 2.0, 10.0, 10.0);
             for (px, py) in [(2.0, 2.0), (6.0, 2.0), (4.0, 4.0), (2.0, 6.0), (6.0, 6.0)] {
                 self.cv().fill(dx0 + 4.0 + px, dy0 + 2.0 + py, 2.0, 2.0);
             }
+            self.setc(false);
         }
         if self.btn(bx, r.y + 26.0 + hx, 82.0, 14.0, "NEW THEME", 0) {
             self.begin_edit(None);
@@ -1213,6 +1290,53 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             let (ax, ay) = (d.x + d.w - 9.0, fy + 3.0);
             self.cv().line(ax - 3.0, ay - 1.0, ax, ay + 2.0);
             self.cv().line(ax, ay + 2.0, ax + 3.0, ay - 1.0);
+            self.setc(false);
+        }
+
+        // DICE RANGE (prefs.json, every plug-in): how far the dice's random schemes may leave the legibility gate. SAFE = the
+        // contrast-checked palette, WILD = true random. Drag across, wheel steps 5 %, double-click = SAFE; saved on release.
+        {
+            let fy3 = fy2 + 22.0;
+            let d = Rect::new(dx, fy3 - 4.0, right - dx, 18.0);
+            self.setc(false);
+            self.cv().text(lx, fy3, "DICE");
+            let busy = was_open || menu != 0;
+            let hv = !busy && self.hit(d.x, d.y, d.w, d.h);
+            if hv && self.kit_ref().press && self.kit_ref().act == 0 {
+                if self.dbl(ACT_DICE_RANGE) {
+                    let a = self.app();
+                    a.dice_range = 0.0;
+                    save_dice_range(0.0);
+                } else {
+                    self.kit().act = ACT_DICE_RANGE;
+                }
+                self.kit().press = false;
+            }
+            let wheel = self.kit_ref().wheel;
+            if hv && wheel != 0 {
+                let a = self.app();
+                a.dice_range = ((a.dice_range * 20.0).round() + wheel.signum() as f32).clamp(0.0, 20.0) / 20.0;
+                save_dice_range(a.dice_range);
+            }
+            let dragging = self.kit_ref().act == ACT_DICE_RANGE;
+            if dragging && self.kit_ref().down {
+                let f = ((self.kit_ref().mx - d.x - 2.0) / (d.w - 4.0)).clamp(0.0, 1.0);
+                let a = self.app();
+                a.dice_range = (f * 100.0).round() / 100.0;
+                a.dice_dirty = true;
+            }
+            if self.app_ref().dice_dirty && !self.kit_ref().down {
+                let a = self.app();
+                a.dice_dirty = false;
+                save_dice_range(a.dice_range);
+            }
+            let v = self.app_ref().dice_range;
+            self.setc(dragging);
+            self.cv().boxr(d.x, d.y, d.w, d.h);
+            self.cv().text(d.x + 5.0, fy3, "RANGE");
+            let val = if v <= 0.0 { "SAFE".to_string() } else if v >= 1.0 { "WILD".to_string() } else { format!("{:.0}%", v * 100.0) };
+            self.cv().textr_n(d.x, fy3, d.w - 5.0, &val);
+            self.cv().fill(d.x + 2.0, d.y + d.h - 3.0, ((v * (d.w - 4.0)).floor()).max(1.0), 1.0);
             self.setc(false);
         }
 
@@ -1544,7 +1668,13 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             self.unmask_in();
         }
         let xs = [g.x0, g.x0 + g.px, g.x0 + 2.0 * g.px, g.x0 + 3.0 * g.px];
-        let ys = [g.y0, g.y0 + g.py, g.y0 + 2.0 * g.py];
+        let ys = [g.y0, g.y0 + g.py, g.y0 + 2.0 * g.py, g.y0 + 3.0 * g.py];
+        // (x, y) of PREVIEW, AUTO, the name field, save and cancel
+        let (pv, au, nm, sv, cn) = if g.rows4 {
+            ((xs[0], ys[2]), (xs[1], ys[2]), (xs[0], ys[3]), (xs[2], ys[2]), (xs[2], ys[3]))
+        } else {
+            ((xs[3], ys[0]), (xs[3], ys[1]), (xs[0], ys[2]), (xs[2], ys[2]), (xs[3], ys[2]))
+        };
         for k in 0..3 {
             self.tc_swatch(xs[k], ys[0], g.cw, g.ch, k, interactive);
             self.tc_swatch(xs[k], ys[1], g.cw, g.ch, 3 + k, interactive);
@@ -1553,13 +1683,13 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let pl = e.preview_light;
         let name = e.name.clone();
 
-        if self.tc_box(xs[3], ys[0], g.cw, g.ch, "PREVIEW", if pl { "LIGHT" } else { "DARK" }, false, false) && interactive {
+        if self.tc_box(pv.0, pv.1, g.cw, g.ch, "PREVIEW", if pl { "LIGHT" } else { "DARK" }, false, false) && interactive {
             self.kit().press = false;
             if let Some(e) = &mut self.app().edit {
                 e.preview_light = !e.preview_light;
             }
         }
-        if self.tc_box(xs[3], ys[1], g.cw, g.ch, "AUTO", "LIGHT", false, false) && interactive {
+        if self.tc_box(au.0, au.1, g.cw, g.ch, "AUTO", "LIGHT", false, false) && interactive {
             self.kit().press = false;
             if let Some(e) = &mut self.app().edit {
                 // light = dark with BG and UI swapped, same accent
@@ -1571,16 +1701,16 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
 
         // name field (two cells wide)
         let shown = if name.is_empty() { "Custom".to_string() } else { name.clone() };
-        if self.tc_box(xs[0], ys[2], g.px + g.cw, g.ch, "THEME NAME", &shown, false, false) && interactive {
+        if self.tc_box(nm.0, nm.1, g.px + g.cw, g.ch, "THEME NAME", &shown, false, false) && interactive {
             self.kit().press = false;
             if let Some(e) = &mut self.app().edit {
                 e.osk = Some(Osk { kind: 0, text: name.clone() });
             }
         }
-        if self.tc_icon(xs[2], ys[2], g.cw, g.ch, true, true) && interactive {
+        if self.tc_icon(sv.0, sv.1, g.cw, g.ch, true, true) && interactive {
             self.kit().press = false;
             self.save_edit();
-        } else if self.app_ref().edit.is_some() && self.tc_icon(xs[3], ys[2], g.cw, g.ch, false, false) && interactive {
+        } else if self.app_ref().edit.is_some() && self.tc_icon(cn.0, cn.1, g.cw, g.ch, false, false) && interactive {
             self.kit().press = false;
             self.cancel_edit();
         }
@@ -1596,6 +1726,9 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let Some(e) = &self.app_ref().edit else { return };
         let Some(o) = &e.osk else { return };
         let (kind, mut text) = (o.kind, o.text.clone());
+        // never smaller than the keys need (10 keys at 26 + margins, 5 rows under the field): a narrower area (SatVerb's module
+        // column) gets the popup grown around its centre instead of keys spilling past its frame
+        let r = osk_rect(r);
         let Rect { x, y, w, h } = r;
         let max = if kind == 0 { 16 } else { 6 };
         self.setc(false);
@@ -1614,6 +1747,23 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let prev_dk = self.kit_ref().dk;
         let mut close = false;
         let mut accept = false;
+        // the physical keyboard types too (letters as capitals, the hex field takes hex digits only; paste arrives as text)
+        for k in std::mem::take(&mut self.kit().keys) {
+            match k {
+                KeyIn::Char(c) => {
+                    let c = c.to_ascii_uppercase();
+                    let ok = if kind == 0 { c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' } else { c.is_ascii_hexdigit() };
+                    if ok && text.chars().count() < max {
+                        text.push(c);
+                    }
+                }
+                KeyIn::Back => {
+                    text.pop();
+                }
+                KeyIn::Enter => accept = true,
+                KeyIn::Esc => close = true,
+            }
+        }
         let rows = ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
         let offs = [0.0, 0.0, 0.5, 1.0];
         for (ri, row) in rows.iter().enumerate() {
@@ -1678,7 +1828,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let Some(e) = &self.app_ref().edit else { return };
         let Some(p) = &e.picker else { return };
         let slot = p.slot;
-        let Rect { x, y, w, h } = r;
+        let Rect { x, y, w, h } = picker_rect(r);
         self.setc(false);
         self.cv().setbg();
         self.cv().fill(x, y, w, h);
@@ -1792,6 +1942,29 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_keyboard_popup_grows_to_fit_its_keys_around_the_area_centre() {
+        // SatVerb's module column (narrower than the keys): grown, centred, inside the window
+        let r = osk_rect(Rect::new(200.0, 56.0, 190.0, 100.0));
+        assert_eq!((r.w, r.h), OSK_MIN);
+        assert_eq!(r.x, 200.0 - ((OSK_MIN.0 - 190.0) * 0.5).floor());
+        // an area already big enough stays as it is
+        let big = Rect::new(10.0, 98.0, 296.0, 226.0);
+        let g = osk_rect(big);
+        assert_eq!((g.x, g.y, g.w, g.h), (big.x, big.y, big.w, big.h));
+    }
+
+    #[test]
+    fn the_picker_plate_is_the_picker_size_centred_on_the_area() {
+        use super::{picker_rect, Rect, PICK_SIZE};
+        let r = picker_rect(Rect::new(10.0, 98.0, 296.0, 226.0));
+        assert_eq!((r.w, r.h), PICK_SIZE);
+        assert_eq!((r.x, r.y), (10.0 + ((296.0 - PICK_SIZE.0) * 0.5).floor(), 98.0 + ((226.0 - PICK_SIZE.1) * 0.5).floor()));
+        // narrower than the picker: grown around the centre, never off the window's left edge
+        let n = picker_rect(Rect::new(4.0, 0.0, 120.0, 60.0));
+        assert_eq!((n.x, n.y, n.w), (0.0, 0.0, PICK_SIZE.0));
+    }
+
     /// START SCALE: unset = each plug-in's factory size; set = every plug-in's new instances open at it; cleared again = factory.
     /// A look default written before it existed (with its own `scale`) still loads, and its scale plays no part.
     #[test]

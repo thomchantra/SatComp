@@ -1,0 +1,22 @@
+{
+  "format": "satlim-preset",
+  "version": 1,
+  "name": "Rock Hard",
+  "params": {
+    "bias": 0.0,
+    "ceiling": -0.29999924,
+    "clip_on": 0.0,
+    "drive": 20.0,
+    "lookahead": 1.0,
+    "os": 0.0,
+    "out_gain": 0.0,
+    "release": 15.0,
+    "sat_gain": 0.0,
+    "sat_hp": 20.0,
+    "sat_lp": 20000.0,
+    "sat_mix": 100.0,
+    "shape": 4.0,
+    "threshold": 0.0,
+    "tone": 20000.0
+  }
+}

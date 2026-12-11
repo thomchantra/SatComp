@@ -23,6 +23,7 @@ enum MenuKind {
     Shape,
     Palette,
     Size,
+    Panel,
     Preset,
     Fx,
     Os,
@@ -52,7 +53,7 @@ const MENU_ROWS: usize = 18;
 const MENU_ROW_H: f32 = 14.0;
 
 /// Window scale steps (percent of the W x H base size).
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 struct Menu {
     kind: MenuKind,
@@ -564,20 +565,66 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A waveshaper saturator with phase coloration effects.", "Dedicated to sweet saturated sounds :>"],
-    &["Use [Tube] with low [DRIVE] for warm saturation, opt for destruction with [Tri Fold], or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
-    &["Draw up to 30 points and drag the hollow handles to bend a segment. Pick [LINEAR] or [CURVE], and mirror the curve with [ODD] or [EVEN] at the top right of the plot. [TILE] folds or repeats the curve so [BIAS] walks through copies of it."],
-    &["[A | B] holds two complete saturators, each with its own shape, drive, bias, filters and tone. [A>B] ([B>A]) copies the scene you are editing over the other one, [INIT A] ([INIT B]) resets it."],
-    &["[MORPH] blends them: [XFADE] is a static crossfade, the detect modes let the input level move it, and [SPEED] sets how fast it follows."],
-    &["[PHASE] rotates the signal before the saturator. The color slot adds a [DIFFUSOR], [PHASER], [FLANGER], [RINGMOD] or [FREQ SHIFT] before ([PRE-SAT]) or after ([POST-SAT]) the saturator, and [COLOR MIX] sets how much of it you hear."],
-    &["[LIMIT] is a true-peak output limiter, the box under it shows its gain reduction. The output [HPF] cleans up the low end, on the mid, the side or both."],
-    &["== Meters ==", "[IN] hatched, [OUT] solid"],
+    &[
+        "A dual-scene waveshaper saturator with phase coloration effects.",
+        "Morph between 2 waveshapers gives transients an extra kicker",
+        "Smear to taste with a diffusor",
+        "Dedicated to salty saturated sounds :S",
+    ],
+    &[
+        "Shaper starting points:",
+        "- [Tube] with low [DRIVE Slider]: warm saturation",
+        "- [Tri Fold]: destruction",
+        "- a custom asymmetric waveshape: annihilation",
+        "[Click] the top-right pencil icon to enter custom draw mode",
+        "[Click] the lower-right [SAT Value] to auto-match the gain",
+    ],
+    &[
+        "A custom curve holds up to 30 points.",
+        "[Drag] the hollow handles to bend a segment",
+        "[LINEAR] or [CURVE] sets the segment style.",
+        "[ODD] or [EVEN], at the top right of the plot, mirrors the curve.",
+        "[TILE Slider] folds or repeats the curve.",
+        "[BIAS Slider] then walks through copies of it.",
+    ],
+    &[
+        "[A | B Selector] holds two complete saturators, each with its own shape, drive, bias, filters and tone.",
+        "[A>B Button] or [B>A Button] copies the scene being edited over the other one.",
+        "[INIT A Button] or [INIT B Button] resets it.",
+    ],
+    &[
+        "[MORPH Selector] blends the two scenes:",
+        "- [XFADE]: a static crossfade",
+        "- detect modes: the input level moves the blend",
+        "[SPEED Slider] sets how fast it follows.",
+    ],
+    &[
+        "[PHASE Slider] rotates the signal before the saturator.",
+        "The color slot adds one effect:",
+        "- [DIFFUSOR], [PHASER] or [FLANGER]",
+        "- [RINGMOD] or [FREQ SHIFT]",
+        "It sits before the saturator in [PRE-SAT], after it in [POST-SAT].",
+        "[COLOR MIX Slider] sets how much of it is heard.",
+    ],
+    &[
+        "[LIMIT Button] switches on a true-peak output limiter; the box under it shows its gain reduction.",
+        "The output [HPF Slider] cleans up the low end, on the mid, the side or both.",
+    ],
+    &[
+        "== Meters ==",
+        "[IN] hatched, [OUT] solid",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range", "[Right-click] the view under [MORPH] to switch between spectrum and scope"];
+const ABOUT_MISC: &[&str] = &[
+    "[Click] a meter to cycle its range",
+    "[Right-click] the view under [MORPH Selector] to switch between spectrum and scope",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1.2", &["UI SCALE goes down to 75%.", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
     ("v0.1.1", &["A scene row: A | B, A>B (copies the edited scene over the other), INIT A / B and the oversampling dropdown, with LIMIT beside them.", "Two new shapers, Ratio 2:1 and Ratio 4:1, and an ASYM per scene that evens out lopsided saturation.", "The vertical scope no longer stalls at the bottom on dense material.", "An I>O readout under the meters: the output level against the input.", "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.", "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.", "The draw view shows the stretch of the curve the signal reaches."]),
     ("v0.1", &["First version: a waveshaper saturator with two scenes (A | B) and MORPH, a drawable curve with handles, TILE, a phase rotator and a colour slot (diffusor, phaser, flanger, ring mod, frequency shifter).", "Output HPF, a true-peak limiter and GAIN MATCH come with it."]),
 ];
@@ -1336,7 +1383,7 @@ impl<'a> Gui<'a> {
                 for (i, v) in db.iter().enumerate() {
                     let bar = (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 3.0)).floor();
                     if bar > 0.0 {
-                        self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
+                        self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
                     }
                 }
             }
@@ -1474,7 +1521,7 @@ impl<'a> Gui<'a> {
                 let fill = |s: &mut Self, f: f64, a: f64| {
                     if f >= 20.0 && f < 20000.0 && a > 0.02 {
                         let bar = (amp as f64 * a.clamp(0.0, 1.0)).floor() as f32;
-                        s.cv.fill(x + 1.0 + xi(f).floor(), y + h - 4.0 - bar, 1.0, bar.max(1.0));
+                        s.cv.plot(x + 1.0 + xi(f).floor(), y + h - 4.0 - bar, 1.0, bar.max(1.0));
                     }
                 };
                 for k in 1..=8 {
@@ -2217,6 +2264,13 @@ impl<'a> Gui<'a> {
         self.cv.textr_n(x, y + h - 11.0, w - 3.0, &format!("{}/{} PTS", c.n, DRAW_PTS));
     }
 
+    /// RESET SCALE (right-click on the bare panel): ask the host for the current size again, even unchanged, so the window
+    /// and its pixel buffer are rebuilt at the screen's current backing scale (after a Mac wakes, or a move between screens).
+    fn reset_scale(&mut self) {
+        let sz = self.env.params.editor_state.size();
+        self.env.params.editor_state.set_requested_size(sz);
+    }
+
     fn cur_scale(&self) -> f32 {
         self.env.params.editor_state.size().0 as f32 / W
     }
@@ -2300,6 +2354,7 @@ impl<'a> Gui<'a> {
                                 MenuKind::Shape => 0,
                                 MenuKind::Palette => 1,
                                 MenuKind::Size => 2,
+                                MenuKind::Panel => 9,
                                 MenuKind::Preset => 3,
                                 MenuKind::Fx => 4,
                                 MenuKind::Os => 6,
@@ -2327,6 +2382,7 @@ impl<'a> Gui<'a> {
                     1 if id >= 1000 => self.set_light(!self.light),
                     1 => self.set_pal(id as usize),
                     2 => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
+                    9 => self.reset_scale(),
                     4 => {
                         self.click_set(32, id as f32);
                     }
@@ -2899,9 +2955,8 @@ impl<'a> Gui<'a> {
             self.help_area("viz", 244.0, 213.0, 62.0, 111.0);
 
             // ---------- sat cells: three columns of 72 (just wide enough for the longest label + value pair)
-            if editing {
-                self.theme_cells(CellGrid { x0: 10.0, y0: 308.0, cw: 72.0, ch: 38.0, px: 77.0, py: 42.0 });
-            } else {
+            // (drawn while the theme editor is open too: with the plot and the meters they are its preview)
+            {
                 let (s2, s4, s5, s6) = (self.sc(2), self.sc(4), self.sc(5), self.sc(6));
                 self.cell(s2, 10.0, 330.0, 72.0, 38.0, "DRIVE");
                 self.cell(self.sc_asym(), 87.0, 330.0, 72.0, 38.0, "ASYM");
@@ -2912,13 +2967,19 @@ impl<'a> Gui<'a> {
 
             // ---------- colour section: fx row (enable box + type) with PHASE beside it, viewport + PRE-SAT / POST-SAT + COLOR #1, a row
             // of COLOR #2..#4, then (below a divider) COLOR MIX and SAT MIX. IN GAIN and OUT GAIN sit under the meters.
-            self.fx_row(10.0, 414.0, 149.0, 18.0);
-            self.help_area("fx_type", 10.0, 414.0, 149.0, 18.0);
             let fx_on = self.sget(31) > 0.5;
-            self.set_dk(if fx_on { bd } else { bd * 0.5 });
-            self.fx_viz(10.0, 436.0, 72.0, 38.0);
-            self.help_area("fx_viz", 10.0, 436.0, 72.0, 38.0);
-            self.fx_pos_btns(87.0, 436.0, 72.0, 38.0);
+            if editing {
+                // the theme cells take the colour section: three columns of 72 by four rows, down to the mix row's bottom
+                self.set_dk(bd);
+                self.theme_cells(CellGrid { x0: 10.0, y0: 414.0, cw: 72.0, ch: 34.0, px: 77.0, py: 39.0, rows4: true });
+            } else {
+                self.fx_row(10.0, 414.0, 149.0, 18.0);
+                self.help_area("fx_type", 10.0, 414.0, 149.0, 18.0);
+                self.set_dk(if fx_on { bd } else { bd * 0.5 });
+                self.fx_viz(10.0, 436.0, 72.0, 38.0);
+                self.help_area("fx_viz", 10.0, 436.0, 72.0, 38.0);
+                self.fx_pos_btns(87.0, 436.0, 72.0, 38.0);
+            }
             self.set_dk(bd);
             if !editing {
                 self.cell1(30, 164.0, 414.0, 72.0, 18.0, "PHASE");
@@ -2955,9 +3016,9 @@ impl<'a> Gui<'a> {
                 self.setc(false);
                 self.cv.fill(10.0, 521.0, 226.0, 1.0);
                 self.set_dk(if fx_on { bd } else { bd * 0.5 });
-                self.cell(37, 10.0, 527.0, 72.0, 38.0, "COLOR MIX");
+                self.cell_mix(37, 10.0, 527.0, 72.0, 38.0, "COLOR MIX");
                 self.set_dk(bd);
-                self.cell(25, 87.0, 527.0, 72.0, 38.0, "SAT MIX");
+                self.cell_mix(25, 87.0, 527.0, 72.0, 38.0, "SAT MIX");
                 self.out_hp_cell(164.0, 527.0, 72.0, 38.0);
                 self.cell(27, 244.0, 478.0, 62.0, 38.0, "IN GAIN");
                 self.cell_o(22, 244.0, 527.0, 62.0, 38.0, "OUT GAIN");
@@ -2974,6 +3035,12 @@ impl<'a> Gui<'a> {
 
         self.resize_grip();
         self.help_area("ui_scale", W - 16.0, H - 16.0, 16.0, 16.0);
+        // a right-click on the bare panel: the panel menu (RESET SCALE; more items in later releases)
+        if self.bg_rpress() && self.menu.is_none() && !self.app.editing() {
+            let (mx, my) = (self.mx, self.my);
+            let items = vec![MItem { label: "RESET SCALE".into(), kind: 0, id: 0 }];
+            self.menu = Some(Menu { kind: MenuKind::Panel, x: mx, y: my, items, checked: -1, scroll: 0 });
+        }
         self.menu_draw();
         self.help_draw();
         self.poll_dialog();
@@ -2999,6 +3066,8 @@ impl<'a> Gui<'a> {
         let ring = self.env.shared.meter.clone();
         let dt = (self.now - self.meter_t).clamp(0.0, 0.25);
         self.meter_t = self.now;
+        // audio-time counter for the pending writes (kit.rs `audio`: stands still while the host bypasses us)
+        self.kit.audio = Some(ring.head());
         self.meter.update(ring.head(), dt, 1.0 / satcomp_dsp::ScopeRing::BUCKET_S, |i, c| ring.get(i)[c]);
     }
 

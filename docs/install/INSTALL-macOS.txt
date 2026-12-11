@@ -10,18 +10,23 @@ The build is universal (Apple silicon and Intel).
 
 1. Unzip the download.
 2. VST3: copy  VST3/@PLUGIN@.vst3  into
-       ~/Library/Audio/Plug-Ins/VST3/
-   (for all users: /Library/Audio/Plug-Ins/VST3/)
+       ~/Library/Audio/Plug-Ins/VST3/thomchantra/SatComp/
+   (for all users: /Library/Audio/Plug-Ins/VST3/thomchantra/SatComp/; create the folders if needed)
 3. CLAP: copy  CLAP/@PLUGIN@.clap  into
-       ~/Library/Audio/Plug-Ins/CLAP/
-   (for all users: /Library/Audio/Plug-Ins/CLAP/)
+       ~/Library/Audio/Plug-Ins/CLAP/thomchantra/SatComp/
+   (for all users: /Library/Audio/Plug-Ins/CLAP/thomchantra/SatComp/)
 4. Rescan plug-ins in your host (or restart it). The plug-in appears as "@NAME@".
 
 The build is not notarized. If macOS says the plug-in is damaged or from an unidentified
 developer, run this in Terminal once (adjust the path to what you installed):
 
-    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/@PLUGIN@.vst3
-    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/@PLUGIN@.clap
+    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/thomchantra/SatComp/@PLUGIN@.vst3
+    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/thomchantra/SatComp/@PLUGIN@.clap
+
+Upgrading from a release before v0.6.0
+--------------------------------------
+Plug-ins now live in a thomchantra/SatComp subfolder of the VST3 and CLAP folders. Delete the old
+copies that sit straight in VST3/ and CLAP/, or the host lists each plug-in twice.
 
 Your settings and presets
 -------------------------

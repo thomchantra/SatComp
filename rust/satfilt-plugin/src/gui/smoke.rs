@@ -145,7 +145,7 @@ fn script() -> (u64, Vec<String>) {
     r.click(20.0, 345.0); // SATURATE tab square: off
     r.click(20.0, 345.0); // and on
     r.drag(380.0, 520.0, 380.0, 500.0); // OUT GAIN
-    r.click(380.0, 247.0); // LIMIT on
+    r.click(380.0, 245.0); // LIMIT on
     r.click(175.0, 345.0); // MODULATE tab
     r.click(50.0, 460.0); // MOD DEST: the list
     r.click(40.0, 422.0); // CUTOFF (switches slot A on)
@@ -593,8 +593,8 @@ fn the_theme_editor_survives_clicks_and_drags() {
     };
     for k in 0..120 {
         let (x, y) = (rnd(5.0, 340.0), rnd(10.0, 480.0));
-        // keep off the save icon (third cell of the name row)
-        if (178.0..260.0).contains(&x) && (150.0..195.0).contains(&y) {
+        // keep off the save icon (third cell of the name row, in the tab panel: saving writes the real themes file)
+        if (172.0..262.0).contains(&x) && (466.0..514.0).contains(&y) {
             continue;
         }
         match k % 3 {
@@ -665,8 +665,8 @@ fn help_mode_reports_what_is_under_the_pointer() {
     hover(&mut r, 20.0, 40.0, HelpKey::Id("A".into()));
     hover(&mut r, 30.0, 293.0, HelpKey::Id("mode:0".into())); // LADDER's shape group
     hover(&mut r, 60.0, 373.0, HelpKey::Id("plot".into()));
-    hover(&mut r, 379.0, 247.0, HelpKey::Id("LIMIT".into()));
-    hover(&mut r, 379.0, 207.0, HelpKey::Id("in_out".into()));
+    hover(&mut r, 379.0, 245.0, HelpKey::Id("LIMIT".into()));
+    hover(&mut r, 379.0, 218.0, HelpKey::Id("in_out".into()));
     hover(&mut r, 379.0, 79.0, HelpKey::Id("os".into()));
     hover(&mut r, 322.0, 40.0, HelpKey::Id("eq_tab".into()));
     hover(&mut r, 60.0, 345.0, HelpKey::Id("tab_sat".into()));
@@ -718,4 +718,23 @@ fn the_response_curve_is_cached_while_nothing_changes() {
 #[ignore]
 fn editor_frame_cost() {
     satcomp_ui::bench::frame_cost("satfilt", Rig::new, |r| r.frame(vec![]));
+}
+
+/// The theme editor keeps the viewport and feeds it preview data (UI sweep 06): with no audio at all the spectrum shows, the
+/// output below the dry in the highs (the shaded gain difference) and the cells sit in the tab panel.
+#[test]
+fn the_theme_editor_previews_a_spectrum_without_audio() {
+    use satcomp_ui::appearance::ThemeEdit;
+    let mut r = Rig::new();
+    r.st.app.edit = Some(ThemeEdit::blank());
+    for _ in 0..40 {
+        r.frame(vec![]);
+    }
+    let (out, dry) = r.st.spec_columns(320);
+    let lo = out[20];
+    assert!(lo > -90.0, "the preview spectrum shows: {lo} dB at the low end");
+    assert!(dry[300] - out[300] > 20.0, "the low-pass takes the highs away: dry {} vs out {}", dry[300], out[300]);
+    // THEME NAME is in the tab panel now (row 3 of the cells, columns 0-1)
+    r.click(60.0, 490.0);
+    assert!(r.st.app.osk_open(), "THEME NAME in the tab panel opens the keyboard");
 }

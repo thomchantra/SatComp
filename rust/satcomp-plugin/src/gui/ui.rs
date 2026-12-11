@@ -21,6 +21,7 @@ enum MenuKind {
     Shape,
     Palette,
     Size,
+    Panel,
     Preset,
 }
 
@@ -37,7 +38,7 @@ const MENU_ROWS: usize = 18;
 const MENU_ROW_H: f32 = 14.0;
 
 /// Window scale steps (percent of the 560x336 base size).
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 /// EQ view Q brackets: distance from the node at max Q, and the extra span down to min Q (pixels; SatEQ's 9 / 70 scaled to
 /// this smaller plot)
 const EQ_QB_MIN: f32 = 8.0;
@@ -123,6 +124,8 @@ pub struct State {
     clip_lat: bool,
     /// post-saturator level meter: decaying level and the last time it clipped (accent, held 1 s)
     sat_lv: f32,
+    /// the pointer's y on the last frame of a THRESH drag on the level meter (shift = fine moves from it)
+    thr_my: f32,
     sat_clip_t: f64,
     /// limiter gain reduction (dB): decaying display value
     lim_disp: f32,
@@ -300,6 +303,7 @@ impl State {
             opk_max: 0.0,
             clip_lat: false,
             sat_lv: 0.0,
+            thr_my: 0.0,
             sat_clip_t: -10.0,
             lim_disp: 0.0,
             rd_last: 0.0,
@@ -529,16 +533,45 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A waveshaping saturator with compressor and 2-stage 3-band EQ.", "Made with bricking intentions (:"],
-    &["Use the saturator module to give the compressor more spice to squash.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
-    &["Squash it [DWNWARD], lift the quiet bits [UPWARD], or have it both ways with [UP/DWN]. [RNGE] caps how far the lift goes."],
-    &["Refine tone with the [PRE-COMP] / [POST-COMP] 3-band EQ, then dial in the desired gain in the output module.", "[Drag] a node in the EQ view for frequency and gain, the brackets of the node clicked last for Q"],
+    &[
+        "A waveshaping saturator with compressor and 2-stage 3-band EQ.",
+        "Made with bricking intentions (:",
+    ],
+    &[
+        "The saturator module gives the compressor more spice to squash.",
+        "[Click] the top-right pencil icon to enter custom draw mode",
+        "[Click] the lower-right [SAT Value] to auto-match the gain",
+    ],
+    &[
+        "The [SAT Button] in the header switches the saturator off.",
+        "The compressor then works on the clean signal, with the same latency.",
+    ],
+    &[
+        "Compressor modes:",
+        "- [DWNWARD]: squashes",
+        "- [UPWARD]: lifts the quiet bits",
+        "- [UP/DWN]: does both",
+        "[RNGE Slider] caps how far the lift goes.",
+    ],
+    &[
+        "The [PRE-COMP Tab] and [POST-COMP Tab] 3-band EQs refine the tone.",
+        "The output module sets the final gain.",
+        "[Drag] a node in the EQ view for frequency and gain",
+        "[Drag] the brackets of the last clicked node for Q",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Click] the GR meter to cycle its range", "[Click] the output meter to reset its peak and clip readout"];
+const ABOUT_MISC: &[&str] = &[
+    "[Click] the [GR Meter] to cycle its range",
+    "[Click] the output meter to reset its peak and clip readout",
+    "[Drag] the level meter beside [THRESH Slider] to set the threshold",
+    "[Shift-drag] it for fine steps",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.5.5", &["UI SCALE goes down to 75%.", "SAT in the header switches the saturator on or off. Off, the signal passes untouched, with the same latency.", "Drag the level meter beside THRESH to set the threshold (Shift = fine, double-click resets).", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
     ("v0.5.4", &["Compressor modes: DWNWARD as before, UPWARD lifts quiet parts below the threshold (up to RNGE), UP/DWN does both. The GR meter, the compressor plot and the scope follow the mode.", "Two new shapers, Ratio 2:1 and Ratio 4:1, and one ASYM for the saturator that evens out lopsided saturation.", "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.", "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.", "The draw view shows the stretch of the curve the signal reaches."]),
     ("v0.5.3", &["The draw view takes 20 points (was 10) and gets an EVEN tool next to ODD: it mirrors the drawn half across the Y axis.", "Buttons and switches light up under the pointer, and the header has a redrawn icon with the version next to the name.", "The saturator's oversampling filters are faster, so it uses less CPU with the same sound.", "The compressor plot has CEIL and FLOOR labels to rescale it (up to +18 dB, with a dashed 0 dB line, so a clipped signal is visible), dB legends, and a draggable curve: the line above the threshold sets the ratio, the line below it the threshold."]),
     ("v0.5.2", &["BYPASS is now a plain bypass: the dry input comes back at its own level, no longer scaled to the processed loudness (which could peak up to +10 dB with a hot saturator), and the BYP readout is gone.", "New output limiter: a true-peak brickwall at -0.2 dBTP, on by default (LIM button). Its gain reduction shows in the LIM readout, and it adds about 2 ms of latency that is always reported to the host.", "New thin level meter after the saturator that turns accent when it clips. The compressor GR number now sits at the top of the GR meter.", "The signal flow shows the limiter. INIT now starts with drive 0 and threshold 0.", "Better saturator: the even-order part of the waveshaper no longer drags DC and sub-bass pulses into the signal, so lopsided shapers and custom curves keep their grit with far calmer peaks. New ASYM slider under the plot sets how much of the even part each shaper keeps (stored per shaper, saved with presets).", "INIT sounds slightly cleaner in the lows with Tube, Diode, Rectify, Asym Fold and Custom.", "The saturator's OUT GAIN cell is now called SAT GAIN (same parameter)."]),
@@ -1034,7 +1067,42 @@ impl<'a> Gui<'a> {
         if lh > 0.0 {
             self.cv.fill(x + 1.0, y + h - 1.0 - lh, w - 2.0, lh);
         }
+        // THRESH across it (accent, past the edges): the level here is what the compressor hears
+        let thr = self.sget(8);
+        let ty = y + h - 2.0 - ((h - 3.0) * ((thr + 48.0) / 48.0).clamp(0.0, 1.0)).floor();
+        self.setc(true);
+        self.cv.fill(x - 2.0, ty, w + 4.0, 1.0);
         self.setc(false);
+    }
+
+    /// The level meter as THRESH's big handle (SatGate's input meters): press on it and the threshold jumps to the pointer,
+    /// drag up / down moves it (shift = fine, from where the drag is), double-click resets it. Same -48..0 dB scale as the meter.
+    fn thresh_drag(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        const ACT: i32 = 1220;
+        let (mn, mx) = (self.meta[8].min, self.meta[8].max);
+        let db_at = |my: f32| (((y + h - 2.0 - my) / (h - 3.0)).clamp(0.0, 1.0) * 48.0 - 48.0).clamp(mn, mx);
+        if self.hit(x, y, w, h) && self.press && self.act == 0 && self.menu.is_none() {
+            self.press = false;
+            if self.dbl(ACT) {
+                let df = self.meta[8].def;
+                self.click_set(8, df);
+                return;
+            }
+            self.act = ACT;
+            self.vt1 = 8;
+            self.vt2 = 0;
+            if !self.shift {
+                let v = db_at(self.my);
+                self.setv(8, v);
+            }
+        }
+        if self.act == ACT && self.down {
+            let v = if self.shift { (self.sget(8) + (self.thr_my - self.my) * 0.05).clamp(mn, mx) } else { db_at(self.my) };
+            if (v - self.sget(8)).abs() > 1e-4 {
+                self.setv(8, v);
+            }
+        }
+        self.thr_my = self.my;
     }
 
     fn out_meter(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -1564,7 +1632,7 @@ impl<'a> Gui<'a> {
             v += 6.4921 * ((flo * fhi).sqrt() / 1000.0).ln();
             let hh = (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 2.0)).floor();
             if hh > 0.0 {
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - hh, 1.0, hh);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - hh, 1.0, hh);
             }
         }
         self.setc(false);
@@ -1840,6 +1908,13 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ window size
+    /// RESET SCALE (right-click on the bare panel): ask the host for the current size again, even unchanged, so the window
+    /// and its pixel buffer are rebuilt at the screen's current backing scale (after a Mac wakes, or a move between screens).
+    fn reset_scale(&mut self) {
+        let sz = self.env.params.editor_state.size();
+        self.env.params.editor_state.set_requested_size(sz);
+    }
+
     fn cur_scale(&self) -> f32 {
         self.env.params.editor_state.size().0 as f32 / 560.0
     }
@@ -1923,6 +1998,7 @@ impl<'a> Gui<'a> {
                                 MenuKind::Shape => 0,
                                 MenuKind::Palette => 1,
                                 MenuKind::Size => 2,
+                                MenuKind::Panel => 9,
                                 MenuKind::Preset => 3,
                             }));
                         } else {
@@ -1944,6 +2020,7 @@ impl<'a> Gui<'a> {
                     1 if id >= 1000 => self.set_light(!self.light),
                     1 => self.set_pal(id as usize),
                     2 => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
+                    9 => self.reset_scale(),
                     _ => self.preset_action(id),
                 }
             }
@@ -2499,12 +2576,20 @@ impl<'a> Gui<'a> {
             self.draw_about(Rect::new(10.0, 56.0, 408.0, 266.0), byp);
         }
         if !ab {
+        let sat_off = self.sget(72) < 0.5;
+        let base = self.dk;
+        self.set_dk(base * if sat_off { 0.5 } else { 1.0 });
         self.selector(1, 10.0, 34.0, 130.0, 16.0);
+        self.set_dk(base);
         self.setc(false);
+        // SAT on / off (UI sweep 06), then the oversampling: x1 x2 x4 narrower to make room
+        if self.btn(152.0, 34.0, 32.0, 16.0, "SAT", (!sat_off) as u8) {
+            self.click_set(72, if sat_off { 1.0 } else { 0.0 });
+        }
         let os_i = (self.sget(7) + 0.5).floor() as i32;
         for i in 0..3 {
             let l = ["x1", "x2", "x4"][i as usize];
-            if self.btn_sel(152.0 + i as f32 * 40.0, 34.0, 40.0, 16.0, l, (os_i == i) as u8) {
+            if self.btn_sel(188.0 + i as f32 * 28.0, 34.0, 28.0, 16.0, l, (os_i == i) as u8) {
                 self.click_set(7, i as f32);
             }
         }
@@ -2536,13 +2621,17 @@ impl<'a> Gui<'a> {
 
         // ---------- viz row
         if !ab {
-            self.set_dk(if byp { 0.5 } else { 1.0 });
+            let sat_off = self.sget(72) < 0.5;
+            self.set_dk(if byp { 0.5 } else { 1.0 } * if sat_off { 0.5 } else { 1.0 });
             self.draw_plot(10.0, 56.0, 130.0, 128.0);
             self.help_area(if self.curve_edit { "draw" } else { "plot" }, 10.0, 56.0, 130.0, 128.0);
             self.help_area("draw", 126.0, 58.0, 12.0, 12.0);
             self.set_dk(if byp || (self.eq_page && eq_mod_byp) { 0.5 } else { 1.0 });
             if !self.eq_page {
                 self.scope_icon(false);
+                if self.scope_on() {
+                    self.scope_disp_icon(false);
+                }
             }
             if self.eq_page {
                 self.help_area("eq_graph", 152.0, 56.0, 266.0, 114.0);
@@ -2563,6 +2652,9 @@ impl<'a> Gui<'a> {
             if !self.eq_page {
                 self.scope_icon(true);
                 self.help_area("scope_icon", 402.0, 59.0, 13.0, 12.0);
+                if self.scope_on() {
+                    self.scope_disp_icon(true);
+                }
             }
         }
         self.set_dk(1.0);
@@ -2570,16 +2662,25 @@ impl<'a> Gui<'a> {
         self.help_area("gr_meter", 430.0, 56.0, 28.0, 266.0);
         self.set_dk(if byp { 0.5 } else { 1.0 });
 
-        // ---------- SAT cells
+        // ---------- SAT cells (dimmed while SAT is off)
         if !ab {
+        let sat_dk = self.dk;
+        if self.sget(72) < 0.5 {
+            self.set_dk(sat_dk * 0.5);
+        }
         self.cell(2, 10.0, 196.0, 62.0, 38.0, "DRIVE");
         self.cell2(3, 69, 78.0, 196.0, 62.0, 38.0, "BIAS", "ASYM");
         self.cell2(4, 5, 10.0, 240.0, 62.0, 38.0, "HP", "LP");
         self.cell(6, 78.0, 240.0, 62.0, 38.0, "TONE");
-        self.cell(25, 10.0, 284.0, 62.0, 38.0, "SAT MIX");
+        self.cell_mix(25, 10.0, 284.0, 62.0, 38.0, "SAT MIX");
         self.cell_o(27, 78.0, 284.0, 62.0, 38.0, "SAT GAIN");
+        self.set_dk(sat_dk);
+        // the level after the saturator = the compressor's input: THRESH is marked on it and drags from it (not dimmed with SAT)
         self.sat_vu(144.0, 196.0, 5.0, 126.0);
-        self.help_area("sat_vu", 142.0, 196.0, 9.0, 126.0);
+        if !self.eq_page && !editing {
+            self.thresh_drag(141.0, 196.0, 11.0, 126.0);
+        }
+        self.help_area("sat_vu", 141.0, 196.0, 11.0, 126.0);
 
         // ---------- COMP cells (or the EQ page's cells)
         if self.eq_page {
@@ -2587,7 +2688,7 @@ impl<'a> Gui<'a> {
             self.set_dk(if byp || eq_mod_byp || stage_byp { 0.5 } else { 1.0 });
             self.draw_eq_cells();
         } else if editing {
-            self.theme_cells(CellGrid { x0: 152.0, y0: 196.0, cw: 62.0, ch: 38.0, px: 68.0, py: 44.0 });
+            self.theme_cells(CellGrid { x0: 152.0, y0: 196.0, cw: 62.0, ch: 38.0, px: 68.0, py: 44.0, rows4: false });
         } else {
             self.cell(8, 152.0, 196.0, 62.0, 38.0, "THRESH");
             self.cell(9, 220.0, 196.0, 62.0, 38.0, "RATIO");
@@ -2659,11 +2760,17 @@ impl<'a> Gui<'a> {
         self.diff_box(464.0, 146.0, 86.0, 38.0);
         self.help_area("in_out", 464.0, 146.0, 86.0, 38.0);
         self.cell(20, 464.0, 196.0, 86.0, 38.0, "MAKEUP");
-        self.cell(21, 464.0, 240.0, 86.0, 38.0, "MIX");
+        self.cell_mix(21, 464.0, 240.0, 86.0, 38.0, "MIX");
         self.cell_o(22, 464.0, 284.0, 86.0, 38.0, "OUT GAIN");
 
         self.resize_grip();
         self.help_area("ui_scale", 544.0, 320.0, 16.0, 16.0);
+        // a right-click on the bare panel: the panel menu (RESET SCALE; more items in later releases)
+        if self.bg_rpress() && self.menu.is_none() && !self.app.editing() {
+            let (mx, my) = (self.mx, self.my);
+            let items = vec![MItem { label: "RESET SCALE".into(), kind: 0, id: 0 }];
+            self.menu = Some(Menu { kind: MenuKind::Panel, x: mx, y: my, items, checked: -1, scroll: 0 });
+        }
         self.menu_draw();
         self.help_draw();
         self.poll_dialog();
@@ -2689,6 +2796,8 @@ impl<'a> Gui<'a> {
         let ring = self.env.shared.meter.clone();
         let dt = (self.now - self.meter_t).clamp(0.0, 0.25);
         self.meter_t = self.now;
+        // audio-time counter for the pending writes (kit.rs `audio`: stands still while the host bypasses us)
+        self.kit.audio = Some(ring.head());
         self.meter.update(ring.head(), dt, 1.0 / satcomp_dsp::ScopeRing::BUCKET_S, |i, c| ring.get(i)[c]);
     }
 

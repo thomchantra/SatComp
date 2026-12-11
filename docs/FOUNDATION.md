@@ -63,7 +63,7 @@ scheme menu (right-click the icon). Not verified in REAPER (clicks go through th
 | `rust/sateq-dsp` / `rust/sateq-plugin` | SatEQ (0.5.4): SUM / SIDE sets of 7 bands with saturator and dynamics per band; shell + generated `params.rs` |
 | `rust/satfilt-dsp` / `rust/satfilt-plugin` | SatFilt (0.5.4): filter families, saturator stages, scenes, colour fx, modulators (`lfo.rs`); shell + generated `params.rs` and `satfilt-dsp/src/spec.rs` (`tools/gen_fparams.py`); presets `*.satfilt` (format version 2: DRIVE in %) |
 | `rust/satcomp-cli` | the `satcomp` command line (experimental in 0.5.4, `docs/CLI.md`); `tools/cli_parity.py` checks it against the CLAP builds |
-| `docs/manual/<Plugin>/`, `docs/manual/tools/` | manual sources and PDFs; `tools/build.py` (Fira Sans, figures from `figure_specs.py`, screenshots from `docs/screenshots/<release>/`) |
+| `docs/manual/<Plugin>/`, `docs/manual/tools/` | manual sources and PDFs, layout rules in `docs/manual/CONVENTION.md`; `tools/build.py` (Fira Sans, figures from `figure_specs.py`, screenshots from `docs/screenshots/<release>/`) |
 | `rust/tools/gen_xparams.py` / `gen_lparams.py` / `gen_dparams.py` | generate the SatXComp / SatLim / SatDiff `params.rs` (note: `gen_lparams.py` is behind the committed SatLim `params.rs`, which gained `from_defaults` by hand) |
 | `rust/tools/wavdiff.py` | null-test two WAV renders (peak/RMS of the difference); see Regression nets |
 | `rust/tools/gen_palettes.py` | rewrites `PALETTES` in `satcomp-ui/src/canvas.rs` from `docs/colorscheme.md` |

@@ -27,7 +27,7 @@ def hero(spec):
     img = Image.open(SHOTS / spec["image"]).crop(spec["crop"])
     iw, ih = img.size
     BUILD.mkdir(exist_ok=True)
-    cropped = BUILD / spec["image"]
+    cropped = BUILD / ("crop-" + pathlib.Path(spec["image"]).name)
     img.save(cropped)
     ix, iy = spec["at"]
     cw, ch = spec["canvas"]

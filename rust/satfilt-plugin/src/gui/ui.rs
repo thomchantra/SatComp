@@ -39,6 +39,15 @@ const VY: f32 = 56.0;
 const VH: f32 = 173.0;
 const KY: f32 = 237.0;
 const KH: f32 = 40.0;
+/// The right strip's head (last sweep 0.6.0): three groups with a wider gap between them, the last one's bottom on the
+/// viewport's: scale / OS, routing (RTE_H tall) / A / B, I>O.
+const RTE_H: f32 = 46.0;
+const GRP_GAP: f32 = ((VH - (ROW_P + ROW_H) - (RTE_H + 2.0 * ROW_P) - ROW_H) * 0.5) as i32 as f32;
+const RTE_Y: f32 = VY + ROW_P + ROW_H + GRP_GAP;
+const IO_Y: f32 = VY + VH - ROW_H;
+/// the LIMIT group (button over its readout, built like a dropdown cell) sits on the knob row; the meters span the FB TAP
+/// row's top to the PHASE row's bottom (SATURATE tab)
+const LIM_Y: f32 = KY;
 const R3Y: f32 = 283.0;
 const R3H: f32 = ROW_H + ROW_P;
 const SY: f32 = 335.0;
@@ -53,6 +62,8 @@ const SATW: f32 = 2.0 * KW + 4.0;
 /// draft 4 (internal spec 18.2): the tab row (SATURATE | MODULATE | COLOR) sits at SY, the tab's content (8 rows) under it
 const TY: f32 = SY + ROW_P;
 const BOT: f32 = TY + 8.0 * ROW_P - 3.0;
+/// the theme editor's 3 rows of cells, centred in the tab panel
+const THEME_Y: f32 = TY + ((BOT - TY - (2.0 * 42.0 + 38.0)) * 0.5).floor();
 /// EQ view drags: a band node (+ band), the pivot, the tilt, the selected band's Q bracket
 const ACT_EQ_NODE: i32 = 1200;
 const ACT_EQ_PIVOT: i32 = 1210;
@@ -96,7 +107,7 @@ const VU_RANGES: [(f32, &[i32]); 4] = [(48.0, &[-6, -12, -24, -36]), (24.0, &[-3
 const RESP_N: usize = 16384;
 /// Points the drawn waveshape may have (15 per half in the odd / even views).
 const DRAW_PTS: usize = PT_CAP;
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 const FAMILY_NAMES: [&str; 13] = ["LADDER", "SVF", "WARP", "K35", "DUAL", "TRIPLE", "ALLPASS", "COMB", "RINGMOD", "FSHIFT", "CRUSH", "FORMANT", "TANK"];
 /// Per family: the label of the MODE slider (empty = unused) and of p1..p3 (empty = unused).
@@ -129,6 +140,7 @@ enum MenuKind {
     ModDest(usize),
     Os,
     Size,
+    Panel,
     Route,
     Preset,
     Palette,
@@ -175,6 +187,8 @@ struct Vu {
 
 pub struct State {
     pub kit: Kit,
+    /// the theme editor's preview: steady noise in the taps and still meters, so the viewport shows a spectrum while editing
+    pub dummy_shared: Arc<Shared>,
     pub app: AppState,
     pub pal: usize,
     pub light: bool,
@@ -263,6 +277,20 @@ impl DerefMut for State {
 }
 
 impl State {
+    /// The theme editor's preview data: a resonant low-pass on pink noise in the spectrum taps, still meters (call per frame:
+    /// the meters are read by swapping).
+    pub fn fill_dummy(&self) {
+        let d = &self.dummy_shared;
+        satcomp_dsp::TapRing::fill_mock(&d.tap_dry, &d.tap_out, 48000.0, 700.0, 2.5);
+        satcomp_dsp::TapRing::fill_mock(&d.tap_dry_s, &d.tap_out_s, 48000.0, 700.0, 2.5);
+        for (i, v) in [0.7, 0.6].into_iter().enumerate() {
+            d.ipk[i].store(v, Ordering::Relaxed);
+            d.opk[i].store(v * 0.8, Ordering::Relaxed);
+        }
+        d.gr.store(1.5, Ordering::Relaxed);
+        d.io_db.store(-2.9, Ordering::Relaxed);
+    }
+
     /// Tests: the EQ view is up / the tab under the tab row.
     #[cfg(test)]
     pub(crate) fn eq_view_open(&self) -> bool {
@@ -271,6 +299,11 @@ impl State {
     #[cfg(test)]
     pub(crate) fn tab_open(&self) -> usize {
         self.tab
+    }
+    /// Tests: the analysers' columns (output, dry) as the viewport would draw them `n` wide.
+    #[cfg(test)]
+    pub(crate) fn spec_columns(&self, n: usize) -> (Vec<f32>, Vec<f32>) {
+        (self.spec.columns(n, 48000.0), self.spec_dry.columns(n, 48000.0))
     }
 
     /// The cached response of scene `sc` (tests: a new address = it was recomputed).
@@ -349,6 +382,7 @@ impl State {
         let pal = params.palette_v2.load(Ordering::Relaxed).max(0) as usize;
         let pal = app.restore_custom(pal, &params.custom_theme.lock().clone());
         Self {
+            dummy_shared: Arc::new(Shared::new()),
             kit,
             app,
             pal,
@@ -458,15 +492,54 @@ pub struct Gui<'a> {
 }
 
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A creative filter with a saturator in the loop.", "Squelch responsibly ;)"],
-    &["[LADDER], [K35], [SVF] and [WARP] cores, plus [DUAL] and [TRIPLE] spreads, [ALLPASS], [COMB], [RINGMOD], [FSHIFT], [CRUSH], [FORMANT] and a [TANK] reverb."],
-    &["Two scenes, [A] and [B], each with its own filter, drawn waveshaper, color effect and four modulators. Run them alone ([SINGLE]), in series either way ([SERIES]) or side by side ([PARALLEL]); each scene has its own filter wet. A three-band [EQ] wraps both, before and after the filter."],
-    &["Put the saturator in the [LOOP] for a resonance that growls and compresses, or before ([PRE]) or after ([POST]) the filter. The modulators move nine targets from an [LFO], [MIDI] notes or a sidechain ([SC INT], [SC EXT]): [FREE], locked to the host ([SYNC]) or once per hit ([ENVELOPE]), with cycles you can draw.", "[Drag] the node for cutoff and resonance", "[Drag] the side brackets for slope (closed = steep, open = broad)", "[Drag] the top bracket for gain", "[Click] the pencil on the saturator curve to open the draw view for a custom waveshape"],
+    &[
+        "A dual-scene creative filter with a saturator in the loop.",
+        "Run each filter in series, or both in parallel.",
+        "Fry it to filth with waveshapers, then modulate up to 4 parameters per scene.",
+        "Squelch responsibly ;)",
+    ],
+    &[
+        "Filter types:",
+        "- [LADDER], [K35], [SVF] and [WARP] cores",
+        "- [DUAL] and [TRIPLE] spreads",
+        "- [ALLPASS], [COMB], [RINGMOD], [FSHIFT], [CRUSH] and [FORMANT]",
+        "- a [TANK] reverb",
+    ],
+    &[
+        "Two scenes, [A] and [B], each have their own filter, drawn waveshaper, color effect and four modulators.",
+        "Routing:",
+        "- [SINGLE]: one scene alone",
+        "- [SERIES]: one into the other, either way",
+        "- [PARALLEL]: side by side",
+        "Each scene has its own filter wet.",
+        "The three-band [EQ Tab] wraps both, before and after the filter.",
+    ],
+    &[
+        "The saturator sits in one of three places:",
+        "- [LOOP]: a resonance that growls and compresses",
+        "- [PRE]: before the filter",
+        "- [POST]: after the filter",
+        "The modulators move nine targets.",
+        "Sources are [LFO], [MIDI] notes, or the [SC INT] and [SC EXT] sidechains.",
+        "Cycles can be drawn, and run in one of three ways:",
+        "- [FREE]: at their own rate",
+        "- [SYNC]: locked to the host",
+        "- [ENVELOPE]: once per hit",
+        "[Drag] the node for cutoff and resonance",
+        "[Drag] the side brackets for slope; closed is steep, open is broad",
+        "[Drag] the top bracket for gain",
+        "[Click] the pencil on the saturator curve to draw a custom waveshape",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range"];
+const ABOUT_MISC: &[&str] = &[
+    "[Click] a meter to cycle its range",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
-const CHANGELOG: &[(&str, &[&str])] = &[("v0.1.0", &[
+const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1.1", &["UI SCALE goes down to 75%.", "LIMIT and its readout sit right under I>O, and the meters are taller.", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
+    ("v0.1.0", &[
     "First release: thirteen filter families, a saturator with six stages and a drawable waveshape, a color effect and four modulators per scene (LFO, MIDI or sidechain; FREE, SYNC or ENVELOPE; drawable cycles), and a pre / post EQ.",
     "Two scenes with routing (single, A > B, B > A, A || B), per-scene filter wet, MIDI and sidechain inputs, presets, a limiter, a spectrum viewport with the side channel as an underlay, and a manual (OPEN MANUAL on this page).",
     "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.",
@@ -760,6 +833,13 @@ impl<'a> Gui<'a> {
         }
     }
 
+    /// RESET SCALE (right-click on the bare panel): ask the host for the current size again, even unchanged, so the window
+    /// and its pixel buffer are rebuilt at the screen's current backing scale (after a Mac wakes, or a move between screens).
+    fn reset_scale(&mut self) {
+        let sz = self.env.params.editor_state.size();
+        self.env.params.editor_state.set_requested_size(sz);
+    }
+
     fn cur_scale(&self) -> f32 {
         self.env.params.editor_state.size().0 as f32 / super::W
     }
@@ -853,6 +933,7 @@ impl<'a> Gui<'a> {
                     MenuKind::Palette if id >= 1000 => self.set_light(!self.light),
                     MenuKind::Palette => self.set_pal(id as usize),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
+                    MenuKind::Panel => self.reset_scale(),
                 }
             }
         }
@@ -1043,7 +1124,7 @@ impl<'a> Gui<'a> {
             for i in (0..n).step_by(3) {
                 let ho = hh(cx[i]);
                 if ho > 0.0 {
-                    self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
+                    self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
                 }
             }
             self.set_dk(prev_dk);
@@ -1054,7 +1135,7 @@ impl<'a> Gui<'a> {
             let (lo, hi) = (ho.min(hd), ho.max(hd));
             self.setc(false);
             if solid && lo > 0.0 {
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
             }
             if hi > lo && diff_on {
                 // between output and the aligned input: accent = the filter took it away, inverted accent = the output is louder
@@ -1063,7 +1144,7 @@ impl<'a> Gui<'a> {
                 } else {
                     self.cv.setrgb(inv);
                 }
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
             }
             if !solid {
                 self.setc(false);
@@ -1071,7 +1152,7 @@ impl<'a> Gui<'a> {
                     Some(p) => (p.min(ho), p.max(ho)),
                     None => (ho, ho),
                 };
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - b, 1.0, (b - a).max(1.0));
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - b, 1.0, (b - a).max(1.0));
             }
             prev = Some(ho);
         }
@@ -1832,17 +1913,6 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ small components (pass 3)
-    /// A dimmed blank cell with a cross: the control does not apply here.
-    fn x_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let prev = self.kit.dk;
-        self.set_dk(prev * 0.4);
-        self.setc(false);
-        self.cv.boxr(x, y, w, h);
-        self.cv.line(x, y, x + w - 1.0, y + h - 1.0);
-        self.cv.line(x, y + h - 1.0, x + w - 1.0, y);
-        self.set_dk(prev);
-    }
-
     /// Dropdown / stepped-slider combo for a choice slot: the top button shows the label and opens the list, the bottom is a
     /// stepped slider (drag or wheel steps, a line below shows the position like any slider) that reads the current value.
     fn combo(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, label: &str, names: &[&str]) {
@@ -2074,7 +2144,7 @@ impl<'a> Gui<'a> {
         self.set_dk(dk_a);
         self.cell1(self.sl(S_SAT_HP), rx, row(6.0), cw, ROW_H, "HP");
         self.cell1(self.sl(S_SAT_LP), rx, row(7.0), cw, ROW_H, "LP");
-        self.cell(self.sl(S_SAT_MIX), c2, row(6.0), cw, ROW_P + ROW_H, "SAT MIX");
+        self.cell_mix(self.sl(S_SAT_MIX), c2, row(6.0), cw, ROW_P + ROW_H, "SAT MIX");
         self.set_dk(prev);
     }
 
@@ -2144,14 +2214,14 @@ impl<'a> Gui<'a> {
                     self.help_area(&format!("fx:{ty}:{l}"), x, y, KW, tall);
                 }
                 // an unused slot; a column with both slots unused is one tall X
-                None if k % 2 == 0 && cells.get(k + 1).is_none() => self.x_cell(x, y, KW, row(8.0) - 3.0 - y),
+                None if k % 2 == 0 && cells.get(k + 1).is_none() => self.blank_cell(x, y, KW, row(8.0) - 3.0 - y),
                 None if k % 2 == 1 && cells.get(k - 1).is_none() => {}
-                None => self.x_cell(x, y, KW, tall),
+                None => self.blank_cell(x, y, KW, tall),
             }
         }
         self.cell1(self.sl(S_FX_HP), colx(3), row(4.0), KW, ROW_H, "HP");
         self.cell1(self.sl(S_FX_LP), colx(3), row(5.0), KW, ROW_H, "LP");
-        self.cell(self.sl(S_FX_MIX), colx(3), row(6.0), KW, tall, "COLOR MIX");
+        self.cell_mix(self.sl(S_FX_MIX), colx(3), row(6.0), KW, tall, "COLOR MIX");
         self.set_dk(prev);
     }
 
@@ -2182,7 +2252,7 @@ impl<'a> Gui<'a> {
             for (i, v) in db.iter().enumerate() {
                 let bar = (((v + 100.0) / 95.0).clamp(0.0, 1.0) * (h - 3.0)).floor();
                 if bar > 0.0 {
-                    self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
+                    self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - bar, 1.0, bar);
                 }
             }
         }
@@ -2271,7 +2341,7 @@ impl<'a> Gui<'a> {
                 let fill = |s: &mut Self, f: f64, a: f64| {
                     if f >= 20.0 && f < 20000.0 && a > 0.02 {
                         let bar = (amp as f64 * a.clamp(0.0, 1.0)).floor() as f32;
-                        s.cv.fill(x + 1.0 + xi(f).floor(), y + h - 4.0 - bar, 1.0, bar.max(1.0));
+                        s.cv.plot(x + 1.0 + xi(f).floor(), y + h - 4.0 - bar, 1.0, bar.max(1.0));
                     }
                 };
                 for k in 1..=8 {
@@ -2626,7 +2696,7 @@ impl<'a> Gui<'a> {
         let mut slot4_p: Option<usize> = None;
         if fam <= 5 {
             if famf == Family::K35 {
-                self.x_cell(colx(3), KY, kw, KH);
+                self.blank_cell(colx(3), KY, kw, KH);
             } else {
                 let n = max_slope(famf) + 1;
                 self.combo(self.sl(S_SLOPE), colx(3), KY, kw, KH, "SLOPE", &SLOPE_NAMES[..n]);
@@ -2636,7 +2706,7 @@ impl<'a> Gui<'a> {
             self.help_fam(fam, plabels[i], colx(3), KY, kw, KH);
             slot4_p = Some(i);
         } else {
-            self.x_cell(colx(3), KY, kw, KH);
+            self.blank_cell(colx(3), KY, kw, KH);
         }
         // row 3: the shape group (the mode slider with its shortcuts) fills the width the family cells leave; the mode class
         // dropdown is gone (NOTCH is not reachable from the editor)
@@ -2687,7 +2757,7 @@ impl<'a> Gui<'a> {
                 self.help_fam(fam, "mode", X0, R3Y, shw, ROW_P + ROW_H);
             }
         } else {
-            self.x_cell(X0, R3Y, kw, R3H);
+            self.blank_cell(X0, R3Y, kw, R3H);
         }
         // the cells right of the shape group; whatever is left is padded with a crossed cell
         let mut col = if has_mode && btns.is_empty() { 1 } else { 4 - extras.len() };
@@ -2704,7 +2774,7 @@ impl<'a> Gui<'a> {
         }
         if col < 4 {
             let ex = colx(col);
-            self.x_cell(ex, R3Y, X0 + LW - ex, R3H);
+            self.blank_cell(ex, R3Y, X0 + LW - ex, R3H);
         }
     }
 
@@ -2714,24 +2784,27 @@ impl<'a> Gui<'a> {
         let taken = sh.gr.swap(0.0, Ordering::Relaxed);
         self.gr_hold = taken.max(self.gr_hold * 0.96);
         let on = self.sget(S_LIMIT_ON) > 0.5;
-        if self.btn(SX, KY, SW, ROW_H, "LIMIT", on as u8) {
+        // one group like a dropdown cell (SLOPE beside it): the button on the top half, the readout under it sharing the edge
+        let hh = (KH * 0.5).floor();
+        if self.btn(SX, LIM_Y, SW, hh, "LIMIT", on as u8) {
             self.click_set(S_LIMIT_ON, if on { 0.0 } else { 1.0 });
         }
         self.setc(false);
-        self.cv.boxr(SX, KY + ROW_P, SW, ROW_H);
+        let (gy, gh) = (LIM_Y + hh - 1.0, KH - hh + 1.0);
+        self.cv.boxr(SX, gy, SW, gh);
         self.cv.set_font(1);
         let t = if on { format!("-{:.1}", self.gr_hold) } else { "---".into() };
-        self.cv.textc_n(SX, KY + ROW_P + 6.0, SW, &t);
-        self.help_area("gr_box", SX, KY + ROW_P, SW, ROW_H);
-        let out_y = BOT - 38.0;
-        let mix_y = out_y - 42.0;
-        let my = KY + 2.0 * ROW_P + 2.0;
-        let mh = mix_y - 4.0 - my;
+        self.cv.textc_n(SX, gy + ((gh - 8.0) * 0.5).floor(), SW, &t);
+        self.help_area("gr_box", SX, gy, SW, gh);
+        // SATURATE tab rows: PHASE row 3, BIAS row 4, SAT MIX row 6 (two rows tall)
+        let row = |k: f32| TY + k * ROW_P;
+        let my = R3Y;
+        let mh = row(3.0) + ROW_H - my;
         self.in_vu(SX, my, 29.0, mh);
         self.out_vu(SX + 33.0, my, 29.0, mh);
         self.help_area("meters", SX, my, SW, mh);
-        self.cell(S_MIX, SX, mix_y, SW, 38.0, "MIX");
-        self.cell(S_OUT_GAIN, SX, out_y, SW, 38.0, "OUT GAIN");
+        self.cell_mix(S_MIX, SX, row(4.0), SW, ROW_P + ROW_H, "MIX");
+        self.cell_o(S_OUT_GAIN, SX, row(6.0), SW, ROW_P + ROW_H, "OUT GAIN");
     }
 
     /// Dry input level, vertical, hatched (every other row); click the bars to cycle the range, the IN lamp lights for 1 s after
@@ -3104,7 +3177,7 @@ impl<'a> Gui<'a> {
             self.cell1(id(self, MF_ATK), colx(3), row(6.0), KW, ROW_H, "ATK");
             self.cell1(id(self, MF_REL), colx(3), row(7.0), KW, ROW_H, "REL");
         } else {
-            self.x_cell(colx(3), row(4.0), KW, row(8.0) - 3.0 - row(4.0));
+            self.blank_cell(colx(3), row(4.0), KW, row(8.0) - 3.0 - row(4.0));
         }
         self.cell1(id(self, MF_DEPTH), colx(0), row(6.0), KW, ROW_H, "DEPTH");
         let dir = self.ival(id(self, MF_DIR)).clamp(0, 2) as usize;
@@ -3967,10 +4040,11 @@ impl<'a> Gui<'a> {
             self.cv.boxr(x, y, w, h);
         }
         let (l1, l2) = ROUTE_NAMES[r as usize];
+        let oy = ((h - 40.0) * 0.5).floor(); // the two lines stay centred in a taller cell
         self.cv.set_font(1);
-        self.cv.textc(x, y + 9.0, w, l1);
+        self.cv.textc(x, y + 9.0 + oy, w, l1);
         self.cv.set_font(2);
-        self.cv.textc(x, y + 21.0, w, l2);
+        self.cv.textc(x, y + 21.0 + oy, w, l2);
         self.setc(false);
     }
 
@@ -4003,16 +4077,16 @@ impl<'a> Gui<'a> {
         self.cv.set_font(2);
         self.cv.textc_n(ox, oy + 6.0, SW, &format!("{}x{}", 1 << eff, if eff > os { "*" } else { "" }));
         self.setc(false);
-        let ry = VY + 2.0 * ROW_P + 6.0;
+        let ry = RTE_Y;
         self.help_area("os", ox, oy, SW, ROW_H);
-        self.route_cell(SX, ry, SW, 40.0);
-        self.help_area("route", SX, ry, SW, 40.0);
+        self.route_cell(SX, ry, SW, RTE_H);
+        self.help_area("route", SX, ry, SW, RTE_H);
         let prev = self.kit.dk;
-        self.cell1(S_A_WET, SX, ry + 40.0 + 3.0, SW, ROW_H, "A");
+        self.cell1(S_A_WET, SX, ry + RTE_H + 3.0, SW, ROW_H, "A");
         self.set_dk(prev * if self.ival(S_ROUTE) == ROUTE_A as i32 { 0.4 } else { 1.0 });
-        self.cell1(S_B_WET, SX, ry + 40.0 + 3.0 + ROW_P, SW, ROW_H, "B");
+        self.cell1(S_B_WET, SX, ry + RTE_H + 3.0 + ROW_P, SW, ROW_H, "B");
         self.set_dk(prev);
-        self.in_out(SX, ry + 40.0 + 3.0 + 2.0 * ROW_P, SW, ROW_H);
+        self.in_out(SX, IO_Y, SW, ROW_H);
     }
 
     /// IN>OUT: output level against input level (slow), in dB (no unit: the column is narrow), and a bar either side of the
@@ -4094,16 +4168,13 @@ impl<'a> Gui<'a> {
         let byp = self.sget(S_BYPASS) > 0.5;
         self.header(byp);
 
-        // About / Preferences / Changelog replace the viewport and everything under it (the right column stays), the theme
-        // editor puts its cells in the viewport
+        // About / Preferences / Changelog replace the viewport and everything under it (the right column stays); the theme
+        // editor keeps the viewport (its preview spectrum) and puts its cells in the tab panel
         let about = self.app.about > 0;
         self.set_dk(if byp { 0.5 } else { 1.0 });
         if about {
             let bottom = BOT;
             self.draw_about(Rect::new(X0, VY + 22.0, LW, bottom - VY - 22.0), byp);
-        } else if editing {
-            self.set_dk(1.0);
-            self.theme_cells(CellGrid { x0: X0, y0: VY + 14.0, cw: 78.0, ch: 38.0, px: 84.0, py: 42.0 });
         } else {
             if self.eq_view {
                 self.help_area("eq_view", X0, VY, LW, VH - 14.0);
@@ -4131,22 +4202,33 @@ impl<'a> Gui<'a> {
             self.cv.fill(X0 + LW + 4.0, KY, 1.0, BOT - KY);
             self.set_dk(prev);
             self.tab_row();
-            match self.tab {
-                0 => self.sat_panel(),
-                1 => self.mod_panel(),
-                _ => self.color_panel(),
+            if editing {
+                self.set_dk(1.0);
+                self.theme_cells(CellGrid { x0: X0, y0: THEME_Y, cw: KW, ch: 38.0, px: KW + 4.0, py: 42.0, rows4: false });
+            } else {
+                match self.tab {
+                    0 => self.sat_panel(),
+                    1 => self.mod_panel(),
+                    _ => self.color_panel(),
+                }
             }
         }
         self.strip();
         self.set_dk(1.0);
         self.resize_grip();
         self.help_area("ui_scale", crate::gui::W - 16.0, crate::gui::H - 16.0, 16.0, 16.0);
+        // a right-click on the bare panel: the panel menu (RESET SCALE; more items in later releases)
+        if self.bg_rpress() && self.menu.is_none() && !self.app.editing() {
+            let (mx, my) = (self.mx, self.my);
+            let items = vec![MItem { label: "RESET SCALE".into(), id: 0 }];
+            self.menu = Some(Menu { kind: MenuKind::Panel, x: mx, y: my, items, checked: -1, scroll: 0 });
+        }
         self.menu_draw();
         self.help_draw();
         self.run_pending();
         if editing {
-            // the colour picker / on-screen keyboard sit over the viewport, live on top of the masked page
-            let over = Rect::new(X0 + ((LW - 266.0) * 0.5).floor(), VY + ((VH - 128.0) * 0.5).floor(), 266.0, 128.0);
+            // the colour picker / on-screen keyboard sit over the tab panel (the viewport stays visible as the preview)
+            let over = Rect::new(X0 + ((LW - 266.0) * 0.5).floor(), TY + ((BOT - TY - 128.0) * 0.5).floor(), 266.0, 128.0);
             self.unmask_in();
             let osk = self.app.osk_open();
             if osk {

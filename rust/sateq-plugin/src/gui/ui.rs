@@ -31,6 +31,8 @@ const VX: f32 = 126.0;
 const VY: f32 = 56.0;
 const VW: f32 = 530.0;
 const VH: f32 = 190.0;
+/// the theme editor's plate over the viewport: two thirds of it (the rest shows the spectrum preview)
+const THEME_W: f32 = (VW * 2.0 / 3.0) as i32 as f32;
 /// right column
 const RX: f32 = 664.0;
 const RW: f32 = 116.0;
@@ -117,7 +119,7 @@ const DYN_EXT: usize = 22;
 const FIELDS: usize = 23;
 /// bottom of the inspector column (the end of the icon grid)
 const COL_BOTTOM: f32 = GRID_Y + GRID_H;
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 const DYN_MODES: [&str; 3] = ["DOWNWARD", "UPWARD", "UP+DOWN"];
 
 /// Inspector page shown in the sidebar.
@@ -142,6 +144,7 @@ enum MenuKind {
     Type(usize),
     Shape(usize),
     Size,
+    Panel,
     Preset,
     Palette,
 }
@@ -182,6 +185,8 @@ const MENU_ROWS: usize = 14;
 
 pub struct State {
     pub kit: Kit,
+    /// the theme editor's preview: steady noise in the taps and still meters, so the viewport's spectrum shows while editing
+    dummy_shared: Arc<Shared>,
     app: AppState,
     pub pal: usize,
     pub light: bool,
@@ -261,6 +266,22 @@ fn version_short() -> String {
 }
 
 impl State {
+    /// While the theme editor is open: its preview data (pink noise through a gentle high cut in the spectrum taps, still
+    /// meters), refreshed for this frame; None otherwise (the frame reads the real shared state).
+    pub fn preview_shared(&self) -> Option<Arc<Shared>> {
+        if !self.app.editing() {
+            return None;
+        }
+        let d = &self.dummy_shared;
+        satcomp_dsp::TapRing::fill_mock(&d.tap_dry, &d.tap_out, 48000.0, 5000.0, 0.9);
+        satcomp_dsp::TapRing::fill_mock(&d.tap_s_dry, &d.tap_s_out, 48000.0, 5000.0, 0.9);
+        d.opk[0].store(0.8, Ordering::Relaxed);
+        d.opk[1].store(0.6, Ordering::Relaxed);
+        d.io_db.store(-1.2, Ordering::Relaxed);
+        d.rms_db.store(-14.0, Ordering::Relaxed);
+        Some(d.clone())
+    }
+
     pub fn new(params: &SatEqParams) -> Self {
         let mut kit = Kit::new(SLOTS);
         for &(n, _, mn, mx, df) in TABLE {
@@ -302,6 +323,7 @@ impl State {
         let pal = app.restore_custom(pal, &params.custom_theme.lock());
         params.palette_v2.store(pal as i32, Ordering::Relaxed);
         Self {
+            dummy_shared: Arc::new(Shared::new()),
             kit,
             app,
             pal,
@@ -396,21 +418,71 @@ pub struct Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A 7-band EQ, each with a saturator and dynamics module.", "For mixing, mastering, or mashing to mush B)"],
-    &["Pick a band along the bottom row or in the viewport.", "[Drag] a node for frequency and gain, an HPF / LPF node up and down to step its slope", "[Drag] the brackets for Q", "[Double-click] a node to reset it"],
-    &["[Right-click] on [SUM]/[MID] to switch EQ operating mode between summed stereo signal or isolated mid signal."],
-    &["[SATURATE] adds harmonics made from the band.", "[DELTA-H], [DELTA] and [RESID] keep the EQ clean and add only what the shaper makes of it.", "[EXCITE] keeps harmonics above twice the band's frequency."],
-    &["[Click] the hamburger icon for extended saturation/dynamics parameters: [ASYM], a custom drawn curve (pencil) and the stage"],
-    &["[DYNAMIC] lets a bell or shelf follow the key level, [DOWNWARD], [UPWARD] or [UP+DOWN]. Key it from the signal ([INT]) or the host's sidechain ([EXT]). [GR DELTA] lets you hear the difference between compressed and dry signal."],
-    &["[TILT] shifts high or low frequencies balance. [PIVOT] sets the tilting point. [GAIN MATCH] compensates output loudness depending on the EQ curve. [B.SOLO] lets you isolate and preview a particular band."],
-    &["[A | B] holds two complete settings: [A>B] copies the one you edit over the other, [RESET A] goes back to the loaded preset."],
-    &["== Viewport ==", "The spectrum of the output.", "Accent: gain reduction", "Inverted accent: gain lift", "Hatched: the other set", "[RMS] is a slow, smooth master view; [SLOW], [MED] and [FAST] set how fast the picture moves"],
+    &[
+        "A 7-band per Mid/Side EQ, each with a saturator and dynamics module.",
+        "Switch between Sum/Mid or Side.",
+        "For mixing, mastering, or mangling to mush :]",
+    ],
+    &[
+        "[Click] a band in the bottom row or the viewport to select it",
+        "[Drag] a node for frequency and gain",
+        "[Drag] an [HPF] or [LPF] node up and down to step its slope",
+        "[Drag] the brackets for Q",
+        "[Double-click] a node to reset it",
+    ],
+    &[
+        "[Right-click] the [SUM Tab] to switch the EQ between the summed stereo signal [SUM] and the isolated mid signal [MID].",
+    ],
+    &[
+        "Saturation stages:",
+        "- [SATURATE]: adds harmonics made from the band",
+        "- [DELTA-H], [DELTA] and [RESID]: keep the EQ clean and add only what the shaper makes of it",
+        "- [EXCITE]: keeps harmonics above twice the band's frequency",
+    ],
+    &[
+        "[Click] the hamburger icon for extended saturation and dynamics parameters:",
+        "- [ASYM Slider]",
+        "- a custom drawn curve, from the pencil",
+        "- the saturation stage",
+    ],
+    &[
+        "[DYNAMIC Button] lets a bell or shelf follow the key level:",
+        "- [DOWNWARD], [UPWARD] or [UP+DOWN]",
+        "The key comes from the signal in [INT], or the host's sidechain in [EXT].",
+        "[GR DELTA Button] plays the difference between compressed and dry signal.",
+    ],
+    &[
+        "[TILT Slider] shifts the balance of high and low frequencies.",
+        "[PIVOT Slider] sets the tilting point.",
+        "[GAIN MATCH Button] compensates output loudness depending on the EQ curve.",
+        "[B.SOLO Button] isolates a band for preview.",
+    ],
+    &[
+        "[A | B Selector] holds two complete settings.",
+        "[A>B Button] copies the one being edited over the other.",
+        "[RESET A Button] goes back to the loaded preset.",
+    ],
+    &[
+        "== Viewport ==",
+        "The spectrum of the output.",
+        "Accent: gain reduction",
+        "Inverted accent: gain lift",
+        "Hatched: the other set",
+        "[RMS] is a slow, smooth master view.",
+        "[SLOW], [MED] and [FAST] set how fast the picture moves.",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Right-click] the first set tab to flip [SUM] / [MID]", "[Click] the output meter to reset its peak and clip readout"];
+const ABOUT_MISC: &[&str] = &[
+    "[Right-click] the first set tab to flip [SUM] / [MID]",
+    "[Click] the output meter to reset its peak and clip readout",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
-const CHANGELOG: &[(&str, &[&str])] = &[("v0.1.0", &[
+const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1.1", &["UI SCALE goes down to 75%.", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
+    ("v0.1.0", &[
     "First release: seven bands in two sets (SUM + SIDE, or MID + SIDE), with HPF / LPF up to 48 dB/oct, shelves, bells, notch, band-pass and all-pass.",
     "A saturator per band with four stages, ASYM and a drawn curve, and dynamics per band (downward, upward or both) with an external sidechain.",
     "TILT, GAIN MATCH, B.SOLO, GR DELTA, A | B scenes and presets, and a spectrum viewport with RMS / SLOW / MED / FAST speeds.",
@@ -733,6 +805,13 @@ impl<'a> Gui<'a> {
         }
     }
 
+    /// RESET SCALE (right-click on the bare panel): ask the host for the current size again, even unchanged, so the window
+    /// and its pixel buffer are rebuilt at the screen's current backing scale (after a Mac wakes, or a move between screens).
+    fn reset_scale(&mut self) {
+        let sz = self.env.params.editor_state.size();
+        self.env.params.editor_state.set_requested_size(sz);
+    }
+
     fn cur_scale(&self) -> f32 {
         self.env.params.editor_state.size().0 as f32 / super::W
     }
@@ -850,7 +929,7 @@ impl<'a> Gui<'a> {
             for i in (0..n).step_by(3) {
                 let ho = hh(cx[i]);
                 if ho > 0.0 {
-                    self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
+                    self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - ho, 1.0, ho);
                 }
             }
             self.set_dk(prev_dk);
@@ -861,7 +940,7 @@ impl<'a> Gui<'a> {
             let (lo, hi) = (ho.min(hd), ho.max(hd));
             self.setc(false);
             if solid && lo > 0.0 {
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
             }
             if hi > lo && diff_on {
                 // between output and the aligned input: accent = the EQ took it away, inverted accent = the output is louder
@@ -870,7 +949,7 @@ impl<'a> Gui<'a> {
                 } else {
                     self.cv.setrgb(inv);
                 }
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
             }
             if !solid {
                 self.setc(false);
@@ -878,7 +957,7 @@ impl<'a> Gui<'a> {
                     Some(p) => (p.min(ho), p.max(ho)),
                     None => (ho, ho),
                 };
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - b, 1.0, (b - a).max(1.0));
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - b, 1.0, (b - a).max(1.0));
             }
             prev = Some(ho);
         }
@@ -1219,7 +1298,7 @@ impl<'a> Gui<'a> {
             };
             let mut lines = vec![format!("{}{} {}", nn, note.div_euclid(12) - 1, hz(f)), format!("Q {:.2}", q), g];
             if self.dyn_live(ss, sb) {
-                lines.push(format!("DYN {:+.1}dB", self.dyn_disp[ss * NB + sb]));
+                lines.push(format!("DYN {:+.1}dB", self.dyn_rd[ss * NB + sb])); // the 5 Hz readout copy: legible while it moves
             }
             self.cv.set_font(1);
             let tw = lines.iter().map(|l| self.cv.text_w_n(l)).fold(0.0, f32::max) + 8.0;
@@ -1396,6 +1475,7 @@ impl<'a> Gui<'a> {
                 match kind {
                     MenuKind::Type(n) | MenuKind::Shape(n) => self.click_set(n, id as f32),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
+                    MenuKind::Panel => self.reset_scale(),
                     MenuKind::Preset => self.preset_action(id),
                     MenuKind::Palette if id >= 1000 => self.set_light(!self.light),
                     MenuKind::Palette => self.set_pal(id as usize),
@@ -2255,7 +2335,7 @@ impl<'a> Gui<'a> {
         self.set_dk(1.0);
         // output stage under the column
         self.set_dk(if byp { 0.5 } else { 1.0 });
-        self.cell1(OUT_MIX, RX, BAND_Y, RW, 18.0, "OUT MIX");
+        self.cell1_mix(OUT_MIX, RX, BAND_Y, RW, 18.0, "OUT MIX");
         self.cell_o(OUT_GAIN, RX, GRID_Y, RW, GRID_H, "OUT GAIN");
         self.set_dk(1.0);
     }
@@ -2768,15 +2848,22 @@ impl<'a> Gui<'a> {
 
         self.header(ss, os_i, byp);
 
-        // viewport: About / Preferences / Changelog replace it and the band row (the sidebar and right column stay), the theme
-        // editor puts its cells in the viewport
+        // viewport: About / Preferences / Changelog replace it and the band row (the sidebar and right column stay); the theme
+        // editor draws the EQ view over its preview data and covers its left two thirds with a plate for its cells, so the right
+        // third stays as the spectrum preview
         let about = self.app.about > 0;
         self.set_dk(if byp { 0.5 } else { 1.0 });
         if about {
             self.draw_about(Rect::new(VX, VY + 22.0, VW, COL_BOTTOM - VY - 22.0), byp);
         } else if editing {
             self.set_dk(1.0);
-            self.theme_cells(CellGrid { x0: VX + 10.0, y0: VY + 30.0, cw: 120.0, ch: 38.0, px: 130.0, py: 46.0 });
+            self.draw_eq(VX, VY, VW, VH);
+            self.setc(false);
+            self.cv.setbg();
+            self.cv.fill(VX, VY, THEME_W, VH);
+            self.setc(false);
+            self.cv.boxr(VX, VY, THEME_W, VH);
+            self.theme_cells(CellGrid { x0: VX + 8.0, y0: VY + 30.0, cw: 82.0, ch: 38.0, px: 86.0, py: 46.0, rows4: false });
         } else {
             self.help_area("eq_graph", VX, VY, VW, VH);
             self.draw_eq(VX, VY, VW, VH);
@@ -2790,13 +2877,19 @@ impl<'a> Gui<'a> {
         self.sidebar();
         self.resize_grip();
         self.help_area("ui_scale", crate::gui::W - 16.0, crate::gui::H - 16.0, 16.0, 16.0);
+        // a right-click on the bare panel: the panel menu (RESET SCALE; more items in later releases)
+        if self.bg_rpress() && self.menu.is_none() && !self.app.editing() {
+            let (mx, my) = (self.mx, self.my);
+            let items = vec![MItem { label: "RESET SCALE".into(), kind: 0, id: 0 }];
+            self.menu = Some(Menu { kind: MenuKind::Panel, x: mx, y: my, items, checked: -1, scroll: 0 });
+        }
         self.menu_draw();
         self.help_draw();
         self.poll_dialog();
         self.run_pending();
         if editing {
-            // the colour picker / on-screen keyboard sit over the viewport, live on top of the masked page
-            let over = Rect::new(VX + ((VW - 266.0) * 0.5).floor(), VY + ((VH - 128.0) * 0.5).floor(), 266.0, 128.0);
+            // the colour picker / on-screen keyboard sit over the cells' plate (the spectrum third stays visible)
+            let over = Rect::new(VX + ((THEME_W - 266.0) * 0.5).floor(), VY + ((VH - 128.0) * 0.5).floor(), 266.0, 128.0);
             self.unmask_in();
             let osk = self.app.osk_open();
             if osk {

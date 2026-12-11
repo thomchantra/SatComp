@@ -184,9 +184,9 @@ mod tests {
     }
 
     #[test]
-    fn the_factory_bank_has_the_six_presets_and_every_value_is_in_range() {
+    fn the_factory_bank_has_the_owner_presets_and_every_value_is_in_range() {
         let f = factory();
-        for want in ["Baked", "Drums_Crunch", "Faulty Gate", "Master_Clean", "Master_Loud", "Peak Limiter"] {
+        for want in ["Baked", "Bit Odd", "Faulty Gate", "Peak Limiter", "Rock Hard", "Uneven Kicks"] {
             assert!(f.iter().any(|p| p.name == want), "missing factory preset {want}");
         }
         for p in &f {

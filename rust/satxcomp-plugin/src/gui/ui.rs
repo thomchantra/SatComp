@@ -95,7 +95,7 @@ const EQ_W: f32 = 80.0;
 const EQ_P: f32 = 86.0;
 const EQ_PW: f32 = VW - 5.0 * EQ_P;
 /// window scale steps (x the 664 x 400 base)
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 /// `kit.act` values: 1..VIEW_ACT are parameter slots (vertical drag, slots run to 150); VIEW_ACT and up are viewport drags
 const VIEW_ACT: i32 = 1000;
 const ACT_X1: i32 = VIEW_ACT + 1;
@@ -128,6 +128,7 @@ enum MenuKind {
     /// shaper list of band `b`
     Shape(usize),
     Size,
+    Panel,
     Preset,
     /// colour scheme list (the icon's right-click menu)
     Palette,
@@ -559,19 +560,53 @@ impl<'a> Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A 4-band compressor with waveshaping saturator and 5-band EQ.", "For surgical baking intentions :3"],
-    &["Set the crossover ranges with [XOV1] to [XOV3] (12, 24, 48 and 96 dB slopes), then drive each band to taste."],
-    &["Use [SIDECHAIN] for dynamic EQ style ducking, then cook hard with waveshaping distortion.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
-    &["Slower [ATTACK] and [RELEASE] suit low frequencies, faster ones suit high frequencies. Each band can squash [DWNWARD], lift [UPWARD] or do both with [UP/DWN]."],
-    &["Refine tone with the post-compressor 5-band [EQ], or sculpt with notch, bandpass and allpass blended against the dry signal with [EQ MIX]."],
-    &["== Spectrum Viewport ==", "Accent: gain reduction vs dry", "Inverted accent: gain increase vs dry"],
-    &["== Band Handles ==", "Top horizontal bar: in/out gain difference", "Vertical bar above it: gain increase (upward compression)", "Vertical bar below it: gain reduction"],
+    &[
+        "A 4-band compressor with waveshaping saturator and 5-band EQ.",
+        "For surgical baking intentions :3",
+    ],
+    &[
+        "[XOV1 Slider] to [XOV3 Slider] set the crossover ranges, with 12, 24, 48 and 96 dB slopes.",
+        "Each band has its own drive.",
+    ],
+    &[
+        "[SIDECHAIN Button] gives dynamic EQ style ducking.",
+        "Waveshaping distortion cooks hard.",
+        "[Click] the top-right pencil icon to enter custom draw mode",
+        "[Click] the lower-right [SAT Value] to auto-match the gain",
+    ],
+    &[
+        "Slower [ATTACK Slider] and [RELEASE Slider] settings suit low frequencies, faster ones suit high frequencies.",
+        "Each band has its own compressor mode:",
+        "- [DWNWARD]: squashes",
+        "- [UPWARD]: lifts",
+        "- [UP/DWN]: does both",
+    ],
+    &[
+        "The [EQ Button] opens the post-compressor 5-band EQ, for refining the tone or sculpting with notch, bandpass and allpass.",
+        "[EQ MIX Slider] blends it against the dry signal.",
+    ],
+    &[
+        "== Spectrum Viewport ==",
+        "Accent: gain reduction vs dry",
+        "Inverted accent: gain increase vs dry",
+    ],
+    &[
+        "== Band Handles ==",
+        "Top horizontal bar: in/out gain difference",
+        "Vertical bar above it: gain increase (upward compression)",
+        "Vertical bar below it: gain reduction",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Click] a band's GR meter to cycle its range", "[Click] the output meter to reset its peak and clip readout"];
+const ABOUT_MISC: &[&str] = &[
+    "[Click] a band's [GR Meter] to cycle its range",
+    "[Click] the output meter to reset its peak and clip readout",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1.3", &["UI SCALE goes down to 75%.", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
     ("v0.1.2", &["Two new shapers, Ratio 2:1 and Ratio 4:1, and an ASYM per band that evens out lopsided saturation.", "Level and frequency guides on the main view.", "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.", "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.", "The draw view shows the stretch of the curve the signal reaches."]),
     ("v0.1.1", &["The draw view takes 20 points (was 10) and gets an EVEN tool next to ODD: it mirrors the drawn half across the Y axis.", "Buttons and switches light up under the pointer, and the header has a redrawn icon with the version next to the name.", "CPU use at the default settings is about a third of before: faster oversampling filters in every band's saturator."]),
     ("v0.1", &[
@@ -766,6 +801,13 @@ impl<'a> Gui<'a> {
     }
 
     // ------------------------------------------------------------------ window size
+    /// RESET SCALE (right-click on the bare panel): ask the host for the current size again, even unchanged, so the window
+    /// and its pixel buffer are rebuilt at the screen's current backing scale (after a Mac wakes, or a move between screens).
+    fn reset_scale(&mut self) {
+        let sz = self.env.params.editor_state.size();
+        self.env.params.editor_state.set_requested_size(sz);
+    }
+
     fn cur_scale(&self) -> f32 {
         self.env.params.editor_state.size().0 as f32 / super::W
     }
@@ -1438,7 +1480,7 @@ impl<'a> Gui<'a> {
             let (lo, hi) = (ho.min(hd), ho.max(hd));
             self.setc(false);
             if solid && lo > 0.0 {
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - lo, 1.0, lo);
             }
             if hi > lo {
                 // between output and dry: accent = the compressor took it away, inverted accent = output is above dry
@@ -1447,7 +1489,7 @@ impl<'a> Gui<'a> {
                 } else {
                     self.cv.setrgb(inv);
                 }
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - hi, 1.0, hi - lo);
             }
             if !solid {
                 // white stroke along the output spectrum, joined to its neighbour so steep edges stay connected
@@ -1456,7 +1498,7 @@ impl<'a> Gui<'a> {
                     Some(p) => (p.min(ho), p.max(ho)),
                     None => (ho, ho),
                 };
-                self.cv.fill(x + 1.0 + i as f32, y + h - 1.0 - b, 1.0, (b - a).max(1.0));
+                self.cv.plot(x + 1.0 + i as f32, y + h - 1.0 - b, 1.0, (b - a).max(1.0));
             }
             prev = Some(ho);
         }
@@ -1912,6 +1954,7 @@ impl<'a> Gui<'a> {
                 match kind {
                     MenuKind::Shape(band) => self.click_set(band_base(band) + SHAPE, id as f32),
                     MenuKind::Size => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
+                    MenuKind::Panel => self.reset_scale(),
                     MenuKind::Preset => self.preset_action(id),
                     MenuKind::Slope(k) => self.click_set(XOV_SLOPE[k], id as f32),
                     MenuKind::Palette if id >= 1000 => self.set_light(!self.light),
@@ -2453,7 +2496,7 @@ impl<'a> Gui<'a> {
             self.cell1(o + TONE, sat_x, rows[0] + 18.0, CELL_W, 20.0, "TONE");
             self.cell1(o + HP, sat_x, rows[1], CELL_W, 19.0, "HP");
             self.cell1(o + LP, sat_x, rows[1] + 18.0, CELL_W, 20.0, "LP");
-            self.cell(o + SAT_MIX, sat_x, rows[2], CELL_W, CELL_H, "SAT MIX");
+            self.cell_mix(o + SAT_MIX, sat_x, rows[2], CELL_W, CELL_H, "SAT MIX");
             self.cell_o(o + SAT_GAIN, sat_x, rows[3], CELL_W, CELL_H, "SAT GAIN");
             // band level after the saturator, in the gap between the saturator and compressor sections
             self.draw_vu(sat_x + CELL_W + 8.0, y0, 24.0, ph);
@@ -2464,7 +2507,7 @@ impl<'a> Gui<'a> {
         }
         if self.app.editing() {
             // theme editor: its cells take the compressor section (4 x 3 grid)
-            self.theme_cells(CellGrid { x0: VX + VW - (3.0 * CELL_W + 12.0) - (CELL_W + 6.0), y0, cw: CELL_W, ch: CELL_H, px: CELL_W + 6.0, py: CELL_P });
+            self.theme_cells(CellGrid { x0: VX + VW - (3.0 * CELL_W + 12.0) - (CELL_W + 6.0), y0, cw: CELL_W, ch: CELL_H, px: CELL_W + 6.0, py: CELL_P, rows4: false });
             return;
         }
         // compressor: 3 columns x 4 rows
@@ -2491,6 +2534,8 @@ impl<'a> Gui<'a> {
                 } else if *off == FF_FB && self.sget(SC_ON) > 0.5 {
                     // KEY MIX stands in for FF>FB while the sidechain is on (one global value for all bands)
                     self.cell(SC_MIX, cx, rows[r], CELL_W, CELL_H, "KEY MIX");
+                } else if *off == COMP_MIX {
+                    self.cell_mix(o + off, cx, rows[r], CELL_W, CELL_H, lbl);
                 } else {
                     self.cell(o + off, cx, rows[r], CELL_W, CELL_H, lbl);
                 }
@@ -2551,7 +2596,7 @@ impl<'a> Gui<'a> {
         }
         self.diff_box(RX, y0 + CELL_P, RW, CELL_H);
         self.help_area("in_out", RX, y0 + CELL_P, RW, CELL_H);
-        self.cell(5, RX, y0 + 2.0 * CELL_P, RW, CELL_H, "MIX");
+        self.cell_mix(5, RX, y0 + 2.0 * CELL_P, RW, CELL_H, "MIX");
         self.cell_o(6, RX, y0 + 3.0 * CELL_P, RW, CELL_H, "OUT GAIN");
     }
 
@@ -2846,7 +2891,7 @@ impl<'a> Gui<'a> {
         let x = VX + EQ_P * 5.0;
         self.cell(EQ_PIVOT, x, y0, EQ_PW, CELL_H, "PIVOT");
         self.cell(EQ_TILT, x, y0 + CELL_P, EQ_PW, CELL_H, "TILT");
-        self.cell(EQ_MIX, x, y0 + 2.0 * CELL_P, EQ_PW, CELL_H, "EQ MIX");
+        self.cell_mix(EQ_MIX, x, y0 + 2.0 * CELL_P, EQ_PW, CELL_H, "EQ MIX");
         self.cell_o(EQ_GAIN, x, y0 + 3.0 * CELL_P, EQ_PW, CELL_H, "EQ GAIN");
     }
 
@@ -3079,6 +3124,12 @@ impl<'a> Gui<'a> {
         self.cell1(4, RX, BAND_Y, RW, 16.0, "L.AHEAD");
         self.out_column(CELLS_Y);
         self.help_area("ui_scale", crate::gui::W - 16.0, crate::gui::H - 16.0, 16.0, 16.0);
+        // a right-click on the bare panel: the panel menu (RESET SCALE; more items in later releases)
+        if self.bg_rpress() && self.menu.is_none() && !self.app.editing() {
+            let (mx, my) = (self.mx, self.my);
+            let items = vec![MItem { label: "RESET SCALE".into(), kind: 0, id: 0 }];
+            self.menu = Some(Menu { kind: MenuKind::Panel, x: mx, y: my, items, checked: -1, scroll: 0 });
+        }
         self.menu_draw();
         self.help_draw();
         self.poll_dialog();
@@ -3106,6 +3157,8 @@ impl<'a> Gui<'a> {
         let ring = self.env.shared.meter.clone();
         let dt = (self.now - self.meter_t).clamp(0.0, 0.25);
         self.meter_t = self.now;
+        // audio-time counter for the pending writes (kit.rs `audio`: stands still while the host bypasses us)
+        self.kit.audio = Some(ring.head());
         self.meter.update(ring.head(), dt, 1.0 / satcomp_dsp::ScopeRing::BUCKET_S, |i, c| ring.get(i)[c]);
     }
 

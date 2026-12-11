@@ -3,7 +3,7 @@
 
 A4, solid black pages, white Fira Sans (Fonts/Fira_Sans). Needs `pip install weasyprint markdown` (and pango: `brew install pango`;
 on macOS run with DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib). Usage: build.py [Plugin ...]  (default: all)
-The section "## Notes to check ..." is the author's review list and is dropped from the PDF.
+The section "## Notes to check ..." is the author's review list and is dropped from the PDF. Layout rules: ../CONVENTION.md.
 """
 import pathlib, re, sys
 import markdown
@@ -47,6 +47,7 @@ tr { page-break-inside: avoid; }
 td:first-child { white-space: nowrap; font-weight: 700; }
 .hero, .flow { position: relative; margin: 4mm 0 5mm; page-break-inside: avoid; }
 .tagline { color: #bbb; margin: -2mm 0 4mm; }
+h2.first { page-break-before: always; margin-top: 0; }
 """
 
 def split_front(text):
@@ -61,14 +62,15 @@ def build(md_path):
     body = re.sub(r"^# %s [0-9.]+$" % re.escape(meta["title"]), "# %s %s" % (meta["title"], meta["version"]), body, count=1, flags=re.M)
     html = markdown.markdown(body, extensions=["tables", "fenced_code"])
     html = figures.expand(html)
-    # the tagline goes right under the first heading
-    html = html.replace("</h1>", "</h1>\n<p class='tagline'>%s</p>" % meta.get("tagline", ""), 1)
+    # page 1 = title, intro, hero and the at-a-glance list; the first section ("1. The idea") always opens page 2
+    # (docs/manual/CONVENTION.md). The front-matter tagline is metadata only: it is not printed.
+    html = html.replace("<h2>", "<h2 class='first'>", 1)
     css = CSS % {"f": FONTS.as_uri(), "title": meta["title"], "version": "v" + meta["version"]}
     out = md_path.with_name("%s-Manual-v%s.pdf" % (meta["title"], meta["version"]))
     HTML(string="<html><body>%s</body></html>" % html, base_url=str(md_path.parent) + "/").write_pdf(out, stylesheets=[__import__("weasyprint").CSS(string=css)])
     print("wrote", out.name)
 
 if __name__ == "__main__":
-    names = sys.argv[1:] or ["SatComp", "SatXComp", "SatLim", "SatDiff", "SatEQ", "SatFilt"]
+    names = sys.argv[1:] or ["SatComp", "SatXComp", "SatLim", "SatDiff", "SatEQ", "SatFilt", "SatGate", "SatVerb"]
     for n in names:
         build(MANUAL / n / (n + ".md"))

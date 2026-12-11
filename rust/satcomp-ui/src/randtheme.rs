@@ -5,6 +5,10 @@
 //! * accent against UI (after the hues are known): a perceptual distance of at least `MIN_SEP` in OKLab, and when both carry
 //!   colour, hues at least `MIN_HUE` degrees apart, so a bright green UI never meets a bright cyan accent.
 //! Both modes share the three hues; light mode swaps the lightness roles (light background, dark UI, a deeper accent).
+//!
+//! The Preferences page's DICE RANGE (`wild`, 0..1, global in prefs.json) opens the gate: 0 is the gate above; toward 1 the
+//! chroma and lightness ranges widen to the whole space, the vivid share rises and every threshold relaxes, until at 1 no
+//! check is left (true random, legible or not).
 
 /// WCAG contrast of the UI colour on the background.
 pub const MIN_UI: f32 = 7.0;
@@ -109,16 +113,28 @@ fn hue_gap(a: f32, b: f32) -> f32 {
 
 /// Whether a (background, UI, accent) triple passes every legibility check.
 pub fn legible(bg: [f32; 3], ui: [f32; 3], acc: [f32; 3]) -> bool {
-    if contrast(ui, bg) < MIN_UI || contrast(acc, bg) < MIN_ACC {
+    legible_w(bg, ui, acc, 0.0)
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// `legible` with the thresholds relaxed by `wild` (0 = the full gate, 1 = every triple passes).
+fn legible_w(bg: [f32; 3], ui: [f32; 3], acc: [f32; 3], wild: f32) -> bool {
+    if wild >= 1.0 {
+        return true;
+    }
+    if contrast(ui, bg) < lerp(MIN_UI, 1.0, wild) || contrast(acc, bg) < lerp(MIN_ACC, 1.0, wild) {
         return false;
     }
     let (ou, oa) = (srgb_to_oklab(ui), srgb_to_oklab(acc));
     let sep = ((ou[0] - oa[0]).powi(2) + (ou[1] - oa[1]).powi(2) + (ou[2] - oa[2]).powi(2)).sqrt();
-    if sep < MIN_SEP {
+    if sep < MIN_SEP * (1.0 - wild) {
         return false;
     }
     let ((cu, hu), (ca, ha)) = (chroma_hue(ui), chroma_hue(acc));
-    !(cu > CHROMATIC && ca > CHROMATIC && hue_gap(hu, ha) < MIN_HUE)
+    !(cu > CHROMATIC && ca > CHROMATIC && hue_gap(hu, ha) < MIN_HUE * (1.0 - wild))
 }
 
 fn flat(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 9] {
@@ -128,25 +144,43 @@ fn flat(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 9] {
 /// A random scheme from `seed`: (dark, light), each [bg, ui, accent] as 9 floats. Every candidate goes through `legible` in
 /// both modes; after 400 misses (practically never) it falls back to a fixed safe scheme.
 pub fn random_scheme(seed: u64) -> ([f32; 9], [f32; 9]) {
+    random_scheme_w(seed, 0.0)
+}
+
+/// `random_scheme` with the gate opened by `wild` (0..1, see the module notes). 0 gives exactly `random_scheme`'s rolls.
+pub fn random_scheme_w(seed: u64, wild: f32) -> ([f32; 9], [f32; 9]) {
+    let k = wild.clamp(0.0, 1.0);
     let mut r = Rng(seed | 1);
+    // a range widened toward the whole span (lo..hi of the axis) as the gate opens
+    let pick = |r: &mut Rng, lo: f32, hi: f32, full: (f32, f32)| r.range(lerp(lo, full.0, k), lerp(hi, full.1, k));
+    const LF: (f32, f32) = (0.0, 1.0);
+    const CF: (f32, f32) = (0.0, 0.37);
     // two moods, chosen once per roll (the retries stay in it, so the stricter vivid candidates are not crowded out): about
     // 40 % vivid (saturated background, UI and accent, the UI a little less light so it can hold colour; sRGB caps what it
     // can show), the rest pastel / midrange. The legibility checks are the same for both.
-    let vivid = r.next() < VIVID;
+    let vivid = r.next() < lerp(VIVID, 1.0, k);
     for _ in 0..400 {
         let (hb, hu, ha) = (r.range(0.0, 360.0), r.range(0.0, 360.0), r.range(0.0, 360.0));
         let (cb, cu, ca) = if vivid {
-            (r.range(0.06, 0.14), r.range(0.12, 0.30), r.range(0.20, 0.37))
+            (pick(&mut r, 0.06, 0.14, CF), pick(&mut r, 0.12, 0.30, CF), pick(&mut r, 0.20, 0.37, CF))
         } else {
-            (r.range(0.0, 0.07), r.range(0.0, 0.14), r.range(0.12, 0.26))
+            (pick(&mut r, 0.0, 0.07, CF), pick(&mut r, 0.0, 0.14, CF), pick(&mut r, 0.12, 0.26, CF))
         };
         // lightness: vivid rolls sit where sRGB holds the most chroma (a less dark background, a less light UI, a deeper accent)
-        let (bg_l, ui_l, acc_l) = if vivid { (r.range(0.17, 0.31), r.range(0.76, 0.90), r.range(0.58, 0.76)) } else { (r.range(0.13, 0.30), r.range(0.82, 0.97), r.range(0.64, 0.82)) };
+        let (bg_l, ui_l, acc_l) = if vivid {
+            (pick(&mut r, 0.17, 0.31, LF), pick(&mut r, 0.76, 0.90, LF), pick(&mut r, 0.58, 0.76, LF))
+        } else {
+            (pick(&mut r, 0.13, 0.30, LF), pick(&mut r, 0.82, 0.97, LF), pick(&mut r, 0.64, 0.82, LF))
+        };
         // dark: a dark background, a light UI colour, a mid-light saturated accent
         let d = (oklch_to_srgb(bg_l, cb, hb), oklch_to_srgb(ui_l, cu, hu), oklch_to_srgb(acc_l, ca, ha));
         // light: the same hues with the lightness roles swapped
-        let l = (oklch_to_srgb(r.range(0.90, 0.98), cb * 0.6, hb), oklch_to_srgb(r.range(0.18, 0.36), cu, hu), oklch_to_srgb(r.range(0.42, 0.58), ca, ha));
-        if legible(d.0, d.1, d.2) && legible(l.0, l.1, l.2) {
+        let l = (
+            oklch_to_srgb(pick(&mut r, 0.90, 0.98, LF), cb * lerp(0.6, 1.0, k), hb),
+            oklch_to_srgb(pick(&mut r, 0.18, 0.36, LF), cu, hu),
+            oklch_to_srgb(pick(&mut r, 0.42, 0.58, LF), ca, ha),
+        );
+        if legible_w(d.0, d.1, d.2, k) && legible_w(l.0, l.1, l.2, k) {
             return (flat(d.0, d.1, d.2), flat(l.0, l.1, l.2));
         }
     }
@@ -194,6 +228,27 @@ mod tests {
             })
             .count();
         assert!(vivid > 125, "only {vivid} of 500 rolls are vivid");
+    }
+
+    #[test]
+    fn wild_zero_is_the_safe_gate_and_the_range_widens() {
+        for seed in 0..200u64 {
+            let s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            assert_eq!(random_scheme(s), random_scheme_w(s, 0.0));
+        }
+        // fully open: no fallback, and plenty of rolls the safe gate would refuse
+        let refused = (0..300u64)
+            .filter(|s| {
+                let (d, _) = random_scheme_w(s.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x77, 1.0);
+                assert!(d.iter().all(|v| (0.0..=1.0).contains(v)));
+                let (bg, ui, acc) = tri(&d);
+                !legible(bg, ui, acc)
+            })
+            .count();
+        assert!(refused > 150, "only {refused} of 300 wild rolls fail the safe gate");
+        // halfway still finds a scheme without falling back
+        let fell = (0..300u64).filter(|s| random_scheme_w(s.wrapping_mul(0x9E37_79B9_7F4A_7C15), 0.5).0[6] == 1.0).count();
+        assert!(fell < 3, "{fell} half-open rolls fell back");
     }
 
     #[test]

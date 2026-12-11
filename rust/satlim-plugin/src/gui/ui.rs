@@ -18,6 +18,7 @@ enum MenuKind {
     Shape,
     Palette,
     Size,
+    Panel,
     Preset,
     ClipType,
 }
@@ -41,7 +42,7 @@ const MENU_ROWS: usize = 18;
 const MENU_ROW_H: f32 = 14.0;
 
 /// Window scale steps (percent of the W x H base size).
-const SIZES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+const SIZES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 struct Menu {
     kind: MenuKind,
@@ -456,19 +457,61 @@ impl<'a> DerefMut for Gui<'a> {
 
 /// About page copy (docs/abouttextcopy.md). Each inner slice is one paragraph, each string one source line.
 const ABOUT_TEXT: &[&[&str]] = &[
-    &["A 2-stage clipper/limiter with waveshaping saturator.", "When you need to nuke it from orbit B)"],
-    &["Use [Tube] with low [DRIVE] for warm saturation, opt for destruction with [Tri Fold], or annihilate with a custom asymmetric waveshape.", "[Click] the top-right pencil icon to enter custom draw mode", "[Click] the lower-right [SAT] value to auto-match the gain"],
-    &["[CLIP] and [LIMIT] switch each stage: the clipper alone, the limiter alone, or the clipper ahead of the limiter."],
-    &["With both on, the [CLIP] row sets the clip point against the ceiling: below 0 the clipper bricks more transients, above 0 the limiter takes them. [CLIP TYPE] picks the bite ([HARD CLIP], [SOFT CLIP], [2:1], [4:1]) and [KNEE] rounds the bend."],
-    &["Turn on [LOOKAHEAD] for brickwall, true peak limiting. Lowering [THRESH] chews the input signal deeper."],
-    &["A shorter [RELEASE] gives a denser, punchier result while introducing distortion artifacts, a longer one is smoother with lower distortion. [AUTO] lets the material decide."],
-    &["== Meters ==", "[SAT] / [GR] / [OUT]: saturator output, gain reduction, final output", "On [GR]: solid = limiter gain reduction, hatched = clipper gain reduction"],
+    &[
+        "A 2-stage clipper/limiter with waveshaping saturator.",
+        "Listen once, brick thrice.",
+        "The only way to be sure is to nuke it from orbit B)",
+    ],
+    &[
+        "Shaper starting points:",
+        "- [Tube] with low [DRIVE Slider]: warm saturation",
+        "- [Tri Fold]: destruction",
+        "- a custom asymmetric waveshape: annihilation",
+        "[Click] the top-right pencil icon to enter custom draw mode",
+        "[Click] the lower-right [SAT Value] to auto-match the gain",
+    ],
+    &[
+        "[CLIP Button] and [LIMIT Button] switch each stage:",
+        "- the clipper alone",
+        "- the limiter alone",
+        "- the clipper ahead of the limiter",
+    ],
+    &[
+        "With both stages on, the [CLIP Slider] sets the clip point against the ceiling:",
+        "- below 0: the clipper bricks more transients",
+        "- above 0: the limiter takes them",
+        "[CLIP TYPE Selector] picks the bite: [HARD CLIP], [SOFT CLIP], [2:1] or [4:1].",
+        "[KNEE Slider] rounds the bend.",
+    ],
+    &[
+        "[LOOKAHEAD Button] enables brickwall, true peak limiting.",
+        "Lowering [THRESH Slider] chews the input signal deeper.",
+    ],
+    &[
+        "A shorter [RELEASE Slider] gives a denser, punchier result while introducing distortion artifacts.",
+        "A longer one is smoother with lower distortion.",
+        "[AUTO Button] lets the material decide.",
+    ],
+    &[
+        "[EL MATCH Button] turns the output down to the dry signal's loudness.",
+        "[BYPASS Button] then compares the sound, not the level.",
+        "It only turns down, and it is never saved: a listening aid like [DELTA Button].",
+    ],
+    &[
+        "== Meters ==",
+        "[SAT] / [GR] / [OUT]: saturator output, gain reduction, final output",
+        "On [GR]: solid = limiter gain reduction, hatched = clipper gain reduction",
+    ],
 ];
 /// Lines under the shared Misc Controls block on the About page.
-const ABOUT_MISC: &[&str] = &["[Click] a meter to cycle its range"];
+const ABOUT_MISC: &[&str] = &[
+    "[Click] a meter to cycle its range",
+    "[Right-click] an empty part of the panel: [RESET SCALE Option]",
+];
 
 /// Changelog, newest first. Keep each entry to two short sentences or fewer.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.3.0", &["UI SCALE goes down to 75%.", "EL MATCH (where the OVERSAMPLE label was) turns the output down to the input's loudness, never up, to compare by ear without the level jump. It is a listening switch like DELTA, never saved.", "Lines and boxes are pixel-sharp at every UI scale (1 or 2 screen pixels).", "MIX shows its amount as a faint fill behind the value, and OUT GAIN is a lit block.", "The theme editor keeps a live preview of the display, and the keyboard popup takes typing from the computer keyboard (in REAPER, enable Send all keyboard input to plug-in in the FX window).", "Right-click an empty part of the panel for RESET SCALE: it redraws the window at the screen's current scale (after a Mac wakes, or a move to another screen).", "The saturator settles faster and cleaner after silence and uses less CPU while idle. New factory presets."]),
     ("v0.2.0", &["New clipper / limiter section: CLIP and LIMIT switch each stage (either, both or neither), the CLIP row sets the clip point -6 to +6 dB against the ceiling, and CLIP TYPE picks HARD CLIP, SOFT CLIP, 2:1 or 4:1 with a KNEE.", "RELEASE runs 5 to 500 ms, with AUTO in its corner (the slider locks while it is on).", "Two new shapers, Ratio 2:1 and Ratio 4:1, one ASYM for the saturator, and level guides on the scope.", "A help overlay: click ? at the end of the preset bar, then point at any control for a short description of it.", "Preferences: a sans-serif mode for the UI font (FONT MONO | SANS) with its own face for the numbers, and a STARTUP SCALE every new instance opens at. Shift + click on the logo rolls a random colour scheme and font.", "The draw view shows the stretch of the curve the signal reaches."]),
     ("v0.1.1", &["The draw view takes 20 points (was 10) and gets an EVEN tool next to ODD: it mirrors the drawn half across the Y axis.", "Buttons and switches light up under the pointer, and the header has a redrawn icon with the version next to the name.", "The saturator and the limiter's oversampling filters are faster, so it uses less CPU with the same sound."]),
     ("v0.1", &["First version: the SatComp saturator, an oversampled clipper (CLIP, x1 to x8) and a true-peak brickwall limiter with a transient scope.", "L.AHEAD off gives a zero-latency limiter. OUT GAIN sits after the limiter on purpose.", "The limiter and the TRU.PK readout detect true peaks at 8x, with L.AHEAD on or off, so inter-sample peaks of a clipped or folded signal are caught. Bypass is a plain bypass."]),
@@ -1198,6 +1241,13 @@ impl<'a> Gui<'a> {
 
 
     // ------------------------------------------------------------------ window size
+    /// RESET SCALE (right-click on the bare panel): ask the host for the current size again, even unchanged, so the window
+    /// and its pixel buffer are rebuilt at the screen's current backing scale (after a Mac wakes, or a move between screens).
+    fn reset_scale(&mut self) {
+        let sz = self.env.params.editor_state.size();
+        self.env.params.editor_state.set_requested_size(sz);
+    }
+
     fn cur_scale(&self) -> f32 {
         self.env.params.editor_state.size().0 as f32 / W
     }
@@ -1282,6 +1332,7 @@ impl<'a> Gui<'a> {
                                 MenuKind::Shape => 0,
                                 MenuKind::Palette => 1,
                                 MenuKind::Size => 2,
+                                MenuKind::Panel => 9,
                                 MenuKind::Preset => 3,
                                 MenuKind::ClipType => 4,
                             }));
@@ -1304,6 +1355,7 @@ impl<'a> Gui<'a> {
                     1 if id >= 1000 => self.set_light(!self.light),
                     1 => self.set_pal(id as usize),
                     2 => self.request_scale(SIZES[(id as usize).min(SIZES.len() - 1)]),
+                    9 => self.reset_scale(),
                     4 => self.click_set(30, id as f32),
                     _ => self.preset_action(id),
                 }
@@ -1804,13 +1856,13 @@ impl<'a> Gui<'a> {
             // takes the place of the sat cells
             let mh = if editing { 146.0 } else { 282.0 };
             if editing {
-                self.theme_cells(CellGrid { x0: 10.0, y0: 368.0, cw: 62.0, ch: 38.0, px: 68.0, py: 42.0 });
+                self.theme_cells(CellGrid { x0: 10.0, y0: 368.0, cw: 62.0, ch: 38.0, px: 68.0, py: 42.0, rows4: false });
             } else {
                 self.cell(2, 10.0, 368.0, 62.0, 38.0, "DRIVE");
                 self.cell2(3, 33, 78.0, 368.0, 62.0, 38.0, "BIAS", "ASYM");
                 self.cell2(4, 5, 10.0, 410.0, 62.0, 38.0, "HP", "LP");
                 self.cell(6, 78.0, 410.0, 62.0, 38.0, "TONE");
-                self.cell(25, 10.0, 452.0, 62.0, 38.0, "SAT MIX");
+                self.cell_mix(25, 10.0, 452.0, 62.0, 38.0, "SAT MIX");
                 self.cell_o(27, 78.0, 452.0, 62.0, 38.0, "SAT GAIN");
             }
             // sat out, GR and output meters
@@ -1824,12 +1876,16 @@ impl<'a> Gui<'a> {
         self.set_dk(1.0);
         let (cx, cw) = (232.0, 98.0);
         if !ab {
-            // OVERSAMPL sits on the shape selector's row, centred over the meter bars; x1..x8 share that row at the column width
-            self.cv.set_font(1);
-            self.set_dk(if byp { 0.5 } else { 1.0 }); // full UI colour like the other components, dimmed on bypass like them
-            self.setc(false);
-            self.cv.textc(146.0, 192.0, 78.0, "OVERSAMPLE");
-            self.help_area("oversample", 146.0, 188.0, 78.0, 16.0);
+            // EQUAL LOUDNESS MATCH sits on the shape selector's row over the meter bars (0.3: in the old OVERSAMPLE label's place);
+            // lit while on, showing the gain it takes off. x1..x8 share that row at the column width
+            self.set_dk(if byp { 0.5 } else { 1.0 }); // dimmed on bypass like the other components
+            let el = sh.el_on.load(Ordering::Relaxed);
+            let el_db = sh.el_db.load(Ordering::Relaxed);
+            let el_lbl = if el && el_db < -0.05 { format!("EL {:.1}", el_db) } else { "EL MATCH".to_string() };
+            if self.btn(146.0, 188.0, 78.0, 16.0, &el_lbl, el as u8) {
+                sh.el_on.store(!el, Ordering::Relaxed);
+            }
+            self.help_area("EL MATCH", 146.0, 188.0, 78.0, 16.0);
             self.set_dk(if byp { 0.5 } else { 1.0 });
             let os_i = (self.sget(7) + 0.5).floor() as i32;
             for i in 0..4 {
@@ -1897,6 +1953,12 @@ impl<'a> Gui<'a> {
 
         self.resize_grip();
         self.help_area("ui_scale", W - 16.0, H - 16.0, 16.0, 16.0);
+        // a right-click on the bare panel: the panel menu (RESET SCALE; more items in later releases)
+        if self.bg_rpress() && self.menu.is_none() && !self.app.editing() {
+            let (mx, my) = (self.mx, self.my);
+            let items = vec![MItem { label: "RESET SCALE".into(), kind: 0, id: 0 }];
+            self.menu = Some(Menu { kind: MenuKind::Panel, x: mx, y: my, items, checked: -1, scroll: 0 });
+        }
         self.menu_draw();
         self.help_draw();
         self.poll_dialog();
@@ -1922,6 +1984,8 @@ impl<'a> Gui<'a> {
         let ring = self.env.shared.meter.clone();
         let dt = (self.now - self.meter_t).clamp(0.0, 0.25);
         self.meter_t = self.now;
+        // audio-time counter for the pending writes (kit.rs `audio`: stands still while the host bypasses us)
+        self.kit.audio = Some(ring.head());
         self.meter.update(ring.head(), dt, 1.0 / satcomp_dsp::ScopeRing::BUCKET_S, |i, c| ring.get(i)[c]);
     }
 

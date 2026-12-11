@@ -48,7 +48,12 @@ pub struct Shared {
     pub sat_result_new: AtomicBool,
     // UI -> audio
     pub delta_on: AtomicBool,
+    /// EQUAL LOUDNESS MATCH on (a monitor like DELTA, not saved)
+    pub el_on: AtomicBool,
     pub sat_req: AtomicBool,
+    // audio -> UI
+    /// EL MATCH: the gain it applies, dB
+    pub el_db: AtomicF32,
 }
 
 impl Shared {
@@ -72,7 +77,9 @@ impl Shared {
             sat_result: AtomicF32::new(0.0),
             sat_result_new: AtomicBool::new(false),
             delta_on: AtomicBool::new(false),
+            el_on: AtomicBool::new(false),
             sat_req: AtomicBool::new(false),
+            el_db: AtomicF32::new(0.0),
         }
     }
 }
@@ -167,6 +174,7 @@ impl Plugin for SatLim {
             context.set_latency_samples(lat);
         }
         self.engine.delta_on = sh.delta_on.load(Ordering::Relaxed);
+        self.engine.el_on = sh.el_on.load(Ordering::Relaxed);
         if sh.sat_req.swap(false, Ordering::Relaxed) {
             self.engine.request_sat_match();
         }
@@ -192,6 +200,7 @@ impl Plugin for SatLim {
         sh.sat_vz.store(e.sat_vz as f32, Ordering::Relaxed);
         sh.fms.store(e.fms as f32, Ordering::Relaxed);
         sh.sat_db.store(e.sat_db as f32, Ordering::Relaxed);
+        sh.el_db.store(e.el_db() as f32, Ordering::Relaxed);
         sh.sat_meas.store(e.sat_matching(), Ordering::Relaxed);
         sh.sat_mt.store(e.sat_match_progress() as f32, Ordering::Relaxed);
         if let Some(v) = e.take_sat_result() {

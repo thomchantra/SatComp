@@ -242,9 +242,15 @@ fn script() -> Vec<(String, u64)> {
     r.click("shape_prev", 18.0, 42.0);
 
     // oversampling, sidechain, bypass, delta, gain match
-    r.click("os_x2", 192.0, 42.0);
-    r.click("os_x4", 232.0, 42.0);
-    r.click("os_x1", 172.0, 42.0);
+    r.click("os_x2", 230.0, 42.0);
+    r.click("os_x4", 258.0, 42.0);
+    r.click("os_x1", 202.0, 42.0);
+    // SAT off (the sat module dims) and on again; THRESH dragged on the level meter, then reset by double-click
+    r.click("sat_off", 168.0, 42.0);
+    r.click("sat_on", 168.0, 42.0);
+    r.drag("thresh_meter_drag", 146.0, 250.0, 220.0, 4);
+    r.click("thresh_meter_dbl_a", 146.0, 250.0);
+    r.click("thresh_meter_dbl_b", 146.0, 250.0);
     r.click("sidechain_on", 314.0, 42.0);
     r.idle("sidechain_idle", 3, 0.05);
     r.drag("sc_gain_drag", 190.0, 175.0, 160.0, 3);
@@ -335,7 +341,7 @@ fn script() -> Vec<(String, u64)> {
     r.click("appearance_font_pick", 330.0, 100.0);
     r.click("appearance_font_pick2", 330.0, 140.0);
     // the sans mode (FONT MONO | SANS): the rest of the script draws with a sans UI face and its numerals face
-    r.click("appearance_sans", 133.0, 213.0);
+    r.click("appearance_sans", 133.0, 193.0);
     r.idle("appearance_sans_idle", 2, 0.05);
     r.click("about_tab_changelog", 300.0, 42.0);
     r.idle("changelog_idle", 2, 0.05);
@@ -446,10 +452,10 @@ fn the_font_mode_switch_packs_the_ui_and_numerals_faces() {
     r.click("prefs", 180.0, 42.0);
     r.idle("prefs_idle", 2, 0.05);
     assert_eq!(r.params.font.load(Relaxed), 0, "Fira Code, mono");
-    r.click("sans", 133.0, 213.0);
+    r.click("sans", 133.0, 193.0);
     assert_eq!(r.params.font.load(Relaxed) as usize, font_pack(SANS_START, 0));
     assert_eq!(font_unpack(r.params.font.load(Relaxed) as i64), (SANS_START, 0), "Hanken Grotesk + Fira Code");
-    r.click("mono", 86.0, 213.0);
+    r.click("mono", 86.0, 193.0);
     assert_eq!(r.params.font.load(Relaxed), 0, "back to Fira Code alone");
 }
 

@@ -1,7 +1,8 @@
 SatComp suite @VER@ - installation (Windows)
 ============================================
 
-This zip holds all six plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
+This zip holds all eight plug-ins as VST3 and CLAP, one joint manual (PDF) and an experimental
+command-line renderer (CLI/). The plug-ins:
 
   SatComp   compressor with a waveshaping saturator and EQ
   SatXComp  4-band compressor with a saturator per band
@@ -9,11 +10,14 @@ This zip holds all six plug-ins, as VST3 and CLAP, plus one joint manual (PDF):
   SatDiff   A/B waveshaper saturator with morph and phase colouring
   SatEQ     7-band EQ with saturation and dynamics in every band
   SatFilt   creative filter with a saturator in the loop and modulators
+  SatGate   gate and envelope shaper with a comp-saturator
+  SatVerb   delay, reverb and texture effects in 3 slots, with saturation and a gate
 
 Easiest: the installer script
 -----------------------------
-Unzip the download, then double-click  install.cmd . Windows asks for administrator permission and all six
-plug-ins are copied into C:\Program Files\Common Files\VST3 and \CLAP. Then rescan plug-ins in your host.
+Unzip the download, then double-click  install.cmd . Windows asks for administrator permission and all eight
+plug-ins are copied into C:\Program Files\Common Files\VST3 and \CLAP, in a thomchantra\SatComp subfolder.
+Then rescan plug-ins in your host.
   - Windows may first warn that the file came from the internet (the script is not signed): choose Run.
   - No admin rights? Open a command prompt in the folder and run   install.cmd -User
     (installs into %LOCALAPPDATA%\Programs\Common\VST3 and \CLAP, for you only).
@@ -25,14 +29,26 @@ By hand
 -------
 1. Unzip the download anywhere.
 2. VST3: copy the folders in  VST3\  (satcomp.vst3, satxcomp.vst3, ...) into
-       C:\Program Files\Common Files\VST3\
+       C:\Program Files\Common Files\VST3\thomchantra\SatComp\   (create the folders if needed)
    The .vst3 items are FOLDERS: copy the whole folder, do not open it. Windows asks for administrator
-   permission. No admin rights? Use  %LOCALAPPDATA%\Programs\Common\VST3\  instead; most hosts scan it.
+   permission. No admin rights? Use  %LOCALAPPDATA%\Programs\Common\VST3\thomchantra\SatComp\
+   instead; most hosts scan it.
 3. CLAP: copy the files in  CLAP\  into
-       C:\Program Files\Common Files\CLAP\
-   (or %LOCALAPPDATA%\Programs\Common\CLAP\)
+       C:\Program Files\Common Files\CLAP\thomchantra\SatComp\
+   (or %LOCALAPPDATA%\Programs\Common\CLAP\thomchantra\SatComp\)
    Copy only the plug-ins you want, or all of them.
 4. Rescan plug-ins in your host (or restart it).
+
+Upgrading from a release before v0.6.0
+--------------------------------------
+Plug-ins now live in a thomchantra\SatComp subfolder of the VST3 and CLAP folders. install.cmd removes
+the old copies that sit straight in VST3\ and CLAP\; by hand, delete them yourself, or the host lists
+each plug-in twice.
+
+Command line (experimental)
+---------------------------
+CLI/ holds satcomp, a command-line renderer: it runs audio files through the plug-ins offline, without
+a host (for scripts and agents). It is an experimental beta and nothing installs it: see CLI/README.txt.
 
 Your settings and presets
 -------------------------

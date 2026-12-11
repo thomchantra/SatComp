@@ -9,7 +9,7 @@ use crate::{EqBandParams, EqStageParams};
 use crate::shapers::Curve;
 
 /// Highest UI slot number + 1.
-pub const SLOTS: usize = 72;
+pub const SLOTS: usize = 73;
 
 /// (slot number, id, min, max, default) for every parameter.
 pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
@@ -81,6 +81,7 @@ pub const TABLE: &[(usize, &str, f32, f32, f32)] = &[
     (70, "comp_mode", 0.0, 2.0, 0.0),
     (71, "up_range", 0.0, 24.0, 12.0),
     (68, "lim_on", 0.0, 1.0, 1.0),
+    (72, "sat_on", 0.0, 1.0, 1.0),
 ];
 
 /// Full metadata of every parameter, in the order of `TABLE`.
@@ -153,6 +154,7 @@ pub const SPECS: &[ParamSpec] = &[
     ParamSpec { slot: 70, id: "comp_mode", name: "Comp Mode", kind: Kind::Int, min: 0.0, max: 2.0, default: 0.0, step: 1.0, unit: "", choices: &["down", "up", "both"] },
     ParamSpec { slot: 71, id: "up_range", name: "Range", kind: Kind::Float, min: 0.0, max: 24.0, default: 12.0, step: 0.1, unit: "dB", choices: &[] },
     ParamSpec { slot: 68, id: "lim_on", name: "Limiter", kind: Kind::Bool, min: 0.0, max: 1.0, default: 1.0, step: 1.0, unit: "", choices: &[] },
+    ParamSpec { slot: 72, id: "sat_on", name: "Sat", kind: Kind::Bool, min: 0.0, max: 1.0, default: 1.0, step: 1.0, unit: "", choices: &[] },
 ];
 
 /// Every parameter's plain value (the unit it is displayed in), named by its id.
@@ -226,6 +228,7 @@ pub struct Values {
     pub comp_mode: i32,
     pub up_range: f32,
     pub lim_on: bool,
+    pub sat_on: bool,
 }
 
 impl Default for Values {
@@ -300,6 +303,7 @@ impl Default for Values {
             comp_mode: 0,
             up_range: 12.0f32,
             lim_on: true,
+            sat_on: true,
         }
     }
 }
@@ -376,6 +380,7 @@ impl Values {
             70 => self.comp_mode as f32,
             71 => self.up_range,
             68 => self.lim_on as i32 as f32,
+            72 => self.sat_on as i32 as f32,
             _ => return None,
         })
     }
@@ -453,6 +458,7 @@ impl Values {
             70 => self.comp_mode = (((v - 0.0) / (2.0 - 0.0)).clamp(0.0, 1.0) * (2 - 0) as f32).round() as i32 + 0,
             71 => self.up_range = (((((v - 0.0) / (24.0 - 0.0)).clamp(0.0, 1.0) * (24.0 - 0.0) + 0.0) / 0.1).round() * 0.1).clamp(0.0, 24.0),
             68 => self.lim_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
+            72 => self.sat_on = ((v - 0.0) / (1.0 - 0.0)).clamp(0.0, 1.0) > 0.5,
             _ => return false,
         }
         true
@@ -484,7 +490,7 @@ pub fn to_dsp(v: &Values, curve: Curve) -> crate::Params {
         lookahead_ms: v.lookahead as f64, eq_pre_bypass: v.eq_pre_bypass,
         eq_post_bypass: v.eq_post_bypass, eq_module_bypass: v.eq_module_bypass,
         sc_on: v.sc_on, sc_gain: v.sc_gain as f64, sc_hp: v.sc_hp as f64, sc_lp: v.sc_lp as f64, sc_mix: v.sc_mix as f64,
-        lim_on: v.lim_on,
+        lim_on: v.lim_on, sat_on: v.sat_on,
     }
 }
 

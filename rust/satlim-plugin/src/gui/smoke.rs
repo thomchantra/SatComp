@@ -466,13 +466,13 @@ fn the_font_dropdown_opens_over_the_page_and_picks_a_face() {
         r.frame(vec![]);
     }
     let pal = r.params.palette_v2.load(Relaxed);
-    r.click(150.0, 415.0); // the FONT dropdown
+    r.click(150.0, 395.0); // the FONT dropdown
     assert!(r.st.app.font_open, "the list should be open");
-    r.click(150.0, 352.0); // 8th entry, Victor Mono (the list is 11 rows now), drawn over the scheme list
+    r.click(150.0, 332.0); // 8th entry, Victor Mono (the list is 11 rows now), drawn over the scheme list
     assert_eq!(r.params.font.load(Relaxed), 7, "Victor Mono");
     assert!(!r.st.app.font_open, "picking closes the list");
     assert_eq!(r.params.palette_v2.load(Relaxed), pal, "the click must not reach the scheme list under the open list");
-    r.click(150.0, 415.0);
+    r.click(150.0, 395.0);
     r.click(20.0, 300.0); // a click elsewhere closes it without changing anything
     assert!(!r.st.app.font_open);
     assert_eq!(r.params.font.load(Relaxed), 7);
@@ -694,4 +694,20 @@ fn help_mode_reports_what_is_under_the_pointer() {
 #[ignore]
 fn editor_frame_cost() {
     satcomp_ui::bench::frame_cost("satlim", Rig::new, |r| r.frame(vec![]));
+}
+
+/// 0.3: EQUAL LOUDNESS MATCH in the old OVERSAMPLE label's place, a monitor switch like DELTA (no parameter write).
+#[test]
+fn el_match_toggles_the_monitor_without_writing_parameters() {
+    use std::sync::atomic::Ordering;
+    let mut r = Rig::new();
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    let before = r.host.log.lock().len();
+    r.click(185.0, 196.0);
+    assert!(r.shared.el_on.load(Ordering::Relaxed), "EL MATCH on");
+    r.click(185.0, 196.0);
+    assert!(!r.shared.el_on.load(Ordering::Relaxed), "and off again");
+    assert_eq!(r.host.log.lock().len(), before, "a monitor: nothing written to the host");
 }

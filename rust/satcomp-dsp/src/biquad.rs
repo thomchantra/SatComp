@@ -13,6 +13,14 @@ pub fn bq(s: &mut [f64; 2], c: &Coef, x: f64) -> f64 {
     y
 }
 
+/// Put `s` at the steady state of a constant input `x`: what `bq` reaches after running on `x` long enough (the fixed point
+/// y = ((b0 + b1 + b2) x + DENORM) / (1 + a1 + a2)), in O(1) instead of thousands of samples. For a stable filter only.
+pub fn bq_settle(s: &mut [f64; 2], c: &Coef, x: f64) {
+    let y = ((c[0] + c[1] + c[2]) * x + DENORM) / (1.0 + c[3] + c[4]);
+    s[1] = c[2] * x - c[4] * y;
+    s[0] = y - c[0] * x - DENORM;
+}
+
 fn w0(f: f64, sr: f64) -> f64 {
     2.0 * PI * f.min(sr * 0.45) / sr
 }
@@ -123,6 +131,25 @@ pub fn mag_db(c: &Coef, w: f64) -> f64 {
 mod tests {
     use super::*;
     const SR: f64 = 48000.0;
+
+    /// The closed-form settle lands where 16384 samples of the constant take the filter (the old re-warm), and stays there.
+    #[test]
+    fn settle_matches_running_the_constant() {
+        for c in [hp(25.0, 0.70710678, SR), lp(1000.0, 0.70710678, SR), hp(200.0, 2.5, SR)] {
+            for x in [0.0, 0.3, -0.71, 1e-6] {
+                let mut a = [0.0; 2];
+                for _ in 0..16384 {
+                    bq(&mut a, &c, x);
+                }
+                let mut b = [0.0; 2];
+                bq_settle(&mut b, &c, x);
+                assert!((a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12, "{c:?} {x}: {a:?} vs {b:?}");
+                let (ya, yb) = (bq(&mut a, &c, x), bq(&mut b, &c, x));
+                assert!((ya - yb).abs() < 1e-12, "{ya} vs {yb}");
+                assert!((bq(&mut b, &c, x) - yb).abs() < 1e-14, "the settled state is a fixed point");
+            }
+        }
+    }
 
     #[test]
     fn butterworth_is_minus_3db_at_cutoff() {

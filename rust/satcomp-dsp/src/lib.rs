@@ -10,6 +10,8 @@ pub mod eq;
 pub mod halfband;
 pub mod keyinput;
 pub mod level;
+pub mod onecomp;
+pub mod punch;
 pub mod limiter;
 pub mod params;
 pub mod preset;

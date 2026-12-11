@@ -60,5 +60,5 @@ def process(path):
     open(path, "w").write(t)
     print(f"{path}: {n_conv} parameters, {len(slots)} slots")
 
-for pl in ["satcomp", "satxcomp", "satlim", "satdiff"]:
+for pl in ["satcomp", "satxcomp", "satlim", "satdiff", "satgate", "satverb"]:
     process(f"{pl}-plugin/src/params.rs")

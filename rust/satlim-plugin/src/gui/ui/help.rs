@@ -6,6 +6,10 @@ use crate::gui::{H, W};
 use satcomp_ui::help::{common as c, h, Help, HelpKey};
 use satcomp_ui::kit::Widgets;
 
+const EL_MATCH: Help = h(
+    "EL MATCH",
+    "Equal loudness match: turns the output down to the loudness of the dry signal, so switching [BYPASS] compares the sound, not the level. It only ever turns down, never up. The button shows how much it takes off.\nA listening aid like [DELTA]: it is not saved with the project. Turn it off before rendering.",
+);
 const SCOPE: Help = h(
     "SCOPE",
     "Shows the output waveform. The part removed by the clipper and limiter is drawn on top in the accent color, so caught peaks are easy to spot.\n[Drag up/down] Zooms in or out ([CEIL])\n[Drag left/right] Sets the time window ([WIN])",
@@ -99,7 +103,8 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "plot" => c::TRANSFER,
             "draw" => c::DRAW,
             "meters" => METERS,
-            "x1" | "x2" | "x4" | "x8" | "oversample" => OVERSAMPLE,
+            "x1" | "x2" | "x4" | "x8" => OVERSAMPLE,
+            "EL MATCH" => EL_MATCH,
             "readouts" => READOUTS,
             "LOOKAHEAD" | "LOOKAHEAD OFF" => LOOKAHEAD,
             "CLIP" => CLIP_SW,
@@ -134,7 +139,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "DELTA", "BYPASS", "scope", "SRC", "WAVE", "WIN", "CEIL", "plot",
-            "draw", "meters", "x1", "x8", "oversample", "readouts", "LOOKAHEAD", "LOOKAHEAD OFF", "CLIP", "LIMIT", "AUTO",
+            "draw", "meters", "x1", "x8", "EL MATCH", "readouts", "LOOKAHEAD", "LOOKAHEAD OFF", "CLIP", "LIMIT", "AUTO",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");
         }

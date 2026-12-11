@@ -40,8 +40,13 @@ pub struct Kit {
     /// per slot: the value the editor last asked for and when (kit time); NaN = none. While it is fresh the editor shows it instead
     /// of the parameter: a host applies a UI write only inside a later audio callback (nih-plug does not set the value locally
     /// while audio runs), a delay of one or more host blocks, up to ~100 ms with PulseAudio, and a slider that only moves when the
-    /// host's answer arrives lags behind the mouse.
-    pub pend: Vec<(f32, f64)>,
+    /// host's answer arrives lags behind the mouse. The third field is `audio` at the time of the write.
+    pub pend: Vec<(f32, f64, usize)>,
+    /// A counter that only moves while the host runs audio blocks (the plug-in's meter ring head, or a block count), set by
+    /// the plug-in once per frame; None = unknown (a pending value then expires on the clock alone). While the host does not
+    /// call the plug-in (REAPER's FX bypass, a stopped device), nih-plug holds a UI write until the next block: without this,
+    /// the cell would fall back to the stale parameter after `PENDING_S` and jump to the written value when bypass lifts.
+    pub audio: Option<usize>,
     /// the widget being dragged: 1..99 = slot number (vertical drag), >= 100 = viewport drags owned by the page
     pub act: i32,
     pub act_t: f32,
@@ -57,6 +62,8 @@ pub struct Kit {
     pub down: bool,
     pub press: bool,
     pub rpress: bool,
+    /// a widget's area (any help target) is under the pointer this frame: a right-click elsewhere is on the bare panel
+    pub over: bool,
     pub wheel: i32,
     pub shift: bool,
     pub now: f64,
@@ -69,21 +76,65 @@ pub struct Kit {
     pub modv: Vec<f32>,
     /// the help target under the pointer this frame (cleared by `set_input`; the last widget drawn there wins)
     pub help_hit: Option<HelpKey>,
+    /// typed keys this frame (`read_keys`), for the on-screen keyboard; whoever reads them takes them (`take`).
+    pub keys: Vec<KeyIn>,
+}
+
+/// A typed key: a character, or one of the editing keys the on-screen keyboard knows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeyIn {
+    Char(char),
+    Back,
+    Enter,
+    Esc,
+}
+
+/// The keys typed since the last frame (characters, pasted text, Backspace / Enter / Escape presses). In REAPER the plug-in
+/// gets keys only with "Send all keyboard input to plug-in" on in the FX window's menu; otherwise the host keeps them.
+pub fn read_keys(ctx: &nih_plug_egui::egui::Context) -> Vec<KeyIn> {
+    use nih_plug_egui::egui::{Event, Key};
+    ctx.input(|i| {
+        let mut v = Vec::new();
+        for e in &i.events {
+            match e {
+                Event::Text(t) => v.extend(t.chars().filter(|c| !c.is_control()).map(KeyIn::Char)),
+                Event::Key { key, pressed: true, .. } => match key {
+                    Key::Backspace => v.push(KeyIn::Back),
+                    Key::Enter => v.push(KeyIn::Enter),
+                    Key::Escape => v.push(KeyIn::Esc),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        v
+    })
 }
 
 /// how long a written value is shown in place of the parameter (the host answers within a few blocks; this covers PulseAudio's
 /// 100 ms plus a slow frame, and is short enough that an automation move right after is not hidden for long)
 const PENDING_S: f64 = 0.6;
 
+/// how far `audio` must move past a write before the pending value may expire (counts of the ring's 2 ms buckets: 40 ms of
+/// audio, several host blocks at any usual size, so the held write has been applied)
+const PENDING_AUDIO: usize = 20;
+
 impl Kit {
-    /// The value the editor wrote to slot `n` within the last `PENDING_S` seconds, if any.
+    /// The value the editor wrote to slot `n` within the last `PENDING_S` seconds, if any; held past that while the host
+    /// has not run audio since the write (see `audio`).
     pub fn pending(&self, n: usize) -> Option<f32> {
-        let (v, t) = *self.pend.get(n)?;
+        let (v, t, a) = *self.pend.get(n)?;
+        if !v.is_finite() {
+            return None;
+        }
         // (a clock that went backwards, the editor was reopened, counts as expired)
-        if v.is_finite() && self.now >= t && self.now - t < PENDING_S {
-            Some(v)
-        } else {
-            None
+        if self.now >= t && self.now - t < PENDING_S {
+            return Some(v);
+        }
+        match self.audio {
+            // audio stalled since the write (or the counter restarted below it: expire)
+            Some(now_a) if now_a >= a && now_a - a < PENDING_AUDIO && self.now >= t => Some(v),
+            _ => None,
         }
     }
 
@@ -96,7 +147,8 @@ impl Kit {
         Self {
             meta: vec![Meta::default(); slots],
             touched: vec![false; slots],
-            pend: vec![(f32::NAN, 0.0); slots],
+            pend: vec![(f32::NAN, 0.0, 0); slots],
+            audio: None,
             act: 0,
             act_t: 0.0,
             last_my: 0.0,
@@ -110,12 +162,14 @@ impl Kit {
             down: false,
             press: false,
             rpress: false,
+            over: false,
             wheel: 0,
             shift: false,
             now: 0.0,
             dk: 1.0,
             help_on: false,
             help_hit: None,
+            keys: Vec::new(),
             modv: vec![f32::NAN; slots],
         }
     }
@@ -133,6 +187,7 @@ impl Kit {
         self.last_rdown = rdown;
         self.shift = shift;
         self.help_hit = None;
+        self.over = false;
         let restarted = now < self.now;
         if restarted {
             self.last_clk_t = now;
@@ -187,7 +242,8 @@ pub trait Widgets<'c> {
             let norm = ((v - m.min) / (m.max - m.min)).clamp(0.0, 1.0);
             let first = !self.kit().touched[n];
             let now = self.kit().now;
-            self.kit().pend[n] = (v.clamp(m.min, m.max), now);
+            let a = self.kit().audio.unwrap_or(0);
+            self.kit().pend[n] = (v.clamp(m.min, m.max), now, a);
             unsafe {
                 if first {
                     self.host().raw_begin_set_parameter(p);
@@ -276,6 +332,9 @@ pub trait Widgets<'c> {
 
     /// Help mode: report parameter slot `n` as the help target when the pointer is over (x, y, w, h).
     fn help_slot(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
+        if self.hit(x, y, w, h) {
+            self.kit().over = true;
+        }
         if self.kit_ref().help_on && self.hit(x, y, w, h) {
             self.kit().help_hit = Some(HelpKey::Slot(n));
         }
@@ -283,9 +342,18 @@ pub trait Widgets<'c> {
 
     /// Help mode: report the named widget `id` (a button label, or an id the page gives an area) when the pointer is over it.
     fn help_id(&mut self, id: &str, x: f32, y: f32, w: f32, h: f32) {
+        if self.hit(x, y, w, h) {
+            self.kit().over = true;
+        }
         if self.kit_ref().help_on && !id.is_empty() && self.hit(x, y, w, h) {
             self.kit().help_hit = Some(HelpKey::Id(id.to_string()));
         }
+    }
+
+    /// A right-click this frame on the bare panel: no widget's area under the pointer (call at the end of the frame, after
+    /// every widget has drawn).
+    fn bg_rpress(&self) -> bool {
+        self.kit_ref().rpress && !self.kit_ref().over
     }
 
     /// The help mode toggle (`?` in the preset field): lit while help is on.
@@ -367,6 +435,39 @@ pub trait Widgets<'c> {
     fn set_dk(&mut self, d: f32) {
         self.kit().dk = d;
         self.cv().dk = d;
+    }
+
+    // ------------------------------------------------------------------ family output-stage style (UI sweep 06)
+    /// The output-stage MIX look: a faint bar behind the cell, its width the share (SatVerb's MIX). Draw before the cell.
+    /// Only for a module's output MIX (SAT MIX, EQ MIX, the plug-in's MIX); a module's output gain is `cell_o` instead.
+    fn mix_fill(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32) {
+        let keep = self.kit().dk;
+        self.set_dk(keep * 0.26);
+        self.setc(false);
+        let t = self.n2t(n, self.sget(n));
+        self.cv().fill(x, y, (t * w).round().max(1.0), h);
+        self.set_dk(keep);
+    }
+
+    /// `cell` with the output-stage MIX fill behind it.
+    fn cell_mix(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
+        self.mix_fill(n, x, y, w, h);
+        self.cell(n, x, y, w, h, lbl);
+    }
+
+    /// `cell1` with the output-stage MIX fill behind it.
+    fn cell1_mix(&mut self, n: usize, x: f32, y: f32, w: f32, h: f32, lbl: &str) {
+        self.mix_fill(n, x, y, w, h);
+        self.cell1(n, x, y, w, h, lbl);
+    }
+
+    /// A cell with nothing to set (fewer controls than the grid has cells): a dim outline, no cross (SatVerb's empty cell).
+    fn blank_cell(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let keep = self.kit().dk;
+        self.set_dk(keep * 0.35);
+        self.setc(false);
+        self.cv().boxr(x, y, w, h);
+        self.set_dk(keep);
     }
 
     // ------------------------------------------------------------------ widgets
@@ -635,7 +736,7 @@ mod pending_tests {
         let mut k = Kit::new(4);
         k.now = 10.0;
         assert_eq!(k.pending(1), None);
-        k.pend[1] = (3.5, 10.0);
+        k.pend[1] = (3.5, 10.0, 0);
         assert_eq!(k.pending(1), Some(3.5));
         k.now = 10.5;
         assert_eq!(k.pending(1), Some(3.5), "still fresh");
@@ -646,9 +747,37 @@ mod pending_tests {
         assert_eq!(k.pending(1), None);
         assert_eq!(k.pending(99), None, "unknown slot");
         // a fresh write after the first
-        k.pend[1] = (4.0, 2.0);
+        k.pend[1] = (4.0, 2.0, 0);
         k.now = 2.1;
         assert_eq!(k.pending(1), Some(4.0));
+    }
+
+    #[test]
+    fn a_written_value_is_held_while_the_host_runs_no_audio() {
+        let mut k = Kit::new(4);
+        k.audio = Some(500);
+        k.now = 10.0;
+        k.pend[1] = (3.5, 10.0, 500);
+        // DAW bypass: no blocks, the counter stands still; the clock alone would have expired it
+        k.now = 30.0;
+        assert_eq!(k.pending(1), Some(3.5), "held while audio is stalled");
+        // bypass lifted: a few blocks run, the held write lands, the parameter shows again
+        k.audio = Some(510);
+        assert_eq!(k.pending(1), Some(3.5), "a few buckets in: still held");
+        k.audio = Some(530);
+        assert_eq!(k.pending(1), None, "audio caught up");
+        // audio running normally: expires on the clock as before
+        k.pend[2] = (1.0, 30.0, 530);
+        k.audio = Some(900);
+        k.now = 30.7;
+        assert_eq!(k.pending(2), None);
+        // a reopened editor (clock restarted) or a restarted counter expire it
+        k.pend[3] = (2.0, 30.7, 900);
+        k.now = 1.0;
+        assert_eq!(k.pending(3), None);
+        k.now = 31.5;
+        k.audio = Some(3);
+        assert_eq!(k.pending(3), None);
     }
 }
 

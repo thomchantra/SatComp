@@ -124,9 +124,9 @@ impl<'a> Gui<'a> {
                     if ho > 0.0 {
                         let cx = x + 1.0 + c as f32;
                         if full {
-                            self.cv.fill(cx, base - ho, 1.0, 2.0 * ho + 1.0);
+                            self.cv.plot(cx, base - ho, 1.0, 2.0 * ho + 1.0);
                         } else {
-                            self.cv.fill(cx, base - ho, 1.0, ho + 1.0);
+                            self.cv.plot(cx, base - ho, 1.0, ho + 1.0);
                         }
                     }
                 }
@@ -139,10 +139,10 @@ impl<'a> Gui<'a> {
                     let mut seg = |lo: f32, hi: f32| {
                         if hi > lo {
                             if full {
-                                self.cv.fill(cx, base - hi, 1.0, hi - lo);
-                                self.cv.fill(cx, base + lo + 1.0, 1.0, hi - lo);
+                                self.cv.plot(cx, base - hi, 1.0, hi - lo);
+                                self.cv.plot(cx, base + lo + 1.0, 1.0, hi - lo);
                             } else {
-                                self.cv.fill(cx, base - hi, 1.0, hi - lo);
+                                self.cv.plot(cx, base - hi, 1.0, hi - lo);
                             }
                         }
                     };
@@ -163,9 +163,9 @@ impl<'a> Gui<'a> {
                     if let Some(t) = *t {
                         let p = prev.unwrap_or(t);
                         let (lo, hi) = (t.min(p), t.max(p));
-                        s.cv.fill(cx, base - hi, 1.0, hi - lo + 1.0);
+                        s.cv.plot(cx, base - hi, 1.0, hi - lo + 1.0);
                         if mirror {
-                            s.cv.fill(cx, base + lo, 1.0, hi - lo + 1.0);
+                            s.cv.plot(cx, base + lo, 1.0, hi - lo + 1.0);
                         }
                     }
                     prev = *t;
