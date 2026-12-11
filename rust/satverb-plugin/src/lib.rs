@@ -23,7 +23,8 @@ pub struct XyRing {
 }
 
 impl XyRing {
-    pub const LEN: usize = 1024;
+    /// 4096 points = 0.68 s at 48 kHz: room for the drawn 384 plus a ScrollClock lag over bursty host blocks
+    pub const LEN: usize = 4096;
 
     pub fn new() -> Self {
         Self { buf: (0..2 * Self::LEN).map(|_| AtomicU32::new(0)).collect(), head: AtomicUsize::new(0) }
@@ -56,6 +57,63 @@ impl Default for XyRing {
 /// Grains the editor draws (VAPORIZE).
 pub const GRAINS: usize = satverb_dsp::grains::VOICES;
 
+/// VAPORIZE's grain snapshots in a ring, one every `GRAIN_EVERY` scope buckets, so the editor replays them in audio time on a
+/// ScrollClock (a single latest snapshot freezes and jumps when the host delivers blocks in bursts: Linux + PulseAudio).
+pub struct GrainRing {
+    buf: Vec<AtomicF32>,
+    n: Vec<AtomicUsize>,
+    head: AtomicUsize,
+}
+
+/// scope buckets (2 ms) per grain snapshot
+pub const GRAIN_EVERY: usize = 16;
+
+impl GrainRing {
+    /// 64 snapshots = 2 s at 32 ms each
+    pub const SLOTS: usize = 64;
+
+    pub fn new() -> Self {
+        Self {
+            buf: (0..Self::SLOTS * GRAINS * 3).map(|_| AtomicF32::new(0.0)).collect(),
+            n: (0..Self::SLOTS).map(|_| AtomicUsize::new(0)).collect(),
+            head: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn push(&self, grains: &[[f32; 3]]) {
+        let h = self.head.load(Ordering::Relaxed);
+        let s = h % Self::SLOTS;
+        let n = grains.len().min(GRAINS);
+        for (i, g) in grains[..n].iter().enumerate() {
+            for k in 0..3 {
+                self.buf[(s * GRAINS + i) * 3 + k].store(g[k], Ordering::Relaxed);
+            }
+        }
+        self.n[s].store(n, Ordering::Relaxed);
+        self.head.store(h + 1, Ordering::Release);
+    }
+
+    pub fn head(&self) -> usize {
+        self.head.load(Ordering::Acquire)
+    }
+
+    /// Snapshot `i` (below `head`): its grain count and grain `g` as (position, age, pan).
+    pub fn count(&self, i: usize) -> usize {
+        self.n[i % Self::SLOTS].load(Ordering::Relaxed).min(GRAINS)
+    }
+
+    pub fn grain(&self, i: usize, g: usize) -> [f32; 3] {
+        let b = ((i % Self::SLOTS) * GRAINS + g) * 3;
+        [self.buf[b].load(Ordering::Relaxed), self.buf[b + 1].load(Ordering::Relaxed), self.buf[b + 2].load(Ordering::Relaxed)]
+    }
+}
+
+impl Default for GrainRing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// State shared between the audio thread and the editor (all lock-free).
 pub struct Shared {
     /// per 2 ms bucket: the DELAY module's wet peak and the input peak, for the delay's transient scope
@@ -63,8 +121,7 @@ pub struct Shared {
     /// the output, every 8th sample, for the goniometer
     pub gonio: Arc<XyRing>,
     /// VAPORIZE's live grains (position 0..1 back in its buffer, negative when reversed; age 0..1; pan -1..1) and how many, about 30 times a second
-    pub grains: [[AtomicF32; 3]; GRAINS],
-    pub n_grains: AtomicUsize,
+    pub grains: Arc<GrainRing>,
     /// per 2 ms bucket: the wet after GATE / DUCK and before it (pre - out = what the gate took), for the GATE scope
     pub scope: Arc<ScopeRing>,
     /// the gate's key level as its detector reads it (after KEY HP / LP and RMS), bucket for bucket with `scope`: the GATE
@@ -126,8 +183,7 @@ impl Shared {
         Self {
             dscope: Arc::new(ScopeRing::new()),
             gonio: Arc::new(XyRing::new()),
-            grains: std::array::from_fn(|_| [AtomicF32::new(0.0), AtomicF32::new(0.0), AtomicF32::new(0.0)]),
-            n_grains: AtomicUsize::new(0),
+            grains: Arc::new(GrainRing::new()),
             scope: Arc::new(ScopeRing::new()),
             kscope: Arc::new(ScopeRing::new()),
             meter: Arc::new(MeterRing::new()),
@@ -403,15 +459,10 @@ impl Plugin for SatVerb {
                 let dpk = std::mem::take(&mut e.delay.pk);
                 sh.dscope.push(dpk as f32, pk[0] as f32);
                 tp.gn += 1;
-                if tp.gn >= 16 {
+                if tp.gn >= GRAIN_EVERY {
                     tp.gn = 0;
                     let n = e.grains(&mut tp.grains);
-                    for (dst, src) in sh.grains.iter().zip(&tp.grains[..n]) {
-                        for k in 0..3 {
-                            dst[k].store(src[k], Ordering::Relaxed);
-                        }
-                    }
-                    sh.n_grains.store(n, Ordering::Relaxed);
+                    sh.grains.push(&tp.grains[..n]);
                 }
                 let frz = e.tail_frozen().max(e.loop_level());
                 let lp = e.loop_pos().map(|p| p as f32).unwrap_or(-1.0);

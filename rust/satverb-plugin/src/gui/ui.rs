@@ -549,6 +549,11 @@ pub struct State {
     scope_clk: satcomp_ui::scroll::ScrollClock,
     /// the delay's transient scope: its own clock
     dscope_clk: satcomp_ui::scroll::ScrollClock,
+    /// VAPORIZE's grain snapshots and the goniometer points, replayed in audio time (bursty host blocks: Linux + PulseAudio)
+    grain_clk: satcomp_ui::scroll::ScrollClock,
+    grain_t: f64,
+    gonio_clk: satcomp_ui::scroll::ScrollClock,
+    gonio_t: f64,
     dscope_t: f64,
     /// animation values from the audio thread, replayed in audio time (see satcomp-ui/src/meter.rs)
     meter: satcomp_ui::meter::MeterReader,
@@ -674,6 +679,8 @@ impl State {
             self.hold_until = now;
             self.scope_t = now;
             self.dscope_t = now;
+            self.grain_t = now;
+            self.gonio_t = now;
             self.meter_t = now;
             for v in self.ir.iter_mut() {
                 v.rebase(now);
@@ -747,6 +754,10 @@ impl State {
             scope_drag: (0.0, 0.0, 0, 0),
             scope_clk: Default::default(),
             dscope_clk: Default::default(),
+            grain_clk: Default::default(),
+            grain_t: 0.0,
+            gonio_clk: Default::default(),
+            gonio_t: 0.0,
             dscope_t: 0.0,
             meter: satcomp_ui::meter::MeterReader::new(vec![
                 satcomp_ui::meter::Kind::State,
@@ -3145,12 +3156,19 @@ impl<'a> Gui<'a> {
             }
         }
         self.set_dk(keep);
-        let sh = self.env.shared;
-        let n = sh.n_grains.load(Ordering::Relaxed).min(crate::GRAINS);
+        let ring = self.env.shared.grains.clone();
+        let head = ring.head();
+        let dt = (self.now - self.grain_t).clamp(0.0, 0.25);
+        self.grain_t = self.now;
+        let rate = 1.0 / (satcomp_dsp::ScopeRing::BUCKET_S * crate::GRAIN_EVERY as f64);
+        let gpos = self.grain_clk.update(head, dt, rate);
+        // the newest snapshot the clock has reached (head - 1 at most, never one being written)
+        let snap = ((gpos.floor() as i64) - 1).clamp(head as i64 - crate::GrainRing::SLOTS as i64 + 2, head as i64 - 1);
         let (cy, half) = (y + h * 0.5, h * 0.5 - 6.0);
         self.setc(false);
-        for g in &sh.grains[..n] {
-            let (p, age, pan) = (g[0].load(Ordering::Relaxed), g[1].load(Ordering::Relaxed), g[2].load(Ordering::Relaxed));
+        let n = if snap >= 0 { ring.count(snap as usize) } else { 0 };
+        for gi in 0..n {
+            let [p, age, pan] = ring.grain(snap as usize, gi);
             if !(p.is_finite() && age.is_finite() && pan.is_finite()) {
                 continue;
             }
@@ -3515,8 +3533,14 @@ impl<'a> Gui<'a> {
         let (gcx, gcy) = (x + w * 0.5, gy + gh * 0.5);
         let r = (w.min(gh) * 0.5 - 2.0) * 0.7071;
         let ring = self.env.shared.gonio.clone();
-        let head = ring.head();
-        let n = 384.min(head);
+        let real = ring.head();
+        let dt = (self.now - self.gonio_t).clamp(0.0, 0.25);
+        self.gonio_t = self.now;
+        let sr = self.env.shared.sample_rate.load(Ordering::Relaxed).max(8000.0) as f64;
+        // replayed in audio time: the cloud moves evenly however the host delivers its blocks
+        let pos = self.gonio_clk.update(real, dt, sr / 8.0);
+        let head = (pos.floor().max(0.0) as usize).min(real);
+        let n = 384.min(head).min(crate::XyRing::LEN - 64);
         let keep = self.dk;
         for i in 0..n {
             if i == n / 2 {
