@@ -38,9 +38,16 @@ const R2Y: f32 = 30.0;
 const VY: f32 = 56.0;
 const VH: f32 = 173.0;
 const KY: f32 = 237.0;
-/// the strip's LIMIT button: right under I>O (3 below it, the row gap), not on the knob row (UI sweep 06)
-const LIM_Y: f32 = VY + 2.0 * ROW_P + 6.0 + 43.0 + 3.0 * ROW_P;
 const KH: f32 = 40.0;
+/// The right strip's head (last sweep 0.6.0): three groups with a wider gap between them, the last one's bottom on the
+/// viewport's: scale / OS, routing (RTE_H tall) / A / B, I>O.
+const RTE_H: f32 = 46.0;
+const GRP_GAP: f32 = ((VH - (ROW_P + ROW_H) - (RTE_H + 2.0 * ROW_P) - ROW_H) * 0.5) as i32 as f32;
+const RTE_Y: f32 = VY + ROW_P + ROW_H + GRP_GAP;
+const IO_Y: f32 = VY + VH - ROW_H;
+/// the LIMIT group (button over its readout, built like a dropdown cell) sits on the knob row; the meters span the FB TAP
+/// row's top to the PHASE row's bottom (SATURATE tab)
+const LIM_Y: f32 = KY;
 const R3Y: f32 = 283.0;
 const R3H: f32 = ROW_H + ROW_P;
 const SY: f32 = 335.0;
@@ -2777,24 +2784,27 @@ impl<'a> Gui<'a> {
         let taken = sh.gr.swap(0.0, Ordering::Relaxed);
         self.gr_hold = taken.max(self.gr_hold * 0.96);
         let on = self.sget(S_LIMIT_ON) > 0.5;
-        if self.btn(SX, LIM_Y, SW, ROW_H, "LIMIT", on as u8) {
+        // one group like a dropdown cell (SLOPE beside it): the button on the top half, the readout under it sharing the edge
+        let hh = (KH * 0.5).floor();
+        if self.btn(SX, LIM_Y, SW, hh, "LIMIT", on as u8) {
             self.click_set(S_LIMIT_ON, if on { 0.0 } else { 1.0 });
         }
         self.setc(false);
-        self.cv.boxr(SX, LIM_Y + ROW_P, SW, ROW_H);
+        let (gy, gh) = (LIM_Y + hh - 1.0, KH - hh + 1.0);
+        self.cv.boxr(SX, gy, SW, gh);
         self.cv.set_font(1);
         let t = if on { format!("-{:.1}", self.gr_hold) } else { "---".into() };
-        self.cv.textc_n(SX, LIM_Y + ROW_P + 6.0, SW, &t);
-        self.help_area("gr_box", SX, LIM_Y + ROW_P, SW, ROW_H);
-        let out_y = BOT - 38.0;
-        let mix_y = out_y - 42.0;
-        let my = LIM_Y + 2.0 * ROW_P + 2.0;
-        let mh = mix_y - 4.0 - my;
+        self.cv.textc_n(SX, gy + ((gh - 8.0) * 0.5).floor(), SW, &t);
+        self.help_area("gr_box", SX, gy, SW, gh);
+        // SATURATE tab rows: PHASE row 3, BIAS row 4, SAT MIX row 6 (two rows tall)
+        let row = |k: f32| TY + k * ROW_P;
+        let my = R3Y;
+        let mh = row(3.0) + ROW_H - my;
         self.in_vu(SX, my, 29.0, mh);
         self.out_vu(SX + 33.0, my, 29.0, mh);
         self.help_area("meters", SX, my, SW, mh);
-        self.cell_mix(S_MIX, SX, mix_y, SW, 38.0, "MIX");
-        self.cell_o(S_OUT_GAIN, SX, out_y, SW, 38.0, "OUT GAIN");
+        self.cell_mix(S_MIX, SX, row(4.0), SW, ROW_P + ROW_H, "MIX");
+        self.cell_o(S_OUT_GAIN, SX, row(6.0), SW, ROW_P + ROW_H, "OUT GAIN");
     }
 
     /// Dry input level, vertical, hatched (every other row); click the bars to cycle the range, the IN lamp lights for 1 s after
@@ -4030,10 +4040,11 @@ impl<'a> Gui<'a> {
             self.cv.boxr(x, y, w, h);
         }
         let (l1, l2) = ROUTE_NAMES[r as usize];
+        let oy = ((h - 40.0) * 0.5).floor(); // the two lines stay centred in a taller cell
         self.cv.set_font(1);
-        self.cv.textc(x, y + 9.0, w, l1);
+        self.cv.textc(x, y + 9.0 + oy, w, l1);
         self.cv.set_font(2);
-        self.cv.textc(x, y + 21.0, w, l2);
+        self.cv.textc(x, y + 21.0 + oy, w, l2);
         self.setc(false);
     }
 
@@ -4066,16 +4077,16 @@ impl<'a> Gui<'a> {
         self.cv.set_font(2);
         self.cv.textc_n(ox, oy + 6.0, SW, &format!("{}x{}", 1 << eff, if eff > os { "*" } else { "" }));
         self.setc(false);
-        let ry = VY + 2.0 * ROW_P + 6.0;
+        let ry = RTE_Y;
         self.help_area("os", ox, oy, SW, ROW_H);
-        self.route_cell(SX, ry, SW, 40.0);
-        self.help_area("route", SX, ry, SW, 40.0);
+        self.route_cell(SX, ry, SW, RTE_H);
+        self.help_area("route", SX, ry, SW, RTE_H);
         let prev = self.kit.dk;
-        self.cell1(S_A_WET, SX, ry + 40.0 + 3.0, SW, ROW_H, "A");
+        self.cell1(S_A_WET, SX, ry + RTE_H + 3.0, SW, ROW_H, "A");
         self.set_dk(prev * if self.ival(S_ROUTE) == ROUTE_A as i32 { 0.4 } else { 1.0 });
-        self.cell1(S_B_WET, SX, ry + 40.0 + 3.0 + ROW_P, SW, ROW_H, "B");
+        self.cell1(S_B_WET, SX, ry + RTE_H + 3.0 + ROW_P, SW, ROW_H, "B");
         self.set_dk(prev);
-        self.in_out(SX, ry + 40.0 + 3.0 + 2.0 * ROW_P, SW, ROW_H);
+        self.in_out(SX, IO_Y, SW, ROW_H);
     }
 
     /// IN>OUT: output level against input level (slow), in dB (no unit: the column is narrow), and a bar either side of the
