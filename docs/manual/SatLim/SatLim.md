@@ -11,6 +11,14 @@ A 2-stage clipper and limiter with a waveshaping saturator. When you need to nuk
 
 <!--hero:satlim-->
 
+**At a glance**
+
+- 4 clipper curves: HARD CLIP, SOFT CLIP, 2:1 and 4:1
+- A limiter with lookahead for true-peak limiting
+- 16 waveshapers plus a Custom draw mode
+- DELTA and EL MATCH (equal loudness) monitoring
+- Up to x8 oversampling
+
 ## 1. The idea
 
 SatLim chews the signal in three steps: a saturator, a clipper that bricks the peaks, and a true-peak limiter that catches what the clipper leaves behind. Each of the last two can run alone.
@@ -67,7 +75,7 @@ SatLim chews the signal in three steps: a saturator, a clipper that bricks the p
 
 ## 5. Scope and meters
 
-The **transient scope** shows the output waveform (UI colour) with two things stacked on top: what the limiter removed (solid accent) and what the clipper removed (hatched accent), up to the peak before clipping. Drag the scope to change its window; **CEIL** sets the ceiling of the view (+10 to -14 dB) so heavy clipping above 0 dBFS stays visible.
+The **transient scope** shows the output waveform (UI color) with two things stacked on top: what the limiter removed (solid accent) and what the clipper removed (hatched accent), up to the peak before clipping. Drag the scope to change its window; **CEIL** sets the ceiling of the view (+10 to -14 dB) so heavy clipping above 0 dBFS stays visible.
 
 | Readout | Meaning |
 |---|---|
@@ -102,7 +110,7 @@ The **gain reduction meter** splits the same way: the limiter's part solid, the 
 - Double-click any slider to reset it.
 - **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
 - **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
-- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- **Preferences** (About page): color mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random color scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
 - The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links

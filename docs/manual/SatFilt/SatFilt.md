@@ -10,6 +10,14 @@ A creative filter with a saturator that can sit inside the filter's feedback. Th
 
 <!--hero:satfilt-->
 
+**At a glance**
+
+- 2 filter scenes with series and parallel routing
+- 13 filter types and 5 color effects
+- 4 modulators per scene from an LFO, MIDI or the sidechain
+- 3-band EQ before and after the filter
+- Up to x8 oversampling and an output limiter
+
 ## 1. The idea
 
 SatFilt is a filter first: pick a family, drag the node in the viewport for cutoff and resonance. The **saturator** can sit before the filter, after it, inside its feedback loop (**LOOP**, where the resonance growls and compresses) or on only what the filter changes. A **color effect** (diffusor, phaser, flanger, ring modulator, frequency shifter) colors the sound before or after the filter, and **four modulators** move any of nine targets from an LFO, MIDI notes or a sidechain.
@@ -130,7 +138,7 @@ SatFilt takes a stereo **sidechain** input (used by SC EXT) and **MIDI notes** (
 - Double-click any slider to reset it.
 - **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
 - **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
-- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- **Preferences** (About page): color mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random color scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
 - The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links

@@ -8,14 +8,22 @@ tagline: Gate and envelope shaper with a saturator the hits push, and MIDI out
 
 A gate and envelope shaper for drums, pads and anything that should breathe in time. The gate can follow the input, a sidechain, MIDI notes or its own clock, play a drawn envelope instead of opening and closing, push a saturator harder on every hit, glue the result with a one-knob compressor, and send MIDI from the hits.
 
-![SatGate](../../screenshots/v060/satgate-screen.png)
+<!--hero:satgate-->
+
+**At a glance**
+
+- Gate or envelope triggered by the audio, MIDI, the sidechain or an internal ARP clock
+- MIDI out with velocity and CC mapping
+- 16 waveshapers with 8 hit-driven modes
+- A 2-knob compressor (COMP and SPEED)
+- Up to x4 oversampling
 
 ## 1. The idea
 
 Three things happen to every hit:
 
 1. **The gate** decides when the sound plays. **SOURCE** says what opens it: the input (**DRY**), the sidechain (**EXT**), held **MIDI** notes, or **ARP**, an internal square on a clock.
-2. **The saturator** colours the sound, and **DEPTH** lets each opening push it towards a hotter **MODE**: dirt on the hits, clean in between.
+2. **The saturator** colors the sound, and **DEPTH** lets each opening push it towards a hotter **MODE**: dirt on the hits, clean in between.
 3. **COMP** evens it out afterwards.
 
 **VOL>GATE** and **VOL>SAT** make all of this follow how hard each hit is (MIDI: its velocity). **MIDI OUT** turns the hits into notes or a controller for another instrument.
@@ -28,7 +36,7 @@ Three things happen to every hit:
 | Second row | CUE, SOURCE, NOTE, CH (with the incoming velocity as a faint bar), EXT SC level or the MIDI monitor (ARP: RETRIG), MIDI MAP, I>O |
 | Left column | I peak readout and K square over the input and key meters (drag them for THRESHOLD; right-click any meter for its range); THRESHOLD, RMS SIZE, IN GAIN |
 | Key column | L.AHEAD, the key filter view, HPF / LPF |
-| Viewport | the scope (gated signal, what the gate removed in the accent colour, the key as a faint line) with its display row; the drawn envelope in ENVELOPE; the map graph in MIDI MAP |
+| Viewport | the scope (gated signal, what the gate removed in the accent color, the key as a faint line) with its display row; the drawn envelope in ENVELOPE; the map graph in MIDI MAP |
 | Hub | the gate or envelope controls (two rows), then the sat row: curve thumbnail, SAT / PRE-GTE, shape / DRIVE, MODE / DEPTH, COMP / SPEED |
 | Right column | G square and O peak readout over the gate and output meters, MUTE; MIDI out, INV GATE, MIX, OUT GAIN |
 
@@ -89,7 +97,7 @@ The thumbnail shows the curve as it is pushed; the faint bar in DEPTH shows the 
 
 ## 7. COMP, MIX and the output
 
-**COMP** is the family's one-knob compressor after the gate and the saturator; its cell shows the gain reduction. **SPEED** sets its timing: slow glues, fast flattens. **MIX** blends the result with the dry input (the faint bar is the share), **OUT GAIN** sets the level. The **O** readout holds an over in the accent colour until clicked; **I>O** compares the output with the input.
+**COMP** is the family's one-knob compressor after the gate and the saturator; its cell shows the gain reduction. **SPEED** sets its timing: slow glues, fast flattens. **MIX** blends the result with the dry input (the faint bar is the share), **OUT GAIN** sets the level. The **O** readout holds an over in the accent color until clicked; **I>O** compares the output with the input.
 
 ## 8. MIDI out
 
@@ -121,7 +129,7 @@ The preset field lists the factory presets, then yours; the save icon stores the
 - Double-click any slider to reset it.
 - **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
 - **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
-- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- **Preferences** (About page): color mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random color scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
 - The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links
@@ -133,6 +141,5 @@ Found a bug or have an idea? Open an issue on GitHub. Thank you for using SatGat
 
 ## Notes to check (author's review list, not in the PDF)
 
-- The hero is the plain v060 screenshot (no exploded-view annotations yet).
 - MODE target mappings are assumed (spec 14.3), judged by ear in REAPER.
 - MIDI out timing against REAPER's PDC is untested (spec 7.2 [test]).

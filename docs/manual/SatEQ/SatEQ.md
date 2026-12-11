@@ -10,11 +10,18 @@ A 7-band EQ where every band can saturate and compress on its own, in two sets a
 
 <!--hero:sateq-->
 
+**At a glance**
+
+- 7-band EQ for SUM (or MID) and SIDE
+- 6 band types: high / low-pass, shelf, bell, all-pass, band-pass and notch
+- 3 dynamic modes per band: downward, upward or both
+- 16 waveshapers plus Custom, with 4 stages per band
+
 ## 1. The idea
 
-SatEQ is an equaliser first. Each band is a filter you place and shape in the viewport; on top of it a band can **saturate** (add harmonics made from the part of the signal the band is working on) and **follow the level** (a dynamic bell or shelf). Both are optional, per band, and leave the EQ curve alone unless you ask otherwise.
+SatEQ is an equalizer first. Each band is a filter you place and shape in the viewport; on top of it a band can **saturate** (add harmonics made from the part of the signal the band is working on) and **follow the level** (a dynamic bell or shelf). Both are optional, per band, and leave the EQ curve alone unless you ask otherwise.
 
-Two sets run side by side: **SUM** (the mono part, or **MID** if you prefer) and **SIDE**. Each has its own seven bands, its own TILT and its own gain, so you can brighten the sides and tighten the centre in one instance.
+Two sets run side by side: **SUM** (the mono part, or **MID** if you prefer) and **SIDE**. Each has its own seven bands, its own TILT and its own gain, so you can brighten the sides and tighten the center in one instance.
 
 ## 2. Layout
 
@@ -83,7 +90,7 @@ Bells and shelves can be **DYNAMIC**. The band's gain moves when the key crosses
 
 The viewport shows the spectrum of the edited set. Accent = what the EQ took away, inverted accent = where the output is louder. The other set is hatched underneath. The three icons in the corner toggle that underlay, the gain-difference shading and the node tooltip.
 
-**OFF | SPEC** switches the analyser. **RMS | SLOW | MED | FAST** sets its speed: MED is the default, SLOW refreshes and falls more slowly, FAST follows transients, and RMS is a master view: a very slow power average smoothed over a third of an octave, for judging the tonal balance of a whole mix.
+**OFF | SPEC** switches the analyzer. **RMS | SLOW | MED | FAST** sets its speed: MED is the default, SLOW refreshes and falls more slowly, FAST follows transients, and RMS is a master view: a very slow power average smoothed over a third of an octave, for judging the tonal balance of a whole mix.
 
 ## 8. Scenes and presets
 
@@ -108,7 +115,7 @@ The preset bar has a save icon, the name (click for the list, load, save and INI
 - Double-click any slider to reset it.
 - **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
 - **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
-- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- **Preferences** (About page): color mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random color scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
 - The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links

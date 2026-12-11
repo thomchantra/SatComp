@@ -11,6 +11,14 @@ A waveshaping saturator with a compressor and a 2-stage 3-band EQ. Give the comp
 
 <!--hero:satcomp-->
 
+**At a glance**
+
+- 3 compression modes: DWNWARD, UPWARD and UP/DWN (both)
+- 16 waveshapers plus a Custom draw mode
+- 3-band EQ before and after the compressor
+- Up to x4 oversampling
+- True-peak output limiter
+
 ## 1. The idea
 
 SatComp is a single strip: a saturator that feeds a compressor, with an EQ stage on either side of the compressor and a true-peak limiter at the end. The compressor sees what the saturator and the pre EQ made of the signal. MIX blends the compressor's input back in, in parallel.
@@ -37,7 +45,7 @@ The saturator comes first on purpose: driving the shaper changes what the compre
 | SAT | the header switch for the whole saturator. Off, the compressor works on the clean signal, at the same latency. |
 | Shaper | 16 waveshapers plus **Custom**: Tube, Soft, Rational, Atan, Hard, Tri Fold, Sine Fold, Crossover, Cheby, Wrap, Rectify, Bitcrush, Asym Fold, Diode, Ratio 2:1, Ratio 4:1 and Custom |
 | DRIVE | how hard the signal is pushed into the shaper |
-| BIAS | shifts the signal off-centre before the shaper: more even harmonics |
+| BIAS | shifts the signal off-center before the shaper: more even harmonics |
 | ASYM | how much of the shaper's even-order part is kept. Lowering it stops lopsided curves from dragging DC and sub-bass pulses into the signal. Stored per shaper. |
 | HP / LP | decide which part of the signal is saturated; the rest passes clean |
 | TONE | low-pass on the shaped signal only |
@@ -89,9 +97,9 @@ In the view, drag a node for its frequency and gain (a cut filter has no gain). 
 | DELTA | listen to what the compressor removes |
 | BYPASS | plain bypass at the plug-in's latency: your dry signal at its own level |
 
-The **gain reduction meter** on the right shows the compressor's work: in DWNWARD the reduction grows from the top, in UPWARD the lift rises from the bottom, in UP/DWN both grow from the centre. **Click** it to cycle its range. The number at the top is the reduction. The thin meter left of THRESH is the level after the saturator, which is what the compressor hears; the accent line on it is the threshold. Click or drag it to set THRESH (Shift for fine steps, double-click resets). It turns accent for a second when the saturator output passes 0 dBFS. **Click** the output meter's top block to reset the clip lamp and the peak readout.
+The **gain reduction meter** on the right shows the compressor's work: in DWNWARD the reduction grows from the top, in UPWARD the lift rises from the bottom, in UP/DWN both grow from the center. **Click** it to cycle its range. The number at the top is the reduction. The thin meter left of THRESH is the level after the saturator, which is what the compressor hears; the accent line on it is the threshold. Click or drag it to set THRESH (Shift for fine steps, double-click resets). It turns accent for a second when the saturator output passes 0 dBFS. **Click** the output meter's top block to reset the clip lamp and the peak readout.
 
-**Waveform scope.** Click the icon in the corner of the compressor plot for a half or full wave view of the output with the gain reduction stacked on top in the accent colour, and the lift in its inverse (a transient meter). The dashed **THR** line is the threshold: drag the scope up and down to set it, sideways for the time window (**WIN**). **CEIL** under it sets the top of the view. The **DISPLAY** square left of the scope icon cycles the wave between FILL, LINE and OFF.
+**Waveform scope.** Click the icon in the corner of the compressor plot for a half or full wave view of the output with the gain reduction stacked on top in the accent color, and the lift in its inverse (a transient meter). The dashed **THR** line is the threshold: drag the scope up and down to set it, sideways for the time window (**WIN**). **CEIL** under it sets the top of the view. The **DISPLAY** square left of the scope icon cycles the wave between FILL, LINE and OFF.
 
 ## 7. Recipes
 
@@ -112,7 +120,7 @@ The **gain reduction meter** on the right shows the compressor's work: in DWNWAR
 - Double-click any slider to reset it.
 - **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
 - **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
-- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- **Preferences** (About page): color mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random color scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
 - The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links

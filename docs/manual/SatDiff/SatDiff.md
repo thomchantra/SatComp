@@ -1,19 +1,26 @@
 ---
 title: SatDiff
 version: 0.1.2
-tagline: A/B waveshaper saturator with morph and phase colouring
+tagline: A/B waveshaper saturator with morph and phase coloring
 screenshot: ../../screenshots/v054/satdiff.png
 ---
 
 # SatDiff 0.1.2
 
-A waveshaper saturator with phase colouring effects. Dedicated to sweet saturated sounds :>
+A waveshaper saturator with phase coloring effects. Dedicated to sweet saturated sounds :>
 
 <!--hero:satdiff-->
 
+**At a glance**
+
+- 2 saturator scenes, blended by XFADE or a level-driven MORPH
+- 5 phase coloration effects: DIFFUSOR, PHASER, FLANGER, RINGMOD and FREQ SHIFT
+- 16 waveshapers plus a 30-point Custom draw mode per scene
+- Up to x8 oversampling and an output limiter
+
 ## 1. The idea
 
-SatDiff is SatComp without the compressor and the EQ, and with a different kind of spice. The signal is rotated in phase, optionally smeared by a colour effect, and pushed through **two complete saturators** (scene A and scene B) that you can crossfade or morph between. A high-pass with mid / side switches and a true-peak limiter finish the chain.
+SatDiff is SatComp without the compressor and the EQ, and with a different kind of spice. The signal is rotated in phase, optionally smeared by a color effect, and pushed through **two complete saturators** (scene A and scene B) that you can crossfade or morph between. A high-pass with mid / side switches and a true-peak limiter finish the chain.
 
 <!--flow:satdiff-->
 
@@ -29,7 +36,7 @@ Use Tube with low drive for warm saturation, Tri Fold for destruction, or a cust
 | Morph module | MORPH mode switch, DEPTH or MIX, SPEED |
 | Vertical meter | scope or spectrum of the output |
 | Saturator cells | DRIVE, ASYM, HPF, LPF, BIAS (with the tile buttons), TONE |
-| Colour effects | on / off, type, PRE-SAT / POST-SAT, the effect's own controls, PHASE |
+| Color effects | on / off, type, PRE-SAT / POST-SAT, the effect's own controls, PHASE |
 | Output | COLOR MIX, SAT MIX, OUT HPF (M / S), IN and OUT meters, I>O, IN GAIN, OUT GAIN |
 
 ## 3. Saturator scenes
@@ -62,11 +69,11 @@ The **A \| B** tab is only a view switch: the cells edit the scene you are looki
 
 Click the morph button to cycle the mode, or right-click it for the list. A thin line at the bottom of the button shows the live position. MORPH blends the **outputs** of two full saturator chains, so each scene keeps its own drive, filters and tone. Scene B only runs while the blend is above 0.
 
-## 5. Phase and colour effects
+## 5. Phase and color effects
 
 **PHASE** rotates the phase of the signal (-180 to +180 degrees, zero latency) before the saturator. The saturator is level dependent, so rotating the phase changes where the peaks fall and what it makes of them.
 
-The **colour slot** adds one effect, before (**PRE-SAT**) or after (**POST-SAT**) the saturators. **COLOR MIX** sets how much of it you hear. Every effect has zero latency.
+The **color slot** adds one effect, before (**PRE-SAT**) or after (**POST-SAT**) the saturators. **COLOR MIX** sets how much of it you hear. Every effect has zero latency.
 
 | Effect | What it does |
 |---|---|
@@ -83,13 +90,13 @@ The LFOs run freely in Hz; there is no tempo sync. Changing the type fades betwe
 | Control | What it does |
 |---|---|
 | IN GAIN | first in the chain, -24 to +24 dB. The IN meter reads the dry input before it. |
-| OUT HPF (M / S) | a 24 dB per octave high-pass right before OUT GAIN, with **M** and **S** switches for the mid and side signals. Side only is a mono sub: it cleans up the low end of the stereo image and leaves the centre alone. |
+| OUT HPF (M / S) | a 24 dB per octave high-pass right before OUT GAIN, with **M** and **S** switches for the mid and side signals. Side only is a mono sub: it cleans up the low end of the stereo image and leaves the center alone. |
 | OUT GAIN | final level, -24 to +12 dB |
 | LIMIT | true-peak output limiter at -0.2 dBTP. It is the last stage, after OUT GAIN. |
 | 1x / 2x / 4x / 8x | oversampling of the saturators |
 | BYPASS | plain bypass at the plug-in's latency |
 
-The **IN** and **OUT** meters carry clip lamps. **I>O** under them reads the output level against the input (slow, in dB), with a bar either side of the centre. The vertical meter beside the morph module is a scope; **left-click** it to cycle the timing windows and **right-click** to switch to the spectrum.
+The **IN** and **OUT** meters carry clip lamps. **I>O** under them reads the output level against the input (slow, in dB), with a bar either side of the center. The vertical meter beside the morph module is a scope; **left-click** it to cycle the timing windows and **right-click** to switch to the spectrum.
 
 ## 7. Recipes
 
@@ -97,7 +104,7 @@ The **IN** and **OUT** meters carry clip lamps. **I>O** under them reads the out
 
 **Drums that breathe.** Scene A soft and clean, scene B Tri Fold with high drive. MORPH A>B at 60 % depth and a medium SPEED: the saturator folds only on the hits.
 
-**Wide and clean low end.** Put the colour effect after the saturator, then set OUT HPF to 120 Hz with only **S** on. The lows stay mono, the highs keep their width.
+**Wide and clean low end.** Put the color effect after the saturator, then set OUT HPF to 120 Hz with only **S** on. The lows stay mono, the highs keep their width.
 
 **Comb into tone.** Switch TILE to repeat with BIAS around 30 %: the offset walks through copies of the curve and adds new harmonics at the same drive.
 
@@ -109,7 +116,7 @@ The **IN** and **OUT** meters carry clip lamps. **I>O** under them reads the out
 - Double-click any slider to reset it.
 - **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
 - **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
-- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- **Preferences** (About page): color mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random color scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
 - The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links

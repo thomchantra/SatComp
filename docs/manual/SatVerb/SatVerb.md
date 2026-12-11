@@ -8,7 +8,14 @@ tagline: Spatial saturation suite: three effect slots from sixteen delays, rever
 
 A spatial saturation suite with three effect slots and a built-in gate. Mix, match and route between sixteen effects from three groups (delay, reverb, texture), each with its own saturator that can sit inside the feedback loop. In space, no one can hear you saturate.
 
-![SatVerb](../../screenshots/v060/satverb-screen.png)
+<!--hero:satverb-->
+
+**At a glance**
+
+- 3 routable slots from 16 spatial and textural effects (delay, reverb, texture) and a routable gate
+- Gate or envelope triggered by the audio, MIDI, the sidechain or an internal ARP clock
+- 16 waveshapers plus a Custom draw mode in every slot, PRE, POST, in the LOOP or WEAR
+- Up to x4 oversampling
 
 ## 1. The idea
 
@@ -172,7 +179,7 @@ The gate works on the wet, wherever it sits in the chain. The square on the GATE
 - Double-click any slider to reset it.
 - **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
 - **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
-- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- **Preferences** (About page): color mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random color scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
 - The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links
@@ -185,6 +192,6 @@ Found a bug or have an idea? Open an issue on GitHub. Thank you for using SatVer
 ## Notes to check (author's review list, not in the PDF)
 
 - First draft, written from the help copy and the code (2026-12-11). Recipes are suggestions, not tried by ear.
-- The hero is the plain v060 screenshot (no exploded-view annotations yet); no signal-flow figure.
+- No signal-flow figure.
 - Latency line: the plug-in calls no set_latency_samples; check the oversampled saturators really add none.
 - MOD menus from modfx.rs (LOOP / RSO / TXT); which members fall under "the other members" (BOUNCE, GRAIN DELAY?).
