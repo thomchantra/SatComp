@@ -21,6 +21,11 @@ const COMP_PLOT: Help = h(
     "COMPRESSOR",
     "Shows the compressor curve with the live level moving along it. In [UPWARD] and [UP/DWN] the area being lifted is filled in the gain color, and the readout shows [UP] instead of [GR].",
 );
+const SCOPE_VIEW: Help = h(
+    "SCOPE",
+    "Shows the output waveform, with gain reduction drawn on top in the accent color and gain lift in the inverted accent color. The dashed [THR] line is the threshold.\n[Drag up/down] Sets [THRESH]\n[Drag left/right] Sets the time window ([WIN])",
+);
+const SCOPE_DISPLAY: Help = h("DISPLAY", "Sets how the scope draws the wave: filled, as a line, or off (the threshold line stays).\n[Click] Cycles [FILL], [LINE] and [OFF]");
 const SC: Help = h("SC", "Sets the level of the sidechain key going into the detector. Raise it to make a quiet key trigger more compression.");
 const SC_HP_LP: Help = h("HP / LP", "Filters the sidechain key so the compressor reacts only to part of its spectrum, e.g. just the kick drum's low end.");
 const SC_SOLO: Help = h("SOLO", "Allows listening to the filtered sidechain key on its own, to tune [SC], [HP] and [LP].");
@@ -133,7 +138,8 @@ pub(crate) fn copy(key: &HelpKey) -> Option<Help> {
             "draw" => c::DRAW,
             "ccurve" => COMP_PLOT,
             "scope_icon" => c::SCOPE_ICON,
-            "scope" => c::SCOPE_VIEW,
+            "scope" => SCOPE_VIEW,
+            "scope_display" => SCOPE_DISPLAY,
             "SRC" => c::SRC,
             "WAVE" => c::WAVE,
             "WIN" => c::WIN,
@@ -177,7 +183,7 @@ mod tests {
         }
         for id in [
             "?", "logo", "title", "ui_scale", "save", "preset", "prev_next", "LIM", "out_meter", "SAT", "x1", "x2", "x4", "SIDECHAIN", "EQ", "DELTA",
-            "BYPASS", "plot", "draw", "ccurve", "scope_icon", "scope", "SRC", "WAVE", "WIN", "CEIL", "SOLO", "gr_meter", "sat_vu", "DWNWARD",
+            "BYPASS", "plot", "draw", "ccurve", "scope_icon", "scope", "scope_display", "SRC", "WAVE", "WIN", "CEIL", "SOLO", "gr_meter", "sat_vu", "DWNWARD",
             "UPWARD", "UP/DWN", "PRE-COMP", "POST-COMP", "eq_graph", "readouts", "GAIN MATCH", "gm_readout", "in_out",
         ] {
             assert!(copy(&HelpKey::Id(id.into())).is_some(), "{id}");

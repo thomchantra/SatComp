@@ -48,7 +48,7 @@ fn fmt_db(db: i32) -> String {
 }
 
 // Packed settings (params.scope, default (5 << 4) | (2 << 8) = 2 s window, 0 dB ceiling): bit 0 on, bits 1-2 source,
-// bit 3 full wave, bits 4-7 window step, bits 8-12 ceiling step (ceil_db).
+// bit 3 full wave, bits 4-7 window step, bits 8-12 ceiling step (ceil_db), bits 13-14 DISPLAY (0 FILL, 1 LINE, 2 OFF).
 
 impl State {
     pub fn scope_on(&self) -> bool {
@@ -94,24 +94,70 @@ impl<'a> Gui<'a> {
         self.setc(false);
     }
 
+    /// The scope's DISPLAY switch (forked from SatGate's DISPLAY slider): a square icon left of the scope icon, shown while
+    /// the scope is on. Click cycles FILL > LINE > OFF; the glyph is a filled square, an outlined square, a crossed square.
+    pub(super) fn scope_disp_icon(&mut self, draw: bool) {
+        let (x, y) = (152.0 + 266.0 - 32.0, 56.0 + 3.0);
+        let cur = self.sc_get(13, 3).min(2);
+        let hv = self.hit(x, y, 13.0, 12.0);
+        if !draw {
+            if hv && self.press && self.act == 0 {
+                self.sc_set(13, 3, (cur + 1) % 3);
+                self.press = false;
+            }
+            return;
+        }
+        self.help_area("scope_display", x, y, 13.0, 12.0);
+        // the pointer over it inverts it, like the scope icon when lit
+        self.setc(false);
+        if hv {
+            self.cv.fill(x, y, 13.0, 12.0);
+            self.cv.setbg();
+        } else {
+            self.cv.setbg();
+            self.cv.fill(x, y, 13.0, 12.0);
+            self.setc(false);
+            self.cv.boxr(x, y, 13.0, 12.0);
+        }
+        let (gx, gy, gs) = (x + 3.0, y + 3.0, 6.0);
+        match cur {
+            0 => self.cv.fill(gx, gy, gs + 1.0, gs),
+            1 => self.cv.boxr(gx, gy, gs + 1.0, gs),
+            _ => {
+                self.cv.boxr(gx, gy, gs + 1.0, gs);
+                for i in 0..gs as i32 {
+                    self.cv.fill(gx + 0.5 + i as f32, gy + i as f32, 1.0, 1.0); // corner to corner
+                }
+            }
+        }
+        self.setc(false);
+    }
+
     pub(super) fn draw_scope(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let (src, full) = (self.sc_get(1, 3).min(2), self.sc_get(3, 1) == 1);
         let (win, ceil) = (self.sc_get(4, 15).min(WIN_S.len() - 1), self.sc_get(8, 31).min(CEIL_N - 1));
-        // viewport drag (relative): x steps through the window, y moves the ceiling (down = lower ceiling = zoomed in)
+        // viewport drag (relative, forked from SatGate): x steps through the window; y moves THRESHOLD (its line follows the
+        // pointer). CEIL is the slider under the scope.
+        let span = if full { ((h - 2.0) * 0.5).floor() } else { h - 2.0 };
+        let zoom0 = 10f32.powf(-ceil_db(ceil) as f32 / 20.0);
         if self.hit(x, y, w, h) && self.press && self.act == 0 {
             self.act = 144;
-            self.vt1 = 0;
+            self.vt1 = 8;
             self.vt2 = 0;
-            self.scope_drag = (self.mx, self.my, win, ceil);
+            // the threshold's height on the scope when the drag starts (px over the baseline)
+            let lvl = 10f32.powf(self.sget(8) / 20.0);
+            self.scope_drag = (self.mx, self.my, win, (lvl * zoom0 * span).round() as usize);
             self.press = false;
         }
         let dragging = self.act == 144;
         if dragging && self.down {
-            let (sx, sy, w0, c0) = self.scope_drag;
+            let (sx, sy, w0, off0) = self.scope_drag;
             let nw = (w0 as f32 + (self.mx - sx) / w * (WIN_S.len() - 1) as f32).round().clamp(0.0, (WIN_S.len() - 1) as f32);
-            let nc = (c0 as f32 + (self.my - sy) / h * (CEIL_N - 1) as f32).round().clamp(0.0, (CEIL_N - 1) as f32);
             self.sc_set(4, 15, nw as usize);
-            self.sc_set(8, 31, nc as usize);
+            let off = (off0 as f32 + (sy - self.my)).clamp(0.0, span);
+            let lvl = (off / (zoom0 * span)).max(1e-4);
+            let (mn, mx) = (self.meta[8].min, self.meta[8].max);
+            self.setv(8, (20.0 * lvl.log10()).clamp(mn, mx));
         }
         let (win, ceil) = (self.sc_get(4, 15).min(WIN_S.len() - 1), self.sc_get(8, 31).min(CEIL_N - 1));
         let zoom = 10f32.powf(-ceil_db(ceil) as f32 / 20.0); // 1 / ceiling amplitude
@@ -133,53 +179,103 @@ impl<'a> Gui<'a> {
         for (c, col) in cols.iter_mut().enumerate() {
             *col = scope_col(&ring, head, last - (ncol - 1 - c) as i64, k);
         }
-        let span = if full { ((h - 2.0) * 0.5).floor() } else { h - 2.0 };
         let hpx = |v: f32| ((v * zoom).min(1.0) * span).floor();
         let base = if full { y + (h * 0.5).floor() } else { y + h - 1.0 };
-        // output (UI colour)
-        if src < 2 {
-            self.setc(false);
-            for (c, &(o, _, _)) in cols.iter().enumerate() {
-                let ho = hpx(o);
-                if ho > 0.0 {
+        let disp = self.sc_get(13, 3).min(2);
+        if disp == 2 {
+            // DISPLAY OFF: no waveform, the THR guide stays
+        } else if disp == 0 {
+            // output (UI colour)
+            if src < 2 {
+                self.setc(false);
+                for (c, &(o, _, _)) in cols.iter().enumerate() {
+                    let ho = hpx(o);
+                    if ho > 0.0 {
+                        let cx = x + 1.0 + c as f32;
+                        if full {
+                            self.cv.plot(cx, base - ho, 1.0, 2.0 * ho + 1.0);
+                        } else {
+                            self.cv.plot(cx, base - ho, 1.0, ho + 1.0);
+                        }
+                    }
+                }
+            }
+            // lift (gain colour): what the upward compressor added, the top of the output (OUT+GR), or alone from the baseline (GR)
+            if src != 1 {
+                let inv = self.gain_colour();
+                self.cv.setrgb(inv);
+                for (c, &(o, m, _)) in cols.iter().enumerate() {
                     let cx = x + 1.0 + c as f32;
-                    if full {
-                        self.cv.plot(cx, base - ho, 1.0, 2.0 * ho + 1.0);
-                    } else {
-                        self.cv.plot(cx, base - ho, 1.0, ho + 1.0);
+                    let (lo, hi) = if src == 0 { (hpx(m), hpx(o)) } else { (0.0, hpx(o - m)) };
+                    if hi > lo {
+                        self.cv.plot(cx, base - hi, 1.0, hi - lo);
+                        if full {
+                            self.cv.plot(cx, base + lo + 1.0, 1.0, hi - lo);
+                        }
                     }
                 }
             }
-        }
-        // lift (gain colour): what the upward compressor added, the top of the output (OUT+GR), or alone from the baseline (GR)
-        if src != 1 {
-            let inv = self.gain_colour();
-            self.cv.setrgb(inv);
-            for (c, &(o, m, _)) in cols.iter().enumerate() {
-                let cx = x + 1.0 + c as f32;
-                let (lo, hi) = if src == 0 { (hpx(m), hpx(o)) } else { (0.0, hpx(o - m)) };
-                if hi > lo {
-                    self.cv.plot(cx, base - hi, 1.0, hi - lo);
-                    if full {
-                        self.cv.plot(cx, base + lo + 1.0, 1.0, hi - lo);
+            // reduction (accent): what the compressor took off, stacked on the output (or alone from the baseline)
+            if src != 1 {
+                self.setc(true);
+                for (c, &(o, _, p)) in cols.iter().enumerate() {
+                    let cx = x + 1.0 + c as f32;
+                    let (lo, hi) = if src == 0 { (hpx(o), hpx(p)) } else { (0.0, hpx(p - o)) };
+                    if hi > lo {
+                        if full {
+                            self.cv.plot(cx, base - hi, 1.0, hi - lo);
+                            self.cv.plot(cx, base + lo + 1.0, 1.0, hi - lo);
+                        } else {
+                            self.cv.plot(cx, base - hi, 1.0, hi - lo);
+                        }
                     }
                 }
             }
-        }
-        // reduction (accent): what the compressor took off, stacked on the output (or alone from the baseline)
-        if src != 1 {
-            self.setc(true);
-            for (c, &(o, _, p)) in cols.iter().enumerate() {
-                let cx = x + 1.0 + c as f32;
-                let (lo, hi) = if src == 0 { (hpx(o), hpx(p)) } else { (0.0, hpx(p - o)) };
-                if hi > lo {
-                    if full {
-                        self.cv.plot(cx, base - hi, 1.0, hi - lo);
-                        self.cv.plot(cx, base + lo + 1.0, 1.0, hi - lo);
-                    } else {
-                        self.cv.plot(cx, base - hi, 1.0, hi - lo);
-                    }
+        } else {
+            // LINE: a 1 px stroke along each layer's top, joined to the previous column so steep edges stay connected: the
+            // output in the UI colour, the level before the upward lift in the gain colour, the level before the reduction
+            // in the accent
+            let stroke = |s: &mut Self, rgb: Option<[f32; 3]>, accent: bool, tops: &[Option<f32>]| {
+                match rgb {
+                    Some(c) => s.cv.setrgb(c),
+                    None => s.setc(accent),
                 }
+                let mut prev: Option<f32> = None;
+                for (c, t) in tops.iter().enumerate() {
+                    let cx = x + 1.0 + c as f32;
+                    if let Some(t) = *t {
+                        let p = prev.unwrap_or(t);
+                        let (lo, hi) = (t.min(p), t.max(p));
+                        s.cv.plot(cx, base - hi, 1.0, hi - lo + 1.0);
+                        if full {
+                            s.cv.plot(cx, base + lo, 1.0, hi - lo + 1.0);
+                        }
+                    }
+                    prev = *t;
+                }
+            };
+            if src < 2 {
+                let tops: Vec<Option<f32>> = cols.iter().map(|&(o, _, _)| Some(hpx(o))).collect();
+                stroke(self, None, false, &tops);
+            }
+            if src != 1 {
+                let inv = self.gain_colour();
+                let lift: Vec<Option<f32>> = cols
+                    .iter()
+                    .map(|&(o, m, _)| {
+                        let t = if src == 0 { hpx(m) } else { hpx(o - m) };
+                        if hpx(o) > hpx(m) { Some(t) } else { None }
+                    })
+                    .collect();
+                stroke(self, Some(inv), false, &lift);
+                let red: Vec<Option<f32>> = cols
+                    .iter()
+                    .map(|&(o, _, p)| {
+                        let t = if src == 0 { hpx(p) } else { hpx(p - o) };
+                        if hpx(p) > hpx(o) { Some(t) } else { None }
+                    })
+                    .collect();
+                stroke(self, None, true, &red);
             }
         }
         self.setc(false);
@@ -200,8 +296,9 @@ impl<'a> Gui<'a> {
             self.set_dk(keep);
             self.setc(false);
         }
+        self.scope_thr(x, w, base, span, zoom, full);
         if dragging {
-            let t = format!("WIN {}  CEIL {}", WIN_L[win], fmt_db(ceil_db(ceil)));
+            let t = format!("WIN {}  THR {:.1}dB", WIN_L[win], self.sget(8));
             let tw = self.cv.text_w_n(&t);
             self.cv.setbg();
             self.cv.fill(x + 4.0, y + 4.0, tw + 8.0, 13.0);
@@ -210,6 +307,30 @@ impl<'a> Gui<'a> {
             self.cv.set_font(1);
             self.cv.text_n(x + 8.0, y + 8.0, &t);
         }
+    }
+
+    /// THRESHOLD as a dashed accent line over the scope (SatGate's guide), labelled THR at the right. It is the detector's
+    /// level, so it lines up with the waveform's peaks before the reduction (the top of OUT+GR). Left out above the ceiling.
+    fn scope_thr(&mut self, x: f32, w: f32, base: f32, span: f32, zoom: f32, full: bool) {
+        let lvl = 10f32.powf(self.sget(8) / 20.0);
+        if lvl * zoom >= 1.0 {
+            return;
+        }
+        let off = (lvl * zoom * span).floor();
+        self.setc(true);
+        let mut sx = x + 1.0;
+        while sx < x + w - 1.0 {
+            let sw = 3.0f32.min(x + w - 1.0 - sx);
+            self.cv.fill(sx, base - off, sw, 1.0);
+            if full {
+                self.cv.fill(sx, base + off, sw, 1.0);
+            }
+            sx += 6.0;
+        }
+        self.cv.set_font(1);
+        let ly = if off + 10.0 < span { base - off - 9.0 } else { base - off + 3.0 };
+        self.cv.textr(x, ly, w - 4.0, "THR");
+        self.setc(false);
     }
 
     /// Settings under the scope: source and wave type cycle on click; window and ceiling are drag sliders (stepped).

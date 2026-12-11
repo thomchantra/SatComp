@@ -2629,6 +2629,9 @@ impl<'a> Gui<'a> {
             self.set_dk(if byp || (self.eq_page && eq_mod_byp) { 0.5 } else { 1.0 });
             if !self.eq_page {
                 self.scope_icon(false);
+                if self.scope_on() {
+                    self.scope_disp_icon(false);
+                }
             }
             if self.eq_page {
                 self.help_area("eq_graph", 152.0, 56.0, 266.0, 114.0);
@@ -2649,6 +2652,9 @@ impl<'a> Gui<'a> {
             if !self.eq_page {
                 self.scope_icon(true);
                 self.help_area("scope_icon", 402.0, 59.0, 13.0, 12.0);
+                if self.scope_on() {
+                    self.scope_disp_icon(true);
+                }
             }
         }
         self.set_dk(1.0);
