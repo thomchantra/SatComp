@@ -149,14 +149,38 @@ A spatial saturation suite: three effect slots from a roster of sixteen delays, 
 
 ## Command line (experimental)
 
-`satcomp` renders audio files through any chain of the eight engines, offline and headless, sample for sample the same as the plug-ins: presets by name or file, values in real units, an optional sidechain file, WAV / FLAC / MP3 / AAC in, WAV or FLAC out, a JSON summary and a null-test `diff`. It is aimed at scripts and agents. From 0.6.0 the suite zips carry it as an experimental beta binary (`CLI/satcomp`, not installed by the installers; see `CLI/README.txt`), so it can be tried without building from source. Flags and the JSON summary may still change. To build it yourself: `cargo build --release -p satcomp-cli` (binary in `rust/target/release/`). MIDI input comes later. See [`docs/CLI.md`](docs/CLI.md).
+`satcomp` renders audio files through any chain of the eight engines, offline and headless, sample for sample the same as the plug-ins: presets by name or file, values in real units, an optional sidechain file, WAV / FLAC / MP3 / AAC in, WAV or FLAC out, a JSON summary and a null-test `diff`. It is aimed at scripts and agents. From 0.6.0 the suite zips carry it as an experimental beta binary (`CLI/satcomp`; see `CLI/README.txt`), and the terminal installer puts it on your PATH with `--with-cli` (see Install), so it can be tried without building from source. Flags and the JSON summary may still change. To build it yourself: `cargo build --release -p satcomp-cli` (binary in `rust/target/release/`). MIDI input comes later. See [`docs/CLI.md`](docs/CLI.md).
 
 ```bash
 satcomp -i drums.wav -fx satcomp:preset=Drums_Baked thresh=-18dB -fx satlim:ceiling=-1dB -o out.wav
 ```
 
 ## Install
-Download from the [Releases](../../releases) page: `SatComp-Suite-<version>-<platform>.zip` holds all eight plug-ins, a joint manual and the experimental CLI (macOS also has a `.pkg` installer that puts them in place for all users; the joint manual is also attached on its own). Inside are `VST3/` and `CLAP/` folders that mirror the install locations, an `INSTALL.txt` and the manual (PDF; the per-plug-in manuals are also in `docs/manual/<Plugin>/`). Copy the bundles (`satcomp`, `satxcomp`, `satlim`, `satdiff`, `sateq`, `satfilt`, `satgate`, `satverb`) to:
+**From the terminal (quickest).** Paste one line. It downloads the latest release from GitHub, checks it against the release's `SHA256SUMS` and installs every plug-in into the `thomchantra/SatComp` folders below:
+
+```sh
+# macOS and Linux (for you; add  -s -- --system  after bash for all users)
+curl -fsSL https://raw.githubusercontent.com/thomchantra/SatComp/main/install.sh | bash
+```
+```powershell
+# Windows, in PowerShell (all users, asks for administrator permission)
+irm https://raw.githubusercontent.com/thomchantra/SatComp/main/install.ps1 | iex
+```
+
+Options go after `bash -s --` (macOS / Linux) or after the script block on Windows, for example `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/thomchantra/SatComp/main/install.ps1))) -User -Only satverb,satgate`:
+
+| macOS / Linux | Windows | |
+|---|---|---|
+| `--only satverb,satgate` | `-Only satverb,satgate` | only these plug-ins |
+| `--system` | (default) | all users (macOS / Linux use sudo) |
+| (default) | `-User` | only you, no admin |
+| `--with-cli` | `-WithCli` | also install the experimental `satcomp` CLI (`~/.local/bin`, or `%LOCALAPPDATA%\Programs\SatComp` added to your PATH) |
+| `--version v0.6.0` | `-Version v0.6.0` | a given release instead of the latest |
+| `--uninstall` | `-Uninstall` | remove the plug-ins (presets and themes are kept) |
+
+The scripts are [`install.sh`](install.sh) and [`install.ps1`](install.ps1): read them first if you like. On macOS a terminal download is not quarantined, so Gatekeeper does not block the plug-ins.
+
+**By hand.** Download from the [Releases](../../releases) page: `SatComp-Suite-<version>-<platform>.zip` holds all eight plug-ins, a joint manual and the experimental CLI (macOS also has a `.pkg` installer that puts them in place for all users; the joint manual is also attached on its own). Inside are `VST3/` and `CLAP/` folders that mirror the install locations, an `INSTALL.txt` and the manual (PDF; the per-plug-in manuals are also in `docs/manual/<Plugin>/`). Copy the bundles (`satcomp`, `satxcomp`, `satlim`, `satdiff`, `sateq`, `satfilt`, `satgate`, `satverb`) to:
 
 | | macOS | Windows |
 |---|---|---|
