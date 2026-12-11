@@ -127,6 +127,9 @@ struct Prefs {
     /// the window scale every NEW instance of every plug-in opens at; `None` = each plug-in's factory size
     #[serde(default)]
     start_scale: Option<f32>,
+    /// DICE RANGE: how far the dice's random schemes leave the legibility gate (0 = safe, 1 = true random), see `randtheme`
+    #[serde(default)]
+    dice_range: f32,
 }
 
 /// The choices of the START SCALE row (the same steps as the window scale menus).
@@ -136,6 +139,7 @@ pub const START_SCALES: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 /// 1000) as a slot number, and SatEQ / SatXComp / SatFilt have more than 140 slots, so these sit above any slot count.
 pub const ACT_ABOUT_SCROLL: i32 = 9140;
 pub const ACT_THEME_SCROLL: i32 = 9141;
+pub const ACT_DICE_RANGE: i32 = 9142;
 
 fn read_prefs() -> Prefs {
     prefs_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
@@ -152,6 +156,23 @@ pub fn save_start_scale(scale: Option<f32>) {
     let Some(p) = prefs_path() else { return };
     let mut prefs = read_prefs();
     prefs.start_scale = scale;
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(&prefs) {
+        let _ = std::fs::write(p, s);
+    }
+}
+
+/// The global DICE RANGE (0..1).
+pub fn load_dice_range() -> f32 {
+    read_prefs().dice_range.clamp(0.0, 1.0)
+}
+
+pub fn save_dice_range(v: f32) {
+    let Some(p) = prefs_path() else { return };
+    let mut prefs = read_prefs();
+    prefs.dice_range = v.clamp(0.0, 1.0);
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -503,6 +524,9 @@ pub struct AppState {
     pub has_global: bool,
     /// the global start-up scale (cached like `has_global`)
     pub start_scale: Option<f32>,
+    /// the global DICE RANGE as shown (cached like `start_scale`); `dice_dirty` = dragged, saved on release
+    pub dice_range: f32,
+    pub dice_dirty: bool,
     pub themes: Vec<UserTheme>,
     pub edit: Option<ThemeEdit>,
     pub real_in: RealInput,
@@ -521,13 +545,14 @@ impl AppState {
                 self.ap_scroll = pal.saturating_sub(2);
                 self.has_global = load_defaults().is_some();
                 self.start_scale = load_start_scale();
+                self.dice_range = load_dice_range();
             }
         }
         self.about_scroll = 0;
     }
 
     pub fn new() -> Self {
-        Self { about: 0, about_last: 1, about_scroll: 0, ap_scroll: 0, del_arm: -10.0, note: (-10.0, ""), font_open: false, font_list: 1, def_menu: 0, has_global: load_defaults().is_some(), start_scale: load_start_scale(), themes: load_themes().into_iter().filter(|t| builtin_by_name(&t.name).is_none()).collect(), edit: None, real_in: (false, false, false, 0, -1000.0, -1000.0) }
+        Self { about: 0, about_last: 1, about_scroll: 0, ap_scroll: 0, del_arm: -10.0, note: (-10.0, ""), font_open: false, font_list: 1, def_menu: 0, has_global: load_defaults().is_some(), start_scale: load_start_scale(), dice_range: load_dice_range(), dice_dirty: false, themes: load_themes().into_iter().filter(|t| builtin_by_name(&t.name).is_none()).collect(), edit: None, real_in: (false, false, false, 0, -1000.0, -1000.0) }
     }
 
     /// The egui clock restarted (editor reopened): re-base stored timestamps.
@@ -704,12 +729,13 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         }
     }
 
-    /// The colour half of the dice (also the Preferences page's dice): generate a legible scheme into the RANDOM entry and
-    /// select it.
+    /// The colour half of the dice (also the Preferences page's dice): generate a scheme into the RANDOM entry and select it.
+    /// It is legible unless DICE RANGE opens the gate.
     fn roll_colour(&mut self) {
         let now = self.kit_ref().now;
         let seed = ((rand_u32(now + 3.1) as u64) << 32) | rand_u32(now + 5.9) as u64;
-        let (dark, light) = crate::randtheme::random_scheme(seed);
+        // DICE RANGE is read from prefs.json on every roll, so a change on one instance's page applies to all of them
+        let (dark, light) = crate::randtheme::random_scheme_w(seed, load_dice_range());
         let t = UserTheme { name: RANDOM_NAME.to_string(), dark, light };
         let a = self.app();
         let idx = match a.themes.iter().position(|u| u.name == RANDOM_NAME) {
@@ -873,6 +899,7 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
                     a.ap_scroll = pal.saturating_sub(2);
                     a.has_global = load_defaults().is_some();
                     a.start_scale = load_start_scale();
+                    a.dice_range = load_dice_range();
                 }
             }
         }
@@ -966,7 +993,8 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         // a narrow page puts the fill switch on a row of its own under COLOR MODE (everything below moves down)
         let narrow = r.w < 460.0 && self.fft_solid().is_some();
         let hx = if narrow { 22.0 } else { 0.0 };
-        let sx_row = 0.0;
+        // the DICE RANGE row under the font rows (the scheme list gives up a row for it)
+        let sx_row = 22.0;
         // the font takes two rows (FONT MONO | SANS, then its dropdown or the UI | NUM pair)
         // the scheme list takes what the rest leaves (at least 3 rows: a short page such as SatEQ's scrolls a shorter list)
         let rows = ((r.h - 154.0 - hx - sx_row) / RH).floor().max(3.0) as usize;
@@ -1077,19 +1105,34 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
         let pal = self.pal();
         let user_sel = pal >= PALETTES.len();
         let bx = r.x + r.w - 170.0;
-        // dice: a freshly generated legible scheme (the RANDOM entry), colour only
+        // dice: a freshly generated scheme (the RANDOM entry); click = colour only, shift + click = colour and font (the
+        // logo's dice). Like the logo it inverts while shift is held, and the pointer over it inverts it again.
         let tw = self.cv().text_w("COLOR SCHEME");
         let dx0 = lx + tw + 8.0;
         let dy0 = r.y + 26.0 + hx;
         if dx0 + 18.0 < bx - 4.0 {
-            if self.btn(dx0, dy0, 18.0, 14.0, "", 0) {
-                self.roll_colour();
+            let (hv, shift) = (self.hit(dx0, dy0, 18.0, 14.0), self.kit_ref().shift);
+            if hv && self.kit_ref().press && self.kit_ref().act == 0 {
+                if shift {
+                    self.roll_dice();
+                } else {
+                    self.roll_colour();
+                }
+                self.kit().press = false;
             }
+            let inv = hv != shift;
             self.setc(false);
+            if inv {
+                self.cv().fill(dx0, dy0, 18.0, 14.0);
+                self.cv().setbg();
+            } else {
+                self.cv().boxr(dx0, dy0, 18.0, 14.0);
+            }
             self.cv().boxr(dx0 + 4.0, dy0 + 2.0, 10.0, 10.0);
             for (px, py) in [(2.0, 2.0), (6.0, 2.0), (4.0, 4.0), (2.0, 6.0), (6.0, 6.0)] {
                 self.cv().fill(dx0 + 4.0 + px, dy0 + 2.0 + py, 2.0, 2.0);
             }
+            self.setc(false);
         }
         if self.btn(bx, r.y + 26.0 + hx, 82.0, 14.0, "NEW THEME", 0) {
             self.begin_edit(None);
@@ -1247,6 +1290,53 @@ pub trait AppearanceUi<'c>: Widgets<'c> {
             let (ax, ay) = (d.x + d.w - 9.0, fy + 3.0);
             self.cv().line(ax - 3.0, ay - 1.0, ax, ay + 2.0);
             self.cv().line(ax, ay + 2.0, ax + 3.0, ay - 1.0);
+            self.setc(false);
+        }
+
+        // DICE RANGE (prefs.json, every plug-in): how far the dice's random schemes may leave the legibility gate. SAFE = the
+        // contrast-checked palette, WILD = true random. Drag across, wheel steps 5 %, double-click = SAFE; saved on release.
+        {
+            let fy3 = fy2 + 22.0;
+            let d = Rect::new(dx, fy3 - 4.0, right - dx, 18.0);
+            self.setc(false);
+            self.cv().text(lx, fy3, "DICE");
+            let busy = was_open || menu != 0;
+            let hv = !busy && self.hit(d.x, d.y, d.w, d.h);
+            if hv && self.kit_ref().press && self.kit_ref().act == 0 {
+                if self.dbl(ACT_DICE_RANGE) {
+                    let a = self.app();
+                    a.dice_range = 0.0;
+                    save_dice_range(0.0);
+                } else {
+                    self.kit().act = ACT_DICE_RANGE;
+                }
+                self.kit().press = false;
+            }
+            let wheel = self.kit_ref().wheel;
+            if hv && wheel != 0 {
+                let a = self.app();
+                a.dice_range = ((a.dice_range * 20.0).round() + wheel.signum() as f32).clamp(0.0, 20.0) / 20.0;
+                save_dice_range(a.dice_range);
+            }
+            let dragging = self.kit_ref().act == ACT_DICE_RANGE;
+            if dragging && self.kit_ref().down {
+                let f = ((self.kit_ref().mx - d.x - 2.0) / (d.w - 4.0)).clamp(0.0, 1.0);
+                let a = self.app();
+                a.dice_range = (f * 100.0).round() / 100.0;
+                a.dice_dirty = true;
+            }
+            if self.app_ref().dice_dirty && !self.kit_ref().down {
+                let a = self.app();
+                a.dice_dirty = false;
+                save_dice_range(a.dice_range);
+            }
+            let v = self.app_ref().dice_range;
+            self.setc(dragging);
+            self.cv().boxr(d.x, d.y, d.w, d.h);
+            self.cv().text(d.x + 5.0, fy3, "RANGE");
+            let val = if v <= 0.0 { "SAFE".to_string() } else if v >= 1.0 { "WILD".to_string() } else { format!("{:.0}%", v * 100.0) };
+            self.cv().textr_n(d.x, fy3, d.w - 5.0, &val);
+            self.cv().fill(d.x + 2.0, d.y + d.h - 3.0, ((v * (d.w - 4.0)).floor()).max(1.0), 1.0);
             self.setc(false);
         }
 
