@@ -66,7 +66,7 @@ pub struct DelayParams {
     /// the MOD department (spec 24): MODE (modfx LOOP_MODES) and DEPTH, its macro (MOD / RATE above; TAPE stays its own)
     pub mod_mode: u8,
     pub mod_macro: f64,
-    /// PUNCH: satcomp_dsp::punch on the repeats (after POST sat, before DUCK), release on RATE, auto make-up
+    /// PUNCH: satcomp_dsp::punch (OTT-style 3-band upward + downward) on the repeats (after POST sat, before DUCK), release on RATE, auto make-up
     pub punch: bool,
 }
 
