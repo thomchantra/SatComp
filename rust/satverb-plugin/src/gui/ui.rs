@@ -5435,7 +5435,8 @@ impl<'a> Gui<'a> {
         }
     }
 
-    /// About page signal flow: IN > the three modules in their order > GATE > OUT. A stage lights while it is on.
+    /// About page signal flow: IN > the three modules in their order > GATE > OUT. A stage lights while it is on. Dots move along
+    /// the arrows: input level into the first stage, output level after it (so a tail keeps them going).
     fn draw_flow_at(&mut self, x: f32, y: f32, w: f32, h: f32, byp: bool) {
         let prev = self.dk;
         self.setc(false);
@@ -5473,11 +5474,24 @@ impl<'a> Gui<'a> {
             bx[i] = cx;
             cx += bw[i] + gap;
         }
+        let lvf = |v: f32| ((8.6858896 * v.max(1e-7).ln() + 48.0) / 48.0).clamp(0.0, 1.0);
+        let (li, lo) = (lvf(self.ivl.max(self.ivr)), lvf(self.ovl.max(self.ovr)));
+        // dots travel along the arrows (SatDiff / SatEQ): their size follows the live level of that stretch
+        let phase = ((self.now * 26.0) as f32) % 6.0;
         self.setc(false);
         for i in 0..n - 1 {
             let (g0, g1) = (bx[i] + bw[i], bx[i + 1]);
             self.cv.fill(g0, cy, g1 - g0 - 3.0, 1.0);
             self.cv.tri((g1 - 4.0, cy - 3.0), (g1 - 4.0, cy + 4.0), (g1, cy + 0.5));
+            let lv = if i == 0 { li } else { lo };
+            if !byp && lv > 0.03 {
+                let s = (1.0 + lv * 2.99).floor();
+                let mut px = g0 + phase;
+                while px < g1 - 4.0 {
+                    self.cv.fill((px - s * 0.5).floor(), (cy - s * 0.5).floor() + 0.5, s, s);
+                    px += 6.0;
+                }
+            }
         }
         for i in 0..n {
             let (bxl, byt) = (bx[i], cy - bh * 0.5 + 0.5);
@@ -5496,7 +5510,7 @@ impl<'a> Gui<'a> {
         }
         self.set_dk(prev);
         self.cv.text(x + 6.0, y + h - 15.0, "ANY THREE OF SIXTEEN EFFECTS, EACH WITH ITS OWN SATURATOR");
-        let _ = byp;
+        
     }
 
     // ------------------------------------------------------------------ main frame
