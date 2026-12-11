@@ -20,7 +20,7 @@ Two sets run side by side: **SUM** (the mono part, or **MID** if you prefer) and
 
 | Area | What it does |
 |---|---|
-| Header | logo (themes), preset bar, INIT, window scale, output meter. Second row: A / B scenes, viewport on / off and speed, oversampling, the SUM / SIDE tabs, B.SOLO and BYPASS. |
+| Header | logo (themes), preset bar with `?` help mode, INIT, window scale, output meter. Second row: A / B scenes, viewport on / off and speed, oversampling, the SUM / SIDE tabs, B.SOLO and BYPASS. |
 | Inspector (left) | the selected band: filter, DYNAMIC and SATURATE blocks. The hamburger icons open the full DYNAMIC and SATURATE pages. |
 | Viewport | spectrum of the output, the response curve of the edited set and the band nodes |
 | Band row | the seven bands: number = on / off, label = select, the glyph grid picks the filter kind |
@@ -40,7 +40,7 @@ The selected band's node stays visible even when the band is off. A band that is
 
 ## 4. Saturate
 
-The **SATURATE** block adds a waveshaper to the band. Choose a shape (14 built-in plus a drawn **Custom** curve), then set **DRIVE**, **BIAS** and **ASYM**. **OVRDRV** trims how much of the harmonic residue is added, and **SAT Q** sets the width of the band the shaper listens to.
+The **SATURATE** block adds a waveshaper to the band. Choose a shape (16 built-in plus a drawn **Custom** curve), then set **DRIVE**, **BIAS** and **ASYM**. **OVRDRV** trims how much of the harmonic residue is added, and **SAT Q** sets the width of the band the shaper listens to.
 
 A new band starts on **RESID**, the most audible stage.
 
@@ -102,10 +102,14 @@ The preset bar has a save icon, the name (click for the list, load, save and INI
 ## 10. Good to know
 
 - **Latency** is reported to the host and follows the oversampling setting.
-- **Presets** are saved to `SatEQ/Presets` in your application-support folder.
+- **Presets:** six factory presets ship with the plug-in; yours are saved to `SatEQ/Presets` in your application-support folder.
 - **Themes:** click the logo for the next theme, double-click it for dark / light, right-click for the list. The title opens About, Preferences and the changelog.
 - Right-click the first set tab to flip SUM and MID.
 - Double-click any slider to reset it.
+- **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
+- **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
+- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links
 
@@ -116,6 +120,6 @@ Found a bug or have an idea? Open an issue on GitHub. Thank you for using SatEQ.
 
 ## Notes to check (delete before the PDF)
 
-- Plug-in version (0.1.0). Six factory presets ship (5k Tamer, Bass Hump, Beat Pump, Hammed Radio, Kick Sidechain, Mud Kontrol).
+- Plug-in version (0.1.1). Six factory presets ship (5k Tamer, Bass Hump, Beat Pump, Hammed Radio, Kick Sidechain, Mud Kontrol).
 - Recipe values are suggestions, not yet tried by ear.
 - The hero screenshot is built (v054); there is no signal-flow figure.

@@ -8,6 +8,8 @@ tagline: Gate and envelope shaper with a saturator the hits push, and MIDI out
 
 A gate and envelope shaper for drums, pads and anything that should breathe in time. The gate can follow the input, a sidechain, MIDI notes or its own clock, play a drawn envelope instead of opening and closing, push a saturator harder on every hit, glue the result with a one-knob compressor, and send MIDI from the hits.
 
+![SatGate](../../screenshots/v060/satgate-screen.png)
+
 ## 1. The idea
 
 Three things happen to every hit:
@@ -110,10 +112,27 @@ The controllers are sent while the gate is open and return to OUT LO when it clo
 
 ## 9. Presets
 
-The preset field lists the factory presets, then yours; the save icon stores the current settings, the drawn envelope and its shape included. A preset name in stars (`*NAME*`) means something has changed since it was loaded.
+The preset field lists the factory presets, then yours; the save icon stores the current settings, the drawn envelope and its shape included. A preset name in stars (`*NAME*`) means something has changed since it was loaded. Twelve factory presets ship with the plug-in; yours are saved to `SatGate/Presets` in your application-support folder.
+
+## 10. Good to know
+
+- **Latency** is reported to the host: L.AHEAD and the oversampling add to it.
+- **Themes:** click the logo for the next theme, double-click it for dark / light, right-click for the list. The title opens About, Preferences and the changelog. **VIZ FILL** (Preferences) draws the scope solid or as an outline.
+- Double-click any slider to reset it.
+- **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
+- **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
+- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
+
+## Support and links
+
+- Source code, issues and releases: [github.com/thomchantra/SatComp](https://github.com/thomchantra/SatComp)
+- Support the project: [ko-fi.com/thomchantra](https://ko-fi.com/thomchantra)
+
+Found a bug or have an idea? Open an issue on GitHub. Thank you for using SatGate.
 
 ## Notes to check (author's review list, not in the PDF)
 
-- No hero screenshot yet: add `docs/screenshots/v055/satgate.png` and a HEROES entry in figure_specs.py when the owner takes one.
+- The hero is the plain v060 screenshot (no exploded-view annotations yet).
 - MODE target mappings are assumed (spec 14.3), judged by ear in REAPER.
 - MIDI out timing against REAPER's PDC is untested (spec 7.2 [test]).

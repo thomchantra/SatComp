@@ -125,9 +125,13 @@ SatFilt takes a stereo **sidechain** input (used by SC EXT) and **MIDI notes** (
 ## 10. Good to know
 
 - **Latency** is reported to the host and follows the oversampling actually running (and the wrap modes, which force 4x).
-- **Presets** are saved to `SatFilt/Presets` in your application-support folder. They carry drawn waveshapes and modulator cycles. A name in asterisks means the preset has been modified.
+- **Presets:** ten factory presets ship with the plug-in; yours are saved to `SatFilt/Presets` in your application-support folder. They carry drawn waveshapes and modulator cycles. A name in asterisks means the preset has been modified.
 - **Themes:** click the logo for the next theme, double-click it for dark / light, right-click for the list.
 - Double-click any slider to reset it.
+- **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
+- **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
+- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links
 

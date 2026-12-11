@@ -23,8 +23,8 @@ Use Tube with low drive for warm saturation, Tri Fold for destruction, or a cust
 
 | Area | What it does |
 |---|---|
-| Header | logo (themes), title (About), preset bar, window scale, BYPASS, oversampling and LIMIT |
-| Scene bar | the **A \| B** tab picks the scene the cells edit; shaper selector and its arrows |
+| Header | logo (themes), title (About), preset bar with `?` help mode, BYPASS, window scale |
+| Scene row | the **A \| B** tab picks the scene the cells edit, **A>B** copies the edited scene over the other, **INIT A / B** resets it, the oversampling dropdown, and LIMIT with its ceiling beside them; the shaper selector and its arrows under it |
 | Transfer plot | the shaper curve with the other scene underlaid, a live input trace and the pencil icon for the custom curve |
 | Morph module | MORPH mode switch, DEPTH or MIX, SPEED |
 | Vertical meter | scope or spectrum of the output |
@@ -40,7 +40,7 @@ The **A \| B** tab is only a view switch: the cells edit the scene you are looki
 
 | Control | What it does |
 |---|---|
-| Shaper | 15 waveshapers: Tube, Soft, Rational, Atan, Hard, Tri Fold, Sine Fold, Crossover, Cheby, Wrap, Rectify, Bitcrush, Asym Fold, Diode and **Custom** |
+| Shaper | 16 waveshapers plus **Custom**: Tube, Soft, Rational, Atan, Hard, Tri Fold, Sine Fold, Crossover, Cheby, Wrap, Rectify, Bitcrush, Asym Fold, Diode, Ratio 2:1, Ratio 4:1 and Custom |
 | DRIVE | how hard the signal is pushed into the shaper |
 | BIAS | offsets the signal along the shaper's x axis before it is shaped: more even harmonics, and with TILE on it walks through copies of the curve |
 | TILE | the three buttons under BIAS: no tiling, **mirror** tile or **repeat** tile. Tiling folds or repeats the curve so BIAS and DRIVE reach copies of it. It forces 4x oversampling (shown as `4x*`) and is dimmed for the periodic shapers (Tri Fold, Sine Fold, Wrap, Asym Fold). |
@@ -49,7 +49,7 @@ The **A \| B** tab is only a view switch: the cells edit the scene you are looki
 | TONE | low-pass on the shaped signal only |
 | SAT MIX | blend between clean and saturated |
 
-**Custom curve.** Click the pencil icon in the plot corner to draw your own curve with up to 30 points. Drag the hollow handles to bend a segment; double-click one to straighten it. Pick **LINEAR** or **CURVE** per scene, and mirror the curve odd or even with the tools at the top right of the plot.
+**Custom curve.** Click the pencil icon in the plot corner to draw your own curve with up to 30 points. Drag the hollow handles to bend a segment; double-click one to straighten it. Pick **LINEAR** or **CURVE** per scene, and mirror the curve odd or even with the tools at the top right of the plot. The plot highlights the stretch of the curve the signal reaches.
 
 **Level match.** Click the **SAT** readout in the plot corner to set OUT GAIN so the saturator does not change the level.
 
@@ -104,9 +104,13 @@ The **IN** and **OUT** meters carry clip lamps. **I>O** under them reads the out
 ## 8. Good to know
 
 - **Latency** is reported to the host and follows the oversampling setting.
-- **Presets:** eight factory presets ship with the plug-in; yours are saved to `SatDiff/Presets` in your application-support folder. A name in asterisks means the preset has been modified.
+- **Presets:** ten factory presets ship with the plug-in; yours are saved to `SatDiff/Presets` in your application-support folder. A name in asterisks means the preset has been modified.
 - **Themes:** click the logo for the next theme, double-click it for dark / light, right-click for the list. The title opens About, Preferences and the changelog.
 - Double-click any slider to reset it.
+- **Help mode:** click **?** at the end of the preset bar, then point at any control for a short description of it.
+- **Window:** pick a scale from 75 % to 250 % in the header, or drag the corner. **STARTUP SCALE** (Preferences) is the size new instances open at. If the window comes back blurry or the wrong size (after a Mac wakes, or a move to another screen), right-click an empty part of the panel and pick **RESET SCALE**.
+- **Preferences** (About page): colour mode and scheme, your own themes, FONT MONO | SANS, STARTUP SCALE and DICE RANGE. Shift + click on the logo rolls a random colour scheme and font; DICE RANGE goes from SAFE (always legible) to WILD.
+- The keyboard popup (preset and theme names) takes typing from the computer keyboard. In REAPER, enable *Send all keyboard input to plug-in* in the FX window.
 
 ## Support and links
 
@@ -117,7 +121,7 @@ Found a bug or have an idea? Open an issue on GitHub. Thank you for using SatDif
 
 ## Notes to check (delete before the PDF)
 
-- Preset directory name `SatDiff/Presets` and the preset count (eight).
+- Preset directory name `SatDiff/Presets` and the preset count (ten).
 - Latency wording, and whether the limiter ceiling is -0.2 dBTP as in SatComp.
 - MORPH mode names on the button (XFADE / MORPH A>B / B>A) and the exact tile button wording.
 - Recipe values are suggestions.

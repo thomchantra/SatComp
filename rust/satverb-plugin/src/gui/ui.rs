@@ -1044,7 +1044,10 @@ impl<'a> AppearanceUi<'a> for Gui<'a> {
         CHANGELOG
     }
     fn manual_pdf(&self) -> Option<(&'static str, &'static [u8])> {
-        None // the manual comes with the release pass (spec build step 9)
+        Some((
+            concat!("SatVerb-Manual-v", env!("CARGO_PKG_VERSION"), ".pdf"),
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/manual/SatVerb/SatVerb-Manual-v", env!("CARGO_PKG_VERSION"), ".pdf")),
+        ))
     }
     fn draw_flow(&mut self, r: Rect, byp: bool) {
         self.draw_flow_at(r.x, r.y, r.w, r.h, byp);
