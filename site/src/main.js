@@ -29,6 +29,25 @@ rail.addEventListener('keydown', (e) => {
   tabs[current].focus();
 });
 
+function fillText(p) {
+  $('.tagline').textContent = p.tagline;
+  $('.glance').replaceChildren(...p.features.map((f) => Object.assign(document.createElement('li'), { textContent: f })));
+}
+
+// Hold the tagline and the list at the tallest plug-in's height for the current width, so switching tabs moves
+// nothing.
+function lockHeights() {
+  const parts = [$('.tagline'), $('.glance')];
+  for (const el of parts) el.style.minHeight = '';
+  const tallest = parts.map(() => 0);
+  for (const p of plugins) {
+    fillText(p);
+    parts.forEach((el, n) => (tallest[n] = Math.max(tallest[n], el.getBoundingClientRect().height)));
+  }
+  parts.forEach((el, n) => (el.style.minHeight = `${tallest[n]}px`));
+  fillText(plugins[current]);
+}
+
 function show(i) {
   if (i === current) return;
   current = i;
@@ -42,13 +61,15 @@ function show(i) {
   const img = $('.shot img');
   img.src = `./assets/${p.id}.webp`;
   img.alt = `${p.name} plug-in window`;
-  $('.tagline').textContent = p.tagline;
-  $('.glance').replaceChildren(...p.features.map((f) => Object.assign(document.createElement('li'), { textContent: f })));
+  fillText(p);
   $('.manual').href = manualUrl(p);
   player.setClips(p.clips);
 }
 
 show(1); // SatXComp, as in the mock
+lockHeights();
+document.fonts.ready.then(lockHeights);
+addEventListener('resize', lockHeights);
 
 for (const button of document.querySelectorAll('.copy')) {
   button.addEventListener('click', async () => {

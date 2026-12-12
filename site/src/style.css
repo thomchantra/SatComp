@@ -29,6 +29,7 @@ button, input { font: inherit; color: inherit; }
   height: 43px; padding: 0 10px; border: 1px solid var(--fg); text-decoration: none; white-space: nowrap;
 }
 .btn:hover { background: var(--fg); color: var(--bg); }
+.get-btn:hover { background: var(--red); border-color: var(--red); color: var(--fg); }
 .buttons { display: flex; flex-wrap: wrap; gap: 20px; }
 
 /* header */
@@ -54,8 +55,8 @@ h1 { font-size: 50px; white-space: nowrap; }
 /* explore */
 .explore {
   display: grid;
-  grid-template: 'rail name shot' auto 'rail details shot' 1fr / 69px 340px minmax(0, 1fr);
-  column-gap: 20px; row-gap: 15px;
+  grid-template: 'rail . shot' 1fr 'rail name shot' auto 'rail details shot' auto 'rail . shot' 1fr / 69px 340px minmax(0, 1fr);
+  column-gap: 20px;
 }
 .rail { grid-area: rail; align-self: center; display: flex; flex-direction: column; gap: 10px; padding-right: 20px; border-right: 1px solid var(--fg); }
 .rail button { width: 48px; height: 48px; border: 0; background: none; cursor: pointer; }
@@ -63,7 +64,7 @@ h1 { font-size: 50px; white-space: nowrap; }
 .rail button:hover img { opacity: 1; }
 .rail [aria-selected='true'] { background: var(--red); }
 .rail [aria-selected='true'] img { opacity: 1; }
-.name { grid-area: name; }
+.name { grid-area: name; margin-bottom: 15px; }
 .title { display: flex; align-items: baseline; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--fg); max-width: 298px; }
 .title h3 { font-size: 32px; }
 .details { grid-area: details; display: flex; flex-direction: column; gap: 20px; }
@@ -133,10 +134,10 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12
   h1 br { display: none; }
   h1 { white-space: normal; max-width: 11.5em; }
   .explore { grid-template: 'rail' 'name' 'shot' 'details' / minmax(0, 1fr); row-gap: 24px; }
+  .name { margin: 0; }
   .rail { flex-direction: row; justify-content: center; border: 0; padding: 0; }
   .title { border: 0; justify-content: center; max-width: none; padding: 0; }
-  .shot { height: auto; }
-  .shot img { max-height: 520px; }
+  .shot { height: 520px; }
   .tagline { min-height: 0; max-width: none; }
   .platforms { grid-template-columns: 1fr; }
 }
@@ -151,6 +152,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12
   h1 { font-size: 34px; max-width: 8em; }
   .lede { font-size: 16px; }
   .rule { font-size: 16px; gap: 8px; }
+  .shot { height: 400px; }
   .rail { gap: 2px; justify-content: space-between; }
   .rail button { width: calc(12.5% - 2px); height: auto; aspect-ratio: 1; }
   .terminal { flex-wrap: wrap; }
