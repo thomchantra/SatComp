@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SatComp: 8 waveshaping saturator plug-ins, free and open source</title>
+    <meta name="description" content="A suite of 8 waveshaping saturator plug-ins. VST3 and CLAP for macOS, Windows and Linux. Free and open source." />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/svg+xml" href="./assets/brand-mark.svg" />
+  </head>
+  <body>
+    <header class="wrap nav">
+      <a class="brand" href="#top" aria-label="SatComp">
+        <img src="./assets/brand.svg" alt="SatComp" width="193" height="40" />
+        <span class="ver dim">v0.6.0</span>
+      </a>
+      <nav>
+        <a class="link wide" href="https://github.com/thomchantra/SatComp">GITHUB</a>
+        <a class="btn wide" href="https://ko-fi.com/thomchantra"><img src="./assets/kofi.webp" alt="" width="33" height="33" />SUPPORT ON KO-FI</a>
+        <a class="btn" href="#get">GET 0.6.0</a>
+      </nav>
+    </header>
+
+    <main class="wrap" id="top">
+      <section class="hero">
+        <div class="hero-copy">
+          <h1>Made with <br />Bricking <br />Intentions</h1>
+          <p class="lede">A suite of 8 waveshaping saturator plug-ins. <br />Free and open source.</p>
+          <div class="buttons">
+            <a class="btn" href="#get">GET 0.6.0</a>
+            <a class="btn" href="https://github.com/thomchantra/SatComp">GITHUB</a>
+          </div>
+          <p class="formats dim">VST3/CLAP<br />WIN/MAC/LINUX</p>
+        </div>
+        <img class="hero-art" src="./assets/hero.webp" width="1672" height="912" alt="Line drawing of apes gathered around a monolith carrying the eight SatComp plug-in icons" />
+      </section>
+
+      <h2 class="rule" id="explore">↓ EXPLORE SatComp Suite ↓</h2>
+
+      <section class="explore">
+        <div class="rail" role="tablist" aria-label="Plug-in"></div>
+        <header class="name">
+          <div class="title"><h3></h3><span class="ver dim"></span></div>
+        </header>
+        <figure class="shot"><img alt="" /></figure>
+        <div class="details">
+          <p class="tagline"></p>
+          <div class="player"></div>
+          <p class="glance-head">At-a-glance:</p>
+          <ul class="glance"></ul>
+          <a class="manual link">MANUAL →</a>
+        </div>
+      </section>
+
+      <h2 class="rule" id="get">↓ GET SatComp Suite ↓</h2>
+
+      <section class="get">
+        <div class="platforms">
+          <div class="card">
+            <h3>macOS</h3>
+            <p class="dim">Apple silicon and Intel</p>
+            <a class="btn" href="https://github.com/thomchantra/SatComp/releases/download/v0.6.0/SatComp-Suite-v0.6.0-macOS-universal.pkg">INSTALLER .PKG</a>
+            <a class="link" href="https://github.com/thomchantra/SatComp/releases/download/v0.6.0/SatComp-Suite-v0.6.0-macOS-universal.zip">or the .zip</a>
+            <p class="note">Not notarized. If Gatekeeper blocks a plug-in, see the <a href="https://github.com/thomchantra/SatComp#install">install notes</a>.</p>
+          </div>
+          <div class="card">
+            <h3>Windows</h3>
+            <p class="dim">64-bit</p>
+            <a class="btn" href="https://github.com/thomchantra/SatComp/releases/download/v0.6.0/SatComp-Suite-v0.6.0-Windows-x64.zip">DOWNLOAD .ZIP</a>
+            <p class="note">Unzip and double-click <code>install.cmd</code>.</p>
+          </div>
+          <div class="card">
+            <h3>Linux</h3>
+            <p class="dim">x64, experimental</p>
+            <a class="btn" href="https://github.com/thomchantra/SatComp/releases/download/v0.6.0/SatComp-Suite-v0.6.0-Linux-x64.zip">DOWNLOAD .ZIP</a>
+            <p class="note">Needs X11. Unzip and run <code>bash install.sh</code>.</p>
+          </div>
+        </div>
+
+        <p class="or">Or paste one line into a terminal:</p>
+        <div class="terminal">
+          <span class="os">macOS / Linux</span>
+          <code>curl -fsSL https://raw.githubusercontent.com/thomchantra/SatComp/main/install.sh | bash</code>
+          <button type="button" class="copy">COPY</button>
+        </div>
+        <div class="terminal">
+          <span class="os">Windows PowerShell</span>
+          <code>irm https://raw.githubusercontent.com/thomchantra/SatComp/main/install.ps1 | iex</code>
+          <button type="button" class="copy">COPY</button>
+        </div>
+      </section>
+
+      <h2 class="rule" id="feedback">↓ Suggestions and Issues ↓</h2>
+
+      <section class="feedback">
+        <p>Found a bug, or want something the suite doesn't do yet?</p>
+        <div class="buttons">
+          <a class="btn" href="https://github.com/thomchantra/SatComp/issues">REPORT A BUG</a>
+          <a class="btn" href="https://github.com/thomchantra/SatComp/issues/new">SHARE AN IDEA</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap dim">
+      <span>SatComp is free software, GPL-3.0-or-later.</span>
+      <span><a href="https://github.com/thomchantra/SatComp">GitHub</a> · <a href="https://github.com/thomchantra/SatComp/releases">Releases</a> · <a href="https://ko-fi.com/thomchantra">Ko-fi</a></span>
+    </footer>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
