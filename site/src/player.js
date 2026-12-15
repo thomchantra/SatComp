@@ -14,6 +14,8 @@ export function createPlayer(root) {
     <label class="cell bar seek"><i></i><span class="elapsed">0.00</span><span class="remain">-0.00</span>
       <input type="range" min="0" max="1" step="0.001" value="0" aria-label="Position" /></label>
     <div class="row">
+      <button type="button" class="cell side dry">DRY</button>
+      <button type="button" class="cell side wet">WET</button>
       <label class="cell bar mix" title="Double-click to reset"><i></i><span>MIX</span><span class="value"></span>
         <input type="range" min="0" max="1" step="0.01" aria-label="Dry / wet mix" /></label>
       <label class="cell bar vol" title="Double-click to reset"><i></i><span>VOL</span><span class="value"></span>
@@ -35,6 +37,10 @@ export function createPlayer(root) {
     el.style.setProperty('--fill', level[name]);
     el.querySelector('.value').textContent = Math.round(level[name] * 100) + '%';
     el.querySelector('input').value = level[name];
+    if (name === 'mix') {
+      $('.dry').classList.toggle('active', level.mix === 0);
+      $('.wet').classList.toggle('active', level.mix === 1);
+    }
   }
 
   function applyGains() {
@@ -50,6 +56,10 @@ export function createPlayer(root) {
     input.addEventListener('input', () => { level[name] = +input.value; paint(name); applyGains(); });
     input.addEventListener('dblclick', () => { level[name] = fallback; paint(name); applyGains(); });
     paint(name);
+  }
+
+  for (const [name, value] of [['dry', 0], ['wet', 1]]) {
+    $('.' + name).addEventListener('click', () => { level.mix = value; paint('mix'); applyGains(); });
   }
 
   function audio() {
