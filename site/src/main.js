@@ -66,7 +66,7 @@ function show(i) {
   player.setClips(p.clips);
 }
 
-show(1); // SatXComp, as in the mock
+show(0); // SatComp first
 lockHeights();
 document.fonts.ready.then(lockHeights);
 addEventListener('resize', lockHeights);
@@ -83,4 +83,35 @@ for (const button of document.querySelectorAll('.copy')) {
     }
     setTimeout(() => (button.textContent = 'COPY'), 1600);
   });
+}
+
+// Hero carousel: crossfades every 7 s, pauses while hovered or focused, and stays put for reduced motion.
+{
+  const art = $('.hero-art');
+  const slides = [...art.querySelectorAll('.slide')];
+  const dots = slides.map((_, i) => {
+    const d = document.createElement('button');
+    d.type = 'button';
+    d.setAttribute('aria-label', `Artwork ${i + 1}`);
+    d.addEventListener('click', () => { go(i); restart(); });
+    art.querySelector('.dots').append(d);
+    return d;
+  });
+  let at = 0, timer = 0;
+  function go(i) {
+    at = i;
+    slides.forEach((s, n) => s.classList.toggle('on', n === i));
+    dots.forEach((d, n) => d.setAttribute('aria-current', n === i));
+  }
+  const stop = () => clearInterval(timer);
+  const restart = () => {
+    stop();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) timer = setInterval(() => go((at + 1) % slides.length), 7000);
+  };
+  art.addEventListener('mouseenter', stop);
+  art.addEventListener('mouseleave', restart);
+  art.addEventListener('focusin', stop);
+  art.addEventListener('focusout', restart);
+  go(0);
+  restart();
 }

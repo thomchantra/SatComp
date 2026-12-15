@@ -46,7 +46,13 @@ main { display: flex; flex-direction: column; gap: 64px; padding-top: 55px; }
 h1 { font-size: 50px; white-space: nowrap; }
 .lede { font: 24px/1.2 var(--sans); }
 .hero-copy .buttons { margin-top: 16px; }
-.hero-art { flex: 1; min-width: 0; height: auto; }
+.hero-art { position: relative; flex: 1; min-width: 0; aspect-ratio: 1672 / 913; }
+.hero-art .slide { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.8s; }
+.hero-art .slide.on { opacity: 1; }
+.dots { position: absolute; left: 0; right: 0; bottom: 4px; display: flex; justify-content: center; gap: 4px; }
+.dots button { width: 24px; height: 24px; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
+.dots button::before { content: ''; width: 8px; height: 8px; border: 1px solid var(--fg); }
+.dots [aria-current='true']::before { background: var(--red); border-color: var(--red); }
 
 /* section rules */
 .rule { display: flex; align-items: center; gap: 15px; font-size: 20px; white-space: nowrap; scroll-margin-top: 32px; }
@@ -93,6 +99,8 @@ button.cell { cursor: pointer; }
 .label { flex: 1; margin-left: -1px; }
 .clips { display: flex; }
 .clip { margin-left: -1px; }
+.side { flex: none; }
+.side.active { background: var(--fg); color: var(--bg); }
 .clip.active { background: var(--fg); color: var(--bg); }
 .bar { flex: 1; justify-content: space-between; isolation: isolate; cursor: ew-resize; --fill: 0; }
 .bar i { position: absolute; z-index: -1; inset: 0 auto 0 0; width: calc(var(--fill) * 100%); background: #666; }
@@ -163,4 +171,5 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+  .hero-art .slide { transition: none; }
 }
