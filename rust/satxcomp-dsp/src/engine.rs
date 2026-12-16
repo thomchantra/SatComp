@@ -58,6 +58,9 @@ pub struct XEngine {
     eq_mix: f64,
     eq_mix_t: f64,
     dw: StereoDelay<4096>,
+    /// the dry path of MIX: the input after the crossover's all-pass (sum of the unprocessed bands), so it lines up in phase
+    /// with the wet path as well as in time
+    dwm: StereoDelay<4096>,
     lim: Limiter,
     /// conditioned key delayed by the limiter latency (sidechain solo lines up with the limited path)
     mon_s: StereoDelay<256>,
@@ -170,6 +173,7 @@ impl XEngine {
             eq_mix: 1.0,
             eq_mix_t: 1.0,
             dw: StereoDelay::new(),
+            dwm: StereoDelay::new(),
             lim: Limiter::new(sr),
             mon_s: StereoDelay::new(),
             la_s: 0,
@@ -459,7 +463,6 @@ impl XEngine {
         }
         self.dw.advance();
         self.dw.put(inp);
-        let dt = self.dw.tap(self.strips[0].latency());
         // the untouched input a limiter latency later: lines up with the limited path for the bypass blend
         let ll = self.lim.latency();
         let db = self.dw.tap(self.strips[0].latency() + ll);
@@ -467,6 +470,15 @@ impl XEngine {
         // ---- split, process each band, sum with solo / delta weighting
         let bands = self.xo.tick(inp);
         let sgn = self.xo.signs();
+        let mut flat = [0.0f64; 2];
+        for b in 0..NB {
+            for c in 0..2 {
+                flat[c] += bands[b][c] * sgn[b];
+            }
+        }
+        self.dwm.advance();
+        self.dwm.put(flat);
+        let dt = self.dwm.tap(self.strips[0].latency());
         // key: gain > HP > LP, delayed to line up with the saturator outputs, then split into bands by its own crossover
         let sc_act = self.p.sc_on && self.sc_avail;
         let scv = self.key.tick(if sc_act { Some([sc_l, sc_r]) } else { None }, self.strips[0].sat.latency());
@@ -599,6 +611,23 @@ mod tests {
 
     fn rms(x: &[f64]) -> f64 {
         (x.iter().map(|v| v * v).sum::<f64>() / x.len() as f64).sqrt()
+    }
+
+    /// MIX blends against a dry path that went through the same crossover all-pass, so a neutral chain sounds the same at any
+    /// MIX (a raw dry path would comb against the all-pass-rotated wet one)
+    #[test]
+    fn neutral_mix_does_not_comb_against_the_crossover_phase() {
+        let x = noise(48000, 7);
+        let render = |mix: f64| {
+            let mut e = XEngine::new(SR);
+            let mut p = neutral();
+            p.mix = mix;
+            e.set_params(&p);
+            run(&mut e, &x)
+        };
+        let (wet, half) = (render(100.0), render(50.0));
+        let err = rms(&wet[8000..].iter().zip(&half[8000..]).map(|(a, b)| a - b).collect::<Vec<_>>());
+        assert!(err < 0.01 * rms(&wet[8000..]), "mix 50 % differs from mix 100 % by {err}");
     }
 
     #[test]
