@@ -1176,6 +1176,7 @@ const ABOUT_MISC: &[&str] = &[
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1.1", &["Loading a preset clears the old tails (they fade out, then the new sound starts clean) instead of carrying them over."]),
     ("v0.1", &["UI SCALE goes down to 75%.", "PUNCH on the delay (top right of its display): OTT-style three-band compression that makes the repeats dense and even, with auto make-up.", "First release: three effect slots in any order (DELAY, reverbs, textures from a roster of sixteen members), each with its own sat strip, OUT and meter, plus a GATE page, FREEZE and an output section.", "Members include TANK, PLATE, HALL, SPRING, CHAMBER, VAST, CLOUD, VAPORIZE, SHIMMER, RESONATOR, TILE, BOUNCE, GRAIN DELAY, RAIN and WATERDROP. Loudness is matched across members.", "The GATE page (SatGate's): SOURCE DRY / EXT / MIDI / ARP, GATE or a drawn ENVELOPE, drag the IN / K meters for THRESHOLD, LENGTH as a division or ms (LEN / MS).", "SOLO per slot, MUTE, IN GAIN; the meters are faders (I / O = IN / OUT GAIN). Right-click an empty part of the panel for RESET SCALE."]),
 ];
 
@@ -2052,6 +2053,8 @@ impl<'a> Gui<'a> {
         self.set_curves(&p.strip_curves());
         *self.env.params.gate_env.lock() = p.env_state();
         self.set_preset_name(&p.name);
+        // a new sound starts from silence: no tails carried over from the old one
+        self.env.shared.wipe.store(true, Ordering::Relaxed);
         self.base = None;
         self.hold_until = self.now + 0.6;
     }
