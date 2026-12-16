@@ -5,8 +5,16 @@ on:
     branches: [main]
     # v* = SatComp (and the whole-suite bundle release); <plugin>-v* = one sibling plug-in on its own release page
     tags: ["v*", "satxcomp-v*", "satlim-v*", "sateq-v*", "satfilt-v*"]
+  # a PR runs the tests only (they compile every plug-in, GUI included); the 24-job bundle matrix and the CLI builds run on
+  # main, tags and manual runs, so a PR does not queue for macOS and Windows runners
   pull_request:
+    paths-ignore: ["site/**", "docs/**", "**.md", ".github/ISSUE_TEMPLATE/**", ".github/FUNDING.yml"]
   workflow_dispatch:
+
+# a new push to the same PR replaces its running checks
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -56,6 +64,7 @@ jobs:
           echo "bundling: $list"
 
   bundle:
+    if: github.event_name != 'pull_request'
     needs: [test, plan]
     strategy:
       fail-fast: false
@@ -151,7 +160,7 @@ jobs:
   # the command-line renderer (docs/CLI.md), experimental: built for every platform on the same runs as the suite and put into
   # the suite zip (CLI/). Smoke-tested on its own runner: the plug-in list, then a render of a generated WAV through a chain.
   cli:
-    if: ${{ !startsWith(github.ref_name, 'satxcomp-v') && !startsWith(github.ref_name, 'satlim-v') && !startsWith(github.ref_name, 'sateq-v') && !startsWith(github.ref_name, 'satfilt-v') }}
+    if: ${{ github.event_name != 'pull_request' && !startsWith(github.ref_name, 'satxcomp-v') && !startsWith(github.ref_name, 'satlim-v') && !startsWith(github.ref_name, 'sateq-v') && !startsWith(github.ref_name, 'satfilt-v') }}
     needs: test
     strategy:
       fail-fast: false
