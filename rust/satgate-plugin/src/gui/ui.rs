@@ -643,6 +643,7 @@ const ABOUT_MISC: &[&str] = &[
 
 /// Changelog, newest first.
 const CHANGELOG: &[(&str, &[&str])] = &[
+    ("v0.1.1", &["The MIDI OUT dropdown keeps its full outline next to the dimmed NOTE and CH boxes."]),
     ("v0.1", &["UI SCALE goes down to 75%.", "First release: a gate and envelope shaper with a saturator the hits push, and MIDI out.", "SOURCE opens the gate from the input (DRY), the sidechain (EXT), MIDI notes, or ARP, an internal square on a clock (FREE or SYNC, DUTY, SMOOTH). GATE or ENVELOPE: the envelope is drawn (shapes, SQR, grid) and runs ONE-SHOT, RETRIG, LOOP or CYCLE.", "One shaper with DRIVE, and DEPTH pushes it towards a hotter MODE on each opening. VOL>GATE and VOL>SAT follow how hard each hit is (MIDI: velocity). COMP evens it out after.", "MIDI OUT turns the hits into notes, or through MIDI MAP into velocity, a CC, aftertouch or pitch bend.", "Drag the I / K meters for THRESHOLD, the O meter for OUT GAIN; double-click a key filter dot to reset it. Right-click an empty part of the panel for RESET SCALE."]),
 ];
 
@@ -2434,7 +2435,7 @@ impl<'a> Gui<'a> {
     /// MIDI OUT: the mode (list: AUDIO, MIDI with the audio passing through, BOTH) over NOTE | CH (dim under AUDIO).
     fn midi_out(&mut self, x: f32, y: f32, w: f32, h: f32, bd: f32) {
         let hh = (h * 0.5).floor();
-        self.drop(S_OUT_MODE, x, y, w, hh + 1.0, "", &OUT_MODES, false);
+        // NOTE | CH first, then the mode: the mode's bottom edge is shared with them and must not be painted over by their dim stroke
         self.dim_if(self.env.dsp.out_mode == OUT_AUDIO, bd);
         let half = (w * 0.5).floor();
         self.rclick_list(S_OUT_NOTE, x, y + hh, half + 1.0, h - hh, None);
@@ -2442,6 +2443,8 @@ impl<'a> Gui<'a> {
         self.cell1(S_OUT_NOTE, x, y + hh, half + 1.0, h - hh, "");
         self.wheel_int(S_OUT_CH, x + half, y + hh, w - half, h - hh);
         self.cell1(S_OUT_CH, x + half, y + hh, w - half, h - hh, "");
+        self.set_dk(bd);
+        self.drop(S_OUT_MODE, x, y, w, hh + 1.0, "", &OUT_MODES, false);
     }
 
     /// CH with the velocity fill: while a note that passes NOTE / CH is down, a faint bar its velocity wide.
