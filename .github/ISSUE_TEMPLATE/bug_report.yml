@@ -1,0 +1,86 @@
+name: Bug report
+description: Something crashes, sounds wrong, looks wrong or does not load.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The more exact the steps, the faster it gets fixed. For questions, use Discussions instead.
+  - type: dropdown
+    id: plugin
+    attributes:
+      label: Plug-in
+      options:
+        - SatComp
+        - SatXComp
+        - SatLim
+        - SatDiff
+        - SatEQ
+        - SatFilt
+        - SatGate
+        - SatVerb
+        - The installer or the satcomp command line
+        - More than one / not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Plug-in version
+      description: Shown next to the name in the header (or on the About page).
+      placeholder: e.g. SatVerb 0.1.1, suite v0.6.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS (Apple silicon)
+        - macOS (Intel)
+        - Windows 11
+        - Windows 10
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: DAW and version
+      placeholder: e.g. REAPER 7.30, Ableton Live 12, Bitwig 5.3
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Format
+      options:
+        - VST3
+        - CLAP
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Insert the plug-in on a track
+        2. Load the preset ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Sample rate and buffer size, window scale, how often it happens, a project or preset that shows it. Drag screenshots, recordings or files into this box. For a crash, say whether the host crashed too.

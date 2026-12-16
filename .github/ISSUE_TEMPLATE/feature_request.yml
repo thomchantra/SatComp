@@ -1,0 +1,48 @@
+name: Feature request
+description: Suggest something new, or a change to something that exists.
+title: "[idea] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. Say what you are trying to do, not only what you want added: it often leads to a better answer.
+  - type: dropdown
+    id: plugin
+    attributes:
+      label: Plug-in
+      options:
+        - SatComp
+        - SatXComp
+        - SatLim
+        - SatDiff
+        - SatEQ
+        - SatFilt
+        - SatGate
+        - SatVerb
+        - The whole suite
+        - A new plug-in
+        - The installer, the manuals or the command line
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      placeholder: e.g. I want the delay repeats to duck under the dry signal.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to see?
+      description: A control, a mode, a shaper, a preset, a different layout. Sketches and links to a plug-in that does it are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today?
+      description: A workaround, or another tool that does it.
+    validations:
+      required: false

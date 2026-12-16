@@ -138,6 +138,8 @@ pub struct Shared {
     pub ipk: [AtomicF32; 2],
     pub opk: [AtomicF32; 2],
     pub clip: AtomicBool,
+    /// a preset was loaded from the editor: the audio thread fades the old tails out (CLEAR) instead of carrying them over
+    pub wipe: AtomicBool,
     /// the host connected a sidechain bus in the last block
     pub sc_present: AtomicBool,
     /// host tempo, BPM (the SYNC times)
@@ -193,6 +195,7 @@ impl Shared {
             ipk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             opk: [AtomicF32::new(0.0), AtomicF32::new(0.0)],
             clip: AtomicBool::new(false),
+            wipe: AtomicBool::new(false),
             sc_present: AtomicBool::new(false),
             tempo: AtomicF32::new(120.0),
             io_db: AtomicF32::new(0.0),
@@ -364,6 +367,9 @@ impl Plugin for SatVerb {
             self.chain.clear();
         }
         self.was_clear = clear;
+        if sh.wipe.swap(false, Ordering::Relaxed) {
+            self.chain.clear();
+        }
         let bypass = self.params.bypass.value();
         let key_on = sh.now_ms().saturating_sub(sh.key_vis_ms.load(Ordering::Relaxed)) < 300 && cp.gate_on;
         let ext_key = cp.gate_src == satverb_dsp::chain::SRC_EXT;

@@ -4,7 +4,7 @@ A suite of 8 waveshaping saturator plug-ins: a compressor, a 4-band compressor, 
 
 Made with bricking intentions.
 
-![SatComp suite](docs/screenshots/v060/github-cover-060.png)
+![SatComp suite](docs/screenshots/v061/github-cover-061.png)
 
 ![SatComp suite: SatVerb, SatXComp, SatEQ, SatComp, SatGate, SatLim, SatFilt and SatDiff](docs/screenshots/v060/hero-cover-1-060.png)
 
@@ -13,13 +13,13 @@ Made with bricking intentions.
 | Plug-in | Version | Features |
 |---|---|---|
 | [**SatComp**](#satcomp) | 0.5.5 | A waveshaping saturator, compressor and a 2-stage 3-band EQ |
-| [**SatXComp**](#satxcomp) | 0.1.3 | A 4-band multiband compressor with a saturator per band and a 5-band EQ |
+| [**SatXComp**](#satxcomp) | 0.1.4 | A 4-band multiband compressor with a saturator per band and a 5-band EQ |
 | [**SatLim**](#satlim) | 0.3.0 | A clipper and a true-peak brickwall limiter with a saturator |
 | [**SatDiff**](#satdiff) | 0.1.2 | A dual waveshaping saturator with phase coloration effects |
 | [**SatEQ**](#sateq) | 0.1.1 | A 7-band EQ with a saturator and dynamics in every band, SUM + SIDE |
 | [**SatFilt**](#satfilt) | 0.1.1 | A creative filter with a saturator in the loop, two scenes, color effects and four modulators each |
-| [**SatGate**](#satgate) | 0.1.0 | A gate and envelope shaper with a saturator the hits push, a one-knob compressor and MIDI out |
-| [**SatVerb**](#satverb) | 0.1.0 | Three effect slots from sixteen delays, reverbs and textures, a saturator in each, and a gate |
+| [**SatGate**](#satgate) | 0.1.1 | A gate and envelope shaper with a saturator the hits push, a one-knob compressor and MIDI out |
+| [**SatVerb**](#satverb) | 0.1.1 | Three effect slots from sixteen delays, reverbs and textures, a saturator in each, and a gate |
 
 VST3 and CLAP for macOS (Apple silicon and Intel), Windows and Linux (experimental: see Install). Free, GPL-3.0-or-later. Every plug-in has a help mode (click **?** in the preset bar, then point at any control) and a PDF manual (OPEN MANUAL on the About page).
 
@@ -45,9 +45,9 @@ A waveshaping saturator with a compressor and a 2-stage 3-band EQ. Give the comp
 
 A 4-band compressor with a waveshaping saturator on every band and a 5-band EQ. For surgical baking: split the signal, then drive each band to taste.
 
-![SatXComp card](docs/screenshots/v060/satxcomp-card.png)
+![SatXComp card](docs/screenshots/v061/satxcomp-card.png)
 
-![SatXComp](docs/screenshots/v060/satxcomp-screen.png)
+<img src="docs/screenshots/v061/satxcomp-screen.png" alt="SatXComp" width="876">
 
 - **Four bands** (LO, ML, MH, HI) split by three Linkwitz-Riley crossovers, each with a 12, 24, 48 or 96 dB slope. Drag the crossover lines in the spectrum or use the XOV sliders. The bands sum flat.
 - **Per band:** a saturator (same 17 shapers, custom curves with ODD and EVEN mirror tools, band-limited so it only adds harmonics inside the band), a compressor, SOLO and DELTA, and its own SAT GAIN auto-match.
@@ -117,9 +117,9 @@ A dual-scene creative filter with a saturator in the loop. Run each filter in se
 
 A gate and envelope shaper with an envelope follower saturator. Trigger from the input, a sidechain, MIDI notes or its own clock, glue with a one-knob compressor, map and send the hits out as MIDI. Slice and sear with saturation.
 
-![SatGate card](docs/screenshots/v060/satgate-card.png)
+![SatGate card](docs/screenshots/v061/satgate-card.png)
 
-![SatGate](docs/screenshots/v060/satgate-screen.png)
+<img src="docs/screenshots/v061/satgate-screen.png" alt="SatGate" width="796">
 
 - **SOURCE:** the input (DRY), the sidechain (EXT), held MIDI notes (NOTE / CH filters) or ARP, an internal square on a FREE or SYNC clock with DUTY, SMOOTH and RETRIG. INV GATE turns it into a ducker.
 - **Gate:** THRESHOLD (drag the I / K meters or the scope), HYSTERESIS, REDUCTION, ATTACK, HOLD, RELEASE, lookahead, key HPF / LPF with CUE, RMS SIZE.
@@ -133,9 +133,9 @@ A gate and envelope shaper with an envelope follower saturator. Trigger from the
 
 A spatial saturation suite: three effect slots from a roster of sixteen delays, reverbs and textures, a saturator in every slot that can sit in the feedback loop, and a gate. In space, no one can hear you saturate.
 
-![SatVerb card](docs/screenshots/v060/satverb-card.png)
+![SatVerb card](docs/screenshots/v061/satverb-card.png)
 
-![SatVerb](docs/screenshots/v060/satverb-screen.png)
+<img src="docs/screenshots/v061/satverb-screen.png" alt="SatVerb" width="1139">
 
 - **Roster:** DELAY (ECHO, PING, DUAL, SPRING), BOUNCE and GRAIN DELAY; ROOM, CHAMBER, TILE, PLATE, HALL, CLOUD, TANK and VAST; VAPORIZE (pitch-snapped grains with chord SETs), SHIMMER, RESONATOR (bowl to cymbal, tracks MIDI or the input's pitch), RAIN and WATERDROP. Loudness is matched across members.
 - **Routing:** drag the chips under ROUTING (or a slot's number onto another column) to reorder; the gate sits before any slot or last. Shift + click solos a slot.

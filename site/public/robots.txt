@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://thomchantra.github.io/SatComp/sitemap.xml

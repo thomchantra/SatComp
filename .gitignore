@@ -17,3 +17,8 @@ dist-alpha/
 # staging fonts (the plug-ins embed their own copies; docs/manual/tools/build.py reads Fonts/Fira_Sans locally). Files
 # already tracked here (the licences, Fira Code) stay tracked.
 Fonts/
+
+# website (site/): its images are tracked, its build output is not
+!site/public/**/*.png
+site/node_modules/
+site/dist/

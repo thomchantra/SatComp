@@ -5,8 +5,15 @@ on:
     branches: [main]
     # v* = SatComp (and the whole-suite bundle release); <plugin>-v* = one sibling plug-in on its own release page
     tags: ["v*", "satxcomp-v*", "satlim-v*", "sateq-v*", "satfilt-v*"]
+  # a PR that touches code builds everything (tests, every bundle, the CLI); docs-only and site-only PRs skip the workflow
   pull_request:
+    paths-ignore: ["site/**", "docs/**", "**.md", ".github/ISSUE_TEMPLATE/**", ".github/FUNDING.yml"]
   workflow_dispatch:
+
+# a new push to the same PR replaces its running checks
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
