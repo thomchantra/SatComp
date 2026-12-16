@@ -13,13 +13,13 @@ Made with bricking intentions.
 | Plug-in | Version | Features |
 |---|---|---|
 | [**SatComp**](#satcomp) | 0.5.5 | A waveshaping saturator, compressor and a 2-stage 3-band EQ |
-| [**SatXComp**](#satxcomp) | 0.1.3 | A 4-band multiband compressor with a saturator per band and a 5-band EQ |
+| [**SatXComp**](#satxcomp) | 0.1.4 | A 4-band multiband compressor with a saturator per band and a 5-band EQ |
 | [**SatLim**](#satlim) | 0.3.0 | A clipper and a true-peak brickwall limiter with a saturator |
 | [**SatDiff**](#satdiff) | 0.1.2 | A dual waveshaping saturator with phase coloration effects |
 | [**SatEQ**](#sateq) | 0.1.1 | A 7-band EQ with a saturator and dynamics in every band, SUM + SIDE |
 | [**SatFilt**](#satfilt) | 0.1.1 | A creative filter with a saturator in the loop, two scenes, color effects and four modulators each |
-| [**SatGate**](#satgate) | 0.1.0 | A gate and envelope shaper with a saturator the hits push, a one-knob compressor and MIDI out |
-| [**SatVerb**](#satverb) | 0.1.0 | Three effect slots from sixteen delays, reverbs and textures, a saturator in each, and a gate |
+| [**SatGate**](#satgate) | 0.1.1 | A gate and envelope shaper with a saturator the hits push, a one-knob compressor and MIDI out |
+| [**SatVerb**](#satverb) | 0.1.1 | Three effect slots from sixteen delays, reverbs and textures, a saturator in each, and a gate |
 
 VST3 and CLAP for macOS (Apple silicon and Intel), Windows and Linux (experimental: see Install). Free, GPL-3.0-or-later. Every plug-in has a help mode (click **?** in the preset bar, then point at any control) and a PDF manual (OPEN MANUAL on the About page).
 

@@ -20,7 +20,7 @@ export const plugins = [
     clips: clips('satcomp'),
   },
   {
-    id: 'satxcomp', name: 'SatXComp', version: '0.1.3',
+    id: 'satxcomp', name: 'SatXComp', version: '0.1.4',
     tagline: 'For surgical baking intentions.',
     features: [
       '4-Band Crossover Compressor',
@@ -79,7 +79,7 @@ export const plugins = [
     clips: clips('satfilt'),
   },
   {
-    id: 'satgate', name: 'SatGate', version: '0.1.0',
+    id: 'satgate', name: 'SatGate', version: '0.1.1',
     tagline: 'Slice and sear with saturation.',
     features: [
       'Triggered by Audio, MIDI, Sidechain or ARP Clock',
@@ -91,7 +91,7 @@ export const plugins = [
     clips: clips('satgate'),
   },
   {
-    id: 'satverb', name: 'SatVerb', version: '0.1.0',
+    id: 'satverb', name: 'SatVerb', version: '0.1.1',
     tagline: 'In space, no one can hear you saturate.',
     features: [
       '3 Routable Slots, 16 Delays, Reverbs and Textures',

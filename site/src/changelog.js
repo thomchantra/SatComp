@@ -2,6 +2,15 @@
 // the release page carry the detail. Add the new version at the top of the list.
 export const changelog = [
   {
+    v: '0.6.1', date: '2026-12-16',
+    summary: 'Patch for SatXComp, SatVerb and SatGate.',
+    items: [
+      'SatXComp: MIX no longer phases; the dry path now passes the crossover all-pass too',
+      'SatVerb: loading a preset clears the old tails instead of carrying them over',
+      'SatGate: MIDI OUT dropdown outline no longer hidden behind the dimmed boxes',
+    ],
+  },
+  {
     v: '0.6.0', date: '2026-12-12',
     summary: 'SatGate and SatVerb join: eight plug-ins.',
     items: [

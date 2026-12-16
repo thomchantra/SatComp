@@ -1,10 +1,10 @@
 ---
 title: SatVerb
-version: 0.1.0
+version: 0.1.1
 tagline: Spatial saturation suite: three effect slots from sixteen delays, reverbs and textures, a saturator in every one, and a gate
 ---
 
-# SatVerb 0.1.0
+# SatVerb 0.1.1
 
 A spatial saturation suite with three effect slots and a built-in gate. Mix, match and route between sixteen effects from three groups (delay, reverb, texture), each with its own saturator that can sit inside the feedback loop. In space, no one can hear you saturate.
 
