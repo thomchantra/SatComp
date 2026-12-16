@@ -3,6 +3,7 @@ import '@fontsource/fira-sans/400.css';
 import './style.css';
 import { plugins, manualUrl } from './plugins.js';
 import { createPlayer } from './player.js';
+import { changelog } from './changelog.js';
 
 const $ = (s) => document.querySelector(s);
 const rail = $('.rail');
@@ -115,3 +116,21 @@ for (const button of document.querySelectorAll('.copy')) {
   go(0);
   restart();
 }
+
+// Changelog: native <details name="..."> makes the accordion exclusive (one version open at a time). The newest is open.
+const REPO = 'https://github.com/thomchantra/SatComp';
+$('.changelog').replaceChildren(...changelog.map((r, i) => {
+  const d = document.createElement('details');
+  d.name = 'changelog';
+  d.open = i === 0;
+  const s = document.createElement('summary');
+  s.innerHTML = '<span class="v"></span><span class="what"></span><span class="date dim"></span>';
+  s.querySelector('.v').textContent = 'v' + r.v;
+  s.querySelector('.what').textContent = r.summary;
+  s.querySelector('.date').textContent = r.date;
+  const ul = document.createElement('ul');
+  ul.append(...r.items.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
+  const a = Object.assign(document.createElement('a'), { className: 'link', href: `${REPO}/releases/tag/v${r.v}`, textContent: 'FULL RELEASE NOTES →' });
+  d.append(s, ul, a);
+  return d;
+}));

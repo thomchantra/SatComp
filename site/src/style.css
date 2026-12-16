@@ -123,6 +123,22 @@ button.cell { cursor: pointer; }
 .copy { align-self: stretch; width: 100px; border: 0; border-left: 1px solid var(--fg); background: none; cursor: pointer; }
 .copy:hover { background: var(--fg); color: var(--bg); }
 
+/* changelog */
+.changelog { border-top: 1px solid var(--fg); }
+.changelog details { border-bottom: 1px solid var(--fg); }
+.changelog summary { display: flex; gap: 20px; align-items: baseline; padding: 14px 0; cursor: pointer; list-style: none; }
+.changelog summary::-webkit-details-marker { display: none; }
+.changelog summary::before { content: '+'; flex: none; width: 1ch; }
+.changelog details[open] > summary::before { content: '−'; }
+.changelog summary:hover .v { color: var(--red); }
+.changelog .v { flex: none; width: 5.5em; }
+.changelog .what { flex: 1; min-width: 0; font: 18px/1.3 var(--sans); color: var(--body); }
+.changelog .date { flex: none; font-size: 16px; }
+.changelog ul { list-style: none; padding: 0 0 12px calc(1ch + 20px); font: 18px/1.4 var(--sans); color: var(--body); }
+.changelog li { padding-left: 1.2em; text-indent: -1.2em; }
+.changelog li::before { content: '– '; color: var(--dim); }
+.changelog details > .link { display: inline-block; margin: 0 0 18px calc(1ch + 20px); font-size: 16px; }
+
 .feedback { display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center; font-family: var(--sans); }
 .feedback .btn { font-family: var(--mono); }
 
@@ -167,6 +183,11 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12
   .terminal .os { flex: 1 0 100%; padding-top: 10px; }
   .copy { flex: 1 0 100%; height: 36px; border-left: 0; border-top: 1px solid var(--fg); }
   .terminal code { flex-basis: 100%; }
+  .changelog .date { display: none; }
+  .changelog summary { gap: 10px; }
+  .changelog .v { width: 4.5em; }
+  .changelog .what, .changelog ul { font-size: 16px; }
+  .changelog ul, .changelog details > .link { padding-left: 0; margin-left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
